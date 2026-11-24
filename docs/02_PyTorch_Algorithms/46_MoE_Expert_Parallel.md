@@ -1,6 +1,6 @@
 # 46. MoE Expert Parallel | MoE 专家并行
 
-**难度：** Hard | **环境：** CPU-first | **标签：** `并行通信`, `MoE`, `Expert Parallel`, `All-to-All` | **目标人群：** 并行通信学习者
+**Difficulty:** Hard | **Environment:** CPU-first | **Tags:** `parallel communication`, `MoE`, `Expert Parallel`, `All-to-All` | **Audience:** Learners of parallel communication
 
 > 🚀 **云端运行环境**
 >
@@ -12,61 +12,61 @@
 
 ---
 
-## 本节导读
+## Section Guide
 
-MoE 不是简单地“把参数变多”，它真正难的地方在于：token 被路由到不同专家后，专家往往分布在不同设备上，训练和推理都会引入额外通信、负载不均和 capacity 溢出。也就是说，MoE 一旦走到多设备阶段，它面对的就不再只是模型结构问题，而是一个典型的并行与通信问题。
+MoE is not simply "making the parameters more numerous"; what is really hard is that after tokens are routed to different experts, the experts are usually distributed across different devices, so both training and inference introduce extra communication, load imbalance, and capacity overflow. In other words, once MoE reaches the multi-device stage, what it faces is no longer just a model-structure problem but a typical parallelism and communication problem.
 
-路由器决定每个 token 进入哪些专家，负载均衡机制约束专家选择不能长期偏斜。本节继续追踪路由结果进入多设备系统后的变化：token 如何被分发、哪些 token 跨 rank、热点怎样造成容量溢出，以及专家输出为何要按原 token 顺序合并。
+The router decides which experts each token enters, and the load-balancing mechanism constrains expert selection from being skewed over the long term. This section continues to track what happens to the routing results once they enter a multi-device system: how tokens are dispatched, which tokens cross ranks, how hotspots cause capacity overflow, and why expert outputs must be combined back in the original token order.
 
-这一节比较不同专家放置与路由分布：同样数量的 token，均匀、本地命中和跨卡偏斜会产生不同的 overflow、通信字节和长尾风险。
+This section compares different expert placements and routing distributions: with the same number of tokens, uniform, local-hit, and cross-device skewed routing produce different overflow, communication bytes, and long-tail risks.
 
-**关键词：** `expert parallel`, `dispatch`, `all-to-all`
+**Keywords:** `expert parallel`, `dispatch`, `all-to-all`
 
 ---
 
-## 前置阅读
+## Prerequisite Reading
 
-**导语：** 进入本节前，先能说明 Router 如何选择专家、负载均衡如何约束选择，再观察专家跨设备后如何产生 dispatch 和 all-to-all 通信。
+**Introduction:** Before entering this section, first be able to explain how the Router selects experts and how load balancing constrains the selection, then observe how dispatch and all-to-all communication arise once experts are spread across devices.
 
-- [06. MoE Router | MoE 路由器](./06_MoE_Router.md)
-- [07. MoE Load Balancing Loss | MoE 负载均衡损失](./07_MoE_Load_Balancing_Loss.md)
+- [06. MoE Router](./06_MoE_Router.md)
+- [07. MoE Load Balancing Loss](./07_MoE_Load_Balancing_Loss.md)
 ---
-### Step 1：从 MoE 路由到 Expert Parallel
+### Step 1: From MoE routing to Expert Parallel
 
-MoE 的稀疏激活让每个 token 只计算少量专家。Expert Parallel 再把专家分给不同 rank：router 选出的专家若不在 token 的来源 rank，就必须先把 token 表示送过去；专家完成计算后，结果还要按原 token 顺序 combine。
+The sparse activation of MoE makes each token compute only a few experts. Expert Parallel then distributes the experts across different ranks: if an expert selected by the router is not on the source rank of the token, the token representation must first be sent there; after the expert finishes computing, the results still have to be combined back in the original token order.
 
-这条链路同时引入三类变量：**路由分布**决定专家负载，**capacity**决定是否溢出，**专家放置**决定多少 token 需要跨卡 all-to-all。它们共同决定稀疏计算是否真正带来系统收益。
+This chain introduces three kinds of variables at the same time: **the routing distribution** determines the expert load, **capacity** determines whether overflow occurs, and **expert placement** determines how many tokens need cross-device all-to-all. Together they determine whether sparse computation really brings a system benefit.
 
-![MoE 专家并行总览](../public/02_PyTorch_Algorithms/46_expert_parallel_overview.svg)
+![MoE expert parallelism overview](../public/02_PyTorch_Algorithms/46_expert_parallel_overview.svg)
 
-### Step 2：路由、capacity 与 token dispatch
+### Step 2: Routing, capacity, and token dispatch
 
-每个 token 的 `routes` 给出 top-k 专家候选。系统先统计 `expert_loads`，再依据 `capacity_factor` 为每个专家分配可接收路由数；超过 capacity 的部分成为 `overflow`。被接受的路由根据专家所属 rank 分成同 rank 与跨 rank 两类，后者才需要实际 dispatch。
+The `routes` of each token give the top-k expert candidates. The system first counts `expert_loads`, then allocates to each expert the number of routes it can accept according to `capacity_factor`; the part exceeding capacity becomes `overflow`. The accepted routes are split into same-rank and cross-rank categories according to the rank that owns the expert, and only the latter actually need dispatch.
 
-因此，全部 route 的表示规模与真正跨 rank 的网络传输必须分开记录：前者是逻辑工作量，后者才取决于专家放置。图中的 dispatch 与 combine 分别是同一轮路由的去程和回程；若某个 expert 接收的 token 明显更多，会同时放大该 rank 的计算等待与通信长尾。
+Therefore, the representation size of all routes and the actual cross-rank network transfer must be recorded separately: the former is the logical workload, while only the latter depends on expert placement. In the figure, dispatch and combine are the outbound and return legs of the same round of routing; if a certain expert receives noticeably more tokens, it amplifies both the compute wait and the communication tail of that rank.
 
-![MoE Dispatch 与 Combine 的数据流](../public/02_PyTorch_Algorithms/46_dispatch_combine_flow.svg)
+![Data flow of MoE dispatch and combine](../public/02_PyTorch_Algorithms/46_dispatch_combine_flow.svg)
 
-### Step 3：比较路由分布与专家放置
+### Step 3: Compare routing distributions and expert placement
 
-比较专家并行方案时，要把三类结果分开：路由分布决定每个专家承担多少工作，容量上限决定有多少路由能够进入专家计算，专家放置决定被接受的路由中有多少需要跨 rank 传输。三者共同影响有效 token 吞吐和最慢 rank 时间。
+When comparing expert parallel schemes, three kinds of results must be kept separate: the routing distribution determines how much work each expert bears, the capacity limit determines how many routes can enter expert computation, and expert placement determines how many of the accepted routes need cross-rank transfer. All three together affect the effective token throughput and the slowest rank time.
 
-| 变化 | 首先改变什么 | 需要一起观察的量 |
+| Change | What changes first | Quantities to observe together |
 |---|---|---|
-| top-k 增大 | 总路由数与专家计算增加 | overflow、dispatch bytes、有效 token 吞吐 |
-| 路由偏斜 | 热门专家与其 rank 成为长尾 | balance ratio、overflow、最长 rank 负载 |
-| capacity factor 增大 | 更少 token 被拒绝 | 预留空间、padding 与计算浪费 |
-| 专家放置更本地化 | 跨 rank dispatch 减少 | 本地命中率、跨卡 bytes、负载是否反而偏斜 |
+| Larger top-k | Total routes and expert computation increase | overflow, dispatch bytes, effective token throughput |
+| Routing skew | Popular experts and their ranks become the long tail | balance ratio, overflow, longest rank load |
+| Larger capacity factor | Fewer tokens are rejected | Reserved space, padding, and wasted computation |
+| More localized expert placement | Cross-rank dispatch decreases | Local hit rate, cross-device bytes, and whether the load becomes skewed instead |
 
-### Step 4：CPU 机制实现——比较路由、容量与专家放置
+### Step 4: CPU mechanism implementation — compare routing, capacity, and expert placement
 
-题目区先从路由得到专家负载、容量与溢出，再将专家映射到逻辑 rank，区分本地和跨 rank token。最后依据负载、溢出和跨卡比例给出 `accept / tune / reject`。
+The problem area first derives expert loads, capacity, and overflow from the routes, then maps experts to logical ranks and distinguishes local from cross-rank tokens. Finally, based on the load, overflow, and cross-rank ratio, it gives `accept / tune / reject`.
 
-| 任务与目的 | 已知条件 | 完成标准 | 测试验证 |
+| Task and purpose | Known conditions | Completion criteria | Test verification |
 | --- | --- | --- | --- |
-| TODO 1：计算容量与溢出，判断 capacity 是否容纳当前路由 | `summarize_expert_parallel` 已提供专家负载和平均负载 | 得到单专家容量与总溢出；空路由返回零 | 均匀、偏斜、空路由与非法配置 |
-| TODO 2：判断路由局部性，区分本地计算与跨 rank dispatch | `summarize_dispatch_locality` 已提供 token 来源和 expert owner | 本地与跨 rank 路由之和保持不变 | 本地命中率与跨卡字节 |
-| TODO 3：联合容量、负载与通信风险形成决策 | 已提供溢出比例、负载比、跨 rank 比例和阈值 | 返回 `accept / tune / reject` | 接受、调优、拒绝与高跨卡比例 |
+| TODO 1: Compute capacity and overflow, and judge whether the capacity can hold the current routes | `summarize_expert_parallel` already provides the expert loads and the average load | Obtain the per-expert capacity and the total overflow; empty routes return zero | Uniform, skewed, empty routes, and invalid configuration |
+| TODO 2: Judge routing locality, and distinguish local computation from cross-rank dispatch | `summarize_dispatch_locality` already provides the token source and the expert owner | The sum of local and cross-rank routes stays unchanged | Local hit rate and cross-device bytes |
+| TODO 3: Combine capacity, load, and communication risk to form a decision | The overflow ratio, load ratio, cross-rank ratio, and thresholds are provided | Return `accept / tune / reject` | Accept, tune, reject, and a high cross-rank ratio |
 
 
 ```python
@@ -100,7 +100,7 @@ class DispatchLocalitySummary:
 
 
 def summarize_expert_parallel(routes, num_experts, hidden_size, bytes_per_elem=2, capacity_factor=1.0):
-    """汇总专家负载、容量、溢出与逻辑路由字节。"""
+    """Summarize the expert loads, capacity, overflow, and logical route bytes."""
     if num_experts <= 0 or hidden_size <= 0 or bytes_per_elem <= 0 or capacity_factor <= 0:
         raise ValueError('专家数、hidden_size、元素字节和 capacity_factor 必须为正数')
 
@@ -117,9 +117,9 @@ def summarize_expert_parallel(routes, num_experts, hidden_size, bytes_per_elem=2
     expert_loads = [counts.get(expert_id, 0) for expert_id in range(num_experts)]
     average_load = total_routes / num_experts
     # ==========================================
-    # TODO 1（容量与溢出）：由平均负载和 capacity_factor 得到容量上限。
-    # capacity = ???  # 单个专家可接收的路由上限，空路由时为 0。
-    # overflow = ???  # 所有专家超过 capacity 的路由数之和。
+    # TODO 1 (capacity and overflow): derive the capacity limit from the average load and capacity_factor.
+    # capacity = ???  # upper limit of routes a single expert can accept, 0 when there are no routes.
+    # overflow = ???  # sum of the routes exceeding capacity across all experts.
     # ==========================================
     raise NotImplementedError
     logical_route_bytes = total_routes * hidden_size * bytes_per_elem
@@ -137,10 +137,10 @@ def summarize_expert_parallel(routes, num_experts, hidden_size, bytes_per_elem=2
 
 
 def summarize_dispatch_locality(routes, token_source_ranks, expert_owner_ranks, hidden_size, bytes_per_elem=2):
-    """统计专家放置后的本地与跨 rank dispatch。
+    """Count the local and cross-rank dispatch after expert placement.
 
-    ``token_source_ranks[i]`` 表示第 i 个 token 的来源 rank；
-    ``expert_owner_ranks[e]`` 表示 expert e 所在的 rank。
+    ``token_source_ranks[i]`` is the source rank of the i-th token;
+    ``expert_owner_ranks[e]`` is the rank where expert e resides.
     """
     if len(routes) != len(token_source_ranks):
         raise ValueError('每个 token 都需要一个来源 rank')
@@ -155,10 +155,10 @@ def summarize_dispatch_locality(routes, token_source_ranks, expert_owner_ranks, 
                 raise ValueError('expert owner 缺少路由到的专家')
             owner_rank = expert_owner_ranks[expert_id]
             # ==========================================
-            # TODO 2（路由局部性）：判断该路由是否需要跨 rank。
-            # is_local = ???  # 来源 rank 与专家 owner rank 相同。
-            # local_routes = ???  # 累加本地路由数。
-            # cross_rank_routes = ???  # 累加跨 rank 路由数。
+            # TODO 2 (routing locality): decide whether this route needs to cross ranks.
+            # is_local = ???  # the source rank equals the expert owner rank.
+            # local_routes = ???  # accumulate the number of local routes.
+            # cross_rank_routes = ???  # accumulate the number of cross-rank routes.
             # ==========================================
             raise NotImplementedError
 
@@ -182,7 +182,7 @@ def recommend_moe_parallel_plan(
     max_tune_balance=1.8,
     max_tune_cross_rank=0.9,
 ) -> str:
-    """根据容量、负载与跨 rank 比例返回 accept / tune / reject。"""
+    """Return accept / tune / reject based on capacity, load, and the cross-rank ratio."""
     if summary.total_routes == 0:
         return 'reject'
     overflow_ratio = summary.overflow / summary.total_routes
@@ -192,9 +192,9 @@ def recommend_moe_parallel_plan(
         else 0.0
     )
     # ==========================================
-    # TODO 3（联合决策）：用显式阈值判断接受与调优区间。
-    # accept_ready = ???  # 无溢出，且负载比和跨 rank 比例不超过 accept 阈值。
-    # tune_ready = ???  # 三项风险均未超过 tune 阈值。
+    # TODO 3 (joint decision): use explicit thresholds to decide the accept and tune ranges.
+    # accept_ready = ???  # no overflow, and the load ratio and cross-rank ratio do not exceed the accept thresholds.
+    # tune_ready = ???  # none of the three risks exceeds the tune thresholds.
     # ==========================================
     raise NotImplementedError
     if accept_ready:
@@ -205,10 +205,10 @@ def recommend_moe_parallel_plan(
 
 
 def combine_expert_outputs(token_indices, expert_outputs, routing_weights, num_tokens):
-    """按原 token 顺序，将各专家的加权输出 combine 回去。
+    """Combine the weighted outputs of the experts back in the original token order.
 
-    这是 dispatch 的反向对应步骤：同一 token 的 top-k 专家输出先乘路由权重，
-    再累加到同一个 token 位置。这里提供骨架，便于把注意力放在三项并行账本 TODO 上。
+    This is the step corresponding to the reverse of dispatch: the top-k expert outputs of the same token are first multiplied by the routing weights,
+    and then accumulated into the same token position. The skeleton is provided here so that attention can stay on the three parallel-ledger TODOs.
     """
     if token_indices.ndim != 1 or routing_weights.ndim != 1:
         raise ValueError('token_indices 与 routing_weights 必须是一维')
@@ -220,13 +220,13 @@ def combine_expert_outputs(token_indices, expert_outputs, routing_weights, num_t
 
 ```
 
-### 测试
+### Test
 
-运行下面的测试，检查你的并行负载统计、容量判断和代价估算是否正确。
+Run the test below to check whether your parallel load statistics, capacity judgment, and cost estimate are correct.
 
 ```python
 def test_moe_load_capacity_contract():
-    """均匀路由应得到无溢出的容量与负载账本。"""
+    """Uniform routing should produce a capacity and load ledger without overflow."""
     summary = summarize_expert_parallel([[0, 1], [1, 2], [0, 2]], 3, 4)
     assert summary.total_tokens == 3
     assert summary.total_routes == 6
@@ -237,7 +237,7 @@ def test_moe_load_capacity_contract():
     assert summary.balance_ratio == 1.0
 
 def test_moe_empty_and_invalid_contract():
-    """空路由返回零账本，非法专家编号或配置必须失败。"""
+    """Empty routes return a zero ledger, and an invalid expert id or configuration must fail."""
     empty = summarize_expert_parallel([], 2, 8)
     assert empty.total_routes == 0
     assert empty.capacity == 0
@@ -251,7 +251,7 @@ def test_moe_empty_and_invalid_contract():
             raise AssertionError(f'非法配置应抛出 ValueError: {args}')
 
 def test_moe_dispatch_locality_contract():
-    """专家放置应区分本地命中与必须跨 rank 的 token dispatch。"""
+    """Expert placement should distinguish local hits from token dispatch that must cross ranks."""
     routes = [[0], [1], [0, 1]]
     locality = summarize_dispatch_locality(
         routes=routes,
@@ -267,7 +267,7 @@ def test_moe_dispatch_locality_contract():
     assert locality.local_hit_ratio == 0.75
 
 def test_moe_decision_contract():
-    """容量、负载和跨 rank 比例应共同改变并行决策。"""
+    """Capacity, load, and the cross-rank ratio should jointly change the parallel decision."""
     balanced = summarize_expert_parallel([[0], [1]], 2, 8)
     tuned = summarize_expert_parallel([[0], [0], [0], [1]], 2, 8)
     rejected = summarize_expert_parallel([[0]] * 10 + [[1]], 2, 8)
@@ -278,7 +278,7 @@ def test_moe_decision_contract():
     assert recommend_moe_parallel_plan(rejected) == 'reject'
 
 def test_moe_combine_contract():
-    """top-k 专家输出应按 token id 和路由权重回写。"""
+    """The top-k expert outputs should be written back by token id and routing weight."""
     combined = combine_expert_outputs(
         token_indices=torch.tensor([0, 0, 1]),
         expert_outputs=torch.tensor([[1.0, 0.0], [3.0, 0.0], [0.0, 2.0]]),
@@ -293,20 +293,21 @@ test_moe_dispatch_locality_contract()
 test_moe_decision_contract()
 test_moe_combine_contract()
 print('moe expert parallel passed')
+
 ```
 
 ---
 
 🛑 **STOP HERE** 🛑
 <br><br><br><br><br><br><br><br><br><br>
-> 请先尝试自己完成代码并跑通测试。<br>
-> 如果你正在 Colab 中运行，并且遇到困难没有思路，可以向下滚动查看参考答案。
+> First try to complete the code yourself and get the tests to pass.<br>
+> If you are running in Colab and get stuck without any idea, you can scroll down to view the reference answer.
 <br><br><br><br><br><br><br><br><br><br>
 
 ---
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 ```python
 from collections import Counter
@@ -335,7 +336,7 @@ class DispatchLocalitySummary:
 
 
 def summarize_expert_parallel(routes, num_experts, hidden_size, bytes_per_elem=2, capacity_factor=1.0):
-    """汇总专家负载、容量、溢出与逻辑路由字节。"""
+    """Summarize the expert loads, capacity, overflow, and logical route bytes."""
     if num_experts <= 0 or hidden_size <= 0 or bytes_per_elem <= 0 or capacity_factor <= 0:
         raise ValueError('专家数、hidden_size、元素字节和 capacity_factor 必须为正数')
 
@@ -351,7 +352,7 @@ def summarize_expert_parallel(routes, num_experts, hidden_size, bytes_per_elem=2
 
     expert_loads = [counts.get(expert_id, 0) for expert_id in range(num_experts)]
     average_load = total_routes / num_experts
-    # TODO 1（容量与溢出）：由平均负载和 capacity_factor 得到容量上限。
+    # TODO 1 (capacity and overflow): derive the capacity limit from the average load and capacity_factor.
     capacity = math.ceil(average_load * capacity_factor) if total_routes else 0
     overflow = sum(max(load - capacity, 0) for load in expert_loads)
     logical_route_bytes = total_routes * hidden_size * bytes_per_elem
@@ -369,7 +370,7 @@ def summarize_expert_parallel(routes, num_experts, hidden_size, bytes_per_elem=2
 
 
 def summarize_dispatch_locality(routes, token_source_ranks, expert_owner_ranks, hidden_size, bytes_per_elem=2):
-    """统计专家放置后哪些 token 路由留在本地、哪些需要跨 rank dispatch。"""
+    """Count which token routes stay local after expert placement and which need cross-rank dispatch."""
     if len(routes) != len(token_source_ranks):
         raise ValueError('每个 token 都需要一个来源 rank')
     if hidden_size <= 0 or bytes_per_elem <= 0:
@@ -382,7 +383,7 @@ def summarize_dispatch_locality(routes, token_source_ranks, expert_owner_ranks, 
             if expert_id not in expert_owner_ranks:
                 raise ValueError('expert owner 缺少路由到的专家')
             owner_rank = expert_owner_ranks[expert_id]
-            # TODO 2（路由局部性）：判断该路由是否需要跨 rank。
+            # TODO 2 (routing locality): decide whether this route needs to cross ranks.
             is_local = source_rank == owner_rank
             local_routes += int(is_local)
             cross_rank_routes += int(not is_local)
@@ -408,7 +409,7 @@ def recommend_moe_parallel_plan(
     max_tune_balance=1.8,
     max_tune_cross_rank=0.9,
 ) -> str:
-    """根据容量、负载与跨 rank 比例返回 accept / tune / reject。"""
+    """Return accept / tune / reject based on capacity, load, and the cross-rank ratio."""
     if summary.total_routes == 0:
         return 'reject'
     overflow_ratio = summary.overflow / summary.total_routes
@@ -417,7 +418,7 @@ def recommend_moe_parallel_plan(
         if locality is not None and locality.total_routes
         else 0.0
     )
-    # TODO 3（联合决策）：用显式阈值判断接受与调优区间。
+    # TODO 3 (joint decision): use explicit thresholds to decide the accept and tune ranges.
     accept_ready = (
         summary.overflow == 0
         and summary.balance_ratio <= max_accept_balance
@@ -436,7 +437,7 @@ def recommend_moe_parallel_plan(
 
 
 def combine_expert_outputs(token_indices, expert_outputs, routing_weights, num_tokens):
-    """按原 token 顺序，将各专家的加权输出 combine 回去。"""
+    """Combine the weighted outputs of the experts back in the original token order."""
     if token_indices.ndim != 1 or routing_weights.ndim != 1:
         raise ValueError('token_indices 与 routing_weights 必须是一维')
     if expert_outputs.ndim != 2 or len(token_indices) != len(expert_outputs) or len(token_indices) != len(routing_weights):
@@ -444,69 +445,70 @@ def combine_expert_outputs(token_indices, expert_outputs, routing_weights, num_t
     combined = torch.zeros(num_tokens, expert_outputs.size(-1), dtype=expert_outputs.dtype, device=expert_outputs.device)
     combined.index_add_(0, token_indices, expert_outputs * routing_weights.unsqueeze(-1))
     return combined
+
 ```
 
-### 解析
+### Analysis
 
-**TODO 1：汇总 Expert Parallel 路由账本**
+**TODO 1: Summarize the Expert Parallel routing ledger**
 
-先校验专家编号，再由 `routes` 得到各专家负载。答案用平均负载和 `capacity_factor` 得到单专家容量，再汇总溢出与逻辑路由字节；均匀路由、空路由和非法输入测试分别验证正常、边界与失败路径。
+First validate the expert ids, then derive each expert's load from `routes`. The answer uses the average load and `capacity_factor` to obtain the per-expert capacity, then summarizes the overflow and the logical route bytes; the uniform-routing, empty-routing, and invalid-input tests verify the normal, boundary, and failure paths respectively.
 
-**TODO 2：区分本地与跨 rank dispatch**
+**TODO 2: Distinguish local and cross-rank dispatch**
 
-来源 rank 与专家 owner 相同时累计本地路由，否则累计跨 rank 路由；combine 构成回程，因此往返字节是去程的两倍。局部性测试同时检查路由守恒、本地命中率与字节账本。
+When the source rank equals the expert owner, accumulate a local route; otherwise accumulate a cross-rank route; combine forms the return leg, so the round-trip bytes are twice the outbound bytes. The locality test checks route conservation, the local hit rate, and the byte ledger at the same time.
 
-**TODO 3：形成容量、负载与通信联合决策**
+**TODO 3: Form a joint decision on capacity, load, and communication**
 
-答案先计算溢出比例和跨 rank 比例，再分别应用接受阈值与调优阈值。测试覆盖无风险接受、轻度溢出调优、跨 rank 比例过高调优和严重热点拒绝；`combine_expert_outputs` 的独立测试验证 top-k 输出按 token id 与路由权重恢复。
-### Step 5（可选）：GPU Expert Parallel 机制基准
+The answer first computes the overflow ratio and the cross-rank ratio, then applies the accept threshold and the tune threshold respectively. The tests cover acceptance without risk, tuning under mild overflow, tuning under an excessively high cross-rank ratio, and rejection under a severe hotspot; the independent test of `combine_expert_outputs` verifies that the top-k outputs are restored by token id and routing weight.
+### Step 5 (optional): GPU Expert Parallel mechanism benchmark
 
-下面固定 token 数、hidden size、top-k、capacity factor 和专家放置，在真实 NCCL 环境中执行 dispatch → 本地专家计算 → combine，并比较本地优先、均匀与偏斜路由。
+The following fixes the token count, hidden size, top-k, capacity factor, and expert placement, executes dispatch → local expert computation → combine in a real NCCL environment, and compares local-heavy, balanced, and skewed routing.
 
-| 学习问题 | CPU 已确认 | GPU 要确认与后续使用 |
+| Learning question | Confirmed on CPU | To confirm on GPU and use later |
 | --- | --- | --- |
-| 路由负载和专家放置如何改变 EP 的端到端步骤 | expert load、capacity、overflow、本地命中与跨卡字节账本 | 比较三类路由下的跨 rank 字节、最慢 rank 时间、overflow 和峰值显存 |
-#### 5.1 环境与固定 workload
+| How routing load and expert placement change the end-to-end steps of EP | expert load, capacity, overflow, local hit, and cross-device byte ledgers | Compare cross-rank bytes, slowest rank time, overflow, and peak memory under the three routing types |
+#### 5.1 Environment and fixed workload
 
-至少使用两张 GPU；以下配置固定专家放置和跨 rank dispatch 的 payload。
+Use at least two GPUs; the following configuration fixes expert placement and the payload of cross-rank dispatch.
 
-| 类别 | 固定并记录的字段 | 用途 |
+| Category | Fields fixed and recorded | Purpose |
 | --- | --- | --- |
-| 运行环境 | GPU 数、PyTorch / CUDA、NCCL、world size | 确认 all-to-all 可启动 |
-| workload | token 数、hidden size、top-k、专家放置、dtype、warmup、repeats | 固定 dispatch 规模 |
-| 对照 | local-heavy / balanced / skewed 路由 | 分开观察局部性、均衡通信和热点溢出 |
-| 输出 | `RESULT_DIR`、`RUN_LABEL` | 分别保存三组 benchmark JSON 与 failure |
+| Runtime environment | Number of GPUs, PyTorch / CUDA, NCCL, world size | Confirm that all-to-all can start |
+| workload | Token count, hidden size, top-k, expert placement, dtype, warmup, repeats | Fix the dispatch scale |
+| Control | local-heavy / balanced / skewed routing | Observe locality, balanced communication, and hotspot overflow separately |
+| Output | `RESULT_DIR`, `RUN_LABEL` | Save three sets of benchmark JSON and failure separately |
 
 
 ```python
-# 5.1：配置真实 Expert Parallel 机制实验；默认不执行。
-RUN_MODE = 'dry_run'  # 默认 dry_run；改为 real_gpu 后才启动 torchrun。
-RUN_LABEL = 'default'  # 每次正式复测使用唯一标签，避免覆盖历史结果。
-ENVIRONMENT_PROFILE = 'PAR-CUDA-MECHANISM'  # 至少两张 GPU，并通过该 Profile 预检。
-WORKLOAD_ID = 'parallel-expert-dispatch'  # 三类路由共用的稳定 workload 身份。
-WORLD_SIZE = 2  # 参与 NCCL all-to-all 的进程和 GPU 数。
-NUM_EXPERTS = 4  # 固定逻辑专家数。
-TOP_K = 2  # 每个 token 路由到的专家数。
-CAPACITY_FACTOR = 1.25  # 单专家容量相对平均路由负载的放大系数。
-TOKENS_PER_RANK = 256  # 每个 rank 输入的 token 数。
-HIDDEN_SIZE = 1024  # 每条路由传输的隐藏维度。
-DTYPE = 'bf16'  # 机制基准的数据类型；不支持 BF16 时改为 fp32。
+# 5.1: Configure the real Expert Parallel mechanism experiment; not executed by default.
+RUN_MODE = 'dry_run'  # Default dry_run; torchrun starts only after switching to real_gpu.
+RUN_LABEL = 'default'  # Each formal re-measurement uses a unique label to avoid overwriting historical results.
+ENVIRONMENT_PROFILE = 'PAR-CUDA-MECHANISM'  # At least two GPUs, and the Profile pre-check must pass.
+WORKLOAD_ID = 'parallel-expert-dispatch'  # Stable workload identity shared by the three routing types.
+WORLD_SIZE = 2  # Number of processes and GPUs participating in the NCCL all-to-all.
+NUM_EXPERTS = 4  # Fixed number of logical experts.
+TOP_K = 2  # Number of experts each token is routed to.
+CAPACITY_FACTOR = 1.25  # Amplification factor of the per-expert capacity relative to the average route load.
+TOKENS_PER_RANK = 256  # Number of tokens input by each rank.
+HIDDEN_SIZE = 1024  # Hidden dimension transferred by each route.
+DTYPE = 'bf16'  # Data type of the mechanism benchmark; switch to fp32 when BF16 is unsupported.
 RUNNER_DTYPE = 'bfloat16' if DTYPE == 'bf16' else 'float32'
-ROUTING_SCENARIOS = ['local_heavy', 'balanced', 'skewed']  # 分别观察局部性、均衡和热点。
-WARMUP = 5  # 计时前预热轮数。
-REPEATS = 20  # 正式计时重复轮数。
+ROUTING_SCENARIOS = ['local_heavy', 'balanced', 'skewed']  # Observe locality, balance, and hotspot separately.
+WARMUP = 5  # Number of warm-up rounds before timing.
+REPEATS = 20  # Number of repeated rounds for formal timing.
 RESULT_DIR = f'benchmarks/results/46_expert_parallel/{RUN_LABEL}'
 print({'run_mode': RUN_MODE, 'profile': ENVIRONMENT_PROFILE, 'routing': ROUTING_SCENARIOS, 'world_size': WORLD_SIZE, 'result_dir': RESULT_DIR})
 
 ```
 
-#### 5.2 执行并保存 JSON
+#### 5.2 Execute and save the JSON
 
-开启后对三种路由分别运行真实 dispatch、专家矩阵计算与 combine。除通信 payload 外，还记录 capacity、overflow、最慢 rank 时间、接收 token 分布、负载偏斜和显存。
+Once enabled, run the real dispatch, expert matrix computation, and combine for each of the three routing types. Besides the communication payload, also record capacity, overflow, slowest rank time, received token distribution, load skew, and memory.
 
 
 ```python
-# 5.2：执行真实 EP dispatch—compute—combine benchmark；默认关闭。
+# 5.2: Run the real EP dispatch—compute—combine benchmark; disabled by default.
 if RUN_MODE == 'real_gpu':
     import subprocess
     from pathlib import Path
@@ -529,13 +531,13 @@ else:
 
 ```
 
-#### 5.3 读取并校验结果
+#### 5.3 Read and validate the results
 
-读取同一标签下的 local-heavy / balanced / skewed 结果，并检查公共结果字段。
+Read the local-heavy / balanced / skewed results under the same label, and check the common result fields.
 
 
 ```python
-# 5.3：读取三组真实 EP 机制结果。
+# 5.3: Read the three sets of real EP mechanism results.
 import json
 from pathlib import Path
 results = {}
@@ -553,22 +555,22 @@ print(results if results else f'尚无 Expert Parallel benchmark 结果：{RESUL
 
 ```
 
-#### 5.4 解释结果并形成决策
+#### 5.4 Interpret the results and form a decision
 
-三组只改变路由分布。先排除失败运行，再比较跨 rank 字节、overflow、最慢 rank 时间、接收 token 分布和显存。
+The three sets change only the routing distribution. First exclude failed runs, then compare cross-rank bytes, overflow, slowest rank time, received token distribution, and memory.
 
-| 观察 | 结论 | 后续动作 |
+| Observation | Conclusion | Follow-up action |
 | --- | --- | --- |
-| `failure` 非空 | 环境或 collective 未形成有效证据 | 修复多进程 / NCCL 后重跑 |
-| local-heavy 的跨 rank 字节下降 | 专家放置改善通信局部性 | 检查是否引入新的专家负载偏斜 |
-| skewed 的 overflow、最慢 rank 时间或负载离散度升高 | 路由热点进入关键路径 | 调整 capacity、router 或专家放置 |
-| 三组字段完整且重复结果稳定 | 获得 EP 机制级证据 | 在项目页复测真实模型吞吐与长尾 |
-## 相关阅读
+| `failure` is non-empty | The environment or the collective did not form valid evidence | Re-run after fixing the multi-process / NCCL setup |
+| Cross-rank bytes of local-heavy decrease | Expert placement improves communication locality | Check whether it introduces a new expert load skew |
+| overflow, slowest rank time, or load dispersion of skewed increases | The routing hotspot enters the critical path | Adjust capacity, router, or expert placement |
+| The fields of all three sets are complete and repeated results are stable | EP mechanism-level evidence is obtained | Re-measure real model throughput and the long tail on the project page |
+## Related Reading
 
-完成 expert load、capacity、overflow 和 all-to-all 账本后，可以继续阅读 MoE 论文、分布式实现与真实 benchmark。
+After completing the expert load, capacity, overflow, and all-to-all ledgers, you can continue with MoE papers, distributed implementations, and real benchmarks.
 
-- [Switch Transformers 原论文](https://arxiv.org/abs/2101.03961)
-- [Megatron-LM 官方仓库](https://github.com/NVIDIA/Megatron-LM)
-- [79. Distributed Parallel Benchmark | 分布式并行 Benchmark](./79_Distributed_Parallel_Benchmark.md)
-- [80. MoE Expert Parallel Benchmark | MoE 专家并行 Benchmark](./80_MoE_Expert_Parallel_Benchmark.md)
-- [81. Distributed Inference Project | 分布式推理项目](./81_Distributed_Inference_Project.md)
+- [Switch Transformers original paper](https://arxiv.org/abs/2101.03961)
+- [Megatron-LM official repository](https://github.com/NVIDIA/Megatron-LM)
+- [79. Distributed Parallel Benchmark](./79_Distributed_Parallel_Benchmark.md)
+- [80. MoE Expert Parallel Benchmark](./80_MoE_Expert_Parallel_Benchmark.md)
+- [81. Distributed Inference Project](./81_Distributed_Inference_Project.md)

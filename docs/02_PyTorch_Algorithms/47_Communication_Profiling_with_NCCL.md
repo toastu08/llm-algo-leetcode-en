@@ -1,5 +1,5 @@
 # 47. Communication Profiling with NCCL | NCCL 通信剖析
-**难度：** Hard | **环境：** CPU-first | **标签：** `并行通信`, `NCCL`, `性能剖析` | **目标人群：** 并行通信学习者
+**Difficulty:** Hard | **Environment:** CPU-first | **Tags:** `parallel communication`, `NCCL`, `performance profiling` | **Audience:** parallel communication learners
 
 > 🚀 **云端运行环境**
 >
@@ -11,89 +11,89 @@
 
 ---
 
-## 本节导读
+## Section Guide
 
-ZeRO、Pipeline Parallelism 和 Tensor Parallelism 都会让多个 rank 协同完成一次训练或推理。随后需要回答的便是：通信究竟花在了哪里，哪些时间真正暴露在关键路径上。
+ZeRO, Pipeline Parallelism, and Tensor Parallelism all make multiple ranks cooperate to complete one training or inference run. The next question to answer is: where does communication actually spend its time, and which time is truly exposed on the critical path.
 
-本节从通信时间线出发，学习如何区分计算与 collective、计算有效 overlap，并用暴露通信时间定位应优先处理的热点。你将把零散的事件记录收敛为一条可解释的通信瓶颈分析链路。
+Starting from a communication timeline, this section teaches how to distinguish compute from collectives, compute effective overlap, and use exposed communication time to locate the hotspots that should be handled first. You will converge scattered event records into one explainable communication bottleneck analysis chain.
 
-**关键词：** `nccl`, `all-reduce`, `communication profiling`, `overlap`
-
----
-
-## 前置阅读
-
-**导语：** 先了解常见 collective 如何在多卡间传输数据；阅读本节时，再把这些 collective 放回 compute—communication 时间线中观察。
-
-- [P1: 05. Communication Topologies | 通信拓扑与分布式基石](../01_Hardware_Math_and_Systems/05_Communication_Topologies.md)
-- [P1: 20. NCCL and AllReduce Basics | NCCL 与 AllReduce 基础](../01_Hardware_Math_and_Systems/20_NCCL_and_AllReduce_Basics.md)
-- [29. Tensor Parallelism Sim | Tensor 并行模拟（可选回顾）](./29_Tensor_Parallelism_Sim.md)
+**Keywords:** `nccl`, `all-reduce`, `communication profiling`, `overlap`
 
 ---
-### Step 1：通信为什么会进入关键路径
 
-多卡训练或推理中，单独观察 GPU 利用率不能判断系统是否被通信限制：某些 rank 可能在等待 collective 完成，另一些 rank 仍在计算。把计算与 collective 放到同一时间线上，才能判断通信是否正在延长一个训练 step 或请求的完成时间。
+## Prerequisite Reading
 
-通信剖析需要建立三类证据：
+**Introduction:** First learn how common collectives move data across GPUs; while reading this section, put those collectives back into the compute—communication timeline to observe them.
 
-- **通信对象**：all-reduce、broadcast、reduce-scatter，还是其他 collective；
-- **时间与传输量**：每类 collective 花了多久、搬了多少 bytes，以及不同 rank 是否存在差异；
-- **关键路径位置**：通信与 forward / backward 等 compute 区间在时间线上如何相对出现。
+- [P1: 05. Communication Topologies](../01_Hardware_Math_and_Systems/05_Communication_Topologies.md)
+- [P1: 20. NCCL and AllReduce Basics](../01_Hardware_Math_and_Systems/20_NCCL_and_AllReduce_Basics.md)
+- [29. Tensor Parallelism Sim (optional review)](./29_Tensor_Parallelism_Sim.md)
 
-在进入时间线前，先用一个统一近似解释通信成本：
+---
+### Step 1: Why communication enters the critical path
+
+In multi-GPU training or inference, observing GPU utilization alone cannot tell whether the system is limited by communication: some ranks may be waiting for a collective to finish, while other ranks are still computing. Only by putting compute and collectives on the same timeline can you judge whether communication is extending the completion time of a training step or a request.
+
+Communication profiling needs to establish three kinds of evidence:
+
+- **Communication object:** all-reduce, broadcast, reduce-scatter, or another collective;
+- **Time and transfer volume:** how long each kind of collective took, how many bytes it moved, and whether different ranks differ;
+- **Critical path position:** how communication and compute intervals such as forward / backward appear relative to each other on the timeline.
+
+Before entering the timeline, first use one unified approximation to explain communication cost:
 
 ```text
 single_collective_time ≈ startup_latency + payload_bytes / effective_bandwidth
 total_communication_time ≈ sync_count × single_collective_time
 ```
 
-`startup_latency` 表示启动一次 collective 的固定成本，`effective_bandwidth` 已包含拓扑、竞争和实现效率的影响。小 payload 更容易被启动延迟主导；大 payload 更容易被带宽主导；单次通信不慢但同步频率过高，同样会累积成关键路径。
+`startup_latency` is the fixed cost of launching one collective, and `effective_bandwidth` already includes the effects of topology, contention, and implementation efficiency. A small payload is more likely to be dominated by startup latency; a large payload is more likely to be dominated by bandwidth; and communication that is not slow per call but synchronizes too frequently also accumulates into the critical path.
 
-| Collective | 常见 payload | 语义 | 首先检查 |
+| Collective | Common payload | Semantics | Check first |
 |---|---|---|---|
-| AllReduce | 梯度或部分输出 | 所有 rank 得到聚合结果 | payload、同步次数、拓扑 |
-| AllGather | 参数/激活分片 | 收集各 rank 分片 | shard 大小、峰值与等待 |
-| ReduceScatter | 梯度或部分和 | 聚合后保留本 rank 分片 | 分片均衡、后续依赖 |
-| All-to-All | token / expert payload | 各 rank 按目的地交换数据 | 负载偏斜、跨节点流量 |
+| AllReduce | gradients or partial outputs | All ranks get the aggregated result | payload, sync count, topology |
+| AllGather | parameter/activation shards | Collect the shards of each rank | shard size, peak and wait |
+| ReduceScatter | gradients or partial sums | Aggregate and keep this rank's shard | shard balance, downstream dependencies |
+| All-to-All | token / expert payload | Each rank exchanges data by destination | load skew, cross-node traffic |
 
-![NCCL 通信分析总览](../public/02_PyTorch_Algorithms/47_nccl_profiling_overview.svg)
+![NCCL communication analysis overview](../public/02_PyTorch_Algorithms/47_nccl_profiling_overview.svg)
 
-### Step 2：通信时间线需要记录什么
+### Step 2: What the communication timeline needs to record
 
-真实 NCCL、PyTorch Profiler 或 Nsight Systems 的输出形式不同，但都能整理为统一的时间线事件。本节 CPU 事件的 `start / end / duration` 统一使用毫秒；接入真实 Trace 时必须先完成单位归一化。以下四类字段共同描述发生了什么、持续多久、传输了多少，以及哪些时间没有被计算隐藏。
+Real NCCL, PyTorch Profiler, or Nsight Systems output comes in different forms, but all of it can be organized into unified timeline events. The `start / end / duration` of the CPU events in this section are uniformly in milliseconds; when connecting a real trace, unit normalization must be completed first. The following four kinds of fields together describe what happened, how long it lasted, how much was transferred, and which time was not hidden by compute.
 
-| 证据 | 典型字段 | 用途 |
+| Evidence | Typical fields | Purpose |
 |------|----------|------|
-| 计算区间 | `name`、`start`、`end` | 标出 forward、backward 等可覆盖通信的时间段 |
-| 通信区间 | `collective`、`start`、`end`、`bytes` | 判断是哪种 collective 在何时搬运了多少数据 |
-| 执行上下文 | `rank`、`stream`、同步点 | 辅助解释某个 rank 为什么等待或无法重叠 |
-| 聚合指标 | `count`、`time`、`exposed_time` | 比较各 collective 的频率、总成本和关键路径成本 |
+| Compute interval | `name`, `start`, `end` | Mark the periods such as forward and backward that can cover communication |
+| Communication interval | `collective`, `start`, `end`, `bytes` | Determine which collective moved how much data and when |
+| Execution context | `rank`, `stream`, synchronization points | Help explain why a rank waits or cannot overlap |
+| Aggregate metric | `count`, `time`, `exposed_time` | Compare the frequency, total cost, and critical-path cost of each collective |
 
-### Step 3：时间重叠、暴露通信时间与热点归因
+### Step 3: Time overlap, exposed communication time, and hotspot attribution
 
-一段通信若完全位于计算区间左侧或右侧，就不会重叠；其余情况存在时间交集。真正用于性能判断的不是“是否重叠”这个布尔值，而是这段交集究竟覆盖了多少通信时间。
+If a piece of communication lies entirely to the left or right of a compute interval, it does not overlap; in all other cases there is a time intersection. What really matters for performance judgment is not the Boolean "whether it overlaps" but how much communication time this intersection actually covers.
 
-从时间线判断通信代价时，关注四个概念：
+When judging communication cost from the timeline, focus on four concepts:
 
-- **通信总时长**：所有 collective 持续时间的总和；
-- **有效重叠时间**：通信实际落在计算覆盖范围内的时长；
-- **重叠比例**：有效重叠时间在通信总时长中的占比，用于判断可隐藏的程度；
-- **暴露通信时间**：未被计算覆盖的通信时间，用于决定优先检查哪个 collective。
+- **Total communication duration:** the sum of the durations of all collectives;
+- **Effective overlap time:** the duration during which communication actually falls within the range covered by compute;
+- **Overlap ratio:** the share of effective overlap time in the total communication duration, used to judge how much can be hidden;
+- **Exposed communication time:** the communication time not covered by compute, used to decide which collective to inspect first.
 
-有效重叠时间来自通信区间与计算区间的交集，暴露通信时间则是通信中未被覆盖的剩余部分。若多个计算区间相互重叠，不能重复累计同一段通信；因此要先合并覆盖范围，再判断可隐藏时间。
+Effective overlap time comes from the intersection of the communication interval with the compute intervals, while exposed communication time is the remaining part of the communication that is not covered. If several compute intervals overlap each other, the same piece of communication must not be counted twice; therefore merge the coverage ranges first, then judge the hideable time.
 
-![通信事件如何读时间线](../public/02_PyTorch_Algorithms/47_collective_trace.svg)
+![How communication events are read from the timeline](../public/02_PyTorch_Algorithms/47_collective_trace.svg)
 
-### Step 4：CPU 机制实现——从时间线到热点
+### Step 4: CPU mechanism implementation — from timeline to hotspot
 
-题目区提供通信成本估算、事件记录和时间线导出的骨架。你需要完成四个机制判断：估算单类 collective 的理论成本、计算有效 overlap、按 collective 汇总暴露时间、从汇总结果找出优先热点。
+The problem area provides the skeleton for communication cost estimation, event recording, and timeline export. You need to complete four mechanism judgments: estimate the theoretical cost of one kind of collective, compute the effective overlap, aggregate exposed time by collective, and find the priority hotspot from the aggregated results.
 
-| TODO | 函数 / 机制 | 输入与关键变量 | 输出与不变量 | 测试关注点 |
+| TODO | Function / mechanism | Input and key variables | Output and invariant | Test focus |
 | --- | --- | --- | --- | --- |
-| 1 | `estimate_collective_time`：通信成本 | `payload_bytes`、`startup_latency`、`bandwidth`、`sync_count` | 返回启动与传输成本随同步次数累积的估算值 | 小 payload、零同步、非法带宽 |
-| 2 | `_overlap_duration`：有效 overlap | 通信 `start / end`、`compute_events`、交集区间 | 返回合并后的覆盖时长；同一时段不能被重复计入 | 多段 compute 覆盖同一通信区间 |
-| 3 | `summarize`：collective 归因 | `events`、`by_op`、`exposed_time` | 每个 op 聚合 `count / time / bytes / exposed_time` | 同一 op 的多次事件能否正确合并 |
-| 4 | `find_priority_hotspot`：热点选择 | `summary['by_op']`、各 op 暴露时间 | 返回暴露时间最大的 op 及其证据 | 热点是否由暴露时间而非总时间决定 |
+| 1 | `estimate_collective_time`: communication cost | `payload_bytes`, `startup_latency`, `bandwidth`, `sync_count` | Return the estimate where startup and transfer cost accumulate with the sync count | small payload, zero sync, invalid bandwidth |
+| 2 | `_overlap_duration`: effective overlap | communication `start / end`, `compute_events`, intersection intervals | Return the merged coverage duration; the same period must not be counted twice | multiple compute intervals covering the same communication interval |
+| 3 | `summarize`: collective attribution | `events`, `by_op`, `exposed_time` | Each op aggregates `count / time / bytes / exposed_time` | whether multiple events of the same op merge correctly |
+| 4 | `find_priority_hotspot`: hotspot selection | `summary['by_op']`, exposed time of each op | Return the op with the largest exposed time and its evidence | whether the hotspot is decided by exposed time rather than total time |
 
 
 ```python
@@ -106,7 +106,7 @@ from typing import Any, Dict, List
 ```python
 @dataclass
 class CommEvent:
-    """一条 CPU 时间线事件；start / end 的单位统一为毫秒。"""
+    """One CPU timeline event; the units of start / end are uniformly milliseconds."""
     op: str
     start: float
     end: float
@@ -119,7 +119,7 @@ class CommEvent:
 
 
 class NCCLProfilerSim:
-    """极简版 NCCL 通信 profiling 模拟器。"""
+    """A minimal NCCL communication profiling simulator."""
 
     def __init__(self):
         self.events: List[CommEvent] = []
@@ -127,22 +127,22 @@ class NCCLProfilerSim:
 
     @staticmethod
     def estimate_collective_time(payload_bytes: int, startup_latency: float, bandwidth_bytes_per_s: float, sync_count: int = 1) -> float:
-        """估算重复 collective 的总时间；时间单位与 `startup_latency` 一致。"""
+        """Estimate the total time of repeated collectives; the time unit matches `startup_latency`."""
         if payload_bytes < 0 or startup_latency < 0 or bandwidth_bytes_per_s <= 0 or sync_count < 0:
             raise ValueError("payload/latency/sync_count 必须非负，bandwidth 必须为正")
         # ==========================================
-        # TODO 1: 计算启动成本与 payload / bandwidth 的传输成本，并乘同步次数。
-        # 提示：先计算一次 collective 的时间，再由 sync_count 累积。
+        # TODO 1: Compute the startup cost and the payload / bandwidth transfer cost, and multiply by the sync count.
+        # Hint: first compute the time of one collective, then accumulate it by sync_count.
         # ==========================================
         # single_collective_time = ???
         raise NotImplementedError
 
     def add_compute(self, name: str, start: float, end: float) -> None:
-        """记录一个 compute 区间；`name` 只用于时间线解释。"""
+        """Record one compute interval; `name` is only used for timeline explanation."""
         self.compute_events.append({"name": name, "start": start, "end": end})
 
     def add_comm(self, op: str, start: float, end: float, bytes: int) -> None:
-        """记录一个 collective；`bytes` 是该次 collective 的传输量。"""
+        """Record one collective; `bytes` is the transfer volume of that collective."""
         event = CommEvent(op=op, start=start, end=end, bytes=bytes)
         event.overlap_with_compute = self._has_overlap(event.start, event.end)
         self.events.append(event)
@@ -151,7 +151,7 @@ class NCCLProfilerSim:
         return any(not (end <= c["start"] or start >= c["end"]) for c in self.compute_events)
 
     def _overlap_duration(self, start: float, end: float) -> float:
-        """返回通信区间被 compute 覆盖的有效时长，避免多段 compute 重复计数。"""
+        """Return the effective duration of the communication interval covered by compute, avoiding double counting across multiple compute intervals."""
         intersections = sorted(
             (max(start, c["start"]), min(end, c["end"]))
             for c in self.compute_events
@@ -160,9 +160,9 @@ class NCCLProfilerSim:
         if not intersections:
             return 0.0
         # ==========================================
-        # TODO 2: 合并重叠的交集区间，得到有效 overlap 时长。
-        # 提示：依次比较当前区间的 start 与已合并最后区间的 end；
-        # 相交就扩展 end，否则开始一个新区间。
+        # TODO 2: Merge the overlapping intersection intervals to obtain the effective overlap duration.
+        # Hint: compare the start of the current interval with the end of the last merged interval in order;
+        # extend end when they intersect, otherwise start a new interval.
         # ==========================================
         # merged = ???
         raise NotImplementedError
@@ -174,9 +174,9 @@ class NCCLProfilerSim:
         for e in self.events:
             exposed_time = e.duration - self._overlap_duration(e.start, e.end)
             # ==========================================
-            # TODO 3: 按 collective 汇总 count、time、bytes 和 exposed_time。
-            # 提示：先用 setdefault 取得统计桶，再在同一个桶上累加四个字段；
-            # exposed_time 代表该 op 未被 compute 隐藏的时间。
+            # TODO 3: Aggregate count, time, bytes, and exposed_time by collective.
+            # Hint: first use setdefault to obtain the statistics bucket, then accumulate the four fields on the same bucket;
+            # exposed_time represents the time of this op that is not hidden by compute.
             # ==========================================
             # item = ???
             raise NotImplementedError
@@ -191,7 +191,7 @@ class NCCLProfilerSim:
 
     @staticmethod
     def export_hotspot_events(summary: Dict[str, Any]) -> List[Dict[str, Any]]:
-        """将本节汇总转换为第 48 节可直接消费的热点事件字段。"""
+        """Convert the summary of this section into the hotspot event fields that Section 48 can consume directly."""
         events: List[Dict[str, Any]] = []
         for collective, item in summary["by_op"].items():
             total_comm_ms = float(item["time"])
@@ -210,10 +210,10 @@ class NCCLProfilerSim:
         return events
 
     def find_priority_hotspot(self, summary: Dict[str, Any]) -> Dict[str, Any]:
-        """从按 op 汇总的证据中找出最优先处理的 exposed communication hotspot。"""
+        """Find the exposed communication hotspot that should be handled first from the evidence aggregated by op."""
         # ==========================================
-        # TODO 4: 选择 exposed_time 最大的 collective，并返回 op、exposed_time 与 bytes。
-        # 提示：`summary["by_op"]` 的键是 collective 名称，值是统计桶。
+        # TODO 4: Select the collective with the largest exposed_time, and return op, exposed_time, and bytes.
+        # Hint: the keys of `summary["by_op"]` are collective names, and the values are statistics buckets.
         # ==========================================
         # op, item = ???
         raise NotImplementedError
@@ -228,7 +228,7 @@ class NCCLProfilerSim:
 
 
 ```python
-# 测试你的实现：成本模型、时间线、归因和边界条件分别验证。
+# Test your implementation: the cost model, timeline, attribution, and boundary conditions are verified separately.
 def test_collective_cost_model():
     try:
         estimated = NCCLProfilerSim.estimate_collective_time(100, 0.1, 1000.0, sync_count=3)
@@ -315,23 +315,23 @@ print('✅ NCCLProfilerSim 测试通过')
 
 🛑 **STOP HERE** 🛑
 <br><br><br><br><br><br><br><br><br><br>
-> 请先尝试自己完成代码并跑通测试。<br>
-> 如果你正在 Colab 中运行，并且遇到困难没有思路，可以向下滚动查看参考答案。
+> Please first try to complete the code yourself and get the tests passing.<br>
+> If you are running in Colab and are stuck without ideas, you can scroll down to view the reference answer.
 <br><br><br><br><br><br><br><br><br><br>
 
 ---
 
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 
 ```python
-# TODO：下面是题目区的参考实现。
+# TODO: The following is the reference implementation for the problem area.
 
 @dataclass
 class CommEvent:
-    """一条 CPU 时间线事件；start / end 的单位统一为毫秒。"""
+    """One CPU timeline event; the units of start / end are uniformly milliseconds."""
     op: str
     start: float
     end: float
@@ -344,7 +344,7 @@ class CommEvent:
 
 
 class NCCLProfilerSim:
-    """极简版 NCCL 通信 profiling 模拟器。"""
+    """A minimal NCCL communication profiling simulator."""
 
     def __init__(self):
         self.events: List[CommEvent] = []
@@ -352,23 +352,23 @@ class NCCLProfilerSim:
 
     @staticmethod
     def estimate_collective_time(payload_bytes: int, startup_latency: float, bandwidth_bytes_per_s: float, sync_count: int = 1) -> float:
-        """估算重复 collective 的总时间；时间单位与 `startup_latency` 一致。"""
+        """Estimate the total time of repeated collectives; the time unit matches `startup_latency`."""
         if payload_bytes < 0 or startup_latency < 0 or bandwidth_bytes_per_s <= 0 or sync_count < 0:
             raise ValueError("payload/latency/sync_count 必须非负，bandwidth 必须为正")
         # ==========================================
-        # TODO 1: 计算启动成本与 payload / bandwidth 的传输成本，并乘同步次数。
-        # 提示：先计算一次 collective 的时间，再由 sync_count 累积。
+        # TODO 1: Compute the startup cost and the payload / bandwidth transfer cost, and multiply by the sync count.
+        # Hint: first compute the time of one collective, then accumulate it by sync_count.
         # ==========================================
         # single_collective_time = ???
         single_collective_time = startup_latency + payload_bytes / bandwidth_bytes_per_s
         return sync_count * single_collective_time
 
     def add_compute(self, name: str, start: float, end: float) -> None:
-        """记录一个 compute 区间；`name` 只用于时间线解释。"""
+        """Record one compute interval; `name` is only used for timeline explanation."""
         self.compute_events.append({"name": name, "start": start, "end": end})
 
     def add_comm(self, op: str, start: float, end: float, bytes: int) -> None:
-        """记录一个 collective；`bytes` 是该次 collective 的传输量。"""
+        """Record one collective; `bytes` is the transfer volume of that collective."""
         event = CommEvent(op=op, start=start, end=end, bytes=bytes)
         event.overlap_with_compute = self._has_overlap(event.start, event.end)
         self.events.append(event)
@@ -377,7 +377,7 @@ class NCCLProfilerSim:
         return any(not (end <= c["start"] or start >= c["end"]) for c in self.compute_events)
 
     def _overlap_duration(self, start: float, end: float) -> float:
-        """返回通信区间被 compute 覆盖的有效时长，避免多段 compute 重复计数。"""
+        """Return the effective duration of the communication interval covered by compute, avoiding double counting across multiple compute intervals."""
         intersections = sorted(
             (max(start, c["start"]), min(end, c["end"]))
             for c in self.compute_events
@@ -386,9 +386,9 @@ class NCCLProfilerSim:
         if not intersections:
             return 0.0
         # ==========================================
-        # TODO 2: 合并重叠的交集区间，得到有效 overlap 时长。
-        # 提示：依次比较当前区间的 start 与已合并最后区间的 end；
-        # 相交就扩展 end，否则开始一个新区间。
+        # TODO 2: Merge the overlapping intersection intervals to obtain the effective overlap duration.
+        # Hint: compare the start of the current interval with the end of the last merged interval in order;
+        # extend end when they intersect, otherwise start a new interval.
         # ==========================================
         # merged = ???
         merged = [list(intersections[0])]
@@ -406,9 +406,9 @@ class NCCLProfilerSim:
         for e in self.events:
             exposed_time = e.duration - self._overlap_duration(e.start, e.end)
             # ==========================================
-            # TODO 3: 按 collective 汇总 count、time、bytes 和 exposed_time。
-            # 提示：先用 setdefault 取得统计桶，再在同一个桶上累加四个字段；
-            # exposed_time 代表该 op 未被 compute 隐藏的时间。
+            # TODO 3: Aggregate count, time, bytes, and exposed_time by collective.
+            # Hint: first use setdefault to obtain the statistics bucket, then accumulate the four fields on the same bucket;
+            # exposed_time represents the time of this op that is not hidden by compute.
             # ==========================================
             # item = ???
             item = by_op.setdefault(e.op, {"count": 0, "time": 0.0, "bytes": 0, "exposed_time": 0.0})
@@ -427,7 +427,7 @@ class NCCLProfilerSim:
 
     @staticmethod
     def export_hotspot_events(summary: Dict[str, Any]) -> List[Dict[str, Any]]:
-        """将本节汇总转换为第 48 节可直接消费的热点事件字段。"""
+        """Convert the summary of this section into the hotspot event fields that Section 48 can consume directly."""
         events: List[Dict[str, Any]] = []
         for collective, item in summary["by_op"].items():
             total_comm_ms = float(item["time"])
@@ -446,10 +446,10 @@ class NCCLProfilerSim:
         return events
 
     def find_priority_hotspot(self, summary: Dict[str, Any]) -> Dict[str, Any]:
-        """从按 op 汇总的证据中找出最优先处理的 exposed communication hotspot。"""
+        """Find the exposed communication hotspot that should be handled first from the evidence aggregated by op."""
         # ==========================================
-        # TODO 4: 选择 exposed_time 最大的 collective，并返回 op、exposed_time 与 bytes。
-        # 提示：`summary["by_op"]` 的键是 collective 名称，值是统计桶。
+        # TODO 4: Select the collective with the largest exposed_time, and return op, exposed_time, and bytes.
+        # Hint: the keys of `summary["by_op"]` are collective names, and the values are statistics buckets.
         # ==========================================
         # op, item = ???
         op, item = max(summary["by_op"].items(), key=lambda pair: pair[1]["exposed_time"])
@@ -463,64 +463,64 @@ class NCCLProfilerSim:
 
 ```
 
-### 解析
+### Analysis
 
-本题先用 latency–bandwidth 模型估算通信成本，再把观测事件整理为时间线，依次计算有效重叠、按 collective 归因，并选择应优先检查的通信热点。答案代码保留题目区的数据流，只补全四个机制判断。
+This problem first uses the latency–bandwidth model to estimate communication cost, then organizes the observed events into a timeline, successively computes the effective overlap, attributes by collective, and selects the communication hotspot that should be inspected first. The answer code keeps the data flow of the problem area and only completes the four mechanism judgments.
 
-**TODO 1：估算 collective 成本**
+**TODO 1: Estimate collective cost**
 
-- 一次通信由固定启动延迟和 `payload / effective_bandwidth` 两部分组成。
-- `sync_count` 让学习者看到：单次通信不慢并不代表高频同步的总成本低。
+- One communication consists of two parts: a fixed startup latency and `payload / effective_bandwidth`.
+- `sync_count` shows learners that communication which is not slow per call does not imply a low total cost for frequent synchronization.
 
-**TODO 2：合并有效重叠区间**
+**TODO 2: Merge effective overlap intervals**
 
-- 先裁剪通信区间与每段计算区间的交集，再合并彼此相交的片段。
-- 这样多段 compute 覆盖同一段通信时，不会把可隐藏时间重复计算。
+- First clip the intersection of the communication interval with each compute interval, then merge the pieces that intersect each other.
+- This way, when multiple compute intervals cover the same communication interval, the hideable time is not counted twice.
 
-**TODO 3：按 collective 汇总暴露时间**
+**TODO 3: Aggregate exposed time by collective**
 
-- 对同一种 collective 累加出现次数、总时长、传输量和未被计算覆盖的时间。
-- 总时长较大不必然最影响吞吐；暴露时间才是比较关键路径代价的直接证据。
+- For the same kind of collective, accumulate the occurrence count, total duration, transfer volume, and the time not covered by compute.
+- A larger total duration does not necessarily affect throughput the most; exposed time is the direct evidence for comparing critical-path cost.
 
-**TODO 4：选择优先热点**
+**TODO 4: Select the priority hotspot**
 
-- 从各 collective 的汇总结果中选择暴露时间最大的对象。
-- 时间线仍用于解释该对象为何暴露，例如缺少可重叠计算或某些 rank 到达较晚。
+- Select the object with the largest exposed time from the aggregated results of each collective.
+- The timeline is still used to explain why this object is exposed, for example because there is no overlapping compute or some ranks arrive later.
 
-### Step 5：可选 GPU 复测——NCCL collective 规模基准
+### Step 5: Optional GPU re-measurement — NCCL collective size benchmark
 
-先用 CPU 实验理解“什么时间会暴露在关键路径上”，再在真实多卡环境中比较 collective 随 payload 增长的时间与有效带宽，并区分请求的 NCCL 算法与日志中实际观察到的算法。
+First use the CPU experiment to understand "what time becomes exposed on the critical path", then in a real multi-GPU environment compare how collective time and effective bandwidth grow with payload, and distinguish the requested NCCL algorithm from the algorithm actually observed in the logs.
 
-| 学习问题 | CPU 已确认 | GPU 要确认与后续使用 |
+| Learning question | Confirmed on CPU | To confirm on GPU and use afterward |
 | --- | --- | --- |
-| collective 类型、payload 与算法选择如何改变通信成本 | 时间区间、有效 overlap、按 op 聚合与优先热点 | 比较 All-Reduce、显式 Reduce-Scatter + All-Gather、其他 collective 及 Auto/Ring/Tree，再到 48、79 对照真实 workload trace |
+| How collective type, payload, and algorithm choice change communication cost | Time intervals, effective overlap, aggregation by op, and priority hotspots | Compare All-Reduce, explicit Reduce-Scatter + All-Gather, other collectives, and Auto/Ring/Tree, then cross-check against real workload traces in 48 and 79 |
 
-#### 5.1 环境与固定 workload
+#### 5.1 Environment and fixed workload
 
-安装与双卡预检见通信专题 Quickstart。本单元只固定这次比较使用的 world size、dtype、payload 梯度、warmup、重复次数和运行标签。
+See the communication topic Quickstart for installation and the dual-GPU precheck. This unit only fixes the world size, dtype, payload gradient, warmup, repeat count, and run label used for this comparison.
 
-| 类别 | 固定并记录的字段 | 用途 |
+| Category | Fields fixed and recorded | Purpose |
 | --- | --- | --- |
-| 运行环境 | GPU 数、PyTorch / CUDA、NCCL、world size | 确认 collective 可启动 |
-| workload | backend、每 rank payload、warmup、repeats | 固定通信规模与运行方式 |
-| 算法证据 | `algorithm_requested`、`algorithm_observed`、NCCL 日志 | 请求值不等于实际执行证据 |
-| 对照矩阵 | collective × payload × Auto/Ring/Tree | 区分启动延迟区、带宽主导区和算法适用区 |
-| 输出 | 每种算法独立 JSON 与日志、默认关闭开关 | 保存指标、failure 与算法证据 |
+| Runtime environment | GPU count, PyTorch / CUDA, NCCL, world size | Confirm that collectives can launch |
+| workload | backend, per-rank payload, warmup, repeats | Fix the communication size and run mode |
+| Algorithm evidence | `algorithm_requested`, `algorithm_observed`, NCCL logs | The requested value is not the same as actual execution evidence |
+| Comparison matrix | collective × payload × Auto/Ring/Tree | Distinguish the startup-latency region, bandwidth-dominated region, and algorithm-applicable region |
+| Output | Per-algorithm JSON and logs, switch off by default | Save metrics, failure, and algorithm evidence |
 
 ```python
 from pathlib import Path
 
-RUN_MODE = 'dry_run'  # 默认 dry_run；双卡 Profile 预检通过后改为 real_gpu。
-RUN_LABEL = 'default'  # 默认 default；正式复测改为唯一标签并保留历史 JSON。
-ENVIRONMENT_PROFILE = 'PAR-CUDA-MECHANISM'  # 通信机制页统一使用的双卡环境。
-WORKLOAD_ID = 'par-nccl-collective-matrix'  # collective × payload × NCCL 算法配对矩阵。
-WORLD_SIZE = 2  # 真实 NCCL collective 最少需要两个 rank。
-BACKEND = 'nccl'  # GPU collective 使用 NCCL。
-NCCL_ALGORITHMS = ['Auto', 'Ring', 'Tree']  # Auto 不设置 NCCL_ALGO；其余候选显式请求。
-DTYPE = 'float32'  # 固定元素类型，避免 payload 字节数随候选变化。
-PAYLOAD_ELEMENTS = [256 * 1024, 1024 * 1024, 4 * 1024 * 1024]  # 每 rank 的元素数梯度。
-WARMUP = 5  # 每个候选的预热轮数，不进入统计。
-REPEATS = 20  # 每个候选的正式重复轮数，用于 median / P95。
+RUN_MODE = 'dry_run'  # Default dry_run; change to real_gpu after the dual-GPU profile precheck passes.
+RUN_LABEL = 'default'  # Default default; for a formal re-measurement use a unique label and keep the historical JSON.
+ENVIRONMENT_PROFILE = 'PAR-CUDA-MECHANISM'  # The dual-GPU environment used uniformly by the communication mechanism page.
+WORKLOAD_ID = 'par-nccl-collective-matrix'  # Collective × payload × NCCL algorithm pairing matrix.
+WORLD_SIZE = 2  # A real NCCL collective needs at least two ranks.
+BACKEND = 'nccl'  # GPU collectives use NCCL.
+NCCL_ALGORITHMS = ['Auto', 'Ring', 'Tree']  # Auto does not set NCCL_ALGO; the other candidates are requested explicitly.
+DTYPE = 'float32'  # Fix the element type so the payload byte count does not vary with the candidate.
+PAYLOAD_ELEMENTS = [256 * 1024, 1024 * 1024, 4 * 1024 * 1024]  # Element-count gradient per rank.
+WARMUP = 5  # Warmup rounds per candidate, not included in the statistics.
+REPEATS = 20  # Formal repeat rounds per candidate, used for median / P95.
 RESULTS_DIR = Path('benchmarks/results/47_communication_profiling')
 TRACE_PATHS = {name: RESULTS_DIR / f'gpu_nccl_{name.lower()}_{RUN_LABEL}.json' for name in NCCL_ALGORITHMS}
 LOG_PATHS = {name: RESULTS_DIR / f'gpu_nccl_{name.lower()}_{RUN_LABEL}.log' for name in NCCL_ALGORITHMS}
@@ -533,9 +533,9 @@ TORCHRUN_BASE = [
 print({'run_mode': RUN_MODE, 'profile': ENVIRONMENT_PROFILE, 'world_size': WORLD_SIZE, 'algorithms': NCCL_ALGORITHMS, 'payload_elements': PAYLOAD_ELEMENTS, 'results': {k: str(v) for k, v in TRACE_PATHS.items()}})
 ```
 
-#### 5.2 执行 collective 并保存结果
+#### 5.2 Execute collectives and save results
 
-每个算法候选单独启动一次 `torchrun`。rank 0 写入 JSON，父进程保留 NCCL 日志并扫描 Ring/Tree 证据；若日志没有明确算法，`algorithm_observed` 保持 `unconfirmed`，不能用请求值替代观察值。
+Each algorithm candidate launches `torchrun` once separately. Rank 0 writes the JSON, and the parent process keeps the NCCL log and scans it for Ring/Tree evidence; if the log does not state the algorithm, `algorithm_observed` stays `unconfirmed`, and the requested value must not replace the observed value.
 
 ```python
 if RUN_MODE == 'real_gpu':
@@ -572,9 +572,9 @@ else:
     print('dry_run：完成配置检查后，将 RUN_MODE 改为 real_gpu 再执行 5.2。')
 ```
 
-#### 5.3 读取结果
+#### 5.3 Read results
 
-读取每种请求算法的结果和日志证据，并按 `collective` 与 payload 展开原始行。解释和决策集中放在 5.4。
+Read the results and log evidence of each requested algorithm, and expand the raw rows by `collective` and payload. The interpretation and decisions are concentrated in 5.4.
 
 ```python
 import json
@@ -596,23 +596,23 @@ else:
         })
 ```
 
-#### 5.4 解释证据并形成决策
+#### 5.4 Interpret evidence and form decisions
 
-小 payload 更容易暴露 collective 启动成本，大 payload 更能反映链路带宽。显式 Reduce-Scatter + All-Gather 用于验证两阶段语义，不代表 NCCL 内部一定选择 Ring；请求算法只有得到日志或 Profiler 支持时才能写成观察到的执行路径。
+A small payload more easily exposes the collective startup cost, while a large payload better reflects link bandwidth. Explicit Reduce-Scatter + All-Gather is used to verify the two-stage semantics and does not mean NCCL internally chooses Ring; a requested algorithm can be written as an observed execution path only when supported by the log or Profiler.
 
-| 观察项 | 读取字段 | 当前结果 | 解释与动作 |
+| Observation | Fields to read | Current result | Interpretation and action |
 | --- | --- | --- | --- |
-| 运行与可比性 | `failure`、`world_size`、`dtype`、`warmup`、`repeats` | 运行后填写 | 失败时保留日志，不比较耗时 |
-| 算法路径 | `algorithm_requested`、`algorithm_observed` | 运行后填写 | 未观察到时标记 `unconfirmed`，不以请求值代替 |
-| 启动与带宽区间 | `collective`、`payload_bytes_per_rank`、`median_max_rank_ms`、`p95_max_rank_ms`、`effective_payload_gbps` | 运行后填写 | 找到 payload 增长后的延迟拐点和带宽平台 |
-| 下一步 | `evidence_level`、`decision` | 运行后填写 | 通过后进入 48，验证真实调度中的暴露通信 |
-## 相关阅读
+| Run and comparability | `failure`, `world_size`, `dtype`, `warmup`, `repeats` | Fill in after running | Keep the log on failure and do not compare timings |
+| Algorithm path | `algorithm_requested`, `algorithm_observed` | Fill in after running | Mark `unconfirmed` when not observed, and do not substitute the requested value |
+| Startup and bandwidth regions | `collective`, `payload_bytes_per_rank`, `median_max_rank_ms`, `p95_max_rank_ms`, `effective_payload_gbps` | Fill in after running | Find the latency knee and the bandwidth plateau as payload grows |
+| Next step | `evidence_level`, `decision` | Fill in after running | After passing, go to 48 to verify exposed communication in real scheduling |
+## Related Reading
 
-想把本节的时间线判断用于真实工作负载，可继续查看 profiler 工具、通信热点归因与多卡项目证据。
+To apply the timeline judgments of this section to real workloads, you can continue with profiler tools, communication hotspot attribution, and multi-GPU project evidence.
 
-- [NCCL 官方仓库](https://github.com/NVIDIA/nccl)
-- [PyTorch Profiler 文档](https://pytorch.org/docs/stable/profiler.html)
-- [NVIDIA Nsight Systems 文档](https://docs.nvidia.com/nsight-systems/)
-- [48. Communication Hotspots and Mitigation | 通信热点与缓解策略](./48_Communication_Hotspots_and_Mitigation.md)
-- [46. MoE Expert Parallel | MoE 专家并行](./46_MoE_Expert_Parallel.md)
-- [79. Distributed Parallel Benchmark | 分布式并行 Benchmark](./79_Distributed_Parallel_Benchmark.md)
+- [NCCL official repository](https://github.com/NVIDIA/nccl)
+- [PyTorch Profiler documentation](https://pytorch.org/docs/stable/profiler.html)
+- [NVIDIA Nsight Systems documentation](https://docs.nvidia.com/nsight-systems/)
+- [48. Communication Hotspots and Mitigation](./48_Communication_Hotspots_and_Mitigation.md)
+- [46. MoE Expert Parallel](./46_MoE_Expert_Parallel.md)
+- [79. Distributed Parallel Benchmark](./79_Distributed_Parallel_Benchmark.md)

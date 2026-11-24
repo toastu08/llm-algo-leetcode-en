@@ -1,8 +1,8 @@
 # PROGRESS.md — English Translation Progress
 
 > **Last updated:** 2026-11-24  
-> **Overall:** 115 / 472 source files translated (24.4%)  
-> **Current focus:** M3 Part 02 batch `02-3` (notebooks 26–36) is complete; next is batch `02-4` (notebooks 37–48)
+> **Overall:** 127 / 472 source files translated (26.9%)  
+> **Current focus:** M3 Part 02 batch `02-4` (notebooks 37–48) is complete; next is batch `02-5` (notebooks 49–62)
 
 This file is the single source of truth for translation status. Update it
 after every file and every batch. Do not delete completed rows.
@@ -25,7 +25,7 @@ after every file and every batch. Do not delete completed rows.
 | M0 | Bootstrap and dry run | 0 | 0 | 0 | 0 | 0 | ✅ |
 | M1 | Part 00 — Prerequisites | 26 | 26 | 0 | 0 | 0 | 100% |
 | M2 | Part 01 — Hardware, Math, and Systems | 41 | 41 | 0 | 0 | 0 | 100% |
-| M3 | Part 02 — PyTorch Algorithms | 136 | 48 | 0 | 0 | 88 | 35.3% |
+| M3 | Part 02 — PyTorch Algorithms | 136 | 60 | 0 | 0 | 76 | 44.1% |
 | M4 | Part 03 — Triton Kernels | 26 | 0 | 0 | 0 | 26 | 0% |
 | M5 | Part 04 — CUDA and System Optimization | 25 | 0 | 0 | 0 | 25 | 0% |
 | M6 | Part 05 — Integrated Projects and Decisions | 13 | 0 | 0 | 0 | 13 | 0% |
@@ -34,7 +34,7 @@ after every file and every batch. Do not delete completed rows.
 | M9 | Docs-only pages | 14 | 0 | 0 | 0 | 14 | 0% |
 | M10 | Ancillary development and environment docs (optional) | 5 | 0 | 0 | 0 | 5 | 0% |
 | M11 | Regeneration and final QA | 0 | 0 | 0 | 0 | 0 | — |
-| **Total** | | **472** | **115** | **0** | **0** | **357** | **24.4%** |
+| **Total** | | **472** | **127** | **0** | **0** | **345** | **26.9%** |
 
 Update the counts as you go. A file counts as “Translated” only when it
 meets the definition of done in `AGENTS.md` §13. “Reviewed” means a second
@@ -42,11 +42,11 @@ agent checked it and confirmed the same criteria.
 
 ## Current focus
 
-**M3 Part 02 batch `02-3` is complete.** Notebooks 26–36 are translated, mirrored, and checked.
+**M3 Part 02 batch `02-4` is complete.** Notebooks 37–48 are translated, mirrored, and checked.
 
 Next focus:
 
-- Proceed to batch `02-4` (notebooks 37–48).
+- Proceed to batch `02-5` (notebooks 49–62).
 - The group pages already point at those notebooks, so each notebook batch also completes the reading paths described by `2_1.md`–`2_10.md`.
 
 ### M0 dry-run notes
@@ -226,18 +226,18 @@ notes. Append `· reviewed`, `· blocked: reason`, or a short note as needed.
 
 #### 02-4 — Notebooks 37–48 (12 files, 40,835 CJK)
 
-- [ ] `02_PyTorch_Algorithms/37_KV_Cache_Lifecycle_and_Capacity_Control.ipynb`
-- [ ] `02_PyTorch_Algorithms/38_Prefill_Decode_Scheduling.ipynb`
-- [ ] `02_PyTorch_Algorithms/39_Hetero_PD_and_Serving_Tiers.ipynb`
-- [ ] `02_PyTorch_Algorithms/40_GPTQ_and_AWQ_Weight_Quantization.ipynb`
-- [ ] `02_PyTorch_Algorithms/41_FP8_Runtime_Low_Precision_Paths.ipynb`
-- [ ] `02_PyTorch_Algorithms/42_Activation_Offload.ipynb`
-- [ ] `02_PyTorch_Algorithms/43_Unified_Training_Memory_Ledger.ipynb`
-- [ ] `02_PyTorch_Algorithms/44_Local_Sliding_and_Sparse_Attention.ipynb`
-- [ ] `02_PyTorch_Algorithms/45_Linear_Attention_and_Recurrent_State.ipynb`
-- [ ] `02_PyTorch_Algorithms/46_MoE_Expert_Parallel.ipynb`
-- [ ] `02_PyTorch_Algorithms/47_Communication_Profiling_with_NCCL.ipynb`
-- [ ] `02_PyTorch_Algorithms/48_Communication_Hotspots_and_Mitigation.ipynb`
+- [x] `02_PyTorch_Algorithms/37_KV_Cache_Lifecycle_and_Capacity_Control.ipynb`
+- [x] `02_PyTorch_Algorithms/38_Prefill_Decode_Scheduling.ipynb`
+- [x] `02_PyTorch_Algorithms/39_Hetero_PD_and_Serving_Tiers.ipynb`
+- [x] `02_PyTorch_Algorithms/40_GPTQ_and_AWQ_Weight_Quantization.ipynb`
+- [x] `02_PyTorch_Algorithms/41_FP8_Runtime_Low_Precision_Paths.ipynb`
+- [x] `02_PyTorch_Algorithms/42_Activation_Offload.ipynb`
+- [x] `02_PyTorch_Algorithms/43_Unified_Training_Memory_Ledger.ipynb`
+- [x] `02_PyTorch_Algorithms/44_Local_Sliding_and_Sparse_Attention.ipynb`
+- [x] `02_PyTorch_Algorithms/45_Linear_Attention_and_Recurrent_State.ipynb`
+- [x] `02_PyTorch_Algorithms/46_MoE_Expert_Parallel.ipynb`
+- [x] `02_PyTorch_Algorithms/47_Communication_Profiling_with_NCCL.ipynb`
+- [x] `02_PyTorch_Algorithms/48_Communication_Hotspots_and_Mitigation.ipynb`
 
 #### 02-5 — Notebooks 49–62 (14 files, 39,173 CJK)
 
@@ -712,8 +712,8 @@ notes. Append `· reviewed`, `· blocked: reason`, or a short note as needed.
 | 2026-11-24 | OpenCode | M3 `02-P` (intro, 2_1–2_10, 11 pages) | 11 | Structure diff, residual-CJK scan, mirror check, chapter links | 0 CJK in prose or headings; the only residual CJK is one compatibility anchor on `2_10.md` (`#project-chains-and-stable-ids--项目链与稳定身份`), preserved for an inbound link from `docs/part02_result_assets.md`; heading levels, table shapes, link/image targets, blank lines, and fences match the baseline; mirrors regenerated for the 11 pages only; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; `check_docs_links.py` could not build (no `vitepress`), and its internal rebuild rewrote 54 out-of-scope Part 02 notebook mirrors with whitespace-only noise, which was reverted |
 | 2026-11-24 | OpenCode | M3 `02-1` (notebooks 00–14, 15 notebooks) | 15 | Structure diff, AST (docstrings normalized), cell metadata/outputs, comment/docstring CJK scan, `json.tool` + `nbformat.validate` on all 15, mirror check, chapter links | 0 CJK in markdown prose beyond the numbered H1 subtitles and 0 in code comments/docstrings; heading levels, table shapes, list structure, link/image targets, and line counts match the baseline; remaining code CJK is `print`/`assert`/`raise` string literals plus dict values, left unchanged; no notebook outputs changed; mirrors regenerated for the 15 notebooks only; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; batch translated by four parallel subagents and independently re-validated |
 | 2026-11-24 | OpenCode | M3 `02-2` (notebooks 15–25, 11 notebooks) | 11 | Structure diff, AST (docstrings normalized), cell metadata/outputs, comment/docstring CJK scan, `json.tool` + `nbformat.validate` on all 11, mirror check, chapter links | 0 CJK in markdown prose beyond the numbered H1 subtitles and 0 in code comments/docstrings; the only extra markdown CJK is a preserved Chinese anchor in `20` (`#机制实验注册表`); table shapes, list structure, and link/image targets match the baseline (line-count deltas are trailing-newline only); remaining code CJK is `print`/`assert`/`raise`/dict-value literals plus stored outputs, left unchanged; mirrors regenerated for the 11 notebooks only; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by five parallel subagents and independently re-validated |
-
 | 2026-11-24 | OpenCode | M3 `02-3` (notebooks 26–36, 11 notebooks) | 11 | Structure diff, AST (docstrings normalized), cell metadata/outputs, comment/docstring CJK scan, `json.tool` + `nbformat.validate` on all 11, mirror check, chapter links | 0 CJK in markdown prose beyond the numbered H1 subtitles and 0 in code comments/docstrings; heading levels, table shapes, link/image targets, anchors, and fences match the baseline; remaining code CJK is `print`/`assert`/`raise`/dict-value literals plus stored outputs, left unchanged; no notebook outputs changed; mirrors regenerated for the 11 notebooks only; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by five parallel subagents plus one follow-up for notebook 29 (omitted from the first split) and independently re-validated |
+| 2026-11-24 | OpenCode | M3 `02-4` (notebooks 37–48, 12 notebooks) | 12 | Structure diff, AST (docstrings normalized), heading-token alignment, cell metadata/outputs, comment/docstring CJK scan, `json.tool` + `nbformat.validate` on all 12, mirror check, chapter links | 0 CJK in code comments/docstrings; markdown CJK is limited to the numbered H1 subtitles plus the preserved link anchors `#外部服务准备` in 37/38; heading level sequences and Step/5.x tokens match the baseline; a `---`→`------` separator drift in 40 was corrected and re-validated; remaining code CJK is `print`/`assert`/`raise`/dict-value literals plus stored outputs, left unchanged; no notebook outputs changed; mirrors regenerated for the 12 notebooks only; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by six parallel subagents and independently re-validated |
 
 ## Roadblocks and quirks
 
@@ -799,6 +799,27 @@ Add new terms discovered during translation. Later, merge them into
 | 布局连续性 | layout continuity | `02_PyTorch_Algorithms/29_Tensor_Parallelism_Sim` | Intermediate activation stays sharded between paired TP layers |
 | 分片连续性 | shard continuity | `02_PyTorch_Algorithms/29_Tensor_Parallelism_Sim` | Same shard range is consumed without restoring the full tensor |
 | 阶段 owner / 参数 owner | stage owner / parameter owner | `02_PyTorch_Algorithms/27_ZeRO_Optimizer_Sim` | Which rank holds a pipeline stage or the authoritative parameter |
+| 容量账本 | capacity ledger | `02_PyTorch_Algorithms/37_KV_Cache_Lifecycle_and_Capacity_Control` | Per-request block accounting across the cache lifecycle |
+| 尾块 | tail block | `02_PyTorch_Algorithms/37_KV_Cache_Lifecycle_and_Capacity_Control` | Partially filled block that decode appends to |
+| 在途访问 | in-flight access | `02_PyTorch_Algorithms/37_KV_Cache_Lifecycle_and_Capacity_Control` | Access that keeps a shared prefix alive |
+| 整段预填充 | whole prefill | `02_PyTorch_Algorithms/38_Prefill_Decode_Scheduling` | Prefill run as one uninterrupted chunk |
+| 活跃解码流 | active decode stream | `02_PyTorch_Algorithms/38_Prefill_Decode_Scheduling` | Requests currently decoding alongside prefill |
+| 单轮词元预算 | single-iteration token budget | `02_PyTorch_Algorithms/38_Prefill_Decode_Scheduling` | Token capacity one scheduling iteration may consume |
+| 校准协议 | calibration protocol | `02_PyTorch_Algorithms/40_GPTQ_and_AWQ_Weight_Quantization` | Fixed calibration-input contract used to compare methods |
+| 逐组表示 | per-group representation | `02_PyTorch_Algorithms/40_GPTQ_and_AWQ_Weight_Quantization` | Group-wise scale and integer code layout |
+| 显著性代理 | saliency proxy | `02_PyTorch_Algorithms/40_GPTQ_and_AWQ_Weight_Quantization` | Teaching approximation of channel importance |
+| 搬运量 | moved volume | `02_PyTorch_Algorithms/42_Activation_Offload` | Bytes or tensors moved between memory tiers |
+| 暴露时间 | exposed time | `02_PyTorch_Algorithms/42_Activation_Offload` | Transfer time not hidden behind computation |
+| 阶段显存 | phase memory | `02_PyTorch_Algorithms/42_Activation_Offload` | Peak memory of a single training phase |
+| 访问范围 | access range | `02_PyTorch_Algorithms/44_Local_Sliding_and_Sparse_Attention` | Historical positions a query may read |
+| 连接账本 | connection ledger | `02_PyTorch_Algorithms/44_Local_Sliding_and_Sparse_Attention` | Accounting of realized attention connections |
+| 选择性稀疏 | selective sparsity | `02_PyTorch_Algorithms/44_Local_Sliding_and_Sparse_Attention` | Sparsity chosen by content or retrieval |
+| 路由偏斜 | routing skew | `02_PyTorch_Algorithms/46_MoE_Expert_Parallel` | Uneven token load across experts |
+| 专家放置 | expert placement | `02_PyTorch_Algorithms/46_MoE_Expert_Parallel` | Assignment of experts to ranks or devices |
+| 往返字节 | round-trip bytes | `02_PyTorch_Algorithms/46_MoE_Expert_Parallel` | Dispatch plus combine traffic for a route |
+| 服务分层 | serving tier | `02_PyTorch_Algorithms/39_Hetero_PD_and_Serving_Tiers` | Role split between heterogeneous serving nodes |
+| 热点归因 | hotspot attribution | `02_PyTorch_Algorithms/48_Communication_Hotspots_and_Mitigation` | Assigning a communication hotspot to a cause |
+| 统计桶 | statistics bucket | `02_PyTorch_Algorithms/48_Communication_Hotspots_and_Mitigation` | Grouping key for aggregated communication statistics |
 
 ## Content issues
 
@@ -835,6 +856,18 @@ Translate it faithfully anyway; do not fix it.
 | `02_PyTorch_Algorithms/33_Fine_Tuning_Readiness.ipynb` | H1 reads “Post-Training Admission and Stage Selection” while the file name is `Fine_Tuning_Readiness`; a `print("✅ …")` fires before the last three tests | H1 and code preserved |
 | `02_PyTorch_Algorithms/34_SGLang_RadixAttention.ipynb` | Cell 4 wording “登记 `[1,2]` 后才命中两个” can mean either hit length two or two objects | Translated with the hit-length reading |
 | `02_PyTorch_Algorithms/35_Multi_Token_Decoding.ipynb` | §5.4 documents a failed real-backend attempt (Triton `device kernel image is invalid`) with no baseline/candidate metrics; H1 uses a fullwidth `｜` separator | Preserved as written |
+
+| `02_PyTorch_Algorithms/37_KV_Cache_Lifecycle_and_Capacity_Control.ipynb` | §5.4 cites a `v4_03` capacity matrix while the stored outputs are `v3`; cell 13 stdout keys (`after_unique`/`after_shared`) differ from what the code writes (`after_baseline`/`after_candidate`); execution counts are non-monotonic (3, 2, 4) | Outputs and metadata preserved |
+| `02_PyTorch_Algorithms/38_Prefill_Decode_Scheduling.ipynb` | Stored output records `pair_label = "rtx5070ti_chunked_interference_v3_reverse"` while the cell default is `default`; §5.4 reports v2/v3 pairs the notebook cannot reproduce | Outputs preserved; translated as written |
+| `02_PyTorch_Algorithms/40_GPTQ_and_AWQ_Weight_Quantization.ipynb` | Related-reading label for 82 is mixed-language in the source; §5.4 `default11` numbers are not reproducible from the notebook | Label translated to its English half; target unchanged |
+| `02_PyTorch_Algorithms/41_FP8_Runtime_Low_Precision_Paths.ipynb` | Prose references a `default13` run label while §5.1 sets `RUN_LABEL = "default"`; the `run_fp8_runtime_tests` docstring says “summarize” but the function runs the tests | Translated as written |
+| `02_PyTorch_Algorithms/42_Activation_Offload.ipynb` | Related Reading links the nonexistent `75_Memory_Budget_Compression_Project.ipynb`; §5.4 claims a P95 ratio of 6.01× that the stored JSON does not contain; skeleton and reference docstrings define `feasible` differently | Link target and both docstrings preserved |
+| `02_PyTorch_Algorithms/43_Unified_Training_Memory_Ledger.ipynb` | Step 1 forward-references “Section 10” for the Q/K/V/P attention instance | Translated as written |
+| `02_PyTorch_Algorithms/44_Local_Sliding_and_Sparse_Attention.ipynb` | §5.4 quotes 2.16×/3.52× slowdowns that follow the printed speed ratio rather than the raw ms values (0.016→0.036 implies 2.25×) | Translated as written |
+| `02_PyTorch_Algorithms/45_Linear_Attention_and_Recurrent_State.ipynb` | H1 says 线性注意力与递推状态 while inbound links elsewhere say 线性 Attention 与递推状态 | H1 preserved per §9 |
+| `02_PyTorch_Algorithms/46_MoE_Expert_Parallel.ipynb` | A stray markdown cell holds only `---`; Step 5 has no blank line between the table and `#### 5.1` | Preserved to keep structure identical |
+| `02_PyTorch_Algorithms/47_Communication_Profiling_with_NCCL.ipynb` | The estimation helper documents time in units of `startup_latency` but the implicit “ms” relation is only in the test values | Translated as written |
+| `02_PyTorch_Algorithms/48_Communication_Hotspots_and_Mitigation.ipynb` | Reference-answer `reason` dict values are user-visible Chinese strings; the bullet list follows the intro with no blank line | Strings left per policy; formatting preserved |
 
 ## How to update this file
 

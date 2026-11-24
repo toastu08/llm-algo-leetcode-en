@@ -1,5 +1,5 @@
 # 48. Communication Hotspots and Mitigation | 通信热点与缓解策略
-**难度：** Medium | **环境：** CPU-first | **标签：** `并行通信`, `热点分析`, `缓解策略` | **目标人群：** 并行通信学习者
+**Difficulty:** Medium | **Environment:** CPU-first | **Tags:** `parallel communication`, `hotspot analysis`, `mitigation strategy` | **Audience:** parallel communication learners
 
 > 🚀 **云端运行环境**
 >
@@ -11,68 +11,68 @@
 
 ---
 
-## 本节导读
+## Section Guide
 
-多卡程序出现通信等待时，不能只把单次耗时最大的 collective 当作热点。payload 决定一次传输有多重，同步频率决定它重复多少次，计算重叠决定其中多少时间真正暴露在关键路径上。本节再结合 rank 到达时间差，把这些证据转成可复测的缓解动作。
+When a multi-GPU program shows communication waiting, you cannot treat the collective with the largest single-call time as the hotspot. Payload determines how heavy one transfer is, sync frequency determines how many times it repeats, and compute overlap determines how much of that time is truly exposed on the critical path. This section further combines the rank arrival time difference and turns these evidence items into re-measurable mitigation actions.
 
-**关键词：** `collective`, `wait time`, `hotspot`, `communication plan`
-
----
-
-## 前置阅读
-
-**导语：** 先从时间线中读出 collective、计算重叠和暴露通信时间；本节继续判断这些信号分别指向传输量、同步还是负载不均衡问题。
-- [05. Communication Topologies | 通信拓扑](../01_Hardware_Math_and_Systems/05_Communication_Topologies.md)
-- [20. NCCL and AllReduce Basics | NCCL 与 AllReduce 基础](../01_Hardware_Math_and_Systems/20_NCCL_and_AllReduce_Basics.md)
-- [47. Communication Profiling with NCCL | NCCL 通信剖析](./47_Communication_Profiling_with_NCCL.md)
+**Keywords:** `collective`, `wait time`, `hotspot`, `communication plan`
 
 ---
 
-### Step 1：从时间线建立热点证据
+## Prerequisite Reading
 
-通信总时长只能说明某类 collective 很忙，不能说明它一定在拖慢关键路径。判断热点时，需要同时观察以下信号：
+**Introduction:** First read collectives, compute overlap, and exposed communication time from the timeline; this section continues by judging whether these signals point to transfer volume, synchronization, or load imbalance.
+- [05. Communication Topologies](../01_Hardware_Math_and_Systems/05_Communication_Topologies.md)
+- [20. NCCL and AllReduce Basics](../01_Hardware_Math_and_Systems/20_NCCL_and_AllReduce_Basics.md)
+- [47. Communication Profiling with NCCL](./47_Communication_Profiling_with_NCCL.md)
 
-| 证据 | 它说明什么 | 常见后续问题 |
+---
+
+### Step 1: Establish hotspot evidence from the timeline
+
+Total communication duration only shows that a kind of collective is busy; it does not show that it is necessarily slowing the critical path. When judging a hotspot, observe the following signals at the same time:
+
+| Evidence | What it shows | Common follow-up question |
 |------|------------|--------------|
-| 暴露通信时间 | 有多少通信没有被计算隐藏 | 同步点是否过早、可重叠计算是否不足 |
-| payload 与同步频率 | 单次搬运量和每 step 调用次数 | bucket、张量布局、路由流量或同步粒度是否过大 |
-| 重叠比例 | 计算覆盖通信的程度 | 调度顺序是否让通信落在计算空档 |
-| rank 不均衡 | 各 rank 到达或完成通信的差异；未采集时保持 unknown | stage 切分、专家路由或数据分布是否失衡 |
+| Exposed communication time | How much communication is not hidden by compute | Whether the synchronization point is too early or the overlappable compute is insufficient |
+| payload and sync frequency | The per-call transfer volume and the number of calls per step | Whether the bucket, tensor layout, routing traffic, or sync granularity is too large |
+| Overlap ratio | How much compute covers communication | Whether the scheduling order leaves communication in a compute gap |
+| rank imbalance | The difference in arrival or completion of communication across ranks; kept as unknown when not collected | Whether the stage split, expert routing, or data distribution is imbalanced |
 
-![通信热点识别总览](../public/02_PyTorch_Algorithms/48_comm_hotspot_overview.svg)
+![Communication hotspot identification overview](../public/02_PyTorch_Algorithms/48_comm_hotspot_overview.svg)
 
-### Step 2：识别热点属于哪种模式
+### Step 2: Identify which pattern the hotspot belongs to
 
-同样是通信慢，根因可能不同。先按证据归入模式，才能避免把所有问题都归结为带宽不足。
+Communication may be slow for different root causes. Only by classifying by evidence into a pattern can you avoid attributing every problem to insufficient bandwidth.
 
-| 热点模式 | 典型证据 | 首要检查方向 |
+| Hotspot pattern | Typical evidence | Primary inspection direction |
 |----------|----------|--------------|
-| 传输量 / 路由压力 | payload 大，`all_to_all` 频繁或跨 rank token 多 | 减少路由流量、调整专家或数据分组 |
-| 暴露通信压力 | 暴露时间高，重叠比例低，或小同步过于频繁 | 延后同步、调整 bucket，寻找可重叠计算 |
-| rank 不均衡 | 个别 rank 明显更晚到达或完成 | 调整切分、专家容量或负载均衡策略 |
+| Transfer volume / routing pressure | Large payload, frequent `all_to_all`, or many cross-rank tokens | Reduce routing traffic, adjust experts or data grouping |
+| Exposed communication pressure | High exposed time, low overlap ratio, or too frequent small synchronizations | Delay synchronization, adjust the bucket, find overlappable compute |
+| rank imbalance | Individual ranks clearly arrive or finish later | Adjust the split, expert capacity, or load-balancing strategy |
 
-### Step 3：选择缓解动作并设计复测
+### Step 3: Choose mitigation actions and design re-measurement
 
-缓解动作不是结论，而是下一轮对照实验的候选。每次调整都要保持 workload 不变，并记录它可能带来的新代价。下表中的 Dual Batch Overlap（DBO）用于说明 Serving 调度候选，本节 GPU 实验只验证 collective 与合成计算的重叠，不把结果写成 DBO 实测证据。
+A mitigation action is not a conclusion but a candidate for the next round of controlled experiments. Every adjustment must keep the workload unchanged and record the new cost it may bring. Dual Batch Overlap (DBO) in the table below is used to illustrate a Serving scheduling candidate; the GPU experiment in this section only verifies the overlap of collectives with synthetic compute and does not write the result as measured DBO evidence.
 
-| 热点模式 | 候选动作 | 复测指标 | 可能代价 |
+| Hotspot pattern | Candidate action | Re-measurement metric | Possible cost |
 |----------|----------|----------|----------|
-| 传输量 / 路由压力 | 减少跨 rank token、合并消息或调整分组 | payload、跨 rank 比例、吞吐 | 路由质量、容量溢出或负载偏斜 |
-| 暴露通信压力 | 调整同步时机、bucket 或计算—通信 overlap | 同步次数、暴露时间、重叠比例、step time | 内存驻留、调度复杂度 |
-| rank 不均衡 | 调整切分、专家容量或负载均衡 | 最大 rank 耗时、负载偏斜、P95 | 额外路由或通信开销 |
-| 推理批次准备阻塞执行 | 将批次拆成可交错的子批次，例如 Dual Batch Overlap（DBO） | 调度间隙、暴露通信、吞吐与尾延迟 | 子批次过小会增加调度和同步开销 |
+| Transfer volume / routing pressure | Reduce cross-rank tokens, merge messages, or adjust grouping | payload, cross-rank ratio, throughput | routing quality, capacity overflow, or load skew |
+| Exposed communication pressure | Adjust synchronization timing, the bucket, or compute—communication overlap | sync count, exposed time, overlap ratio, step time | memory residency, scheduling complexity |
+| rank imbalance | Adjust the split, expert capacity, or load balancing | maximum rank time, load skew, P95 | extra routing or communication overhead |
+| Inference batch preparation blocking execution | Split the batch into interleavable sub-batches, for example Dual Batch Overlap (DBO) | scheduling gap, exposed communication, throughput and tail latency | sub-batches that are too small increase scheduling and synchronization overhead |
 
-![通信热点到缓解动作](../public/02_PyTorch_Algorithms/48_mitigation_decision.svg)
+![From communication hotspot to mitigation action](../public/02_PyTorch_Algorithms/48_mitigation_decision.svg)
 
-### Step 4：CPU 机制实现——热点归因与缓解建议
+### Step 4: CPU mechanism implementation — hotspot attribution and mitigation advice
 
-题目区提供一组简化的 trace 事件。你需要先按 collective 汇总调用次数、payload、暴露时间、重叠与不均衡，再依据热点模式选择缓解动作，最后给出下一轮复测的决策。
+The problem area provides a set of simplified trace events. You first need to aggregate the call count, payload, exposed time, overlap, and imbalance by collective, then choose a mitigation action according to the hotspot pattern, and finally give the decision for the next round of re-measurement.
 
-| TODO | 函数 / 机制 | 输入与关键变量 | 输出与不变量 | 测试关注点 |
+| TODO | Function / mechanism | Input and key variables | Output and invariant | Test focus |
 | --- | --- | --- | --- | --- |
-| 1 | `summarize_comm_hotspots`：热点聚合 | collective、同步次数、暴露时间、payload、overlap、rank 不均衡 | 同类 collective 先聚合；priority 必须是总暴露时间最大的项 | 重复 collective 的频率、流量汇总与优先热点 |
-| 2 | `choose_comm_mitigation`：动作匹配 | priority 的 payload、overlap、rank 不均衡 | 返回策略、目标 collective 与复测字段；不平衡优先级最高 | 路由、低 overlap 与不均衡分支 |
-| 3 | `recommend_comm_followup`：实验决策 | priority、mitigation、暴露通信强度 | 返回 `accept / tune / collect_more_evidence` 与下一轮字段 | 缺少 trace、低暴露与高暴露对照 |
+| 1 | `summarize_comm_hotspots`: hotspot aggregation | collective, sync count, exposed time, payload, overlap, rank imbalance | Aggregate the same kind of collective first; priority must be the item with the largest total exposed time | the frequency of repeated collectives, traffic aggregation, and the priority hotspot |
+| 2 | `choose_comm_mitigation`: action matching | the payload, overlap, and rank imbalance of priority | Return the strategy, target collective, and re-measurement fields; imbalance has the highest priority | routing, low overlap, and imbalance branches |
+| 3 | `recommend_comm_followup`: experiment decision | priority, mitigation, exposed communication intensity | Return `accept / tune / collect_more_evidence` and the next-round fields | missing trace, low exposure versus high exposure |
 
 
 ```python
@@ -84,12 +84,12 @@ from typing import Any, Dict, List
 ```python
 def summarize_comm_hotspots(events: List[Dict[str, Any]]) -> Dict[str, Any]:
     """
-    按 collective 汇总 trace 事件，并选择暴露通信时间最大的优先热点。
+    Aggregate trace events by collective, and select the priority hotspot with the largest exposed communication time.
 
-    每条事件至少包含 collective、exposed_comm_ms、payload_bytes、overlap_ratio
-    和 rank_imbalance_ratio；第 47 节的聚合事件还会携带 sync_count 与
-    total_comm_ms。对同一 collective，应累加同步次数、总通信时间、暴露时间
-    和传输量，同时保留最差的重叠比例与最大的 rank 不均衡。
+    Each event contains at least collective, exposed_comm_ms, payload_bytes, overlap_ratio,
+    and rank_imbalance_ratio; the aggregated events from Section 47 also carry sync_count and
+    total_comm_ms. For the same collective, accumulate the sync count, total communication time,
+    exposed time, and transfer volume, while keeping the worst overlap ratio and the largest rank imbalance.
     """
     if not events:
         return {'by_collective': {}, 'priority': None, 'num_events': 0}
@@ -106,7 +106,7 @@ def summarize_comm_hotspots(events: List[Dict[str, Any]]) -> Dict[str, Any]:
         sync_count = int(event.get('sync_count', 1))
         total_comm_ms = float(event.get('total_comm_ms', exposed_ms))
 
-        # TODO 1：为当前 collective 建立或取得统计桶，并更新同步频率等热点证据。
+        # TODO 1: Create or obtain the statistics bucket for the current collective, and update hotspot evidence such as the sync frequency.
         # bucket = ???
         raise NotImplementedError
 
@@ -117,15 +117,15 @@ def summarize_comm_hotspots(events: List[Dict[str, Any]]) -> Dict[str, Any]:
 
 def choose_comm_mitigation(summary: Dict[str, Any]) -> Dict[str, Any]:
     """
-    依据优先热点的模式选择缓解动作与下一轮复测指标。
+    Choose a mitigation action and next-round re-measurement metrics based on the pattern of the priority hotspot.
 
-    优先级为：rank 不均衡 > 低 overlap 的暴露通信 > all-to-all 路由流量。
+    The priority order is: rank imbalance > exposed communication with low overlap > all-to-all routing traffic.
     """
     priority = summary.get('priority')
     if priority is None:
         return {'strategy': 'collect_trace', 'target': None, 'next_measurements': ['rank_elapsed_ms']}
 
-    # TODO 2：根据 rank_imbalance_ratio、overlap_ratio、collective 和 payload_bytes 决定策略。
+    # TODO 2: Decide the strategy based on rank_imbalance_ratio, overlap_ratio, collective, and payload_bytes.
     # strategy = ???
     # next_measurements = ???
     raise NotImplementedError
@@ -133,10 +133,10 @@ def choose_comm_mitigation(summary: Dict[str, Any]) -> Dict[str, Any]:
 
 def recommend_comm_followup(summary: Dict[str, Any], mitigation: Dict[str, Any]) -> Dict[str, Any]:
     """
-    根据热点严重程度形成 accept / tune / collect_more_evidence 决策。
+    Form an accept / tune / collect_more_evidence decision based on the hotspot severity.
     """
     priority = summary.get('priority')
-    # TODO 3：无 trace、暴露通信较低、暴露通信明显三种情况分别给出决策和原因。
+    # TODO 3: Give a decision and reason for the three cases: no trace, relatively low exposed communication, and clearly high exposed communication.
     # decision = ???
     # reason = ???
     raise NotImplementedError
@@ -146,7 +146,7 @@ def recommend_comm_followup(summary: Dict[str, Any], mitigation: Dict[str, Any])
 
 ```python
 def _comm_hotspot_fixture():
-    """包含重复 all-reduce 与高流量 all-to-all 的简化 trace。"""
+    """A simplified trace containing repeated all-reduce and high-traffic all-to-all."""
     return [
         {'collective': 'all_reduce', 'exposed_comm_ms': 8.0, 'payload_bytes': 1024, 'overlap_ratio': 0.60, 'rank_imbalance_ratio': 0.00},
         {'collective': 'all_reduce', 'exposed_comm_ms': 6.0, 'payload_bytes': 2048, 'overlap_ratio': 0.45, 'rank_imbalance_ratio': 0.05},
@@ -158,7 +158,7 @@ def _summary_with_priority(**priority):
     return {'by_collective': {priority['collective']: priority}, 'priority': priority, 'num_events': 1}
 
 def test_collective_aggregation_and_priority():
-    """重复 collective 必须先聚合，再按暴露通信时间选择热点。"""
+    """Repeated collectives must be aggregated first, then the hotspot is selected by exposed communication time."""
     try:
         summary = summarize_comm_hotspots(_comm_hotspot_fixture())
         all_reduce = summary['by_collective']['all_reduce']
@@ -181,7 +181,7 @@ def test_collective_aggregation_and_priority():
         raise NotImplementedError('请先完成 TODO 1：按 collective 汇总热点证据。') from error
 
 def test_mitigation_matches_hotspot_pattern():
-    """路由流量、低 overlap 与 rank 不均衡应导向不同动作。"""
+    """Routing traffic, low overlap, and rank imbalance should lead to different actions."""
     try:
         routing = choose_comm_mitigation(summarize_comm_hotspots(_comm_hotspot_fixture()))
         assert routing['strategy'] == 'reduce_routing_traffic'
@@ -197,7 +197,7 @@ def test_mitigation_matches_hotspot_pattern():
         raise NotImplementedError('请先完成 TODO 2：按热点模式选择缓解动作。') from error
 
 def test_followup_decision():
-    """决策应区分缺少证据、可接受与需要调优三种状态。"""
+    """The decision should distinguish three states: missing evidence, acceptable, and needs tuning."""
     try:
         empty = summarize_comm_hotspots([])
         assert recommend_comm_followup(empty, choose_comm_mitigation(empty))['decision'] == 'collect_more_evidence'
@@ -225,20 +225,20 @@ print('✅ 通信热点归因、缓解动作与复测决策通过。')
 
 🛑 **STOP HERE** 🛑
 <br><br><br><br><br><br><br><br><br><br>
-> 请先尝试自己完成代码并跑通测试。<br>
-> 如果你正在 Colab 中运行，并且遇到困难没有思路，可以向下滚动查看参考答案。
+> Please first try to complete the code yourself and get the tests passing.<br>
+> If you are running in Colab and are stuck without ideas, you can scroll down to view the reference answer.
 <br><br><br><br><br><br><br><br><br><br>
 
 ---
 
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 
 ```python
 def summarize_comm_hotspots(events: List[Dict[str, Any]]) -> Dict[str, Any]:
-    """按 collective 聚合 trace 事件，并选择暴露通信时间最大的优先热点。"""
+    """Aggregate trace events by collective, and select the priority hotspot with the largest exposed communication time."""
     if not events:
         return {'by_collective': {}, 'priority': None, 'num_events': 0}
 
@@ -254,7 +254,7 @@ def summarize_comm_hotspots(events: List[Dict[str, Any]]) -> Dict[str, Any]:
         sync_count = int(event.get('sync_count', 1))
         total_comm_ms = float(event.get('total_comm_ms', exposed_ms))
 
-        # TODO 1：同类 collective 的事件要先合并，才能比较总暴露时间。
+        # TODO 1: Events of the same kind of collective must be merged first before comparing total exposed time.
         bucket = by_collective.setdefault(
             collective,
             {'count': 0, 'sync_count': 0, 'total_comm_ms': 0.0, 'exposed_comm_ms': 0.0, 'payload_bytes': 0, 'overlap_ratio': 1.0, 'rank_imbalance_ratio': 0.0, 'rank_imbalance_observed': False},
@@ -276,7 +276,7 @@ def summarize_comm_hotspots(events: List[Dict[str, Any]]) -> Dict[str, Any]:
 
 
 def choose_comm_mitigation(summary: Dict[str, Any]) -> Dict[str, Any]:
-    """依据优先热点的模式选择缓解动作与下一轮复测指标。"""
+    """Choose a mitigation action and next-round re-measurement metrics based on the pattern of the priority hotspot."""
     priority = summary.get('priority')
     if priority is None:
         return {'strategy': 'collect_trace', 'target': None, 'next_measurements': ['rank_elapsed_ms', 'payload_bytes']}
@@ -292,7 +292,7 @@ def choose_comm_mitigation(summary: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def recommend_comm_followup(summary: Dict[str, Any], mitigation: Dict[str, Any]) -> Dict[str, Any]:
-    """根据热点严重程度形成 accept / tune / collect_more_evidence 决策。"""
+    """Form an accept / tune / collect_more_evidence decision based on the hotspot severity."""
     priority = summary.get('priority')
     if priority is None:
         return {'decision': 'collect_more_evidence', 'reason': '尚未采集到可比较的 collective trace。', 'next_measurements': mitigation['next_measurements']}
@@ -306,56 +306,56 @@ def recommend_comm_followup(summary: Dict[str, Any], mitigation: Dict[str, Any])
 
 ```
 
-### 解析
+### Analysis
 
-**TODO 1：按 collective 汇总热点证据**
+**TODO 1: Aggregate hotspot evidence by collective**
 
-- 同一种 collective 可能在一次 step 中出现多次，应先累计 `sync_count`、暴露通信时间与 payload，再比较热点。
-- 重叠比例保留最差值、rank 不均衡保留最大值，避免平均值掩盖最差路径。
+- The same kind of collective may appear several times in one step; first accumulate `sync_count`, exposed communication time, and payload, then compare hotspots.
+- Keep the worst overlap ratio and the largest rank imbalance so that averages do not hide the worst path.
 
-**TODO 2：按热点模式选择动作**
+**TODO 2: Choose actions by hotspot pattern**
 
-- rank 不均衡优先指向切分、专家容量或负载均衡；低 overlap 指向同步时机与计算—通信重叠。
-- 高流量 all-to-all 则优先检查跨 rank token 和路由流量，并记录对应复测指标。
+- rank imbalance points first to the split, expert capacity, or load balancing; low overlap points to synchronization timing and compute—communication overlap.
+- For high-traffic all-to-all, check cross-rank tokens and routing traffic first, and record the corresponding re-measurement metrics.
 
-**TODO 3：形成下一轮复测决策**
+**TODO 3: Form the next-round re-measurement decision**
 
-- 没有 trace 时先补证据；暴露通信较低时接受当前方案；暴露通信明显时进入调优。
-- 决策必须带上下一轮测量项，才能验证动作是否真的降低了关键路径通信。
+- When there is no trace, collect evidence first; when exposed communication is relatively low, accept the current plan; when exposed communication is clearly high, enter tuning.
+- The decision must include the next-round measurement items so that you can verify whether the action really reduced critical-path communication.
 
-### Step 5：可选多 GPU 复测——通信与计算重叠
+### Step 5: Optional multi-GPU re-measurement — communication and compute overlap
 
-CPU 时间线说明如何计算 overlap；本实验进一步验证异步 collective 是否真的缩短最大 rank 的 step 时间。它使用合成矩阵计算和真实 NCCL `all_reduce`，不代表完整训练框架已经实现同等重叠。
+The CPU timeline explains how to compute overlap; this experiment further verifies whether an asynchronous collective really shortens the step time of the maximum rank. It uses synthetic matrix computation and a real NCCL `all_reduce`, and does not mean that a complete training framework already achieves the same overlap.
 
-| CPU 机制价值 | GPU 实验价值 | 仍不能推出 |
+| Value of the CPU mechanism | Value of the GPU experiment | What still cannot be inferred |
 | --- | --- | --- |
-| 验证 overlap 与暴露通信的计算口径 | 比较串行调度和异步 collective—compute 调度 | 真实模型 bucket、依赖关系和框架调度收益 |
+| Verify the calculation definition of overlap and exposed communication | Compare serial scheduling with asynchronous collective—compute scheduling | Real model buckets, dependencies, and framework scheduling gains |
 
-#### 5.1 环境与固定 workload
+#### 5.1 Environment and fixed workload
 
-安装与双卡预检见通信专题 Quickstart。本单元固定通信 payload、矩阵计算量和重复协议，串行与 overlap 候选只改变调度关系。
+See the communication topic Quickstart for installation and the dual-GPU precheck. This unit fixes the communication payload, matrix computation size, and repeat protocol; the serial and overlap candidates only change the scheduling relationship.
 
 ```python
-RUN_MODE = 'dry_run'  # 默认 dry_run；双卡 Profile 预检通过后改为 real_gpu。
-RUN_LABEL = 'default'  # 默认 default；正式复测改为唯一标签并保留历史 JSON。
-ENVIRONMENT_PROFILE = 'PAR-CUDA-MECHANISM'  # 与 47 共用的双卡机制环境。
-WORKLOAD_ID = 'par-overlap-allreduce-matmul'  # 串行与异步 All-Reduce—Matmul 配对实验。
-WORLD_SIZE = 2  # NCCL rank 数；当前机制实验固定为两卡起步。
-DTYPE = 'bfloat16'  # 保持通信 payload 与矩阵计算的数据类型一致。
-PAYLOAD_ELEMENTS = 4 * 1024 * 1024  # 每个 rank 的 all-reduce 元素数。
-COMPUTE_DIM = 2048  # 与通信并行执行的方阵乘法维度。
-WARMUP = 3  # 排除首次初始化与 kernel 预热。
-REPEATS = 10  # 收集重复 step，结果取最大 rank 平均时间。
-RESULT_PATH = f'benchmarks/results/48_communication_overlap_{RUN_LABEL}.json'  # 运行标签进入文件名，避免覆盖历史结果。
+RUN_MODE = 'dry_run'  # Default dry_run; change to real_gpu after the dual-GPU profile precheck passes.
+RUN_LABEL = 'default'  # Default default; for a formal re-measurement use a unique label and keep the historical JSON.
+ENVIRONMENT_PROFILE = 'PAR-CUDA-MECHANISM'  # The dual-GPU mechanism environment shared with 47.
+WORKLOAD_ID = 'par-overlap-allreduce-matmul'  # Paired experiment of serial and asynchronous All-Reduce—Matmul.
+WORLD_SIZE = 2  # Number of NCCL ranks; the current mechanism experiment starts from two GPUs.
+DTYPE = 'bfloat16'  # Keep the data type of the communication payload and the matrix computation the same.
+PAYLOAD_ELEMENTS = 4 * 1024 * 1024  # Number of all-reduce elements per rank.
+COMPUTE_DIM = 2048  # Dimension of the square matrix multiplication executed in parallel with communication.
+WARMUP = 3  # Exclude the first initialization and kernel warmup.
+REPEATS = 10  # Collect repeated steps; the result takes the average time of the maximum rank.
+RESULT_PATH = f'benchmarks/results/48_communication_overlap_{RUN_LABEL}.json'  # The run label enters the file name to avoid overwriting historical results.
 print({'run_mode': RUN_MODE, 'profile': ENVIRONMENT_PROFILE, 'world_size': WORLD_SIZE, 'payload_elements': PAYLOAD_ELEMENTS, 'compute_dim': COMPUTE_DIM, 'result': RESULT_PATH})
 
 ```
 
-#### 5.2 执行串行与重叠调度
+#### 5.2 Execute serial and overlap scheduling
 
 
 ```python
-# 只改变 collective 与 compute 的调度关系，其余 workload 保持不变。
+# Only change the scheduling relationship between collectives and compute; keep the rest of the workload unchanged.
 if RUN_MODE == 'real_gpu':
     import subprocess
     command = [
@@ -372,7 +372,7 @@ else:
 
 ```
 
-#### 5.3 读取结果
+#### 5.3 Read results
 
 
 ```python
@@ -391,22 +391,22 @@ else:
 
 ```
 
-#### 5.4 解释证据并形成决策
+#### 5.4 Interpret evidence and form decisions
 
-串行与 overlap 使用相同 payload、计算量、dtype 和重复协议。只有 median 与 P95 都改善，且各 rank 时间没有出现新的长尾时，才能认为调度减少了暴露通信；合成矩阵结果不能替代真实训练 bucket 或 Serving 时间线。
+Serial and overlap use the same payload, computation size, dtype, and repeat protocol. Only when both median and P95 improve and no new long tail appears in the per-rank times can the scheduling be considered to have reduced exposed communication; synthetic matrix results cannot replace real training buckets or Serving timelines.
 
-| 观察项 | 读取字段 | 当前结果 | 解释与动作 |
+| Observation | Fields to read | Current result | Interpretation and action |
 | --- | --- | --- | --- |
-| 运行状态 | `failure`、`environment_profile` | 运行后填写 | 失败时保留日志，不形成 overlap 结论 |
-| 固定身份 | `rows[].collective`、`rows[].payload_bytes_per_rank` | 运行后填写 | 必须与 47 的 collective 与 payload 口径一致 |
-| 中位收益 | 串行/重叠两行的 `median_max_rank_ms`、`comparison.saved_ms` | 运行后填写 | 判断重叠是否缩短关键路径 |
-| 尾部与 rank 差异 | 两行的 `p95_max_rank_ms`、`rank_mean_ms` | 运行后填写 | P95 恶化或 rank 离散增大时继续调度与负载排查 |
-| 证据出口 | `comparison.overlap_gain_ratio`、`evidence_level`、`decision` | 运行后填写 | 该值是配对调度收益，不冒充真实 Trace 的暴露通信比例 |
-## 相关阅读
+| Run status | `failure`, `environment_profile` | Fill in after running | Keep the log on failure and do not form an overlap conclusion |
+| Fixed identity | `rows[].collective`, `rows[].payload_bytes_per_rank` | Fill in after running | Must match the collective and payload definitions of 47 |
+| Median gain | `median_max_rank_ms` and `comparison.saved_ms` of the serial/overlap rows | Fill in after running | Judge whether overlap shortens the critical path |
+| Tail and rank difference | `p95_max_rank_ms` and `rank_mean_ms` of the two rows | Fill in after running | Continue scheduling and load investigation when P95 worsens or rank dispersion grows |
+| Evidence exit | `comparison.overlap_gain_ratio`, `evidence_level`, `decision` | Fill in after running | This value is the paired scheduling gain and does not stand in for the exposed communication ratio of a real trace |
+## Related Reading
 
-完成 collective、等待时间和缓解动作的判断后，可以继续用 NCCL 工具和分布式 benchmark 验证热点是否真正转化为收益。
+After completing the judgments of collectives, wait time, and mitigation actions, you can continue using NCCL tools and distributed benchmarks to verify whether the hotspot really turns into a gain.
 
-- [NCCL 官方仓库](https://github.com/NVIDIA/nccl)
-- [NCCL Tests 官方仓库](https://github.com/NVIDIA/nccl-tests)
-- [79. Distributed Parallel Benchmark | 分布式并行基准](./79_Distributed_Parallel_Benchmark.md)
-- [80. MoE Expert Parallel Benchmark | MoE 专家并行基准](./80_MoE_Expert_Parallel_Benchmark.md)
+- [NCCL official repository](https://github.com/NVIDIA/nccl)
+- [NCCL Tests official repository](https://github.com/NVIDIA/nccl-tests)
+- [79. Distributed Parallel Benchmark](./79_Distributed_Parallel_Benchmark.md)
+- [80. MoE Expert Parallel Benchmark](./80_MoE_Expert_Parallel_Benchmark.md)

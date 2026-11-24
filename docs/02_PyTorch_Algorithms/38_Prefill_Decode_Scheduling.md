@@ -1,5 +1,5 @@
 # 38. Prefill Decode Scheduling | Prefill/Decode 调度
-**难度：** Medium | **环境：** [CPU 主线，GPU 可选](#runtime-environment) | **标签：** `推理优化`, `Serving`, `Chunked Prefill`, `PD Disaggregation` | **目标人群：** 理解请求阶段与单轮预算的读者
+**Difficulty:** Medium | **Environment:** [CPU mainline, GPU optional](#runtime-environment) | **Tags:** `inference optimization`, `Serving`, `Chunked Prefill`, `PD Disaggregation` | **Audience:** readers who understand request phases and the single-iteration budget
 
 > 🚀 **云端运行环境**
 >
@@ -9,79 +9,79 @@
 > [![Open In Studio](https://img.shields.io/badge/Open%20In-ModelScope-blueviolet?logo=alibabacloud)](https://modelscope.cn/my/mynotebook) *(国内推荐：魔搭社区免费实例)*
 
 
-## 本节导读
+## Section Guide
 
-三个请求正在逐 token 生成，又来了一个长输入。即使还有空闲序列名额，整段处理新输入也可能让原有请求等待更久。把输入分块能提供重新调度的机会，但每块多大、是否先给解码留位置，仍会改变等待与吞吐。
+Three requests are generating token by token when a long input arrives. Even if idle sequence slots remain, processing the whole new input at once can make the existing requests wait longer. Chunking the input provides opportunities to reschedule, but how large each chunk is and whether decode gets a slot first still change waiting and throughput.
 
-先观察同一实例内的预填充和解码怎样分配一轮预算，再比较解码优先、预填充优先与预留解码名额三种安排。只有在分块后争用仍不能满足目标时，才进一步评估使用独立资源的预填充／解码分离，以及它新增的 KV 交接成本。
+First observe how prefill and decode within the same instance split one iteration's budget, then compare three arrangements: decode first, prefill first, and reserved decode slots. Only when contention after chunking still cannot meet the target should you further evaluate prefill/decode separation with independent resources, and the KV handoff cost it adds.
 
-**关键词：** `chunked prefill`, `continuous batching`, `phase budget`, `PD disaggregation`
+**Keywords:** `chunked prefill`, `continuous batching`, `phase budget`, `PD disaggregation`
 
 <a id="runtime-environment"></a>
 
-## 运行环境
+## Runtime Environment
 
-- **基础练习：** 使用 [`BASE-CPU`](../guide.md#base-cpu)，运行 Step 4 题目与测试。
-- **GPU 实测：** 运行 Step 5 前，按其中 5.1 准备独立环境与固定输入。
+- **Basic exercises:** Uses [`BASE-CPU`](../guide.md#base-cpu) and runs the Step 4 problems and tests.
+- **Real GPU measurement:** Before running Step 5, prepare a separate environment and fixed input as described in 5.1.
 
-## 前置阅读
+## Prerequisite Reading
 
-先确认哪些输入已经命中缓存、请求怎样加入批次，以及一轮可以执行多少工作，再分配两阶段的份额。
+First confirm which inputs have already hit the cache, how requests join the batch, and how much work one iteration can execute, then allocate the two phases' shares.
 
-- [Part 02 · 24 Prefix Cache 匹配与复用](./24_Prefix_Cache_Matching_and_Reuse.md)：确定仍需计算的输入后缀。
-- [Part 02 · INF-ITERATION-BUDGET Serving 迭代成本与批次容量上界](./INF-ITERATION-BUDGET_Serving_Iteration_Cost_and_Batch_Bounds.md)：区分容量与单轮工作量。
-- [Part 02 · INF-CONTINUOUS-BATCHING 连续批处理](./INF-CONTINUOUS-BATCHING_Continuous_Batching.md)：理解批次成员的释放与补位。
+- [Part 02 · 24 Prefix Cache Matching and Reuse](./24_Prefix_Cache_Matching_and_Reuse.md): determine the input suffix that still needs computing.
+- [Part 02 · INF-ITERATION-BUDGET Serving Iteration Cost and Batch Capacity Bound](./INF-ITERATION-BUDGET_Serving_Iteration_Cost_and_Batch_Bounds.md): distinguish capacity from single-iteration workload.
+- [Part 02 · INF-CONTINUOUS-BATCHING Continuous Batching](./INF-CONTINUOUS-BATCHING_Continuous_Batching.md): understand how batch members are released and refilled.
 
-## Step 1：长输入为什么会打断已有解码
+## Step 1: Why a long input interrupts existing decode
 
-预填充处理尚未计算的输入，解码利用历史 KV 继续生成。长输入一次占用较多计算与读写，可能延后已有请求的下一次解码。连续批处理决定哪些请求成为成员，阶段预算进一步决定这些成员本轮各能推进多少。
+Prefill processes input that has not been computed yet, and decode continues generating from the historical KV. A long input occupies more compute and reads/writes at once, which may delay the next decode of existing requests. Continuous batching decides which requests become members, and the phase budget further decides how much each of these members can advance in the current iteration.
 
-单轮词元预算统计送入模型的处理位置数，不是客户端已收到的输出词元数。普通解码每个请求至多占一个位置；预填充可能占多个位置。两者相加要满足总预算，但位置数相同不代表耗时相同，历史长度和实际执行内核仍会改变成本。
+The single-iteration token budget counts the number of processing positions fed into the model, not the number of output tokens the client has already received. Ordinary decode occupies at most one position per request; prefill may occupy several. Their sum must satisfy the total budget, but equal position counts do not mean equal elapsed time: history length and the actual kernels executed still change the cost.
 
-| 请求形态 | 可能增加什么压力 | 相应观察量 |
+| Request shape | What pressure it may add | Corresponding observation |
 | --- | --- | --- |
-| 长输入、短生成 | 集中的输入计算与批次占用 | 首 token 延迟、预填充等待、已有流输出间隔 |
-| 短输入、长生成 | KV 驻留与持续解码 | 后续 token 平均耗时、缓存量与完成延迟 |
-| 输入和生成都长 | 两类压力叠加 | 请求总耗时和延迟分布尾部 |
+| Long input, short generation | Concentrated input compute and batch occupancy | First-token latency, prefill waiting, output gap of existing streams |
+| Short input, long generation | KV residency and continuous decode | Average time of subsequent tokens, cache size, and completion latency |
+| Both input and generation long | The two pressures stacked | Total request time and the tail of the latency distribution |
 
-![预填充与解码共享执行轮次](../public/02_PyTorch_Algorithms/38_prefill_decode_timeline.svg)
+![Prefill and decode share execution iterations](../public/02_PyTorch_Algorithms/38_prefill_decode_timeline.svg)
 
-## Step 2：输入分块怎样给解码留下机会
+## Step 2: How input chunking leaves opportunities for decode
 
-分块预填充（Chunked Prefill）把未命中的输入后缀切成有序块。每完成一块就出现新的选择边界，可以继续处理输入，也可以先推进解码；分块不会改变前缀是否命中。单轮计划同时受块上限和剩余总预算约束，必要时本轮块小于预先切分的上限。
+Chunked Prefill cuts the uncached input suffix into ordered chunks. Each completed chunk creates a new choice boundary: continue processing the input, or advance decode first; chunking does not change whether the prefix hits. The single-iteration plan is constrained by both the chunk cap and the remaining total budget, and when necessary the current chunk is smaller than the pre-split cap.
 
-例如总预算为 4，有两个解码请求，另有两条剩余输入分别为 5 和 2、块上限为 2。解码优先可先推进两个解码，再处理 2 个输入位置；预填充优先可把 4 个位置全用于输入；预留一个解码名额后再处理输入，则分配为 1 个解码与 3 个输入位置。三者总量相同，成员和等待不同；固定预留名额也不保证长期公平。
+For example, with a total budget of 4, two decode requests, and two remaining inputs of 5 and 2 with a chunk cap of 2: decode first can advance the two decodes first and then process 2 input positions; prefill first can use all 4 positions for input; reserving one decode slot before processing input yields an allocation of 1 decode and 3 input positions. All three use the same total, but members and waiting differ; a fixed reservation does not guarantee long-term fairness either.
 
-| 安排 | 本轮先做什么 | 可能付出的代价 |
+| Arrangement | What happens first in the iteration | Possible cost |
 | --- | --- | --- |
-| 解码优先 | 尽量安排已有解码，再给输入剩余额度 | 新请求可能更晚得到首 token |
-| 预填充优先 | 依次处理输入块，再安排解码 | 已有流的输出间隔可能变长 |
-| 预留解码 | 先保留指定解码位置，再处理输入，最后补充解码 | 预留过少保护不足，过多压缩输入份额 |
+| Decode first | Schedule existing decode as much as possible, then give the input the remaining quota | New requests may get their first token later |
+| Prefill first | Process input chunks in order, then schedule decode | The output gap of existing streams may grow longer |
+| Reserved decode | Keep the specified decode positions first, then process input, and finally top up decode | Too small a reservation protects too little; too large a reservation squeezes the input share |
 
-![输入后缀分块与轮次选择边界](../public/02_PyTorch_Algorithms/38_chunked_prefill_schedule.svg)
+![Input suffix chunking and iteration choice boundaries](../public/02_PyTorch_Algorithms/38_chunked_prefill_schedule.svg)
 
-## Step 3：什么时候值得评估两阶段分离
+## Step 3: When two-phase separation is worth evaluating
 
-分块增加了轮次选择机会，也增加提交与调度次数。如果分块后目标负载的解码等待仍过高，应先检查块大小、并发和计算或带宽争用；持续达不到目标，才考虑给预填充与解码分别分配执行资源。单实例内的阶段配额，与两个资源角色之间的服务分离不是同一种方案。
+Chunking adds iteration choice opportunities and also adds submission and scheduling counts. If decode waiting under the target workload is still too high after chunking, first check chunk size, concurrency, and compute or bandwidth contention; only when the target remains unmet should you consider allocating separate execution resources to prefill and decode. A phase quota within a single instance and a serving separation between two resource roles are not the same kind of scheme.
 
-两阶段分离需要把已算出的 KV 交给解码侧，新增搬运、同步与容量管理。只有减少的争用超过这些代价，才可能改善服务表现；资源池、状态交接和失败回退由 [Part 02 · 39 异构 PD 与服务分层](./39_Hetero_PD_and_Serving_Tiers.md)进一步验证。
+Two-phase separation requires handing the already-computed KV to the decode side, adding movement, synchronization, and capacity management. Only when the reduced contention exceeds these costs can serving behavior improve; resource pools, state handoff, and failure fallback are further verified in [Part 02 · 39 Heterogeneous PD and Serving Tiers](./39_Hetero_PD_and_Serving_Tiers.md).
 
-| 分块后的观察 | 下一步判断 | 需要的证据 |
+| Observation after chunking | Next decision | Evidence required |
 | --- | --- | --- |
-| 解码等待改善且吞吐可接受 | 保留单实例分块安排 | 同负载下的首 token、输出间隔与吞吐 |
-| 解码等待仍高 | 比较配额、并发和资源分离候选 | 轮次工作量、资源时间线与单实例基线 |
-| 分离候选减少争用但交接昂贵 | 比较总成本，必要时回到单实例 | KV 搬运与请求级端到端结果 |
+| Decode waiting improves and throughput is acceptable | Keep the single-instance chunking arrangement | First token, output gap, and throughput under the same workload |
+| Decode waiting is still high | Compare quota, concurrency, and resource-separation candidates | Iteration workload, resource timeline, and single-instance baseline |
+| The separation candidate reduces contention but handoff is expensive | Compare total cost, and return to a single instance if necessary | KV movement and request-level end-to-end results |
 
 <a id="mechanism-practice"></a>
 
-## Step 4：实现输入分块与单轮阶段配额
+## Step 4: Implement input chunking and single-iteration phase quotas
 
-先生成有序输入块，再给一轮中的解码请求和输入后缀分配位置。输入校验与预算扣减骨架已经给出；补全分块结果、阶段次序与首轮解码额度。请求只能出现在一个阶段，解码请求本轮最多执行一次。
+First generate ordered input chunks, then allocate positions to the decode requests and input suffixes within one iteration. The input validation and budget deduction skeleton is already provided; complete the chunking result, the phase order, and the first-round decode quota. A request may appear in only one phase, and a decode request executes at most once in the current iteration.
 
-| TODO / 函数 | 学习者完成的机制 | 必须满足的约束 | 测试证据 |
+| TODO / function | Mechanism the learner completes | Constraint that must hold | Test evidence |
 | --- | --- | --- | --- |
-| TODO 1 / `build_chunked_prefill_plan` | 按顺序切分未命中输入 | 不丢失、不重排，尾块可短于上限 | 空输入、顺序、尾块与非法块大小 |
-| TODO 2 / `plan_iteration_budget` | 选择阶段次序与初始解码额度 | 同一请求不跨阶段重复执行，总工作量不超过预算 | 三种策略、余量守恒、重复编号与空负载 |
+| TODO 1 / `build_chunked_prefill_plan` | Split the uncached input in order | No loss, no reordering, the tail chunk may be shorter than the cap | Empty input, order, tail chunk, and invalid chunk size |
+| TODO 2 / `plan_iteration_budget` | Choose the phase order and the initial decode quota | The same request does not execute twice across phases, and total work does not exceed the budget | Three policies, remainder conservation, duplicate IDs, and empty workload |
 
 
 ```python
@@ -92,18 +92,18 @@ from typing import Dict, List
 
 ```python
 def build_chunked_prefill_plan(suffix_tokens: List[int], chunk_size: int) -> List[List[int]]:
-    """把未命中 suffix 切成有序 chunk；尾块可以小于 chunk_size。"""
+    """Split the uncached suffix into ordered chunks; the tail chunk may be smaller than chunk_size."""
     if type(chunk_size) is not int or chunk_size <= 0:
         raise ValueError('chunk_size 必须为正数')
     suffix = list(suffix_tokens)
-    # TODO 1：chunks 保持输入顺序，每块至多 chunk_size 个词元。
+    # TODO 1: chunks keep the input order, with at most chunk_size tokens per chunk.
     # chunks = ???
     raise NotImplementedError('请完成 TODO 1：chunks')
     return chunks
 
 
 def plan_iteration_budget(prefill_suffixes: Dict[str, int], decode_request_ids: List[str], max_num_batched_tokens: int, max_prefill_chunk_tokens: int, policy: str = 'balanced', decode_reserve_tokens: int = 1) -> Dict[str, object]:
-    """在单轮 token 预算内分配 Decode token 与 Prefill chunk。"""
+    """Allocate Decode tokens and Prefill chunks within the single-iteration token budget."""
     if any(type(value) is not int or value <= 0 for value in (max_num_batched_tokens, max_prefill_chunk_tokens)):
         raise ValueError('token 预算与 Prefill chunk 上限必须为正数')
     if type(decode_reserve_tokens) is not int or decode_reserve_tokens < 0:
@@ -141,8 +141,8 @@ def plan_iteration_budget(prefill_suffixes: Dict[str, int], decode_request_ids: 
                 prefill_chunks.append({'request_id': request_id, 'tokens': chunk_tokens})
                 remaining -= chunk_tokens
 
-    # TODO 2：phase_order 保存各策略的阶段执行次序，balanced 需要两次解码机会。
-    # first_decode_limit 为第一次解码的名额；None 表示使用全部剩余额度。
+    # TODO 2: phase_order stores the phase execution order for each policy; balanced needs two decode opportunities.
+    # first_decode_limit is the quota for the first decode; None means using all remaining budget.
     # phase_order = ???
     # first_decode_limit = ???
     raise NotImplementedError('请完成 TODO 2：phase_order 与 first_decode_limit')
@@ -164,15 +164,15 @@ def plan_iteration_budget(prefill_suffixes: Dict[str, int], decode_request_ids: 
     }
 ```
 
-## 测试
+## Test
 
-核对分块顺序、三种策略和请求唯一性；多档预算下逐项验证工作量守恒。
+Check the chunk order, the three policies, and request uniqueness; verify workload conservation item by item under multiple budgets.
 
 
 ```python
-# 机制测试：分别检查输入分块与单轮 token 预算。
+# Mechanism tests: check input chunking and the single-iteration token budget separately.
 def test_chunked_prefill_plan():
-    """验证 suffix 顺序、尾块和非法 chunk_size。"""
+    """Verify suffix order, the tail chunk, and an invalid chunk_size."""
     assert build_chunked_prefill_plan([9, 10, 11, 12, 13], chunk_size=2) == [[9, 10], [11, 12], [13]]
     try:
         build_chunked_prefill_plan([1], chunk_size=0)
@@ -183,7 +183,7 @@ def test_chunked_prefill_plan():
 
 
 def test_iteration_budget_policies():
-    """验证三种阶段策略的成员差异与 token 预算守恒。"""
+    """Verify member differences across the three phase policies and token budget conservation."""
     suffixes = {'p1': 5, 'p2': 2}
     decode_ids = ['d1', 'd2']
 
@@ -205,7 +205,7 @@ def test_iteration_budget_policies():
 
 
 def test_iteration_budget_contract():
-    """验证非法策略、非正预算与负 suffix 会被拒绝。"""
+    """Verify that invalid policies, non-positive budgets, and negative suffixes are rejected."""
     invalid_cases = [
         ({'p': 1}, [], 0, 1, 'balanced'),
         ({'p': 1}, [], 2, 1, 'unknown'),
@@ -221,7 +221,7 @@ def test_iteration_budget_contract():
 
 
 def test_empty_and_cross_phase_requests():
-    """空负载保留预算，同一请求不能重复或跨阶段执行。"""
+    """An empty workload keeps the budget, and one request cannot execute twice or across phases."""
     assert build_chunked_prefill_plan([], 2) == []
     empty = plan_iteration_budget({}, [], 4, 2)
     assert empty['used_tokens'] == 0 and empty['remaining_tokens'] == 4
@@ -237,7 +237,7 @@ def test_empty_and_cross_phase_requests():
 
 
 def test_all_policy_conservation():
-    """多档预算与预留下，实际成员满足预算与阶段上限。"""
+    """Under multiple budgets and reservations, the actual members satisfy the budget and phase caps."""
     suffixes = {'p1': 5, 'p2': 2, 'empty': 0}
     decode_ids = ['d1', 'd2', 'd3']
     for budget in (1, 2, 4, 8):
@@ -254,7 +254,7 @@ def test_all_policy_conservation():
 
 
 def test_prefill_decode_scheduling():
-    """运行所有机制断言；真实错误保持原类型，不伪装成未完成题目。"""
+    """Run all mechanism assertions; real errors keep their original type and are not disguised as unfinished problems."""
     test_chunked_prefill_plan()
     test_iteration_budget_policies()
     test_iteration_budget_contract()
@@ -271,17 +271,17 @@ test_prefill_decode_scheduling()
 
 🛑 **STOP HERE**
 
-请先完成题目并运行测试，再查看参考代码与解析。
+Complete the problem and run the tests first, then view the reference code and analysis.
 
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 
 ```python
 def build_chunked_prefill_plan(suffix_tokens: List[int], chunk_size: int) -> List[List[int]]:
-    """把未命中 suffix 切成有序 chunk；尾块可以小于 chunk_size。"""
-    # TODO 1：生成分块预填充计划
+    """Split the uncached suffix into ordered chunks; the tail chunk may be smaller than chunk_size."""
+    # TODO 1: Generate the chunked prefill plan
     if type(chunk_size) is not int or chunk_size <= 0:
         raise ValueError('chunk_size 必须为正数')
     suffix = list(suffix_tokens)
@@ -289,8 +289,8 @@ def build_chunked_prefill_plan(suffix_tokens: List[int], chunk_size: int) -> Lis
 
 
 def plan_iteration_budget(prefill_suffixes: Dict[str, int], decode_request_ids: List[str], max_num_batched_tokens: int, max_prefill_chunk_tokens: int, policy: str = 'balanced', decode_reserve_tokens: int = 1) -> Dict[str, object]:
-    """在单轮 token 预算内分配 Decode token 与 Prefill chunk。"""
-    # TODO 2：用阶段优先级分配预算，并保持 used_tokens 不超过单轮上限
+    """Allocate Decode tokens and Prefill chunks within the single-iteration token budget."""
+    # TODO 2: Allocate the budget by phase priority and keep used_tokens within the single-iteration cap
     if any(type(value) is not int or value <= 0 for value in (max_num_batched_tokens, max_prefill_chunk_tokens)):
         raise ValueError('token 预算与 Prefill chunk 上限必须为正数')
     if type(decode_reserve_tokens) is not int or decode_reserve_tokens < 0:
@@ -352,75 +352,75 @@ def plan_iteration_budget(prefill_suffixes: Dict[str, int], decode_request_ids: 
     }
 ```
 
-### 解析
+### Analysis
 
-#### TODO 1：生成有序分块
+#### TODO 1: Generate ordered chunks
 
-- 按块大小递增切片起点，每次读取连续输入；尾块不足上限时保留实际长度，空输入返回空计划。
-- 顺序与尾块测试检查词元不丢失、不重复，非正块大小在切片前拒绝。
+- Advance the slice start by the chunk size and read contiguous input each time; when the tail chunk is shorter than the cap, keep its actual length, and an empty input returns an empty plan.
+- The order and tail-chunk tests check that tokens are neither lost nor duplicated, and a non-positive chunk size is rejected before slicing.
 
-#### TODO 2：分配阶段配额
+#### TODO 2: Allocate phase quotas
 
-- 解码优先先安排解码，预填充优先反过来；预留策略先给指定数量的解码名额，再处理输入，最后用余量补充解码。第二次解码不能再次选择已执行成员。
-- 多档预算测试逐项累加预填充位置与解码成员数，核对总预算、剩余额度和每块上限；重复编号与跨阶段反例防止同一请求被执行两次。
+- Decode first schedules decode first, and prefill first does the reverse; the reserved policy first gives the specified number of decode quotas, then processes input, and finally tops up decode with the remainder. The second decode pass cannot select members that have already executed.
+- The multi-budget test accumulates prefill positions and decode member counts item by item and checks the total budget, the remaining quota, and the per-chunk cap; duplicate IDs and cross-phase counterexamples prevent the same request from executing twice.
 
-## Step 5：真实后端实验——整段预填充与分块预填充
+## Step 5: Real backend experiment — whole prefill versus chunked prefill
 
-CPU 题目确认输入分块与单轮 token 预算；真实后端先建立活跃解码流，再注入长预填充与短探针请求，比较整段预填充和分块预填充对解码停顿与探针首 token 延迟的影响。PD 分池不在单卡实验中模拟。
+The CPU problem confirms input chunking and the single-iteration token budget; the real backend first establishes active decode streams, then injects a long prefill and a short probe request, comparing the effect of whole prefill and chunked prefill on decode stalls and probe first-token latency. PD pooling is not simulated in the single-GPU experiment.
 
-| 学习问题 | CPU 已确认 | 真实后端要确认 |
+| Learning question | Confirmed on CPU | To confirm on the real backend |
 |---|---|---|
-| 输入如何进入单轮预算 | 顺序分块与 token 守恒 | 后端是否按固定 token 上限切分预填充 |
-| 分块保护了什么 | 块边界提供重新调度机会 | 活跃解码流的最大输出间隔是否缩短 |
-| 新请求能否及时进入 | 阶段预算决定本轮成员 | 长预填充之后到达的短探针 TTFT 是否下降 |
-| 分块是否有代价 | 更频繁的调度会增加开销 | 请求吞吐是否明显下降 |
+| How input enters the single-iteration budget | Ordered chunking and token conservation | Whether the backend splits prefill by a fixed token cap |
+| What chunking protects | Chunk boundaries provide rescheduling opportunities | Whether the maximum output gap of the active decode streams shrinks |
+| Whether new requests can enter in time | The phase budget decides the current iteration's members | Whether the TTFT of a short probe arriving after a long prefill decreases |
+| Whether chunking has a cost | More frequent scheduling adds overhead | Whether request throughput drops noticeably |
 
-### 5.1 环境与配对运行方式
+### 5.1 Environment and paired run procedure
 
-本实验使用 `INF-VLLM-011-CU128`。首次运行先按[推理服务环境 Quickstart](../topic_discussion/inference_optimization/quickstart.md#inf-vllm-quickstart)安装环境，再按[实验资产表的外部服务准备](../topic_discussion/inference_optimization/experiment_assets.md#外部服务准备)依次启动整段预填充和分块预填充服务。两次运行保持相同 `PAIR_LABEL`，只修改 `SERVICE_VARIANT`；Notebook 不同时启动两个服务。
+This experiment uses `INF-VLLM-011-CU128`. On the first run, install the environment following the [inference serving environment Quickstart](../topic_discussion/inference_optimization/quickstart.md#inf-vllm-quickstart), then start the whole-prefill and chunked-prefill services in turn following [external service preparation in the experiment asset table](../topic_discussion/inference_optimization/experiment_assets.md#外部服务准备). Keep the same `PAIR_LABEL` across the two runs and change only `SERVICE_VARIANT`; the notebook does not start two services at the same time.
 
-| 配置项 | 整段预填充基线 | 分块预填充候选 |
+| Configuration item | Whole-prefill baseline | Chunked-prefill candidate |
 |---|---|---|
-| 模型与最大长度 | `Qwen/Qwen3-0.6B`，4096 | 相同 |
-| 分块开关 | 关闭 | 开启 |
-| 单轮 token 上限 | 后端随整段输入调度 | 512 |
-| 到达序列 | 4 条活跃解码请求 → 1 条 2048-token 长输入 → 1 条短探针 | 相同到达时间与输出上限 |
+| Model and maximum length | `Qwen/Qwen3-0.6B`, 4096 | Same |
+| Chunking switch | Off | On |
+| Single-iteration token cap | The backend schedules with the whole input | 512 |
+| Arrival sequence | 4 active decode requests → 1 2048-token long input → 1 short probe | Same arrival times and output caps |
 
 
 ```python
-# 5.1 每次只运行一个服务变体；两次运行共享 PAIR_LABEL。
-RUN_MODE = "dry_run"  # 默认值 dry_run：只登记计划；服务就绪后改为 real_backend。
-PAIR_LABEL = "default"  # 默认值 default：正式配对实验改为唯一标签。
-SERVICE_VARIANT = "whole_prefill"  # 默认值 whole_prefill：完成后改为 chunked_prefill。
+# 5.1 Run only one service variant at a time; the two runs share PAIR_LABEL.
+RUN_MODE = "dry_run"  # Default dry_run: only register the plan; switch to real_backend once the service is ready.
+PAIR_LABEL = "default"  # Default default: change to a unique label for a formal paired experiment.
+SERVICE_VARIANT = "whole_prefill"  # Default whole_prefill: change to chunked_prefill after completion.
 
-ENVIRONMENT_PROFILE = "INF-VLLM-011-CU128"  # Quickstart 中登记的服务环境。
-BACKEND_BASE_URL = "http://127.0.0.1:8000"  # 当前已启动服务地址。
-MODEL_ID = "Qwen/Qwen3-0.6B"  # 两个服务变体使用同一模型。
-MODEL_REVISION = "main"  # 5.2 从本地缓存解析实际 commit。
-ACTIVE_DECODE_REQUESTS = 4  # 默认值 4：先建立四条持续解码流。
-ACTIVE_DECODE_PROMPT_TOKENS = 128  # 默认值 128：活跃解码请求的输入长度。
-ACTIVE_DECODE_MAX_NEW_TOKENS = 256  # 默认值 256：强制保持足够长的解码窗口。
-LONG_PREFILL_PROMPT_TOKENS = 2048  # 默认值 2048：制造预填充干扰。
-LONG_PREFILL_MAX_NEW_TOKENS = 16  # 默认值 16：避免长请求的解码阶段主导结果。
-SHORT_PROBE_PROMPT_TOKENS = 128  # 默认值 128：探针请求的输入长度。
-SHORT_PROBE_MAX_NEW_TOKENS = 32  # 默认值 32：获得稳定的首 token 与完成时间。
-LONG_PREFILL_ARRIVAL_DELAY_S = 0.20  # 默认值 0.20：等待活跃请求进入解码后再注入长输入。
-SHORT_PROBE_ARRIVAL_DELAY_S = 0.22  # 默认值 0.22：让探针紧随长输入进入。
-REQUEST_COUNT = ACTIVE_DECODE_REQUESTS + 2  # 四条解码流、一个长输入和一个短探针。
-CONCURRENCY = REQUEST_COUNT  # 所有角色均可按计划到达后端。
-WARMUP_STEPS = 1  # 每个服务变体开始前的预热次数。
-CHUNK_TOKEN_BUDGET = 512  # 候选服务的 --max-num-batched-tokens。
+ENVIRONMENT_PROFILE = "INF-VLLM-011-CU128"  # Service environment registered in the Quickstart.
+BACKEND_BASE_URL = "http://127.0.0.1:8000"  # Address of the currently started service.
+MODEL_ID = "Qwen/Qwen3-0.6B"  # Both service variants use the same model.
+MODEL_REVISION = "main"  # 5.2 resolves the actual commit from the local cache.
+ACTIVE_DECODE_REQUESTS = 4  # Default 4: first establish four continuous decode streams.
+ACTIVE_DECODE_PROMPT_TOKENS = 128  # Default 128: input length of active decode requests.
+ACTIVE_DECODE_MAX_NEW_TOKENS = 256  # Default 256: force a sufficiently long decode window.
+LONG_PREFILL_PROMPT_TOKENS = 2048  # Default 2048: create prefill interference.
+LONG_PREFILL_MAX_NEW_TOKENS = 16  # Default 16: keep the long request's decode phase from dominating the result.
+SHORT_PROBE_PROMPT_TOKENS = 128  # Default 128: input length of the probe request.
+SHORT_PROBE_MAX_NEW_TOKENS = 32  # Default 32: obtain a stable first token and completion time.
+LONG_PREFILL_ARRIVAL_DELAY_S = 0.20  # Default 0.20: wait for active requests to enter decode before injecting the long input.
+SHORT_PROBE_ARRIVAL_DELAY_S = 0.22  # Default 0.22: let the probe enter right after the long input.
+REQUEST_COUNT = ACTIVE_DECODE_REQUESTS + 2  # Four decode streams, one long input, and one short probe.
+CONCURRENCY = REQUEST_COUNT  # All roles can reach the backend as scheduled.
+WARMUP_STEPS = 1  # Number of warmup steps before each service variant.
+CHUNK_TOKEN_BUDGET = 512  # --max-num-batched-tokens of the candidate service.
 RESULT_DIR_RELATIVE = "benchmarks/results/inf_chunked_prefill"
 
 ```
 
-### 5.2 执行当前服务变体并保存阶段结果
+### 5.2 Execute the current service variant and save stage results
 
-当前运行只测一个服务变体。完成后停止服务，按 Quickstart 切换后端配置，再修改 `SERVICE_VARIANT` 重跑本节；模型、请求顺序和 `PAIR_LABEL` 不变。
+The current run measures only one service variant. After it completes, stop the service, switch the backend configuration as described in the Quickstart, then change `SERVICE_VARIANT` and rerun this section; the model, request order, and `PAIR_LABEL` stay unchanged.
 
 
 ```python
-# 5.2 构造固定 token 长度请求，执行当前服务变体并保存阶段 JSON。
+# 5.2 Build fixed-token-length requests, execute the current service variant, and save the stage JSON.
 import json
 
 import torch
@@ -538,13 +538,13 @@ print(json.dumps(stage, ensure_ascii=False, indent=2))
 
 ```
 
-### 5.3 汇总两个服务变体
+### 5.3 Summarize the two service variants
 
-只有同一 `PAIR_LABEL` 下的两个阶段结果都成功，才比较短探针 TTFT、活跃解码流输出间隔、吞吐和失败数。
+Only when both stage results under the same `PAIR_LABEL` succeed do we compare short-probe TTFT, active decode stream output gaps, throughput, and failure counts.
 
 
 ```python
-# 5.3 读取两个阶段 JSON 并形成配对结论；重启 Kernel 后不依赖 5.2 的内存状态。
+# 5.3 Read the two stage JSONs and form a paired conclusion; after a kernel restart it does not depend on the in-memory state of 5.2.
 import json
 from tools.inference_project_runtime import locate_repo_root
 
@@ -623,21 +623,21 @@ pair
 
 ```
 
-### 5.4 解释短请求保护与系统代价
+### 5.4 Explain short-request protection and the system cost
 
-纯预填充负载曾得到候选无收益的负例；加入活跃解码、长预填充和短探针的到达顺序后，正向与反向两轮配对均显示客户端观测的流式输出间隔和短探针首 Token 延迟下降。这里的流式间隔包含服务调度、流式传输与客户端读取时间，不等同于 GPU Kernel 的单 Token 执行时间。吞吐和每输出 Token 时间的改善幅度随运行状态变化，因此只把稳定方向归因于分块预填充，不把单轮加速比外推为服务容量结论。
+A pure-prefill workload once produced a negative case in which the candidate brought no benefit; after adding the arrival order of active decode, long prefill, and short probe, both the forward and reverse paired rounds showed a decrease in the client-observed streaming output gap and in the short-probe first-token latency. The streaming gap here includes service scheduling, streaming transport, and client read time; it is not equivalent to the per-token execution time of a GPU kernel. The magnitude of the throughput and time-per-output-token improvement varies with run state, so only the stable direction is attributed to chunked prefill, and the single-round speedup ratio is not extrapolated into a serving capacity conclusion.
 
-| 配对与运行顺序 | 流式间隔 P95 / 最大值：基线 → 候选 | 短探针首 Token 延迟：基线 → 候选 | 吞吐比 | 每输出 Token 时间 P95 比 | 决策 |
+| Pair and run order | Streaming gap P95 / max: baseline → candidate | Short-probe first-token latency: baseline → candidate | Throughput ratio | Time per output token P95 ratio | Decision |
 |---|---:|---:|---:|---:|---|
-| v2：整段 → 分块 | 14.47 / 89.93 → 8.46 / 22.51 ms | 125.40 → 98.21 ms | 1.473 | 0.672 | 接受 |
-| v3：分块 → 整段 | 9.04 / 62.62 → 8.35 / 11.66 ms | 100.04 → 41.35 ms | 1.076 | 0.915 | 接受 |
+| v2: whole → chunked | 14.47 / 89.93 → 8.46 / 22.51 ms | 125.40 → 98.21 ms | 1.473 | 0.672 | Accept |
+| v3: chunked → whole | 9.04 / 62.62 → 8.35 / 11.66 ms | 100.04 → 41.35 ms | 1.076 | 0.915 | Accept |
 
-## 相关阅读
+## Related Reading
 
-理解单实例内的输入分块与阶段配额后，再按资源争用和 KV 交接成本评估两阶段分离，并进入真实服务调度比较。
+After understanding input chunking and phase quotas within a single instance, evaluate two-phase separation by resource contention and KV handoff cost, and then move on to a real serving scheduling comparison.
 
-- [DistServe 原论文：Disaggregating Prefill and Decoding for Goodput-optimized Large Language Model Serving](https://arxiv.org/abs/2401.09670)
-- [vLLM 官方仓库](https://github.com/vllm-project/vllm)
-- [SGLang PD Disaggregation 文档](https://docs.sglang.ai/advanced_features/pd_disaggregation.html)
-- [Part 02 · 39. Hetero PD and Serving Tiers | 异构 PD 与服务分层](./39_Hetero_PD_and_Serving_Tiers.md)
-- [Part 02 · 70. Serving Scheduler Benchmark | 推理服务调度基准](./70_Serving_Scheduler_Benchmark.md)
+- [DistServe original paper: Disaggregating Prefill and Decoding for Goodput-optimized Large Language Model Serving](https://arxiv.org/abs/2401.09670)
+- [vLLM official repository](https://github.com/vllm-project/vllm)
+- [SGLang PD Disaggregation documentation](https://docs.sglang.ai/advanced_features/pd_disaggregation.html)
+- [Part 02 · 39. Hetero PD and Serving Tiers](./39_Hetero_PD_and_Serving_Tiers.md)
+- [Part 02 · 70. Serving Scheduler Benchmark](./70_Serving_Scheduler_Benchmark.md)

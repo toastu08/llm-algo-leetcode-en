@@ -1,6 +1,6 @@
 # 42. Activation Offload | 激活卸载
 
-**难度：** Hard | **环境：** [CPU 主线，GPU 可选](#runtime-environment) | **标签：** `显存优化`, `激活值`, `Offload` | **目标人群：** 显存优化学习者
+**Difficulty:** Hard | **Environment:** [CPU mainline, GPU optional](#runtime-environment) | **Tags:** `memory optimization`, `activation`, `Offload` | **Audience:** memory optimization learners
 
 > 🚀 **云端运行环境**
 >
@@ -12,100 +12,100 @@
 
 ---
 
-## 本节导读
+## Section Guide
 
-训练前向会在 GPU 上产生供反向使用的 activation。当这些中间状态接近显存预算时，activation offload 可以把暂时不用的状态移到 CPU 或 host memory，并在反向需要时取回；GPU 显存压力因而下降，但数据搬运进入训练关键路径。
+The training forward pass produces activations on the GPU for use during backward. When these intermediate states approach the memory budget, activation offload can move the states that are temporarily unused to CPU or host memory and fetch them back when backward needs them; GPU memory pressure therefore drops, but data movement enters the training critical path.
 
-本节从 activation 的设备间生命周期出发，先判断哪些状态值得搬出，再将搬运量换算为传输时间，最后完成一个预算与策略判断的 CPU 实现。可选 GPU 复测会在固定 workload 下记录显存、搬运量、时间与梯度一致性；跨对象的统一训练内存账本留到 43 节。
+This section starts from the inter-device lifecycle of activations, first decides which states are worth moving out, then converts the moved volume into transfer time, and finally completes a CPU implementation of the budget and strategy decision. The optional GPU re-measurement records memory, moved volume, time, and gradient consistency under a fixed workload; the cross-object unified training memory ledger is left to Section 43.
 
-**关键词：** `offload`, `transfer`, `bandwidth`
+**Keywords:** `offload`, `transfer`, `bandwidth`
 
 ---
 
 <a id="runtime-environment"></a>
 
-## 运行环境
+## Runtime Environment
 
-- **基础练习：** 默认使用 [`BASE-CPU`](../guide.md#base-cpu)，运行 [Step 4 的题目与测试](#mechanism-practice)。
-- **框架核对：** 使用 [`TRAIN-CPU`](../topic_discussion/backpropagation_training_mechanism/quickstart.md#train-cpu-quickstart)，完成 Step 4 后运行 [框架一致性核对](#framework-check)。
-- **GPU 实测：** 使用 `TRAIN-CUDA-MECHANISM`，按 [Step 5](#gpu-experiment) 的说明配置并运行。
-
----
-## 前置阅读
-
-**导语：** 阅读本节前，先确认你能说清 activation 为什么会在反向阶段被使用，以及 checkpoint 如何以重算减少 activation 驻留；本节将在同一训练链路中把代价从额外计算改为设备间搬运。
-
-- [09. Activation and Loss Backward | 激活与损失反向](./09_Activation_and_Loss_Backward.md)：理解 activation 如何参与反向传播。
-- [19. Activation Checkpointing | 激活检查点](./19_Activation_Checkpointing.md)：对照另一条“以重算换驻留”的激活策略。
-- [Part 01 · 03. GPU 物理架构与内存层级](../01_Hardware_Math_and_Systems/03_GPU_Architecture_and_Memory.md)：回顾 GPU 与 host 之间的数据路径和带宽层级。
+- **Basic exercises:** use [`BASE-CPU`](../guide.md#base-cpu) by default, and run the [problems and tests in Step 4](#mechanism-practice).
+- **Framework check:** use [`TRAIN-CPU`](../topic_discussion/backpropagation_training_mechanism/quickstart.md#train-cpu-quickstart), and after finishing Step 4 run the [framework conformance check](#framework-check).
+- **GPU measurement:** use `TRAIN-CUDA-MECHANISM`, and configure and run it as described in [Step 5](#gpu-experiment).
 
 ---
-## Step 1：Activation Offload 如何改变激活的生命周期
+## Prerequisite Reading
 
-Activation offload 处理的是“反向仍需要、当前暂不使用”的 activation：前向后将它从 GPU 移到 CPU 或 host memory，反向到达对应位置时再取回 GPU。activation 在整个训练过程中仍可供反向读取，变化的是它从 GPU 到 host、再回到 GPU 的驻留位置。
+**Overview:** Before reading this section, first confirm that you can explain why activations are used during the backward stage, and how checkpointing reduces activation residency through recomputation; this section changes the cost from extra computation to inter-device movement within the same training chain.
 
-以一个连续模型 Block 串为例，前向产生的 activation 先位于 GPU。这里的“冷”指反向再次读取它之前，还会经过较长一段计算；被选中的冷 activation 因而可以在等待期间暂存于 host。下表对照两条降低 GPU 驻留的路径，主图呈现 offload 的设备间移动。
+- [09. Activation and Loss Backward](./09_Activation_and_Loss_Backward.md): understand how activations participate in backward propagation.
+- [19. Activation Checkpointing](./19_Activation_Checkpointing.md): compare the other activation strategy of “trading recomputation for residency”.
+- [Part 01 · 03. GPU Physical Architecture and Memory Hierarchy](../01_Hardware_Math_and_Systems/03_GPU_Architecture_and_Memory.md): review the data path and bandwidth hierarchy between the GPU and the host.
 
-| 生命周期阶段 | Checkpointing：以重算换驻留 | Offload：以搬运换驻留 | 主要代价 |
+---
+## Step 1: How activation offload changes the activation lifecycle
+
+Activation offload deals with activations that “backward still needs but the current moment does not use”: after the forward pass it moves them from the GPU to CPU or host memory, and fetches them back to the GPU when backward reaches the corresponding position. The activations can still be read during backward throughout training; what changes is their residency location from the GPU to the host and then back to the GPU.
+
+Take a chain of consecutive model Blocks as an example: activations produced by the forward pass first reside on the GPU. Here “cold” means that a relatively long stretch of computation still passes before backward reads the activation again; the selected cold activations can therefore be temporarily stored on the host during the wait. The table below compares the two paths that reduce GPU residency, and the main figure presents the inter-device movement of offload.
+
+| Lifecycle stage | Checkpointing: trading recomputation for residency | Offload: trading movement for residency | Main cost |
 | --- | --- | --- | --- |
-| 前向产生后 | 保存 segment 边界 | 将冷 activation 从 GPU 搬到 host | GPU 驻留下降；D2H 搬运 |
-| 等待反向时 | 区段内部 activation 不驻留 | activation 暂存在 host | 重算范围；host 内存占用 |
-| 反向需要时 | 重算对应 segment | 将 activation 预取回 GPU | 重算计算量；H2D 与等待 |
+| After the forward pass produces it | Save segment boundaries | Move cold activations from the GPU to the host | GPU residency drops; D2H movement |
+| While waiting for backward | Activations inside the segment are not resident | Activations are temporarily stored on the host | Recompute range; host memory usage |
+| When backward needs it | Recompute the corresponding segment | Prefetch the activations back to the GPU | Recomputation compute volume; H2D and waiting |
 
-![Activation Offload：用带宽换 GPU 显存](../public/02_PyTorch_Algorithms/42_activation_offload.svg)
+![Activation Offload: trading bandwidth for GPU memory](../public/02_PyTorch_Algorithms/42_activation_offload.svg)
 
-## Step 2：搬运量如何转化为时间代价
+## Step 2: How the moved volume turns into a time cost
 
-Offload 是否值得，先取决于必须释放多少 GPU 空间，再取决于搬出和搬回这些状态会暴露多少等待。设当前 activation 总驻留量为 $C_{total}$、GPU activation 预算为 $C_{budget}$，最低释放量为
+Whether offload is worthwhile first depends on how much GPU space must be released, and then on how much waiting is exposed by moving these states out and back. Let the current total activation residency be $C_{total}$ and the GPU activation budget be $C_{budget}$; the minimum release volume is
 
 $$
 C_{release}=\max(C_{total}-C_{budget},0).
 $$
 
-实际策略通常按 activation 块选择对象，因此实际搬运量 $D$ 可能大于 $C_{release}$。若有效单向带宽为 $W$ 字节每秒、可被计算覆盖的时间为 $T_{overlap}$，理论往返时间和暴露时间为
+A real strategy usually selects objects by activation chunk, so the actual moved volume $D$ may be larger than $C_{release}$. If the effective one-way bandwidth is $W$ bytes per second and the time that can be covered by computation is $T_{overlap}$, the theoretical round-trip time and exposed time are
 
 $$
 T_{round}=\frac{2D}{W},\qquad
 T_{exposed}=\max(T_{round}-T_{overlap},0).
 $$
 
-容量账本用 $C_{release}$ 和 $D$ 判断能否回到预算内，时间账本用 $T_{round}$ 与 $T_{exposed}$ 区分总搬运代价和真正落在关键路径上的等待。真实值还会受到同步、预取时机和链路波动影响。
+The capacity ledger uses $C_{release}$ and $D$ to decide whether the budget can be met again, and the time ledger uses $T_{round}$ and $T_{exposed}$ to distinguish the total movement cost from the waiting that truly falls on the critical path. Real values are also affected by synchronization, prefetch timing, and link fluctuation.
 
-| 账本量 | 计算关系 | 它说明什么 | 后续用途 |
+| Ledger quantity | Computation relationship | What it explains | Subsequent use |
 | --- | --- | --- | --- |
-| 最低释放量 $C_{release}$ | $\max(C_{total}-C_{budget},0)$ | 至少需要释放多少 GPU 空间 | 判断是否需要改变 activation 驻留 |
-| 实际搬运量 $D$ | 被选中 activation 块的容量之和 | 当前计划实际移走多少状态 | 核对容量可行性并估算传输时间 |
-| 往返时间 $T_{round}$ | $2D/W$ | 不考虑重叠时的搬出与搬回代价 | 与可重叠计算窗口比较 |
-| 暴露时间 $T_{exposed}$ | $\max(T_{round}-T_{overlap},0)$ | 可能进入训练关键路径的等待 | 与显存收益共同参与策略判断 |
+| Minimum release volume $C_{release}$ | $\max(C_{total}-C_{budget},0)$ | At least how much GPU space must be released | Decide whether activation residency must change |
+| Actual moved volume $D$ | Sum of the capacities of the selected activation chunks | How much state the current plan actually moves | Check capacity feasibility and estimate transfer time |
+| Round-trip time $T_{round}$ | $2D/W$ | The cost of moving out and back without considering overlap | Compare with the overlappable compute window |
+| Exposed time $T_{exposed}$ | $\max(T_{round}-T_{overlap},0)$ | The waiting that may enter the training critical path | Join the memory benefit in the strategy decision |
 
-![Activation Offload 的容量与传输代价](../public/02_PyTorch_Algorithms/42_offload_cost_model.svg)
+![Capacity and transfer cost of Activation Offload](../public/02_PyTorch_Algorithms/42_offload_cost_model.svg)
 
-## Step 3：如何选择驻留对象并做预算决策
+## Step 3: How to select resident objects and make a budget decision
 
-真实训练中的 offload 调度器会结合状态何时再被反向读取、链路带宽和可用 host 内存，决定何时搬出、何时预取回 GPU，并尽量让搬运与计算重叠。本节先从可搬运且距下一次使用较远的 activation 中选择候选，再检查搬出后是否回到 GPU 预算内；`reuse_delay_layers` 只是近似冷热程度的教学字段。
+In real training, an offload scheduler combines when a state will next be read by backward, the link bandwidth, and the available host memory to decide when to move out and when to prefetch back to the GPU, and tries to overlap movement with computation. This section first selects candidates from the activations that can be moved and are farther from their next use, then checks whether the GPU budget is met after moving them out; `reuse_delay_layers` is only a teaching field approximating how cold or hot an activation is.
 
-预算可行不等于值得采用：还要将节省比例与理论传输时间一起判断。下面的表格把候选选择、容量核对、搬运估算和策略输出组织为同一条决策链。
+A feasible budget does not mean the strategy is worth adopting: the saving ratio must be judged together with the theoretical transfer time. The table below organizes candidate selection, capacity checking, movement estimation, and strategy output into one decision chain.
 
-| 决策环节 | 需要回答的问题 | 本题中的观察量 | 读数如何解释 |
+| Decision step | Question to answer | Observation in this problem | How to read it |
 | --- | --- | --- | --- |
-| 选择对象 | 哪些激活距离下一次使用较远，且允许搬运？ | 激活冷热程度、是否允许搬运 | 越冷越适合优先评估，但不等于真实调度顺序 |
-| 计算容量 | 搬出后 GPU 是否回到预算内？ | 保留量、超预算量 | 仍然超预算表示当前计划不可行 |
-| 计算搬运 | 为释放空间需要搬多少数据、多久？ | 搬运量、单程与往返理论时间 | 不包含重叠、同步与真实链路波动 |
-| 输出策略 | 节省比例和传输代价是否达到教学阈值？ | 可行性、节省比例、策略判断 | 输出当前预算模型下的 `accept / tune / reject` |
+| Select objects | Which activations are farther from their next use and allowed to be moved? | How cold or hot the activations are, and whether movement is allowed | Colder ones are better to evaluate first, but this is not the real scheduling order |
+| Compute capacity | Does the GPU return within budget after moving out? | Kept volume and over-budget volume | Still over budget means the current plan is infeasible |
+| Compute movement | How much data must be moved to release space, and for how long? | Moved volume, one-way and round-trip theoretical time | Does not include overlap, synchronization, or real link fluctuation |
+| Output strategy | Do the saving ratio and transfer cost reach the teaching thresholds? | Feasibility, saving ratio, strategy decision | Outputs `accept / tune / reject` under the current budget model |
 
-![Activation Offload 的搬出与预取时间线](../public/02_PyTorch_Algorithms/42_offload_schedule_timeline.svg)
+![Activation Offload move-out and prefetch timeline](../public/02_PyTorch_Algorithms/42_offload_schedule_timeline.svg)
 
 <a id="mechanism-practice"></a>
 
-## Step 4：实现 activation 选择与搬运预算
+## Step 4: Implement activation selection and the movement budget
 
-题目区提供激活块、候选排序和 checkpoint 对照骨架。学习者完成实际搬出量、理论往返时间和 offload 策略三个机制；测试分别覆盖容量预算、单位换算、非法带宽以及 `accept / tune / reject`。
+The problem area provides the skeleton for activation chunks, candidate ordering, and the checkpoint comparison. The learner implements three mechanisms: the actual moved-out volume, the theoretical round-trip time, and the offload strategy; the tests cover the capacity budget, unit conversion, invalid bandwidth, and `accept / tune / reject` respectively.
 
-| TODO / 函数 | 学习者完成的机制 | 必须满足的约束 | 测试证据 |
+| TODO / function | Mechanism the learner implements | Constraint that must be satisfied | Test evidence |
 |---|---|---|---|
-| TODO 1 · `summarize_activation_offload` | 计算预算下实际搬出的 activation 字节数 | 搬出量来自总驻留量与保留量之差 | 预算可行性、候选顺序与尾部压力 |
-| TODO 2 · `estimate_round_trip_transfer_ms` | 将搬运字节和带宽换算为往返时间 | 统一 GiB/s 与 ms，拒绝非法带宽 | 零值、单位换算与异常输入 |
-| TODO 3 · `recommend_offload_policy` | 联合容量收益与搬运代价形成策略 | 先判断预算可行性，再区分采用、调优和拒绝 | 三类决策及阈值边界 |
+| TODO 1 · `summarize_activation_offload` | Compute the activation bytes actually moved out under the budget | The moved-out volume comes from the difference between total residency and kept volume | Budget feasibility, candidate order, and tail pressure |
+| TODO 2 · `estimate_round_trip_transfer_ms` | Convert moved bytes and bandwidth into round-trip time | Unify GiB/s and ms, and reject invalid bandwidth | Zero values, unit conversion, and invalid inputs |
+| TODO 3 · `recommend_offload_policy` | Combine capacity benefit and movement cost into a strategy | Judge budget feasibility first, then distinguish adopt, tune, and reject | The three decision classes and threshold boundaries |
 
 ```python
 from dataclasses import dataclass
@@ -115,21 +115,21 @@ from dataclasses import dataclass
 ```python
 @dataclass
 class ActivationChunkSpec:
-    """描述一个用于预算模拟的激活块。
+    """Describe an activation chunk used for budget simulation.
 
-    这里只记录选择依据和理论大小，不代表真实 CUDA tensor，也不包含 pinned memory、
-    异步拷贝或实际生命周期。"""
-    name: str  # 激活块名称，便于解释最终搬出/保留了谁
-    bytes_: int  # 激活块大小，单位 byte
-    reuse_delay_layers: int  # 距离下一次使用的预计层数，越大越冷
-    offloadable: bool = True  # 是否允许本策略搬出
+    It records only the selection basis and the theoretical size, does not represent a real CUDA tensor, and does not include pinned memory,
+    asynchronous copy, or the actual lifecycle."""
+    name: str  # Activation chunk name, making it easy to explain who is finally moved out or kept
+    bytes_: int  # Activation chunk size, in bytes
+    reuse_delay_layers: int  # Estimated number of layers until the next use; larger means colder
+    offloadable: bool = True  # Whether this strategy is allowed to move it out
 
 @dataclass
 class ActivationOffloadSummary:
-    """记录一次 offload 预算计划的容量、传输和可行性结果。
+    """Record the capacity, transfer, and feasibility results of one offload budget plan.
 
-    `transfer_ms` 是单程理论时间；真实训练还要测量搬回、同步和重叠。
-    `feasible` 只表示当前不可搬运状态没有超过 GPU 激活预算。"""
+    `transfer_ms` is the one-way theoretical time; real training also measures the move back, synchronization, and overlap.
+    `feasible` only means that the currently non-movable states do not exceed the GPU activation budget."""
     total_bytes: int
     gpu_budget_bytes: int
     kept_bytes: int
@@ -144,15 +144,15 @@ class ActivationOffloadSummary:
 
 
 def summarize_activation_offload(chunks, gpu_budget_bytes, bandwidth_gbps=12.0):
-    """汇总一次 activation offload 预算计划，不执行真实 tensor 搬运。
+    """Summarize one activation offload budget plan without performing real tensor movement.
 
     Args:
-        chunks: ActivationChunkSpec 或等价 dict 的序列。
-        gpu_budget_bytes: 允许保留在 GPU 的 activation 预算，单位 byte。
-        bandwidth_gbps: 理论有效带宽，代码按 GiB/s 解释。
+        chunks: A sequence of ActivationChunkSpec or equivalent dicts.
+        gpu_budget_bytes: The activation budget allowed to remain on the GPU, in bytes.
+        bandwidth_gbps: Theoretical effective bandwidth; the code interprets it as GiB/s.
 
     Returns:
-        ActivationOffloadSummary；feasible 表示不可搬运对象也没有超预算。
+        ActivationOffloadSummary; feasible means that even the non-movable objects do not exceed the budget.
     """
     if gpu_budget_bytes <= 0:
         raise ValueError("gpu_budget_bytes must be positive")
@@ -194,9 +194,9 @@ def summarize_activation_offload(chunks, gpu_budget_bytes, bandwidth_gbps=12.0):
     kept_names = [c.name for c in normalized if c.name not in offloaded_names]
 
     # ==========================================
-    # TODO 1：计算实际搬出量
-    # 作用：用搬出前后的 GPU 驻留量得到本次计划转移的字节数。
-    # offloaded_bytes = ???  # total_bytes 与 kept_bytes 的差
+    # TODO 1: Compute the actual moved-out volume
+    # Purpose: use the GPU residency before and after moving out to obtain the bytes this plan transfers.
+    # offloaded_bytes = ???  # The difference between total_bytes and kept_bytes
     # ==========================================
     overflow_bytes = max(kept_bytes - gpu_budget_bytes, 0)
     feasible = overflow_bytes == 0
@@ -221,40 +221,40 @@ def summarize_activation_offload(chunks, gpu_budget_bytes, bandwidth_gbps=12.0):
 
 
 def estimate_round_trip_transfer_ms(offloaded_bytes: int, bandwidth_gbps: float):
-    """估算 activation 搬出 GPU 再搬回的理论时间，不执行真实 copy。
+    """Estimate the theoretical time to move activations out of the GPU and back, without performing a real copy.
 
     Args:
-        offloaded_bytes: 单次搬运的数据量，单位 byte。
-        bandwidth_gbps: 假设有效带宽，代码按 GiB/s 解释。
+        offloaded_bytes: The amount of data in a single movement, in bytes.
+        bandwidth_gbps: The assumed effective bandwidth; the code interprets it as GiB/s.
 
     Returns:
-        搬出加搬回的理论时间，单位 ms；不包含同步和重叠效果。"""
+        The theoretical time of moving out plus moving back, in ms; does not include synchronization or overlap effects."""
     if offloaded_bytes < 0:
         raise ValueError("offloaded_bytes must be non-negative")
     if bandwidth_gbps <= 0:
         raise ValueError("bandwidth_gbps must be positive")
 
     # ==========================================
-    # TODO 2: 计算往返搬运时间
-    # 作用：把一次搬出和一次搬回的理论代价合并为毫秒。
-    # 输入：offloaded_bytes（单程数据量，byte）和 bandwidth_gbps（按 GiB/s 解释）。
-    # 计算：单程为 bytes / (bandwidth_gbps * 2**30)，往返乘以 2；输入为 0 时返回 0.0。
-    # one_way_ms = ???  # 单程理论时间，单位 ms
-    # return_ms = ???   # 搬出加搬回的理论时间，单位 ms
+    # TODO 2: Compute the round-trip movement time
+    # Purpose: combine the theoretical cost of one move out and one move back into milliseconds.
+    # Inputs: offloaded_bytes (one-way data volume, bytes) and bandwidth_gbps (interpreted as GiB/s).
+    # Computation: one way is bytes / (bandwidth_gbps * 2**30), the round trip multiplies by 2; return 0.0 when the input is 0.
+    # one_way_ms = ???  # One-way theoretical time, in ms
+    # return_ms = ???   # Theoretical time of moving out plus moving back, in ms
     # ==========================================
     return round(return_ms, 2)
 
 
 def recommend_offload_policy(summary: ActivationOffloadSummary, min_saved_ratio=0.25, max_transfer_ms=60.0):
-    """根据教学阈值返回策略建议。
+    """Return a strategy recommendation based on the teaching thresholds.
 
     Args:
-        summary: summarize_activation_offload 返回的预算摘要。
-        min_saved_ratio: 教学用最低显存节省比例。
-        max_transfer_ms: 教学用单程理论传输时间上限。
+        summary: The budget summary returned by summarize_activation_offload.
+        min_saved_ratio: The minimum memory saving ratio for teaching purposes.
+        max_transfer_ms: The one-way theoretical transfer time ceiling for teaching purposes.
 
     Returns:
-        'accept'、'tune' 或 'reject'；不代表真实工程决策。
+        'accept', 'tune', or 'reject'; does not represent a real engineering decision.
     """
     if summary.offloaded_bytes <= 0:
         return "reject"
@@ -264,13 +264,13 @@ def recommend_offload_policy(summary: ActivationOffloadSummary, min_saved_ratio=
     if not summary.feasible:
         return "reject"
     # ==========================================
-    # TODO 3: 补全策略判断逻辑
-    # 作用：根据预算可行性、显存节省比例和理论传输时间输出策略建议。
-    # 顺序：先 reject 不可行或无收益方案；再判断严格阈值 accept；最后判断放宽阈值 tune，其余 reject。
-    # 输出：只能是 accept、tune 或 reject；这是教学决策，不是真实 GPU 结论。
+    # TODO 3: Complete the strategy decision logic
+    # Purpose: output a strategy recommendation based on budget feasibility, memory saving ratio, and theoretical transfer time.
+    # Order: first reject infeasible or unprofitable plans; then judge the strict threshold for accept; finally judge the relaxed threshold for tune, and reject the rest.
+    # Output: only accept, tune, or reject; this is a teaching decision, not a real GPU conclusion.
     # ==========================================
-    # meets_strict = ???  # 同时满足节省比例与单程传输时间的严格阈值
-    # meets_relaxed = ??? # 同时满足放宽后节省比例与传输时间阈值
+    # meets_strict = ???  # Strict thresholds that satisfy both the saving ratio and the one-way transfer time
+    # meets_relaxed = ??? # Satisfy both the relaxed saving ratio and the transfer time thresholds
     # if meets_strict:
     #     return "accept"
     # if meets_relaxed:
@@ -280,19 +280,19 @@ def recommend_offload_policy(summary: ActivationOffloadSummary, min_saved_ratio=
 
 
 def compare_offload_vs_checkpointing(offload_summary: ActivationOffloadSummary, checkpoint_saved_bytes, checkpoint_extra_ms):
-    """用理论节省字节数除以理论额外代价做教学比较。
+    """Make a teaching comparison by dividing the theoretical saved bytes by the theoretical extra cost.
 
     Args:
-        offload_summary: offload 预算摘要。
-        checkpoint_saved_bytes: checkpoint 理论节省字节数。
-        checkpoint_extra_ms: checkpoint 理论额外时间，单位 ms。
+        offload_summary: The offload budget summary.
+        checkpoint_saved_bytes: The theoretical bytes saved by checkpointing.
+        checkpoint_extra_ms: The theoretical extra time of checkpointing, in ms.
 
     Returns:
-        包含两种 score 和 preferred 的字典；不替代真实 benchmark。
+        A dict containing the two scores and preferred; does not replace a real benchmark.
     """
     if checkpoint_saved_bytes < 0 or checkpoint_extra_ms < 0:
         raise ValueError("checkpoint values must be non-negative")
-    # 对照函数已完整给出：它只统一两条路线的教学成本口径。
+    # The comparison function is fully provided: it only unifies the teaching cost basis of the two routes.
     offload_score = offload_summary.offloaded_bytes / max(offload_summary.transfer_ms, 1e-6)
     checkpoint_score = checkpoint_saved_bytes / max(checkpoint_extra_ms, 1e-6)
     preferred = "offload" if offload_score >= checkpoint_score else "checkpointing"
@@ -304,17 +304,17 @@ def compare_offload_vs_checkpointing(offload_summary: ActivationOffloadSummary, 
 
 ```
 
-## 测试
+## Test
 
-运行下方 CPU 机制测试，检查 offload 候选选择、预算与传输账本、策略判断和 checkpoint 对照是否一致。
+Run the CPU mechanism tests below to check that offload candidate selection, the budget and transfer ledger, the strategy decision, and the checkpoint comparison are consistent.
 
 ```python
-# 测试设计：以同一组 activation 元数据验证四段机制链。
-# TODO 1 容量变化 → TODO 2 往返时间 → TODO 3 策略分支；最后检查完整给出的 checkpoint 对照。
+# Test design: verify the four-stage mechanism chain with the same set of activation metadata.
+# TODO 1 capacity change → TODO 2 round-trip time → TODO 3 strategy branch; finally check the fully provided checkpoint comparison.
 
 
 def build_activation_fixture():
-    """返回所有机制测试共用的 activation 元数据。"""
+    """Return the activation metadata shared by all mechanism tests."""
     return [
         ActivationChunkSpec("embed", 256 * 1024 * 1024, 0),
         ActivationChunkSpec("mid_a", 192 * 1024 * 1024, 2),
@@ -324,7 +324,7 @@ def build_activation_fixture():
 
 
 def test_offload_ledger(chunks):
-    """TODO 1：验证候选顺序、容量账本与输入契约。"""
+    """TODO 1: Verify the candidate order, capacity ledger, and input contract."""
     summary = summarize_activation_offload(
         chunks, gpu_budget_bytes=384 * 1024 * 1024, bandwidth_gbps=8.0
     )
@@ -366,7 +366,7 @@ def test_offload_ledger(chunks):
 
 
 def test_round_trip_cost(summary):
-    """TODO 2：验证单程字节量到往返时间的换算。"""
+    """TODO 2: Verify the conversion from one-way bytes to round-trip time."""
     assert estimate_round_trip_transfer_ms(summary.offloaded_bytes, 8.0) == 85.94
     assert estimate_round_trip_transfer_ms(0, 8.0) == 0.0
     for args in [(-1, 8.0), (1, 0.0)]:
@@ -379,7 +379,7 @@ def test_round_trip_cost(summary):
 
 
 def test_offload_policy(chunks, summary, blocked):
-    """TODO 3：验证 accept、tune、reject 三条策略分支。"""
+    """TODO 3: Verify the three strategy branches accept, tune, and reject."""
     assert recommend_offload_policy(summary) == "accept"
     assert recommend_offload_policy(blocked) == "reject"
 
@@ -407,7 +407,7 @@ def test_offload_policy(chunks, summary, blocked):
 
 
 def test_offload_vs_checkpointing(summary):
-    """验证完整给出的对照函数采用同一教学成本口径。"""
+    """Verify that the fully provided comparison function uses the same teaching cost basis."""
     better_offload = compare_offload_vs_checkpointing(
         summary, checkpoint_saved_bytes=300 * 1024 * 1024, checkpoint_extra_ms=80.0
     )
@@ -427,7 +427,7 @@ def test_offload_vs_checkpointing(summary):
 
 
 def run_activation_offload_tests():
-    """按机制顺序运行容量、传输、策略和路线对照测试。"""
+    """Run the capacity, transfer, strategy, and route comparison tests in mechanism order."""
     try:
         chunks = build_activation_fixture()
         summary, blocked = test_offload_ledger(chunks)
@@ -446,24 +446,24 @@ def run_activation_offload_tests():
 run_activation_offload_tests()
 ```
 
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 ```python
 @dataclass
 class ActivationChunkSpec:
-    name: str  # 激活块名称，便于解释最终搬出/保留了谁
-    bytes_: int  # 激活块大小，单位 byte
-    reuse_delay_layers: int  # 距离下一次使用的预计层数，越大越冷
-    offloadable: bool = True  # 是否允许本策略搬出
+    name: str  # Activation chunk name, making it easy to explain who is finally moved out or kept
+    bytes_: int  # Activation chunk size, in bytes
+    reuse_delay_layers: int  # Estimated number of layers until the next use; larger means colder
+    offloadable: bool = True  # Whether this strategy is allowed to move it out
 
 @dataclass
 class ActivationOffloadSummary:
-    """记录一次 offload 预算计划的容量、传输和可行性结果。
+    """Record the capacity, transfer, and feasibility results of one offload budget plan.
 
-    `transfer_ms` 是单程理论时间；真实训练还要测量搬回、同步和重叠。
-    `feasible` 只表示当前不可搬运状态没有超过 GPU 激活预算。"""
+    `transfer_ms` is the one-way theoretical time; real training also measures the move back, synchronization, and overlap.
+    `feasible` only means that the currently non-movable states do not exceed the GPU activation budget."""
     total_bytes: int
     gpu_budget_bytes: int
     kept_bytes: int
@@ -478,15 +478,15 @@ class ActivationOffloadSummary:
 
 
 def summarize_activation_offload(chunks, gpu_budget_bytes, bandwidth_gbps=12.0):
-    """汇总一次 activation offload 预算计划，不执行真实 tensor 搬运。
+    """Summarize one activation offload budget plan without performing real tensor movement.
 
     Args:
-        chunks: ActivationChunkSpec 或等价 dict 的序列。
-        gpu_budget_bytes: GPU activation 预算，单位 byte。
-        bandwidth_gbps: 理论有效带宽，代码按 GiB/s 解释。
+        chunks: A sequence of ActivationChunkSpec or equivalent dicts.
+        gpu_budget_bytes: The GPU activation budget, in bytes.
+        bandwidth_gbps: Theoretical effective bandwidth; the code interprets it as GiB/s.
 
     Returns:
-        ActivationOffloadSummary；feasible 表示最终保留量未超过预算。
+        ActivationOffloadSummary; feasible means the final kept volume does not exceed the budget.
     """
     if gpu_budget_bytes <= 0:
         raise ValueError("gpu_budget_bytes must be positive")
@@ -528,10 +528,10 @@ def summarize_activation_offload(chunks, gpu_budget_bytes, bandwidth_gbps=12.0):
     kept_names = [c.name for c in normalized if c.name not in offloaded_names]
 
     # ==========================================
-    # TODO 1（容量变化）：计算选择前后减少的 GPU 驻留字节。
+    # TODO 1 (capacity change): Compute the GPU resident bytes reduced before and after the selection.
     overflow_bytes = max(kept_bytes - gpu_budget_bytes, 0)
     feasible = overflow_bytes == 0
-    # TODO 1：计算实际搬出的 activation 字节数。
+    # TODO 1: Compute the activation bytes actually moved out.
     offloaded_bytes = total_bytes - kept_bytes
     transfer_ms = offloaded_bytes / (bandwidth_gbps * (1024 ** 3)) * 1000 if offloaded_bytes else 0.0
     pressure_ratio = total_bytes / gpu_budget_bytes
@@ -553,36 +553,36 @@ def summarize_activation_offload(chunks, gpu_budget_bytes, bandwidth_gbps=12.0):
 
 
 def estimate_round_trip_transfer_ms(offloaded_bytes: int, bandwidth_gbps: float):
-    """估算 activation 搬出 GPU 再搬回的理论时间，不执行真实 copy。
+    """Estimate the theoretical time to move activations out of the GPU and back, without performing a real copy.
 
     Args:
-        offloaded_bytes: 单次搬运的数据量，单位 byte。
-        bandwidth_gbps: 假设有效带宽，代码按 GiB/s 解释。
+        offloaded_bytes: The amount of data in a single movement, in bytes.
+        bandwidth_gbps: The assumed effective bandwidth; the code interprets it as GiB/s.
 
     Returns:
-        搬出加搬回的理论时间，单位 ms；不包含同步和重叠效果。"""
+        The theoretical time of moving out plus moving back, in ms; does not include synchronization or overlap effects."""
     if offloaded_bytes < 0:
         raise ValueError("offloaded_bytes must be non-negative")
     if bandwidth_gbps <= 0:
         raise ValueError("bandwidth_gbps must be positive")
-    # TODO 2: 计算往返搬运时间
-    # 先计算单程时间，再将搬出和搬回两次代价合并为 return_ms。
+    # TODO 2: Compute the round-trip movement time
+    # Compute the one-way time first, then combine the move-out and move-back costs into return_ms.
     one_way_ms = offloaded_bytes / (bandwidth_gbps * (1024 ** 3)) * 1000
-    # TODO 2：合并一次搬出与一次搬回的理论时间。
+    # TODO 2: Combine the theoretical time of one move out and one move back.
     return_ms = 2 * one_way_ms
     return round(return_ms, 2)
 
 
 def recommend_offload_policy(summary: ActivationOffloadSummary, min_saved_ratio=0.25, max_transfer_ms=60.0):
-    """根据教学阈值返回策略建议。
+    """Return a strategy recommendation based on the teaching thresholds.
 
     Args:
-        summary: summarize_activation_offload 返回的预算摘要。
-        min_saved_ratio: 教学用最低显存节省比例。
-        max_transfer_ms: 教学用单程理论传输时间上限。
+        summary: The budget summary returned by summarize_activation_offload.
+        min_saved_ratio: The minimum memory saving ratio for teaching purposes.
+        max_transfer_ms: The one-way theoretical transfer time ceiling for teaching purposes.
 
     Returns:
-        'accept'、'tune' 或 'reject'；不代表真实工程决策。
+        'accept', 'tune', or 'reject'; does not represent a real engineering decision.
     """
     if summary.offloaded_bytes <= 0:
         return "reject"
@@ -590,12 +590,12 @@ def recommend_offload_policy(summary: ActivationOffloadSummary, min_saved_ratio=
         raise ValueError("policy thresholds must be non-negative")
 
     # ==========================================
-    # TODO 3: 补全策略判断逻辑
-    # 顺序：先 reject 不可行或无收益方案，再判断严格阈值 accept，最后判断放宽阈值 tune。
+    # TODO 3: Complete the strategy decision logic
+    # Order: first reject infeasible or unprofitable plans, then judge the strict threshold for accept, and finally the relaxed threshold for tune.
     # ==========================================
     if not summary.feasible:
         return "reject"
-    # TODO 3：判断是否同时满足节省比例与单程传输时间的严格阈值。
+    # TODO 3: Judge whether both the saving ratio and the one-way transfer time meet the strict thresholds.
     meets_strict = (
         summary.kept_bytes <= summary.gpu_budget_bytes
         and summary.saved_ratio >= min_saved_ratio
@@ -603,7 +603,7 @@ def recommend_offload_policy(summary: ActivationOffloadSummary, min_saved_ratio=
     )
     if meets_strict:
         return "accept"
-    # TODO 3：判断收益或传输代价接近阈值的待调优方案。
+    # TODO 3: Judge the plans to be tuned whose benefit or transfer cost is close to the thresholds.
     meets_relaxed = summary.saved_ratio >= min_saved_ratio / 2 and summary.transfer_ms <= max_transfer_ms * 2
     if meets_relaxed:
         return "tune"
@@ -612,20 +612,20 @@ def recommend_offload_policy(summary: ActivationOffloadSummary, min_saved_ratio=
 
 
 def compare_offload_vs_checkpointing(offload_summary: ActivationOffloadSummary, checkpoint_saved_bytes, checkpoint_extra_ms):
-    """用理论节省字节数除以理论额外代价做教学比较。
+    """Make a teaching comparison by dividing the theoretical saved bytes by the theoretical extra cost.
 
     Args:
-        offload_summary: offload 预算摘要。
-        checkpoint_saved_bytes: checkpoint 理论节省字节数。
-        checkpoint_extra_ms: checkpoint 理论额外时间，单位 ms。
+        offload_summary: The offload budget summary.
+        checkpoint_saved_bytes: The theoretical bytes saved by checkpointing.
+        checkpoint_extra_ms: The theoretical extra time of checkpointing, in ms.
 
     Returns:
-        包含两种 score 和 preferred 的字典；不替代真实 benchmark。
+        A dict containing the two scores and preferred; does not replace a real benchmark.
     """
     if checkpoint_saved_bytes < 0 or checkpoint_extra_ms < 0:
         raise ValueError("checkpoint values must be non-negative")
-    # 完整对照：比较两条路线的“理论节省字节数 / 理论额外时间” score。
-    # 该 score 仅用于当前模拟配置排序，不等于真实吞吐或端到端收益。
+    # Full comparison: compare the “theoretical saved bytes / theoretical extra time” score of the two routes.
+    # This score is only used to rank the current simulated configurations and does not equal real throughput or end-to-end benefit.
     offload_score = offload_summary.offloaded_bytes / max(offload_summary.transfer_ms, 1e-6)
     checkpoint_score = checkpoint_saved_bytes / max(checkpoint_extra_ms, 1e-6)
     preferred = "offload" if offload_score >= checkpoint_score else "checkpointing"
@@ -636,37 +636,37 @@ def compare_offload_vs_checkpointing(offload_summary: ActivationOffloadSummary, 
     }
 ```
 
-### 解析
+### Analysis
 
-#### TODO 1：计算实际搬出量
+#### TODO 1: Compute the actual moved-out volume
 
-- 用 `total_bytes - kept_bytes` 得到本次计划搬出的 activation 字节数。
-- 单程 `transfer_ms`、预算压力和节省比例由骨架统一计算，学习者只负责选择结果对应的容量变化。
+- Use `total_bytes - kept_bytes` to obtain the number of activation bytes this plan moves out.
+- The one-way `transfer_ms`, the budget pressure, and the saving ratio are computed uniformly by the skeleton; the learner is only responsible for the capacity change corresponding to the selection result.
 
-#### TODO 2：估算往返搬运时间
+#### TODO 2: Estimate the round-trip movement time
 
-- 单程时间由字节数除以 GiB/s 带宽得到，搬出与搬回各发生一次，因此往返时间约为单程的两倍。
-- 这里不包含 pinned memory、异步 copy、传输重叠或同步调度。
+- The one-way time is obtained by dividing the byte count by the GiB/s bandwidth; moving out and moving back each happen once, so the round-trip time is about twice the one-way time.
+- This does not include pinned memory, asynchronous copy, transfer overlap, or synchronization scheduling.
 
-#### TODO 3：形成预算策略
+#### TODO 3: Form the budget strategy
 
-- 先拒绝没有搬出 activation 或仍超预算的计划，再用节省比例与理论传输时间区分 `accept`、`tune` 与 `reject`。
+- First reject plans that move out no activations or are still over budget, then use the saving ratio and theoretical transfer time to distinguish `accept`, `tune`, and `reject`.
 
-#### Checkpoint 对照：统一成本口径
+#### Checkpoint comparison: unified cost basis
 
-- 两条路线均使用“理论节省字节数 / 理论额外时间”的分数排序。
-- 该分数用于比较当前配置下的容量—时间交换，不单独决定最终采用策略。
+- Both routes are ranked by the “theoretical saved bytes / theoretical extra time” score.
+- The score is used to compare the capacity–time trade-off under the current configuration and does not alone decide the final adopted strategy.
 <a id="framework-check"></a>
 
-## 框架一致性核对（可选）
+## Framework Conformance Check (Optional)
 
-下面在同一输入和计算图上比较普通反向与 PyTorch `saved_tensors_hooks` 替换路径，核对保存张量是否经过 pack/unpack，以及替换后输出和梯度是否保持一致。
+The following compares the ordinary backward pass with the PyTorch `saved_tensors_hooks` replacement path on the same input and computation graph, checking whether saved tensors go through pack/unpack and whether the output and gradients stay consistent after the replacement.
 
-| 核对对象 | 本节实现 | 成熟框架入口 | 通过条件 |
+| Check target | This section's implementation | Mature framework entry point | Pass condition |
 | --- | --- | --- | --- |
-| 保存状态入口 | activation 候选与搬运账本 | `torch.autograd.graph.saved_tensors_hooks` | 至少捕获一个反向保存张量，且 pack/unpack 次数一致 |
-| 保存容量 | activation 字节数汇总 | hook 中的 `numel × element_size` | 捕获字节数为正，并与记录逐项求和一致 |
-| 计算语义 | resident 路径输出与梯度 | hook 替换保存张量后的输出与梯度 | 相同输入下输出和输入梯度一致 |
+| Saved-state entry point | activation candidates and the movement ledger | `torch.autograd.graph.saved_tensors_hooks` | At least one backward saved tensor is captured, and the pack/unpack counts match |
+| Saved capacity | activation byte summary | `numel × element_size` in the hook | The captured byte count is positive and matches the item-by-item sum of the records |
+| Computation semantics | output and gradients of the resident path | output and gradients after the hook replaces the saved tensors | Under the same input, the output and input gradients match |
 
 ```python
 from importlib.metadata import version
@@ -675,7 +675,7 @@ import torch
 
 
 def check_activation_offload_framework_conformance():
-    """核对 saved-tensor hook 的保存入口、字节账本与反向语义。"""
+    """Check the saved-state entry point, byte ledger, and backward semantics of the saved-tensor hook."""
     torch.manual_seed(42)
     weight = torch.randn(8, 8)
     resident_input = torch.randn(4, 8, requires_grad=True)
@@ -730,55 +730,55 @@ framework_check
 
 <a id="gpu-experiment"></a>
 
-## Step 5：可选 GPU 实验——Activation Offload 显存—时间对照
+## Step 5: Optional GPU Experiment — Activation Offload Memory–Time Comparison
 
-CPU 题目确认容量账本、传输时间和策略门槛；GPU 实验进一步比较 activation 驻留与 saved-tensor hook 搬运路径的梯度、峰值显存、传输量和训练 step 时间。
+The CPU problems confirm the capacity ledger, transfer time, and strategy thresholds; the GPU experiment further compares the gradients, peak memory, transfer volume, and training step time of the activation-resident path and the saved-tensor hook movement path.
 
-| 学习问题 | CPU 已确认 | GPU 要确认与后续使用 |
+| Learning question | Already confirmed on CPU | To confirm on GPU and use later |
 | --- | --- | --- |
-| 激活卸载能否用可接受的搬运时间降低真实 GPU 峰值 | 可卸载容量、理论往返时间和策略门槛 | 保存状态是否真实发生 D2H/H2D、输出/梯度是否一致，以及容量收益是否覆盖同步搬运代价；结果可进入组合策略复测 |
+| Whether activation offload can lower the real GPU peak with acceptable movement time | Offloadable capacity, theoretical round-trip time, and strategy thresholds | Whether saved states really undergo D2H/H2D, whether outputs/gradients match, and whether the capacity benefit covers the synchronous movement cost; the result can enter a combined-strategy re-measurement |
 
-#### 5.1 环境与固定工作负载
+#### 5.1 Environment and Fixed Workload
 
-本实验使用 `TRAIN-CUDA-MECHANISM`。首次运行先完成[专题 Quickstart](../topic_discussion/backpropagation_training_mechanism/quickstart.md#train-cuda-mechanism-quickstart)，已有环境需先通过同名 Profile 预检。本页下载固定的 Qwen2.5-0.5B checkpoint，以固定文本构造训练批次，不下载外部数据集。
+This experiment uses `TRAIN-CUDA-MECHANISM`. On the first run, complete the [topic Quickstart](../topic_discussion/backpropagation_training_mechanism/quickstart.md#train-cuda-mechanism-quickstart) first; an existing environment must first pass the Profile pre-check of the same name. This page downloads a fixed Qwen2.5-0.5B checkpoint and constructs training batches from fixed text; it does not download an external dataset.
 
-| 配置层 | 本节固定口径 | 修改规则 |
+| Configuration layer | Fixed basis in this section | Modification rule |
 | --- | --- | --- |
-| 运行环境 | 单张 CUDA GPU；`TRAIN-CUDA-MECHANISM`；CPU 可接收卸载张量 | Profile 预检未返回 `status=ok` 时停止实验 |
-| 资源档位 | 建议至少 8 GiB GPU 与 16 GiB 主机内存 | resident 与 offload 都必须成功；显存或内存不足时依次减小序列长度和 batch，并使用新标签 |
-| 工作负载 | `Qwen/Qwen2.5-0.5B`；batch 2；序列长度 512 | 改变模型、commit、长度或重复次数后使用新的运行标签 |
-| 配对变量 | GPU 驻留 → 非参数反向保存张量同步卸载到 CPU | 共用模型状态、输入、dtype、损失和随机种子 |
-| 测量方法 | loss/全局梯度范数差异；D2H/H2D；step median/P95；峰值显存 | 先过正确性门槛，再解释容量与搬运代价 |
-| 结果资产 | `benchmarks/results/train_activation_offload/<semantic_id>_<run_label>.json` | 正式复测使用唯一标签并保留旧结果 |
+| Runtime environment | A single CUDA GPU; `TRAIN-CUDA-MECHANISM`; the CPU can receive offloaded tensors | Stop the experiment when the Profile pre-check does not return `status=ok` |
+| Resource tier | At least 8 GiB GPU and 16 GiB host memory recommended | Both resident and offload must succeed; when GPU memory or host memory is insufficient, reduce the sequence length and batch in order and use a new label |
+| Workload | `Qwen/Qwen2.5-0.5B`; batch 2; sequence length 512 | Use a new run label after changing the model, commit, length, or repeat count |
+| Paired variable | GPU resident → non-parameter backward saved tensors synchronously offloaded to CPU | Share the model state, input, dtype, loss, and random seed |
+| Measurement method | loss / global gradient norm difference; D2H/H2D; step median/P95; peak memory | Pass the correctness gate first, then explain the capacity and movement cost |
+| Result asset | `benchmarks/results/train_activation_offload/<semantic_id>_<run_label>.json` | Formal re-measurement uses a unique label and keeps the old results |
 
 
 ```python
-RUN_MODE = "dry_run"  # 默认值 dry_run：只核对配置；改为 real_gpu 执行真实 GPU 矩阵。
-RUN_LABEL = "default"  # 默认值 default；正式复测改为唯一标签，已验证结果使用 b2s512_default1。
-PROFILE_ID = "TRAIN-CUDA-MECHANISM"  # 默认环境 Profile；本节不支持与其他专题环境混装。
-SEMANTIC_ID = "TRAIN-OFFLOAD"  # 默认稳定机制 ID；结果聚合与跨页引用均使用该值。
-MODEL_ID = "Qwen/Qwen2.5-0.5B"  # 默认真实模型；四节共用同一 checkpoint。
-MODEL_REVISION = "main"  # 默认请求主分支；5.2 会解析并记录不可变 commit。
-LOCAL_FILES_ONLY = False  # 默认值 False：允许首次下载；确认相同 commit 已缓存后可改为 True。
+RUN_MODE = "dry_run"  # Default dry_run: only check the configuration; change to real_gpu to run the real GPU matrix.
+RUN_LABEL = "default"  # Default default; formal re-measurement uses a unique label, and the verified result uses b2s512_default1.
+PROFILE_ID = "TRAIN-CUDA-MECHANISM"  # Default environment Profile; this section does not support mixing it with other topic environments.
+SEMANTIC_ID = "TRAIN-OFFLOAD"  # Default stable mechanism ID; result aggregation and cross-page references both use this value.
+MODEL_ID = "Qwen/Qwen2.5-0.5B"  # Default real model; the four sections share the same checkpoint.
+MODEL_REVISION = "main"  # Default request for the main branch; 5.2 resolves and records the immutable commit.
+LOCAL_FILES_ONLY = False  # Default False: allows the first download; after confirming that the same commit is cached it can be changed to True.
 GPU_CONFIG = {
-    "dtype": "bfloat16", # 默认值 bfloat16；降低直接 FP16 反向的溢出风险。
-    "batch_size": 2,      # 默认值 2；与序列 512 共同放大保存状态压力。
-    "seq_len": 512,       # 默认值 512 Token；用于观察同步卸载的容量—时间交换。
-    "warmup": 1,          # 默认值 1；不计入统计的预热轮数。
-    "repeats": 20,        # 默认值 20；用于稳定比较 median 与 P95。
-    "min_memory_reduction_mb": 32.0,  # 至少减少 32 MB，排除 allocator 微小波动。
-    "min_memory_reduction_ratio": 0.01, # 至少降低 1%，才视为可用容量收益。
-    "max_median_time_ratio": 2.0,       # 候选 median 不超过基线 2 倍，才通过性能门槛。
-    "seed": 42,           # 默认值 42；固定模型初始化与输入。
-    "prompts": ["Explain activation offload between GPU and CPU."],  # 固定训练文本。
+    "dtype": "bfloat16", # Default bfloat16; reduces the overflow risk of a direct FP16 backward pass.
+    "batch_size": 2,      # Default 2; together with sequence 512 it amplifies the pressure on saved states.
+    "seq_len": 512,       # Default 512 Token; used to observe the capacity–time trade-off of synchronous offload.
+    "warmup": 1,          # Default 1; warmup rounds that are not counted in the statistics.
+    "repeats": 20,        # Default 20; used to compare median and P95 stably.
+    "min_memory_reduction_mb": 32.0,  # Reduce by at least 32 MB to rule out small allocator fluctuations.
+    "min_memory_reduction_ratio": 0.01, # Only a reduction of at least 1% counts as a usable capacity benefit.
+    "max_median_time_ratio": 2.0,       # Only when the candidate median is no more than 2x the baseline does it pass the performance gate.
+    "seed": 42,           # Default 42; fixes model initialization and inputs.
+    "prompts": ["Explain activation offload between GPU and CPU."],  # Fixed training text.
 }
-RESULTS_RELATIVE_DIR = "benchmarks/results/train_activation_offload"  # 默认结果目录；正式结果按 RUN_LABEL 分文件保存。
+RESULTS_RELATIVE_DIR = "benchmarks/results/train_activation_offload"  # Default result directory; formal results are saved per RUN_LABEL.
 
 ```
 
-#### 5.2 执行并保存 JSON
+#### 5.2 Execute and Save JSON
 
-运行下方单元会从同一 Qwen checkpoint 分别加载 GPU 驻留与 CPU offload 路径。参数存储保持在 GPU，候选只搬运其余反向保存张量；loss、全局梯度范数、搬运张量数、双向字节量和资源指标写入同一结果 JSON。
+Running the cell below loads the GPU-resident and CPU offload paths separately from the same Qwen checkpoint. Parameter storage stays on the GPU, and the candidate only moves the remaining backward saved tensors; the loss, global gradient norm, number of moved tensors, bidirectional bytes, and resource metrics are written into the same result JSON.
 
 
 ```python
@@ -812,9 +812,9 @@ if RUN_MODE == "real_gpu":
     resolution_source = prepared.pop("revision_resolution_source")
     tokenizer_class = prepared.pop("tokenizer_class")
     class SavedTensorTransferCounter:
-        """搬运非参数的反向保存张量，并记录双向字节数。
+        """Move the non-parameter backward saved tensors and record the bidirectional byte counts.
 
-        这是教学 hook：同步 copy 便于观察字节与时间，不代表生产 offload 调度。
+        This is a teaching hook: synchronous copy makes bytes and time easy to observe and does not represent a production offload scheduler.
         """
         def __init__(self, parameter_storage_ptrs):
             self.parameter_storage_ptrs = set(parameter_storage_ptrs)
@@ -963,9 +963,9 @@ else:
 
 ```
 
-#### 5.3 读取结果
+#### 5.3 Read the Results
 
-读取同一 `RUN_LABEL` 的稳定结果文件；本单元不重新执行模型。先核对证据等级和数值一致性，再比较显存、step time 与 D2H/H2D 搬运量。
+Read the stable result file for the same `RUN_LABEL`; this cell does not re-execute the model. First check the evidence level and numerical consistency, then compare memory, step time, and D2H/H2D movement volume.
 
 
 ```python
@@ -986,29 +986,29 @@ else:
 
 ```
 
-#### 5.4 解释证据与决策
+#### 5.4 Interpret the Evidence and Decision
 
-`b2s512_default1` 已在 RTX 5070 Ti Laptop GPU 上完成配对复测。GPU 驻留与同步 CPU offload 的 loss、全局梯度范数完全一致；候选搬运 584 个保存张量，D2H 与 H2D 各约 2949.9 MB，allocated 峰值从 4222.1 MB 降至 2775.6 MB。
+`b2s512_default1` has completed a paired re-measurement on an RTX 5070 Ti Laptop GPU. The loss and global gradient norm of GPU residency and synchronous CPU offload are exactly identical; the candidate moved 584 saved tensors, with about 2949.9 MB each for D2H and H2D, and the allocated peak dropped from 4222.1 MB to 2775.6 MB.
 
-同步卸载把 median step 时间从 154.0 ms 增至 904.3 ms，约为基线 5.87 倍，未通过 2 倍性能门槛。因此本工作负载判定为 `tune`：容量机制成立，但需要筛选卸载对象、pinned memory、异步 copy 与计算重叠后再复测。
+Synchronous offload raised the median step time from 154.0 ms to 904.3 ms, about 5.87 times the baseline, and did not pass the 2x performance gate. This workload is therefore judged `tune`: the capacity mechanism holds, but the offloaded objects, pinned memory, asynchronous copy, and computation overlap must be screened before re-measurement.
 
-| 观察项 | 读取字段 | 当前结果 | 解释与动作 |
+| Observation item | Field read | Current result | Interpretation and action |
 | --- | --- | --- | --- |
-| 运行与口径 | `failure`、`profile_id`、`workload` | 无失败；Qwen2.5-0.5B，batch 2 × 512，BF16 | 改变模型、shape、dtype 或链路后使用新标签 |
-| 机制与路径 | `offloaded_tensors`、`d2h_mb`、`h2d_mb` | 584；2949.9 / 2949.9 MB | 保存状态确实完成同步往返搬运 |
-| 正确性 | loss、全局梯度范数 | 差异均为 0，检查通过 | 当前确定性工作负载下未观察到语义漂移 |
-| 资源与性能 | allocated 峰值、step median/P95 | 峰值 −34.3%；median 5.87×；P95 6.01× | 容量收益显著，但同步搬运暴露时间过高 |
-| 证据与决策 | 三道机制 gate、性能 gate、`decision` | 机制 gate 通过；性能 gate 失败；`tune` | 优先优化搬运与重叠，再进入组合项目复测 |
+| Run and basis | `failure`, `profile_id`, `workload` | No failure; Qwen2.5-0.5B, batch 2 × 512, BF16 | Use a new label after changing the model, shape, dtype, or link |
+| Mechanism and path | `offloaded_tensors`, `d2h_mb`, `h2d_mb` | 584; 2949.9 / 2949.9 MB | Saved states did complete synchronous round-trip movement |
+| Correctness | loss, global gradient norm | Both differences are 0, check passed | No semantic drift was observed under the current deterministic workload |
+| Resource and performance | allocated peak, step median/P95 | Peak −34.3%; median 5.87×; P95 6.01× | The capacity benefit is significant, but the exposed time of synchronous movement is too high |
+| Evidence and decision | The three mechanism gates, performance gate, `decision` | Mechanism gates passed; performance gate failed; `tune` | Optimize movement and overlap first, then enter the combined project re-measurement |
 
-## 相关阅读
+## Related Reading
 
-Offload 适合放回显存预算和性能证据链中理解：先看设备间传输机制，再用真实 workload 判断显存收益是否值得时延代价。
+Offload is best understood when placed back into the memory-budget and performance-evidence chain: first look at the inter-device transfer mechanism, then use a real workload to judge whether the memory benefit is worth the latency cost.
 
-- [PyTorch `saved_tensors_hooks` 官方文档](https://pytorch.org/docs/stable/autograd.html#saved-tensors-hooks)
-- [ZeRO-Infinity 原论文：状态分层与 Offload 扩展](https://arxiv.org/abs/2104.07857)
-- [DeepSpeed Activation Checkpointing 文档：与重算路线对照](https://deepspeed.readthedocs.io/en/latest/activation-checkpointing.html)
-- [Part 01 · 07. CPU/GPU 异构调度](../01_Hardware_Math_and_Systems/07_CPU_GPU_Heterogeneous_Scheduling.md)
-- [19. 激活检查点](./19_Activation_Checkpointing.md)
-- [73. 训练性能分析](./73_Training_Performance_Analysis.md)
-- [75. 显存预算压缩项目](./75_Memory_Budget_Compression_Project.md)
-- [76. Checkpoint 与 Offload 对比项目](./76_Activation_Checkpoint_Offload_Benchmark.md)
+- [PyTorch `saved_tensors_hooks` official documentation](https://pytorch.org/docs/stable/autograd.html#saved-tensors-hooks)
+- [ZeRO-Infinity original paper: state tiering and offload extension](https://arxiv.org/abs/2104.07857)
+- [DeepSpeed Activation Checkpointing documentation: comparison with the recomputation route](https://deepspeed.readthedocs.io/en/latest/activation-checkpointing.html)
+- [Part 01 · 07. CPU/GPU Heterogeneous Scheduling](../01_Hardware_Math_and_Systems/07_CPU_GPU_Heterogeneous_Scheduling.md)
+- [19. Activation Checkpointing](./19_Activation_Checkpointing.md)
+- [73. Training Performance Analysis](./73_Training_Performance_Analysis.md)
+- [75. Memory Budget Compression Project](./75_Memory_Budget_Compression_Project.md)
+- [76. Checkpoint and Offload Comparison Project](./76_Activation_Checkpoint_Offload_Benchmark.md)

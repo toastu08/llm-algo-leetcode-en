@@ -1,5 +1,5 @@
 # 40. GPTQ and AWQ Weight Quantization | GPTQ 与 AWQ 权重量化
-**难度：** Hard | **环境：** [CPU 主线，GPU 可选](#runtime-environment) | **标签：** `量化压缩`, `GPTQ`, `AWQ`, `artifact` | **目标人群：** 理解量化表示与校准输入的读者
+**Difficulty:** Hard | **Environment:** [CPU mainline, GPU optional](#runtime-environment) | **Tags:** `quantization compression`, `GPTQ`, `AWQ`, `artifact` | **Audience:** readers who understand quantized representation and calibration input
 
 > 🚀 **云端运行环境**
 >
@@ -11,94 +11,94 @@
 
 ---
 
-## 本节导读
+## Section Guide
 
-W8A16 建立了整数码、量化参数和粒度的基础；继续压缩到 4 位后，不同通道对层输出的影响差异会变得更重要。GPTQ 使用校准激活近似二阶敏感度，降低量化误差对层输出的影响；AWQ 使用激活统计识别显著通道，再搜索缩放来减轻这些通道的量化损失。
+W8A16 established the foundation of integer codes, quantization parameters, and granularity; as compression continues to 4 bits, the difference in how different channels affect the layer output becomes more important. GPTQ uses calibration activations to approximate second-order sensitivity and reduce the effect of quantization error on the layer output; AWQ uses activation statistics to identify salient channels, then searches scales to mitigate the quantization loss of these channels.
 
-本节沿“校准统计 → 分组候选 → 层输出误差 → 量化产物”分析两种方法，先用校准统计解释哪些误差更重要，再区分教学代理与真实算法：CPU 路径观察敏感度和保护掩码，完整 GPTQ 误差补偿及 AWQ 缩放搜索由成熟框架执行。
+This section analyzes both methods along the path "calibration statistics → group candidates → layer output error → quantized artifact". It first uses calibration statistics to explain which errors are more important, then distinguishes the teaching proxy from the real algorithm: the CPU path observes sensitivity and protection masks, while full GPTQ error compensation and the AWQ scale search are executed by mature frameworks.
 
-**关键词：** `GPTQ`、`AWQ`、Hessian 对角代理、激活统计、量化产物
+**Keywords:** `GPTQ`, `AWQ`, Hessian diagonal proxy, activation statistics, quantized artifact
 
 ---
 
 <a id="runtime-environment"></a>
 
-## 运行环境
+## Runtime Environment
 
-- **基础练习：** 使用 [`BASE-CPU`](../guide.md#base-cpu)，运行 [Step 4 的题目与测试](#mechanism-practice)。
-- **框架接口：** 使用 [`Q-CPU`](../topic_discussion/quantization_compression/quickstart.md#q-cpu-quickstart)，运行 [框架接口探测](#framework-check)。
-- **GPU 实测：** 使用 `Q-CUDA-MECHANISM`；实验环境、运行配置与固定工作负载见 [Step 5](#gpu-experiment)。
-
----
-## 前置阅读
-
-先掌握独立校准协议和逐组（per-group）表示，再比较 GPTQ 与 AWQ 使用校准激活的不同方式。
-
-- [52. Quantization Calibration and Error | 量化校准与误差控制](./52_Quantization_Calibration_and_Error.md)
-- [25. W8A16 Quantization | W8A16 表示基础](./25_Quantization_W8A16.md)
+- **Basic exercises:** Uses [`BASE-CPU`](../guide.md#base-cpu) and runs [the Step 4 problems and tests](#mechanism-practice).
+- **Framework interface:** Uses [`Q-CPU`](../topic_discussion/quantization_compression/quickstart.md#q-cpu-quickstart) and runs the [framework interface probe](#framework-check).
+- **Real GPU measurement:** Uses `Q-CUDA-MECHANISM`; see [Step 5](#gpu-experiment) for the experiment environment, run configuration, and fixed workload.
 
 ---
+## Prerequisite Reading
 
-## Step 1：校准统计怎样变成权重量化产物
+First master the independent calibration protocol and the per-group representation, then compare how GPTQ and AWQ use calibration activations differently.
 
-权重量化产物不只是打包后的权重文件。生成候选时需要固定源模型版本标识、校准样本、位宽和分组大小；保存时还要记录缩放因子、零点或对称约定、打包布局、目标模块和方法专属统计。缺失这些信息，即使权重文件存在，也无法可靠恢复或交给加载器。
+- [52. Quantization Calibration and Error](./52_Quantization_Calibration_and_Error.md)
+- [25. W8A16 Quantization](./25_Quantization_W8A16.md)
 
-校准激活是目标层在代表性输入上产生的运行值。通道均方根（RMS）概括幅度，二阶统计则描述权重误差在不同输入方向上的影响；校准样本用于选择表示，独立评测样本用于检查选择后的质量。
+---
 
-| 阶段 | 输入 | 产生的状态 | 进入下一阶段的条件 |
+## Step 1: How calibration statistics become a weight quantization artifact
+
+A weight quantization artifact is more than a packed weight file. Generating a candidate requires fixing the source model revision identifier, calibration samples, bit width, and group size; saving it must also record scale factors, the zero point or symmetric convention, the packing layout, the target modules, and method-specific statistics. Without this information, even an existing weight file cannot be reliably restored or handed to a loader.
+
+Calibration activations are the runtime values produced by the target layer on representative inputs. The channel root mean square (RMS) summarizes magnitude, while second-order statistics describe the effect of weight error along different input directions; calibration samples are used to choose the representation, and independent evaluation samples are used to check the quality after that choice.
+
+| Stage | Input | State produced | Condition to enter the next stage |
 |---|---|---|---|
-| 校准 | 独立校准样本、浮点权重 | 激活 RMS、Hessian 近似或显著通道 | 统计维度与目标层一致 |
-| 分组量化 | bit、分组大小、方法配置 | qweight、缩放因子、保护/补偿状态 | 尾组完整、误差有限 |
-| 层输出复核 | 同一校准输入与浮点输出 | 权重误差、加权误差、层输出误差 | 通过局部候选门槛 |
-| 量化产物生成 | 量化状态与模型身份 | 权重文件、配置与清单 | 元数据完整，可由目标加载器恢复 |
+| Calibration | Independent calibration samples, floating-point weights | Activation RMS, Hessian approximation, or salient channels | Statistics dimensions match the target layer |
+| Group quantization | bit, group size, method configuration | qweight, scale factors, protection/compensation state | The tail group is complete and the error is bounded |
+| Layer output review | The same calibration input and floating-point output | Weight error, weighted error, layer output error | Passes the local candidate gate |
+| Quantized artifact generation | Quantization state and model identity | Weight file, configuration, and manifest | Metadata is complete and restorable by the target loader |
 
-![权重量化统计、产物与验证路径](../public/02_PyTorch_Algorithms/40_quantization_landscape_cn.svg)
+![Weight quantization statistics, artifact, and verification path](../public/02_PyTorch_Algorithms/40_quantization_landscape_cn.svg)
 
-## Step 2：GPTQ 如何使用激活统计近似输出敏感度
+## Step 2: How GPTQ uses activation statistics to approximate output sensitivity
 
-线性层输出为 `Y = XWᵀ`。同样大小的权重误差，如果落在输入经常激活的方向上，会造成更大的输出偏移。GPTQ 使用校准矩阵构造二阶信息；每通道平方均值可以作为 Hessian 对角代理，给不同输入方向的误差赋予不同权重。均方误差（MSE）是误差平方的平均值；它不区分通道重要性，加权代理则使用输入统计。
+The linear layer output is `Y = XWᵀ`. A weight error of the same magnitude causes a larger output shift if it falls along directions where the input is often active. GPTQ uses the calibration matrix to construct second-order information; the per-channel mean square can serve as the Hessian diagonal proxy, giving errors along different input directions different weights. Mean squared error (MSE) is the average of squared errors; it does not distinguish channel importance, whereas the weighted proxy uses input statistics.
 
-令 $X\in\mathbb R^{N\times d}$ 为校准输入，$W$ 为浮点权重，$\Delta W=\widehat W-W$ 为量化扰动。层输出扰动为 $\Delta Y=X\Delta W^{\mathsf T}$；用 $H=X^{\mathsf T}X/N$ 表示输入方向的二阶代理时，局部误差可写为
+Let $X\in\mathbb R^{N\times d}$ be the calibration input, $W$ the floating-point weight, and $\Delta W=\widehat W-W$ the quantization perturbation. The layer output perturbation is $\Delta Y=X\Delta W^{\mathsf T}$; when $H=X^{\mathsf T}X/N$ denotes the second-order proxy along input directions, the local error can be written as
 
 $$
 \frac1N\lVert\Delta Y\rVert_F^2
 =\operatorname{tr}(\Delta W H\Delta W^{\mathsf T}).
 $$
 
-因此普通权重 MSE 相同的两个候选，也可能产生不同输出误差。对角代理忽略了通道相关性；只用它给已经量化的权重打分，并未执行 GPTQ 的逐步量化与误差补偿。当前 CPU 的 gptq 选项正是“逐组直接舍入＋敏感度评价”，不能把评分变化解释成算法已经改善码值。
+Therefore, two candidates with the same ordinary weight MSE may still produce different output errors. The diagonal proxy ignores channel correlations; using it only to score already-quantized weights does not perform GPTQ's stepwise quantization and error compensation. The current CPU gptq option is exactly "per-group direct rounding plus sensitivity evaluation", so a change in the score cannot be interpreted as the algorithm having improved the code values.
 
-| 统计或配置 | 机制意义 | 需要检查 |
+| Statistic or configuration | Mechanism meaning | What to check |
 |---|---|---|
-| 校准矩阵 `X` | 代表目标工作负载的层输入 | 样本隔离、形状与覆盖范围 |
-| `XᵀX / N` 或对角近似 | 描述输入方向的局部敏感度 | 数值稳定性与通道对应关系 |
-| `group_size` | 限制共享缩放因子的权重范围 | 误差、元数据与计算内核支持 |
-| 加权重构误差 | 估计权重误差对层输出的影响 | 仍需独立任务质量复核 |
+| Calibration matrix `X` | Layer input representing the target workload | Sample isolation, shape, and coverage |
+| `XᵀX / N` or the diagonal approximation | Describes local sensitivity along input directions | Numerical stability and channel correspondence |
+| `group_size` | Limits the weight range that shares a scale factor | Error, metadata, and compute kernel support |
+| Weighted reconstruction error | Estimates the effect of weight error on the layer output | Still requires independent task quality review |
 
-## Step 3：AWQ 如何使用激活统计保护显著通道
+## Step 3: How AWQ uses activation statistics to protect salient channels
 
-AWQ 关注输入激活幅度较大的通道，因为这些通道对应的权重误差更容易影响输出。通道均方根（RMS）描述输入幅度，可以据此排序显著通道。真实 AWQ 通过缩放搜索保护这些通道，而非永久旁路一份高精度权重；CPU 代理为便于观察，显式保留被保护位置的浮点值，不能直接充当压缩产物。
+AWQ focuses on channels whose input activations have larger magnitude, because the weight errors corresponding to these channels are more likely to affect the output. The channel root mean square (RMS) describes the input magnitude and can be used to rank salient channels. Real AWQ protects these channels through a scale search rather than permanently bypassing a copy of high-precision weights; for ease of observation, the CPU proxy explicitly keeps the floating-point values at the protected positions, so it cannot directly serve as a compressed artifact.
 
-令 $a_j=\sqrt{\frac1N\sum_{n=1}^NX_{nj}^2}$ 为第 $j$ 个输入通道的激活 RMS。按 $a_j$ 排序可以观察显著性；结合权重列范数时，也可形成教学显著性代理 $I_j=a_j\lVert W_{:j}\rVert_2$。该代理解释“哪些通道更敏感”，真实 AWQ 仍需按其缩放搜索和目标后端生成产物。教学整数码使用 INT8 容器，即便取 4 位码值也没有做双码打包；浮点旁路和掩码还会增加存储。
+Let $a_j=\sqrt{\frac1N\sum_{n=1}^NX_{nj}^2}$ be the activation RMS of the $j$-th input channel. Sorting by $a_j$ reveals salience; combined with the weight column norm, it also forms the teaching salience proxy $I_j=a_j\lVert W_{:j}\rVert_2$. This proxy explains "which channels are more sensitive", while real AWQ still needs its scale search and the target backend to generate an artifact. The teaching integer code uses an INT8 container; even when 4-bit code values are used, no two-code packing is performed; the floating-point bypass and the mask also increase storage.
 
-| 方法 | 校准信号 | 决策重点 | 产物需要记录 |
+| Method | Calibration signal | Decision focus | What the artifact must record |
 |---|---|---|---|
-| GPTQ | Hessian 或其近似 | 量化误差如何影响层输出 | bit、分组大小、缩放因子、打包与方法配置 |
-| AWQ | 激活幅度与显著通道 | 哪些通道需要缩放或保护 | 缩放因子、显著性/缩放配置与打包 |
-| 共同部分 | 独立校准输入 | 生成可复现的逐组权重状态 | 模型版本标识、目标模块与校准摘要 |
+| GPTQ | Hessian or its approximation | How quantization error affects the layer output | bit, group size, scale factors, packing, and method configuration |
+| AWQ | Activation magnitude and salient channels | Which channels need scaling or protection | Scale factors, salience/scale configuration, and packing |
+| Common part | Independent calibration input | Produce a reproducible per-group weight state | Model revision identifier, target modules, and calibration summary |
 
-![GPTQ 与 AWQ 的校准信号](../public/02_PyTorch_Algorithms/40_gptq_awq_map_cn.svg)
+![Calibration signals of GPTQ and AWQ](../public/02_PyTorch_Algorithms/40_gptq_awq_map_cn.svg)
 
 <a id="mechanism-practice"></a>
 
-## Step 4：实现校准统计、显著通道与量化产物契约
+## Step 4: Implement calibration statistics, salient channels, and the quantized artifact contract
 
-题目区实现三个机制：从校准激活得到 RMS 和 Hessian 对角近似；为 AWQ 教学代理标记显著通道；为每个分组生成安全缩放因子。分组循环、恢复、加权误差和产物清单由骨架提供，使测试能够核对统计、方法差异和产物元数据。
+The problem area implements three mechanisms: derive the RMS and the Hessian diagonal approximation from calibration activations; mark salient channels for the AWQ teaching proxy; and generate a safe scale factor for each group. The group loop, restoration, weighted error, and artifact manifest are provided by the skeleton, so the tests can check statistics, method differences, and artifact metadata.
 
-| TODO / 函数 | 学习者完成的机制 | 必须满足的约束 | 测试证据 |
+| TODO / function | Mechanism the learner completes | Constraint that must hold | Test evidence |
 |:---|:---|:---|:---|
-| TODO 1：收集校准统计<br>`WeightQuantizerSim._collect_statistics` | 从校准激活计算均方根与 Hessian 对角代理 | 两个统计量共用输入通道语义，均方根是对角代理的平方根 | 形状、平方关系与通道对齐 |
-| TODO 2：标记 AWQ 显著通道<br>`WeightQuantizerSim._awq_protection_mask` | 将组内显著通道下标写入布尔掩码 | 保护范围不跨分组；敏感度评价分支不创建保护位 | 保护比例、局部下标与方法差异 |
-| TODO 3：计算分组缩放因子<br>`WeightQuantizerSim.fit` | 为当前分组中未保护权重计算缩放因子 | 全零与尾组仍产生有限正缩放因子，码值不越界 | 全零分组、尾组与 INT4 范围 |
+| TODO 1: Collect calibration statistics<br>`WeightQuantizerSim._collect_statistics` | Compute the RMS and the Hessian diagonal proxy from calibration activations | Both statistics share the input-channel semantics, and the RMS is the square root of the diagonal proxy | Shape, square relation, and channel alignment |
+| TODO 2: Mark AWQ salient channels<br>`WeightQuantizerSim._awq_protection_mask` | Write the within-group salient channel indices into a boolean mask | The protection scope does not cross groups; the sensitivity evaluation branch creates no protection bits | Protection ratio, local indices, and method differences |
+| TODO 3: Compute the group scale factor<br>`WeightQuantizerSim.fit` | Compute a scale factor for the unprotected weights in the current group | All-zero groups and the tail group still produce a finite positive scale factor, and code values stay in range | All-zero group, tail group, and INT4 range |
 
 
 ```python
@@ -112,7 +112,7 @@ import torch.nn.functional as F
 
 ```python
 class WeightQuantizerSim(nn.Module):
-    """教学化比较 GPTQ 敏感度代理与 AWQ 显著通道策略。"""
+    """Compare the GPTQ sensitivity proxy with the AWQ salient-channel strategy in a teaching setting."""
 
     def __init__(self, bits: int = 4, group_size: int = 32, method: str = "gptq",
                  protect_ratio: float = 0.05, eps: float = 1e-8):
@@ -137,31 +137,31 @@ class WeightQuantizerSim(nn.Module):
         self.weight_shape = None
 
     def _collect_statistics(self, activations: torch.Tensor, in_features: int):
-        """返回每个输入通道的 activation RMS 与 Hessian 对角近似。"""
+        """Return the activation RMS and the Hessian diagonal approximation for each input channel."""
         if activations.ndim < 2 or activations.numel() == 0 or not activations.is_floating_point() or not bool(torch.isfinite(activations).all()):
             raise ValueError('校准激活必须是非空、有限的浮点张量，并具有输入通道维度')
         flat = activations.detach().float().reshape(-1, activations.shape[-1])
         if flat.shape[-1] != in_features:
             raise ValueError("calibration activation dim does not match weight")
-        # TODO 1（校准统计）：mean(X²) 是 Hessian 对角代理，RMS 是其平方根。
-        # hessian_diag = ???  # 形状为 [in_features] 的 mean(X²)。
-        # activation_rms = ???  # 形状为 [in_features] 的 RMS。
+        # TODO 1 (calibration statistics): mean(X²) is the Hessian diagonal proxy, and the RMS is its square root.
+        # hessian_diag = ???  # mean(X²) with shape [in_features].
+        # activation_rms = ???  # RMS with shape [in_features].
         raise NotImplementedError("TODO 1: collect activation RMS and Hessian diagonal proxy")
 
     def _awq_protection_mask(self, importance: torch.Tensor) -> torch.Tensor:
-        """在当前 group 内按 activation RMS 标出需要保护的通道。"""
+        """Mark the channels to protect within the current group by activation RMS."""
         mask = torch.zeros_like(importance, dtype=torch.bool)
         if self.method != "awq" or importance.numel() == 0 or self.protect_ratio == 0:
             return mask
         count = min(importance.numel(), max(1, int(round(importance.numel() * self.protect_ratio))))
         topk = torch.topk(importance, k=count, largest=True).indices
-        # TODO 2（AWQ 显著通道）：把 topk 局部下标写入布尔 mask。
+        # TODO 2 (AWQ salient channels): write the local topk indices into the boolean mask.
         # mask[topk] = ???
         raise NotImplementedError("请完成 TODO 2：mask[topk]")
         return mask
 
     def fit(self, weight: torch.Tensor, activations: torch.Tensor) -> "WeightQuantizerSim":
-        """构造直接舍入或显著通道保护的教学状态，不执行完整 GPTQ/AWQ。"""
+        """Build the teaching state for direct rounding or salient-channel protection without executing full GPTQ/AWQ."""
         if weight.ndim != 2 or weight.numel() == 0 or not weight.is_floating_point() or not bool(torch.isfinite(weight).all()):
             raise ValueError('weight 必须是非空、有限的二维浮点权重')
         w = weight.detach().float()
@@ -184,7 +184,7 @@ class WeightQuantizerSim(nn.Module):
                 protected_mask[row, start:end] = mask
                 protected_weight[row, start:end] = chunk * mask.to(chunk.dtype)
                 quantized_source = chunk[~mask] if (~mask).any() else chunk
-                # TODO 3（分组缩放因子）：按未保护权重的 absmax 生成安全缩放因子。
+                # TODO 3 (group scale factor): generate a safe scale factor from the absmax of the unprotected weights.
                 # scale = ???
                 raise NotImplementedError("请完成 TODO 3：scale")
                 q_chunk = torch.zeros_like(chunk, dtype=torch.int8)
@@ -197,7 +197,7 @@ class WeightQuantizerSim(nn.Module):
         return self
 
     def dequantize(self) -> torch.Tensor:
-        """按 group 恢复权重，并回填教学化 AWQ 保护位置。"""
+        """Restore weights per group and backfill the teaching AWQ protected positions."""
         if self.weight_shape is None:
             raise RuntimeError("Call fit() before dequantize().")
         out_features, in_features = self.weight_shape
@@ -212,16 +212,16 @@ class WeightQuantizerSim(nn.Module):
         return restored
 
     def mse(self, weight: torch.Tensor) -> torch.Tensor:
-        """比较恢复权重与浮点权重的普通均方误差。"""
+        """Compare the restored weights with the floating-point weights by ordinary mean squared error."""
         return torch.mean((weight.float() - self.dequantize().float()) ** 2)
 
     def weighted_reconstruction_error(self, weight: torch.Tensor) -> torch.Tensor:
-        """用 Hessian 对角代理加权各输入通道的权重误差。"""
+        """Weight the weight error of each input channel by the Hessian diagonal proxy."""
         error = (weight.float() - self.dequantize().float()).square()
         return torch.mean(error * self.hessian_diag.reshape(1, -1))
 
     def artifact_manifest(self) -> dict[str, object]:
-        """返回教学状态清单，注明代理实现与未打包容器；不是后端加载产物。"""
+        """Return the teaching state manifest, noting the proxy implementation and the unpacked container; it is not a backend loadable artifact."""
         if self.weight_shape is None:
             raise RuntimeError("Call fit() before artifact_manifest().")
         return {
@@ -240,19 +240,19 @@ class WeightQuantizerSim(nn.Module):
         }
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """先显式恢复权重，再执行浮点线性层。"""
+        """Explicitly restore the weights first, then execute the floating-point linear layer."""
         return F.linear(x, self.dequantize().to(x.dtype))
 
 ```
 
-## 测试
+## Test
 
-测试分别验证校准统计、尾组、AWQ 显著通道、GPTQ 加权误差和产物清单；每个机制 TODO 都有独立验证入口。
+The tests verify calibration statistics, the tail group, AWQ salient channels, the GPTQ weighted error, and the artifact manifest separately; each mechanism TODO has its own verification entry.
 
 ```python
-# 机制测试：校准统计、分组边界、AWQ 显著通道、GPTQ 误差代理与 量化产物契约。
+# Mechanism tests: calibration statistics, group boundaries, AWQ salient channels, the GPTQ error proxy, and the quantized artifact contract.
 def test_calibration_statistics_contract():
-    """RMS 与 Hessian 对角代理保持通道 shape 和平方关系。"""
+    """The RMS and the Hessian diagonal proxy keep the channel shape and the square relation."""
     acts = torch.randn(3, 5, 8)
     rms, hessian = WeightQuantizerSim()._collect_statistics(acts, 8)
     assert rms.shape == hessian.shape == (8,)
@@ -260,7 +260,7 @@ def test_calibration_statistics_contract():
 
 
 def test_group_partition_and_tail_contract():
-    """不能整除的输入维度仍保留尾组。"""
+    """An input dimension that does not divide evenly still keeps the tail group."""
     weight, acts = torch.randn(4, 10), torch.randn(16, 10)
     sim = WeightQuantizerSim(bits=4, group_size=4, method="gptq").fit(weight, acts)
     assert sim.scales.shape == (4, 3)
@@ -268,7 +268,7 @@ def test_group_partition_and_tail_contract():
 
 
 def test_awq_protection_contract():
-    """显著通道代理保护高激活通道，敏感度评价分支不创建保护状态。"""
+    """The salient-channel proxy protects high-activation channels, and the sensitivity evaluation branch creates no protection state."""
     weight = torch.randn(4, 8)
     acts = torch.ones(16, 8)
     acts[:, 3] = 20
@@ -279,7 +279,7 @@ def test_awq_protection_contract():
 
 
 def test_weighted_error_contract():
-    """普通 MSE 与 Hessian 加权误差都可比较且保持有限。"""
+    """Both ordinary MSE and the Hessian-weighted error are comparable and stay finite."""
     weight, acts = torch.randn(4, 8), torch.randn(16, 8)
     sim = WeightQuantizerSim(group_size=4, method="gptq").fit(weight, acts)
     assert torch.isfinite(sim.mse(weight))
@@ -287,7 +287,7 @@ def test_weighted_error_contract():
 
 
 def test_artifact_manifest_contract():
-    """产物清单保留权重恢复与加载器兼容性检查所需的元数据。"""
+    """The artifact manifest keeps the metadata required for weight restoration and loader compatibility checks."""
     sim = WeightQuantizerSim(bits=4, group_size=4, method="awq", protect_ratio=0.25)
     sim.fit(torch.randn(4, 8), torch.randn(16, 8))
     manifest = sim.artifact_manifest()
@@ -298,7 +298,7 @@ def test_artifact_manifest_contract():
 
 
 def test_proxy_scope_and_weighted_error():
-    """校准变化只改变敏感度评分，不误称当前代理已执行 GPTQ 补偿。"""
+    """A calibration change only alters the sensitivity score; it is not misrepresented as the current proxy having executed GPTQ compensation."""
     weight = torch.tensor([[0.1, 0.3, 1.0, -2.0]])
     first = WeightQuantizerSim(group_size=4, method='gptq').fit(weight, torch.eye(4))
     second = WeightQuantizerSim(group_size=4, method='gptq').fit(weight, 2 * torch.eye(4))
@@ -311,7 +311,7 @@ def test_proxy_scope_and_weighted_error():
 
 
 def test_group_zero_range_and_input_guards():
-    """零范围、尾组与码值上限有效；容器溢出和空校准被拒绝。"""
+    """Zero ranges, the tail group, and the code-value cap are valid; container overflow and empty calibration are rejected."""
     sim = WeightQuantizerSim(bits=4, group_size=2).fit(torch.zeros(2, 3), torch.ones(4, 3))
     assert sim.scales.shape == (2, 2) and torch.all(sim.scales > 0)
     assert torch.count_nonzero(sim.qweight) == 0
@@ -347,19 +347,19 @@ print("✅ GPTQ/AWQ 机制测试通过：统计、分组、显著通道、误差
 
 🛑 **STOP HERE** 🛑
 <br><br><br><br><br><br><br><br><br><br>
-> 请先尝试自己完成代码并跑通测试。<br>
-> 如果遇到困难，再向下查看参考代码与解析。
+> Try to complete the code yourself and get the tests passing first.<br>
+> If you run into difficulties, then scroll down to the reference code and analysis.
 <br><br><br><br><br><br><br><br><br><br>
 
 ---
 
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 ```python
 class WeightQuantizerSim(nn.Module):
-    """教学化比较 GPTQ 敏感度代理与 AWQ 显著通道策略。"""
+    """Compare the GPTQ sensitivity proxy with the AWQ salient-channel strategy in a teaching setting."""
 
     def __init__(self, bits: int = 4, group_size: int = 32, method: str = "gptq",
                  protect_ratio: float = 0.05, eps: float = 1e-8):
@@ -384,30 +384,30 @@ class WeightQuantizerSim(nn.Module):
         self.weight_shape = None
 
     def _collect_statistics(self, activations: torch.Tensor, in_features: int):
-        """返回每个输入通道的 activation RMS 与 Hessian 对角近似。"""
+        """Return the activation RMS and the Hessian diagonal approximation for each input channel."""
         if activations.ndim < 2 or activations.numel() == 0 or not activations.is_floating_point() or not bool(torch.isfinite(activations).all()):
             raise ValueError('校准激活必须是非空、有限的浮点张量，并具有输入通道维度')
         flat = activations.detach().float().reshape(-1, activations.shape[-1])
         if flat.shape[-1] != in_features:
             raise ValueError("calibration activation dim does not match weight")
-        # TODO 1（校准统计）：mean(X²) 是 Hessian 对角代理，RMS 是其平方根。
+        # TODO 1 (calibration statistics): mean(X²) is the Hessian diagonal proxy, and the RMS is its square root.
         hessian_diag = flat.square().mean(dim=0)
         activation_rms = hessian_diag.sqrt()
         return activation_rms, hessian_diag
 
     def _awq_protection_mask(self, importance: torch.Tensor) -> torch.Tensor:
-        """在当前 group 内按 activation RMS 标出需要保护的通道。"""
+        """Mark the channels to protect within the current group by activation RMS."""
         mask = torch.zeros_like(importance, dtype=torch.bool)
         if self.method != "awq" or importance.numel() == 0 or self.protect_ratio == 0:
             return mask
         count = min(importance.numel(), max(1, int(round(importance.numel() * self.protect_ratio))))
         topk = torch.topk(importance, k=count, largest=True).indices
-        # TODO 2（AWQ 显著通道）：把 topk 局部下标写入布尔 mask。
+        # TODO 2 (AWQ salient channels): write the local topk indices into the boolean mask.
         mask[topk] = True
         return mask
 
     def fit(self, weight: torch.Tensor, activations: torch.Tensor) -> "WeightQuantizerSim":
-        """构造直接舍入或显著通道保护的教学状态，不执行完整 GPTQ/AWQ。"""
+        """Build the teaching state for direct rounding or salient-channel protection without executing full GPTQ/AWQ."""
         if weight.ndim != 2 or weight.numel() == 0 or not weight.is_floating_point() or not bool(torch.isfinite(weight).all()):
             raise ValueError('weight 必须是非空、有限的二维浮点权重')
         w = weight.detach().float()
@@ -430,7 +430,7 @@ class WeightQuantizerSim(nn.Module):
                 protected_mask[row, start:end] = mask
                 protected_weight[row, start:end] = chunk * mask.to(chunk.dtype)
                 quantized_source = chunk[~mask] if (~mask).any() else chunk
-                # TODO 3（分组缩放因子）：按未保护权重的 absmax 生成安全缩放因子。
+                # TODO 3 (group scale factor): generate a safe scale factor from the absmax of the unprotected weights.
                 scale = (quantized_source.abs().max() / self.qmax).clamp_min(self.eps)
                 q_chunk = torch.zeros_like(chunk, dtype=torch.int8)
                 q_chunk[~mask] = torch.clamp(torch.round(chunk[~mask] / scale), -self.qmax, self.qmax).to(torch.int8)
@@ -442,7 +442,7 @@ class WeightQuantizerSim(nn.Module):
         return self
 
     def dequantize(self) -> torch.Tensor:
-        """按 group 恢复权重，并回填教学化 AWQ 保护位置。"""
+        """Restore weights per group and backfill the teaching AWQ protected positions."""
         if self.weight_shape is None:
             raise RuntimeError("Call fit() before dequantize().")
         out_features, in_features = self.weight_shape
@@ -457,16 +457,16 @@ class WeightQuantizerSim(nn.Module):
         return restored
 
     def mse(self, weight: torch.Tensor) -> torch.Tensor:
-        """比较恢复权重与浮点权重的普通均方误差。"""
+        """Compare the restored weights with the floating-point weights by ordinary mean squared error."""
         return torch.mean((weight.float() - self.dequantize().float()) ** 2)
 
     def weighted_reconstruction_error(self, weight: torch.Tensor) -> torch.Tensor:
-        """用 Hessian 对角代理加权各输入通道的权重误差。"""
+        """Weight the weight error of each input channel by the Hessian diagonal proxy."""
         error = (weight.float() - self.dequantize().float()).square()
         return torch.mean(error * self.hessian_diag.reshape(1, -1))
 
     def artifact_manifest(self) -> dict[str, object]:
-        """返回教学状态清单，注明代理实现与未打包容器；不是后端加载产物。"""
+        """Return the teaching state manifest, noting the proxy implementation and the unpacked container; it is not a backend loadable artifact."""
         if self.weight_shape is None:
             raise RuntimeError("Call fit() before artifact_manifest().")
         return {
@@ -485,39 +485,39 @@ class WeightQuantizerSim(nn.Module):
         }
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """先显式恢复权重，再执行浮点线性层。"""
+        """Explicitly restore the weights first, then execute the floating-point linear layer."""
         return F.linear(x, self.dequantize().to(x.dtype))
 
 ```
 
-### 解析
+### Analysis
 
-#### TODO 1：收集校准统计
+#### TODO 1: Collect calibration statistics
 
-- 均方值作为 Hessian 对角的教学代理，其平方根是逐通道 RMS；两者必须共用输入通道语义。
-- 答案在展平后的校准激活上统计平方均值和平方根；形状与平方关系测试证明通道对齐和数值关系成立。
+- The mean square serves as the teaching proxy for the Hessian diagonal, and its square root is the per-channel RMS; both must share the input-channel semantics.
+- The answer computes the mean square and its square root on the flattened calibration activations; the shape and square-relation tests prove that channel alignment and the numerical relation hold.
 
-#### TODO 2：标记 AWQ 显著通道
+#### TODO 2: Mark AWQ salient channels
 
-- 显著性排序只在当前分组内生效，保护状态不得跨分组传播。
-- 答案将组内最高显著性下标写入布尔掩码；保护比例、局部下标和两类教学代理差异测试证明掩码语义正确。
+- Salience ranking takes effect only within the current group, and the protection state must not propagate across groups.
+- The answer writes the highest-salience indices within the group into a boolean mask; the protection-ratio, local-index, and two-proxy difference tests prove that the mask semantics are correct.
 
-#### TODO 3：计算分组缩放因子
+#### TODO 3: Compute the group scale factor
 
-- 未保护权重存在时，用其局部范围决定缩放；全组被保护时由浮点旁路恢复，缩放仍保留有限正占位值。尾组和全零范围也必须有效。
-- 答案用未保护权重的绝对最大值生成缩放因子；全零、尾组和 INT4 码值测试证明恢复范围与边界成立。
+- When unprotected weights exist, their local range determines the scale; when the whole group is protected, the floating-point bypass restores it and the scale still keeps a finite positive placeholder. The tail group and an all-zero range must also be valid.
+- The answer generates the scale factor from the absolute maximum of the unprotected weights; the all-zero, tail-group, and INT4 code-value tests prove that the restoration range and boundaries hold.
 
 <a id="framework-check"></a>
 
-## 框架接口探测（可选）
+## Framework Interface Probe (Optional)
 
-下面用相同源权重和校准输入，检查 LLM Compressor 的 `GPTQModifier` 能否完成校准、创建量化状态并执行前向。当前断言检查状态存在、数值有限和量化后发生变化，没有比较 GPTQ 的补偿过程或两侧中间量，因此是接口探测，不是算法一致性验证。
+Using the same source weights and calibration input, the following checks whether LLM Compressor's `GPTQModifier` can complete calibration, create quantization state, and execute a forward pass. The current assertions check that the state exists, values are finite, and the result changes after quantization; they do not compare GPTQ's compensation process or the intermediate values on either side, so this is an interface probe, not an algorithm consistency verification.
 
-| 探测对象 | 教学代理 | 框架路径 | 本单元实际检查 |
+| Probe target | Teaching proxy | Framework path | What this unit actually checks |
 | --- | --- | --- | --- |
-| 输入与校准 | 从捕获的层输入计算通道统计 | 同源微型模型与校准词元 | 输入维度匹配，统计有限 |
-| 量化状态 | 直接舍入后的码值、缩放与误差代理 | GPTQModifier 产生量化方案与参数 | 框架状态存在、缩放有限、权重改变 |
-| 前向 | 恢复代理权重后执行线性层 | 框架量化后的微型模型 | 两侧各自输出有限且相对各自浮点参照发生变化 |
+| Input and calibration | Compute channel statistics from captured layer inputs | Same-source tiny model and calibration tokens | Input dimensions match and statistics are finite |
+| Quantization state | Code values after direct rounding, scales, and the error proxy | GPTQModifier produces the quantization scheme and parameters | Framework state exists, scales are finite, and weights change |
+| Forward | Execute the linear layer after restoring the proxy weights | The framework-quantized tiny model | Outputs on both sides are finite and change relative to their own floating-point reference |
 
 
 ```python
@@ -533,7 +533,7 @@ from llmcompressor.modifiers.gptq import GPTQModifier
 
 
 def check_gptq_framework_conformance():
-    """探测同源输入下的校准、量化状态与前向接口，不声明 GPTQ 机制等价。"""
+    """Probe the calibration, quantization state, and forward interface under same-source input, without claiming GPTQ mechanism equivalence."""
     torch.manual_seed(1)
     tokenizer = PreTrainedTokenizerFast(
         tokenizer_object=Tokenizer(WordLevel({"[UNK]": 0, "[PAD]": 1}, unk_token="[UNK]")),
@@ -616,75 +616,75 @@ framework_check
 
 <a id="gpu-experiment"></a>
 
-## Step 5：可选 GPU 实验——用 LLM Compressor 生成 GPTQ / AWQ 产物
+## Step 5: Optional GPU experiment — generate GPTQ / AWQ artifacts with LLM Compressor
 
-CPU 题目比较校准统计、分组误差和显著通道保护；GPU 实验从同一个 BF16 检查点生成 RTN、GPTQ 与 AWQ 三类 W4A16 产物，并用独立评测集比较质量和校准成本。实验回答的是“额外校准算法是否改善压缩产物”，不直接证明部署后端能够获得吞吐收益。
+The CPU problem compares calibration statistics, group error, and salient-channel protection; the GPU experiment generates three kinds of W4A16 artifacts — RTN, GPTQ, and AWQ — from the same BF16 checkpoint, and compares quality and calibration cost on an independent evaluation set. The experiment answers "whether an additional calibration algorithm improves the compressed artifact"; it does not directly prove that a deployment backend can obtain a throughput gain.
 
-| 学习问题 | CPU 已确认 | GPU 要确认 |
+| Learning question | Confirmed on CPU | To confirm on GPU |
 |---|---|---|
-| 校准算法能否改善真实权重量化产物 | 校准统计、分组误差和保护策略 | RTN/GPTQ/AWQ 产物、独立评测 NLL、校准成本与产物完整性 |
+| Whether a calibration algorithm can improve a real weight quantization artifact | Calibration statistics, group error, and the protection strategy | RTN/GPTQ/AWQ artifacts, independent-evaluation NLL, calibration cost, and artifact completeness |
 
-### 5.1 固定环境、数据划分与候选矩阵
+### 5.1 Fixed environment, data split, and candidate matrix
 
-本实验使用 `Q-CUDA-MECHANISM`。首次运行先完成[量化机制 GPU 环境 Quickstart](../topic_discussion/quantization_compression/quickstart.md#q-cuda-mechanism-quickstart)，已有环境执行 Profile 预检后再启动 JupyterLab。下载失败或检测到环境污染时，再查看[GPU 环境资产表](../gpu_environment_assets.md)。
+This experiment uses `Q-CUDA-MECHANISM`. On the first run, complete the [quantization mechanism GPU environment Quickstart](../topic_discussion/quantization_compression/quickstart.md#q-cuda-mechanism-quickstart); for an existing environment, run the Profile preflight before starting JupyterLab. If a download fails or environment contamination is detected, then consult the [GPU environment asset table](../gpu_environment_assets.md).
 
-RTN、GPTQ 和 AWQ 固定使用同一个模型 commit、W4A16 表示、校准样本、评测样本和随机种子。校准集只产生压缩统计，validation 只比较候选质量；产物进入 Serving 前仍需独立测试集和目标加载器验收。
+RTN, GPTQ, and AWQ use the same model commit, W4A16 representation, calibration samples, evaluation samples, and random seed throughout. The calibration set only produces compression statistics, and validation only compares candidate quality; before an artifact enters Serving, it still needs acceptance by an independent test set and the target loader.
 
-| 配置层 | 本节固定口径 | 修改规则 |
+| Configuration layer | Fixed convention in this section | Modification rule |
 |---|---|---|
-| 环境 | `Q-CUDA-MECHANISM`；单张 NVIDIA GPU；BF16 基线 | 不与 vLLM/SGLang 环境混装 |
-| 模型与数据 | `Qwen/Qwen2.5-0.5B-Instruct`；WikiText-2 train/validation | 模型或数据改变后新建运行记录 |
-| 工作负载 | 校准 64 条、评测 64 条、最大长度 256 Token | 样本数或长度改变后使用新的运行标签 |
-| 配对变量 | BF16 → RTN、GPTQ、AWQ；统一 W4A16 与目标模块 | 每次只改变校准算法，不混入位宽或粒度变化 |
-| 测量指标 | Token 加权 NLL、困惑度、校准时间、增量峰值 | 共享进程绝对显存不参与候选排序 |
-| 结果资产 | JSON 与三个独立产物目录 | 正式复测使用唯一 `RUN_LABEL` |
+| Environment | `Q-CUDA-MECHANISM`; a single NVIDIA GPU; BF16 baseline | Do not install together with a vLLM/SGLang environment |
+| Model and data | `Qwen/Qwen2.5-0.5B-Instruct`; WikiText-2 train/validation | Create a new run record after the model or data changes |
+| Workload | 64 calibration items, 64 evaluation items, maximum length 256 tokens | Use a new run label after the sample count or length changes |
+| Paired variable | BF16 → RTN, GPTQ, AWQ; unified W4A16 and target modules | Change only the calibration algorithm each time, without mixing in bit-width or granularity changes |
+| Measurement metrics | Token-weighted NLL, perplexity, calibration time, incremental peak | Absolute memory in a shared process does not participate in candidate ranking |
+| Result assets | JSON and three independent artifact directories | Formal re-measurement uses a unique `RUN_LABEL` |
 
 ```python
-# 此单元设置运行模式、结果标签、模型与固定工作负载；dry_run 不下载模型或占用 GPU。
-# 学习者入口：普通复测通常只修改这两项。
-RUN_MODE = "dry_run"  # 默认值 dry_run：只登记计划；改为 real_gpu 才执行完整产物矩阵。
-RUN_LABEL = "default"  # 默认值 default；正式复测改为唯一标签，避免覆盖旧产物。
+# This cell sets the run mode, result label, model, and fixed workload; dry_run neither downloads the model nor occupies the GPU.
+# Learner entry point: an ordinary re-measurement usually changes only these two items.
+RUN_MODE = "dry_run"  # Default dry_run: only register the plan; switch to real_gpu to execute the full artifact matrix.
+RUN_LABEL = "default"  # Default default; change to a unique label for a formal re-measurement so old artifacts are not overwritten.
 
-# 模型来源：main 会在 5.2 自动解析为本次运行使用的不可变 commit。
-MODEL_ID = "Qwen/Qwen2.5-0.5B-Instruct"  # 单卡机制基线；换模型后不得合并旧结果。
-MODEL_REVISION = "main"  # 可填写分支、标签或 commit hash。
+# Model source: main is automatically resolved in 5.2 to the immutable commit used by this run.
+MODEL_ID = "Qwen/Qwen2.5-0.5B-Instruct"  # Single-GPU mechanism baseline; do not merge old results after switching models.
+MODEL_REVISION = "main"  # A branch, tag, or commit hash can be entered.
 
-# 固定实验身份：协议改变时递增版本，不把版本编码进稳定 ID。
-ENVIRONMENT_PROFILE = "Q-CUDA-MECHANISM"  # 运行前必须通过同名 Profile 预检。
-WORKLOAD_ID = "quant-weight-ptq"  # RTN / GPTQ / AWQ 权重量化候选矩阵。
-WORKLOAD_VERSION = "v4"  # v4 使用 Token 加权 NLL、不可变 commit 与完整产物清单。
+# Fixed experiment identity: increment the version when the protocol changes, and do not encode the version into the stable ID.
+ENVIRONMENT_PROFILE = "Q-CUDA-MECHANISM"  # The same-named Profile preflight must pass before running.
+WORKLOAD_ID = "quant-weight-ptq"  # RTN / GPTQ / AWQ weight quantization candidate matrix.
+WORKLOAD_VERSION = "v4"  # v4 uses token-weighted NLL, an immutable commit, and a complete artifact manifest.
 
-# 数据协议：校准集产生压缩统计，评测集只比较候选质量。
-DATA_SOURCE = "huggingface"  # huggingface 使用 Hub 数据；local_jsonl 使用登记后的离线副本。
-DATASET_ID = "Salesforce/wikitext"  # 固定数据集身份。
-DATASET_CONFIG = "wikitext-2-raw-v1"  # 使用原始文本配置。
-DATASET_REVISION = "f776294184f13b8ff2337b3841cf9269a6216d1e"  # 固定 Hub commit。
-CALIBRATION_SPLIT = "train"  # 只生成压缩统计。
-EVALUATION_SPLIT = "validation"  # 不参与量化参数生成。
-CALIBRATION_SAMPLES = 64  # 校准文本数；增大会提高覆盖并增加压缩时间。
-EVALUATION_SAMPLES = 64  # Token 加权 NLL 文本数。
-GENERATION_SAMPLES = 8  # 贪心前缀一致率样本数，只作辅助诊断。
-DATA_SEED = 42  # 固定非空文本抽样；结果保存样本 ID 哈希。
-LOCAL_DATA_FILES = None  # 仅在 DATA_SOURCE=local_jsonl 时填写 split 到 JSONL 的映射。
+# Data protocol: the calibration set produces compression statistics, and the evaluation set only compares candidate quality.
+DATA_SOURCE = "huggingface"  # huggingface uses Hub data; local_jsonl uses a registered offline copy.
+DATASET_ID = "Salesforce/wikitext"  # Fixed dataset identity.
+DATASET_CONFIG = "wikitext-2-raw-v1"  # Use the raw text configuration.
+DATASET_REVISION = "f776294184f13b8ff2337b3841cf9269a6216d1e"  # Fixed Hub commit.
+CALIBRATION_SPLIT = "train"  # Only produces compression statistics.
+EVALUATION_SPLIT = "validation"  # Does not participate in generating quantization parameters.
+CALIBRATION_SAMPLES = 64  # Number of calibration texts; increasing it improves coverage and adds compression time.
+EVALUATION_SAMPLES = 64  # Number of texts for token-weighted NLL.
+GENERATION_SAMPLES = 8  # Number of samples for greedy prefix agreement, used only as supporting diagnostics.
+DATA_SEED = 42  # Fixed sampling of non-empty texts; the result saves a hash of the sample IDs.
+LOCAL_DATA_FILES = None  # Fill in the split-to-JSONL mapping only when DATA_SOURCE=local_jsonl.
 
-# 候选与决策协议：普通复测保持不变。
-MAX_SEQ_LENGTH = 256  # 分词截断上限，单位为 Token。
-MAX_NEW_TOKENS = 32  # 仅影响生成一致率的计算成本。
-SCHEME = "W4A16"  # 三个候选共享的权重 4-bit、激活 16-bit 表示。
-MAX_NLL_RATIO_VS_BF16 = 1.10  # 候选 NLL / BF16 NLL 的接受上限。
-SEED = 42  # 固定 PyTorch 与压缩过程随机状态。
+# Candidate and decision protocol: unchanged for an ordinary re-measurement.
+MAX_SEQ_LENGTH = 256  # Tokenization truncation cap, in tokens.
+MAX_NEW_TOKENS = 32  # Only affects the compute cost of the generation agreement rate.
+SCHEME = "W4A16"  # The 4-bit weight, 16-bit activation representation shared by the three candidates.
+MAX_NLL_RATIO_VS_BF16 = 1.10  # Acceptance cap for candidate NLL / BF16 NLL.
+SEED = 42  # Fix the random state of PyTorch and the compression process.
 
-# 结果资产：5.1 只声明仓库相对路径，5.2 负责定位仓库和创建目录。
-ARTIFACT_RELATIVE_PATH = f"benchmarks/artifacts/40_gptq_awq/{RUN_LABEL}"  # 每个候选的量化产物根目录。
-OUTPUT_RELATIVE_PATH = f"benchmarks/results/40_llmcompressor_gptq_awq_{RUN_LABEL}.json"  # 本轮候选矩阵 JSON。
+# Result assets: 5.1 only declares repository-relative paths, and 5.2 locates the repository and creates directories.
+ARTIFACT_RELATIVE_PATH = f"benchmarks/artifacts/40_gptq_awq/{RUN_LABEL}"  # Root directory of each candidate's quantized artifact.
+OUTPUT_RELATIVE_PATH = f"benchmarks/results/40_llmcompressor_gptq_awq_{RUN_LABEL}.json"  # Candidate matrix JSON for this round.
 ```
 
-### 5.2 生成 RTN / GPTQ / AWQ 产物并执行独立评测
+### 5.2 Generate RTN / GPTQ / AWQ artifacts and run independent evaluation
 
-执行单元先解析不可变模型 commit 和固定数据样本，再从同一个 BF16 检查点分别生成三类候选。每个候选记录 Token 加权 NLL、校准时间、增量峰值和完整产物清单；失败结果同时保存发生阶段，便于区分下载、依赖、压缩和评测问题。
+The execution cell first resolves the immutable model commit and the fixed data samples, then generates the three kinds of candidates separately from the same BF16 checkpoint. Each candidate records token-weighted NLL, calibration time, incremental peak, and the complete artifact manifest; failure results also save the stage where they occurred, making it easier to distinguish download, dependency, compression, and evaluation problems.
 
 ```python
-# 5.2 使用 LLM Compressor 生成 RTN / GPTQ / AWQ 量化产物，并在独立文本上评估。
+# 5.2 Generate RTN / GPTQ / AWQ quantized artifacts with LLM Compressor and evaluate them on independent text.
 from tools.notebook_runtime import hash_ids, package_version, proxy_transport_status, resolve_model_commit, stable_sample
 from tools.project_runtime import resolve_project_root
 from tools.quantization_runtime import (
@@ -861,7 +861,7 @@ if RUN_MODE == "real_gpu":
         )
 
         class EvaluationTextDataset(TorchDataset):
-            """为全部候选提供相同顺序的独立评测文本。"""
+            """Provide identically ordered independent evaluation text for all candidates."""
 
             def __init__(self, texts):
                 self.texts = list(texts)
@@ -880,7 +880,7 @@ if RUN_MODE == "real_gpu":
         )
 
         def load_model():
-            """每个候选从同一个 BF16 commit 独立加载。"""
+            """Load each candidate independently from the same BF16 commit."""
             return AutoModelForCausalLM.from_pretrained(
                 MODEL_ID,
                 revision=resolved_commit,
@@ -891,11 +891,11 @@ if RUN_MODE == "real_gpu":
             ).eval()
 
         def model_device(model):
-            """返回模型首个参数所在设备。"""
+            """Return the device of the model's first parameter."""
             return next(model.parameters()).device
 
         def evaluate_model(model):
-            """返回 Token 加权 NLL、perplexity 与固定子集的贪心输出。"""
+            """Return the token-weighted NLL, perplexity, and greedy outputs of a fixed subset."""
             total_nll = 0.0
             total_tokens = 0
             generated = []
@@ -1056,7 +1056,7 @@ if RUN_MODE == "real_gpu":
             "decision": "reject_until_environment_fixed",
         })
 
-# 仅为质量最优且通过门槛的候选生成候选包；其他候选仍保留原始产物与指标。
+# Generate a candidate bundle only for the best-quality candidate that passes the gate; the other candidates keep their original artifacts and metrics.
 result["handoff"] = {"status": "not_created", "candidate_bundle_path": None, "failure": None}
 if result.get("decision") == "accept_weight_ptq_candidate":
     selected_candidate = result["mechanism_metrics"]["selected_candidate"]
@@ -1093,12 +1093,12 @@ print(json.dumps(result, ensure_ascii=False, indent=2))
 
 ```
 
-### 5.3 读取候选矩阵
+### 5.3 Read the candidate matrix
 
-读取单元汇总模型快照、数据哈希、候选质量与产物完整性，并显示本轮选中候选的 `candidate_bundle.json`。候选包集中记录模型身份、量化配置、质量指标和产物位置；读取结果时不会重新下载模型或运行压缩。
+The read cell summarizes the model snapshot, data hashes, candidate quality, and artifact completeness, and displays the `candidate_bundle.json` of the candidate selected in this round. The candidate bundle centralizes the model identity, quantization configuration, quality metrics, and artifact location; reading the results does not download the model again or run compression.
 
 ```python
-# 5.3 只读取 5.2 保存的 JSON，并按运行身份、候选矩阵、产物状态分层展示。
+# 5.3 Only read the JSON saved in 5.2, and present it in layers by run identity, candidate matrix, and artifact status.
 if OUTPUT_PATH.exists():
     saved = json.loads(OUTPUT_PATH.read_text(encoding="utf-8"))
     workload = saved.get("workload", {})
@@ -1151,28 +1151,28 @@ else:
 
 ```
 
-### 5.4 解释校准算法与产物证据
+### 5.4 Interpret the calibration algorithm and the artifact evidence
 
-先检查模型 commit、数据划分哈希和三类产物清单，再比较 Token 加权 NLL。RTN 是直接量化基线；GPTQ 或 AWQ 只有在相同 W4A16 表示下取得更低 NLL，才能说明额外校准统计带来了可观察价值。贪心前缀一致率只作小样本辅证，不能替代独立任务质量。通过门槛的最优候选会生成 `quantization-artifact-candidate/v1` 候选包；当前证据覆盖产物生成与局部质量，加载器兼容、权重往返和量化内核需要在目标推理后端中验证。
+First check the model commit, the data split hashes, and the three artifact manifests, then compare token-weighted NLL. RTN is the direct-quantization baseline; GPTQ or AWQ can only show that additional calibration statistics bring observable value if they achieve lower NLL under the same W4A16 representation. Greedy prefix agreement only serves as small-sample supporting evidence and cannot replace independent task quality. The best candidate that passes the gate generates a `quantization-artifact-candidate/v1` candidate bundle; the current evidence covers artifact generation and local quality, while loader compatibility, weight round-trip, and quantized kernels need to be verified in the target inference backend.
 
-`default11` 在 RTX 5070 Ti Laptop GPU、Qwen2.5-0.5B 和固定 WikiText-2 划分上得到：BF16 的 Token 加权 NLL 为 3.393920；GPTQ、AWQ、RTN 的 NLL 比值分别为 1.039188、1.058645、1.094336，校准时间约为 9.21、22.12、2.67 秒。三类产物清单均完整，因此 GPTQ 是加载器兼容与后端执行检查的首选候选。这个结论只覆盖同一 W4A16 口径下的质量与校准代价；量化内核和 Serving 加速需要另行测量。
+`default11` on an RTX 5070 Ti Laptop GPU, Qwen2.5-0.5B, and the fixed WikiText-2 split produced: BF16 token-weighted NLL of 3.393920; NLL ratios of 1.039188, 1.058645, and 1.094336 for GPTQ, AWQ, and RTN, with calibration times of about 9.21, 22.12, and 2.67 seconds. All three artifact manifests are complete, so GPTQ is the preferred candidate for loader compatibility and backend execution checks. This conclusion only covers quality and calibration cost under the same W4A16 convention; quantized kernels and Serving acceleration need separate measurement.
 
-本实验在同一个 Jupyter 进程中依次生成候选，因此 `memory_comparison_valid=false`。增量峰值和清理后驻留量只用于诊断压缩过程，不能作为 RTN、GPTQ 与 AWQ 的绝对显存排名。严格比较校准显存时，应把每个候选放入独立进程。
+This experiment generates the candidates sequentially in the same Jupyter process, so `memory_comparison_valid=false`. The incremental peak and the post-cleanup residency are only used to diagnose the compression process and cannot serve as an absolute memory ranking among RTN, GPTQ, and AWQ. To compare calibration memory strictly, each candidate should be placed in a separate process.
 
-| 观察项 | 读取字段 | 本地结论 | 不能外推到 |
+| Observation item | Field read | Local conclusion | Cannot be extrapolated to |
 |---|---|---|---|
-| 身份与数据 | `resolved_model_commit`、两个 `ids_hash` | 三类候选共享模型快照和固定数据划分 | 其他模型、语料或长度分布 |
-| 算法价值 | `token_weighted_nll`、`nll_ratio_vs_bf16` | GPTQ 的局部质量优于 AWQ 与 RTN | 独立任务集的最终质量 |
-| 校准代价 | `calibration_seconds`、`peak_incremental_bytes` | GPTQ 比 RTN 慢，但低于本次 AWQ 时间 | 独立进程下的绝对显存排名 |
-| 产物契约 | `artifact_manifest`、`artifact_manifests_complete` | 三类配置、量化元数据和权重文件完整 | 加载器兼容与量化内核命中 |
-| 质量辅证 | `perplexity`、`mean_greedy_prefix_agreement`、`evaluated_tokens` | 困惑度与 NLL 支持候选排序，前缀一致率仅作辅证 | 开放式生成质量与业务正确率 |
-| 决策 | `selected_candidate`、`failure`、`evidence_level`、`decision` | GPTQ 进入目标加载器与后端执行检查 | Serving 吞吐、延迟与部署可用性 |
-## 相关阅读
+| Identity and data | `resolved_model_commit`, the two `ids_hash` | The three candidates share the model snapshot and the fixed data split | Other models, corpora, or length distributions |
+| Algorithm value | `token_weighted_nll`, `nll_ratio_vs_bf16` | GPTQ offers better local quality than AWQ and RTN | Final quality on an independent task set |
+| Calibration cost | `calibration_seconds`, `peak_incremental_bytes` | GPTQ is slower than RTN but below this run's AWQ time | Absolute memory ranking in separate processes |
+| Artifact contract | `artifact_manifest`, `artifact_manifests_complete` | The three configurations, quantization metadata, and weight files are complete | Loader compatibility and quantized kernel hits |
+| Quality supporting evidence | `perplexity`, `mean_greedy_prefix_agreement`, `evaluated_tokens` | Perplexity and NLL support candidate ranking; prefix agreement is only supporting evidence | Open-ended generation quality and business accuracy |
+| Decision | `selected_candidate`, `failure`, `evidence_level`, `decision` | GPTQ proceeds to target loader and backend execution checks | Serving throughput, latency, and deployment readiness |
+## Related Reading
 
-用原论文补齐误差补偿与缩放搜索，再检查生成产物是否能被目标加载器识别。
+Use the original papers to fill in error compensation and the scale search, then check whether the generated artifact can be recognized by the target loader.
 
-- [GPTQ 原论文](https://arxiv.org/abs/2210.17323)
-- [AWQ 原论文](https://arxiv.org/abs/2306.00978)
-- [LLM Compressor：GPTQ W4A16 示例](https://github.com/vllm-project/llm-compressor/tree/main/examples/quantization_w4a16)
-- [LLM Compressor：AWQ 说明与示例](https://github.com/vllm-project/llm-compressor/tree/main/examples/awq)
-- [82. Quantization 量化产物评测 Project | 量化产物评估](./82_Quantization_Artifact_Evaluation_Project.md)
+- [GPTQ original paper](https://arxiv.org/abs/2210.17323)
+- [AWQ original paper](https://arxiv.org/abs/2306.00978)
+- [LLM Compressor: GPTQ W4A16 example](https://github.com/vllm-project/llm-compressor/tree/main/examples/quantization_w4a16)
+- [LLM Compressor: AWQ documentation and examples](https://github.com/vllm-project/llm-compressor/tree/main/examples/awq)
+- [82. Quantization Artifact Evaluation Project](./82_Quantization_Artifact_Evaluation_Project.md)

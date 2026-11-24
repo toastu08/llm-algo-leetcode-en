@@ -1,6 +1,6 @@
 # 45. Linear Attention and Recurrent State | 线性注意力与递推状态
 
-**难度：** Hard | **环境：** CPU-first | **标签：** `Attention`, `线性注意力`, `递推状态`
+**Difficulty:** Hard | **Environment:** CPU-first | **Tags:** `Attention`, `linear attention`, `recurrent state`
 
 > 🚀 **云端运行环境**
 >
@@ -10,59 +10,59 @@
 > [![Open In Studio](https://img.shields.io/badge/Open%20In-ModelScope-blueviolet?logo=alibabacloud)](https://modelscope.cn/my/mynotebook) *(国内推荐：魔搭社区免费实例)*
 
 
-## 本节导读
+## Section Guide
 
-标准因果注意力会把当前查询（Query，Q）与历史键（Key，K）两两比较，因此显式保留了随序列长度增长的访问关系。线性注意力使用特征映射和累积状态，把历史信息压缩为可递推更新的统计量；它改变的不是“模型是否依赖历史”，而是历史以什么形式被保存和读取。
+Standard causal attention compares the current query (Q) with every historical key (K) pair by pair, so it explicitly keeps an access relationship that grows with the sequence length. Linear attention uses a feature map and a cumulative state to compress the history into statistics that can be updated recursively; what it changes is not "whether the model depends on history" but the form in which history is stored and read.
 
-本节用一个简化的正特征映射，观察递推状态如何替代完整分数矩阵，并把线性注意力与 SSM 放在相邻但不同的位置比较：前者仍是一类注意力近似，后者是另一类状态更新架构。
+This section uses a simplified positive feature map to observe how the recurrent state replaces the full score matrix, and places linear attention and SSM side by side in adjacent but different positions: the former is still a kind of attention approximation, while the latter is another class of state-update architecture.
 
-**关键词：** `线性注意力`, `特征映射`, `递推状态`, `SSM`
+**Keywords:** `linear attention`, `feature map`, `recurrent state`, `SSM`
 
-## 前置阅读
+## Prerequisite Reading
 
-**导语：** 先理解标准注意力的 Q/K/V、因果可见性和 KV 状态，再比较显式历史访问与固定大小递推状态的差异。
+**Introduction:** First understand the Q/K/V, causal visibility, and KV state of standard attention, then compare explicit history access with a fixed-size recurrent state.
 
-- [Part 02 · 04 Attention（MHA / GQA）](./04_Attention_MHA_GQA.md)
-- [大模型架构 · Attention 演化](../topic_discussion/llm_architecture_evolution/04_attention_evolution.md)
+- [Part 02 · 04 Attention (MHA / GQA)](./04_Attention_MHA_GQA.md)
+- [LLM Architecture Evolution · Attention Evolution](../topic_discussion/llm_architecture_evolution/04_attention_evolution.md)
 
-### Step 1：显式访问与递推状态
+### Step 1: Explicit access and the recurrent state
 
-稠密注意力在第 `t` 步保留当前查询与全部历史键的关系；线性注意力则把历史 K/V 汇总为状态，在新 token 到来时更新状态并生成输出。两者都依赖历史，但一个显式处理 token 对，另一个把历史压缩为固定形状的累积量。
+Dense attention keeps the relationship between the current query and all historical keys at step `t`; linear attention instead summarizes the historical K/V into a state, and when a new token arrives it updates the state and produces the output. Both depend on history, but one handles token pairs explicitly, while the other compresses history into a fixed-shape cumulative quantity.
 
-![Dense Attention 与线性递推状态](../public/02_PyTorch_Algorithms/45_linear_attention_state.svg)
+![Dense Attention and the linear recurrent state](../public/02_PyTorch_Algorithms/45_linear_attention_state.svg)
 
-### Step 2：线性注意力的状态更新
+### Step 2: The state update of linear attention
 
-用正特征映射 `φ` 近似相似度后，可以把历史压缩为两个累积量：`S_t = Σ φ(k_i)v_iᵀ` 保存 K/V 的联合状态，`z_t = Σ φ(k_i)` 保存归一化项。当前输出由 `φ(q_t)` 与这两个状态计算，而不显式构造完整的 `S×S` 分数矩阵。
+After approximating the similarity with a positive feature map `φ`, the history can be compressed into two cumulative quantities: `S_t = Σ φ(k_i)v_iᵀ` keeps the joint state of K/V, and `z_t = Σ φ(k_i)` keeps the normalization term. The current output is computed from `φ(q_t)` and these two states, without explicitly constructing the full `S×S` score matrix.
 
-| 对象 | 稠密因果注意力 | 线性注意力的递推形式 |
+| Object | Dense causal attention | Recursive form of linear attention |
 | --- | --- | --- |
-| 历史表示 | 历史 K/V 与当前查询的成对关系 | `S_t` 与 `z_t` 两个累积状态 |
-| 当前输出 | 对全部历史位置归一化加权 | `φ(q_t)ᵀS_t / (φ(q_t)ᵀz_t)` |
-| 序列增长 | 分数关系随 token 对增加 | 状态形状由特征维度与 V 维度决定 |
-| 需要验证 | 全局依赖与因果掩码 | 状态更新、归一化稳定性与近似误差 |
+| History representation | The pairwise relationship between historical K/V and the current query | The two cumulative states `S_t` and `z_t` |
+| Current output | Normalized weighting over all historical positions | `φ(q_t)ᵀS_t / (φ(q_t)ᵀz_t)` |
+| Sequence growth | The score relationship grows with token pairs | The state shape is determined by the feature dimension and the V dimension |
+| What needs verification | Global dependencies and the causal mask | State update, normalization stability, and approximation error |
 
-![线性 Attention 按 token 更新累计状态](../public/02_PyTorch_Algorithms/45_recurrent_update.svg)
+![Linear Attention updates the cumulative state token by token](../public/02_PyTorch_Algorithms/45_recurrent_update.svg)
 
-### Step 3：线性注意力、KV Cache 与 SSM 的关系
+### Step 3: The relationship between linear attention, KV Cache, and SSM
 
-线性注意力不等于“免费替代”标准注意力：特征映射改变了相似度形式，固定大小状态也不天然保留所有精确 token 对关系。它与 KV Cache 的差别在于，KV Cache 保存可按 token 读取的历史 K/V；递推状态保存的是聚合统计量。SSM 同样使用状态更新，但其选择性更新规则和参数化方式不必经过注意力的 Q/K 相似度。
+Linear attention is not a "free replacement" for standard attention: the feature map changes the form of the similarity, and a fixed-size state does not naturally keep all exact token-pair relationships. It differs from KV Cache in that KV Cache stores historical K/V that can be read per token, while the recurrent state stores aggregated statistics. SSM also uses state updates, but its selective update rules and parameterization do not have to go through the Q/K similarity of attention.
 
-| 机制 | 历史保存形式 | 是否能直接读取单个历史 token | 主要取舍 |
+| Mechanism | Form of history storage | Whether a single historical token can be read directly | Main trade-off |
 | --- | --- | --- | --- |
-| 标准注意力 + KV Cache | 每个历史 token 的 K/V | 可以 | 状态与读取量随长度增长 |
-| 线性注意力 | 特征映射的累积状态 | 不可以，读取的是聚合统计量 | 近似形式与数值稳定性需验证 |
-| SSM / Mamba | 选择性递推状态 | 不以 Q/K 检索方式读取 | 不是标准注意力的简单等价替换 |
+| Standard attention + KV Cache | K/V of every historical token | Yes | State and read volume grow with length |
+| Linear attention | Cumulative state of the feature map | No, it reads aggregated statistics | The approximation form and numerical stability need verification |
+| SSM / Mamba | Selective recurrent state | Not read through Q/K retrieval | Not a simple equivalent replacement for standard attention |
 
-### Step 4：实现线性注意力的递推账本
+### Step 4: Implement the recurrent ledger of linear attention
 
-本题用小矩阵和正特征映射复现线性 Attention 的状态更新。骨架已提供输入契约和输出容器；你将补全特征映射、`S_t/z_t` 递推以及归一化输出。测试覆盖状态形状、前缀因果性和非法维度，不把该教学实现写成真实模型的吞吐结论。
+This problem uses small matrices and a positive feature map to reproduce the state update of linear Attention. The skeleton already provides the input contract and the output containers; you will complete the feature map, the `S_t/z_t` recurrence, and the normalized output. The tests cover state shapes, prefix causality, and invalid dimensions, and do not present this teaching implementation as a throughput conclusion for a real model.
 
-| TODO / 函数 | 学习者完成的机制 | 必须满足的约束 | 测试证据 |
+| TODO / function | Mechanism the learner completes | Constraint that must be satisfied | Test evidence |
 |---|---|---|---|
-| TODO 1：构造正特征映射<br>`positive_feature_map` | 将输入映射为同形正特征 | 输出与输入同形且所有元素为正 | `test_feature_map_contract` 覆盖正常输入与空序列 |
-| TODO 2：更新递推状态<br>`linear_attention_scan` | 用当前 K/V 更新联合状态与归一化状态 | 每步只读取当前 token 与此前状态；状态形状固定 | `test_state_contract` 覆盖最终状态形状与有限性 |
-| TODO 3：读取当前输出<br>`linear_attention_scan` | 用当前查询读取累计状态并归一化 | 分母为正；输出形状与 V 宽度一致且有限 | `test_prefix_causality` 验证未来 token 不改变此前输出 |
+| TODO 1: Construct a positive feature map<br>`positive_feature_map` | Map the input to positive features of the same shape | The output has the same shape as the input and all elements are positive | `test_feature_map_contract` covers normal input and an empty sequence |
+| TODO 2: Update the recurrent state<br>`linear_attention_scan` | Update the joint state and the normalization state with the current K/V | Each step reads only the current token and the previous state; the state shape is fixed | `test_state_contract` covers the final state shape and finiteness |
+| TODO 3: Read the current output<br>`linear_attention_scan` | Read the cumulative state with the current query and normalize it | The denominator is positive; the output shape matches the V width and is finite | `test_prefix_causality` verifies that future tokens do not change earlier outputs |
 
 
 ```python
@@ -73,18 +73,18 @@ import numpy as np
 
 ```python
 def positive_feature_map(x: np.ndarray) -> np.ndarray:
-    """返回与 x 同形的正特征映射，避免归一化项为零。"""
+    """Return a positive feature map with the same shape as x, avoiding a zero normalization term."""
     if x.ndim != 2 or x.shape[0] == 0:
         raise ValueError('x 必须是非空 [seq_len, feature_dim] 二维数组')
     # ==========================================
-    # TODO 1：构造正特征映射
-    # features = ???  # 与 x 同形；所有元素严格大于 0
+    # TODO 1: Construct the positive feature map
+    # features = ???  # same shape as x; all elements strictly greater than 0
     # ==========================================
     raise NotImplementedError('TODO 1：请构造正特征映射')
     return features
 
 def linear_attention_scan(queries: np.ndarray, keys: np.ndarray, values: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """按 token 递推 S_t、z_t，并返回 outputs、final_state、final_normalizer。"""
+    """Recurse S_t and z_t token by token, and return outputs, final_state, final_normalizer."""
     if queries.shape != keys.shape or queries.ndim != 2 or values.ndim != 2 or queries.shape[0] != values.shape[0] or queries.shape[0] == 0:
         raise ValueError('queries、keys、values 必须共享非空序列长度，且 Q/K 形状一致')
     query_features, key_features = positive_feature_map(queries), positive_feature_map(keys)
@@ -93,15 +93,15 @@ def linear_attention_scan(queries: np.ndarray, keys: np.ndarray, values: np.ndar
     outputs = []
     for query_feature, key_feature, value in zip(query_features, key_features, values):
         # ==========================================
-        # TODO 2：更新递推状态
-        # state = ???  # [feature_dim, value_dim]；累积到当前 token
-        # normalizer = ???  # [feature_dim]；累积到当前 token
+        # TODO 2: Update the recurrent state
+        # state = ???  # [feature_dim, value_dim]; accumulated up to the current token
+        # normalizer = ???  # [feature_dim]; accumulated up to the current token
         # ==========================================
         raise NotImplementedError('TODO 2：请更新递推状态')
         # ==========================================
-        # TODO 3：读取当前输出
-        # denominator = ???  # 标量；由当前查询与归一化状态得到且必须为正
-        # output = ???  # [value_dim]；用同一 denominator 归一化
+        # TODO 3: Read the current output
+        # denominator = ???  # scalar; obtained from the current query and the normalization state, and must be positive
+        # output = ???  # [value_dim]; normalized with the same denominator
         # ==========================================
         raise NotImplementedError('TODO 3：请读取当前输出')
         outputs.append(output)
@@ -111,23 +111,23 @@ def linear_attention_scan(queries: np.ndarray, keys: np.ndarray, values: np.ndar
 
 
 ```python
-# 测试递推不变量：状态形状固定，当前输出不依赖未来 token，非法输入必须拒绝。
+# Test the recurrence invariants: the state shape is fixed, the current output does not depend on future tokens, and invalid inputs must be rejected.
 def _linear_fixture():
-    """构造三步 Q/K/V，用于状态、因果性与输入契约测试。"""
+    """Construct three steps of Q/K/V for the state, causality, and input-contract tests."""
     queries = np.array([[1.0, -1.0], [0.5, 2.0], [3.0, -0.5]])
     keys = np.array([[0.0, 1.0], [2.0, -1.0], [1.5, 1.5]])
     values = np.array([[1.0], [2.0], [4.0]])
     return queries, keys, values
 
 def test_state_contract():
-    """验证输出、状态和归一化项的形状。"""
+    """Verify the shapes of the output, the state, and the normalization term."""
     queries, keys, values = _linear_fixture()
     outputs, state, normalizer = linear_attention_scan(queries, keys, values)
     assert outputs.shape == values.shape and state.shape == (2, 1) and normalizer.shape == (2,)
     assert np.isfinite(outputs).all() and (normalizer > 0).all()
 
 def test_prefix_causality():
-    """修改未来 token 后，先前输出必须保持不变。"""
+    """After modifying a future token, the earlier outputs must stay unchanged."""
     queries, keys, values = _linear_fixture()
     original, _, _ = linear_attention_scan(queries, keys, values)
     changed_keys, changed_values = keys.copy(), values.copy()
@@ -137,7 +137,7 @@ def test_prefix_causality():
     assert np.allclose(original[:-1], changed[:-1])
 
 def test_input_contract():
-    """验证 Q/K 维度不一致和空序列会被拒绝。"""
+    """Verify that mismatched Q/K dimensions and empty sequences are rejected."""
     invalid_inputs = [
         (np.ones((2, 2)), np.ones((2, 3)), np.ones((2, 1))),
         (np.empty((0, 2)), np.empty((0, 2)), np.empty((0, 1))),
@@ -150,7 +150,7 @@ def test_input_contract():
         raise AssertionError('非法输入必须拒绝')
 
 def test_feature_map_contract():
-    """验证特征映射为正，并拒绝空序列。"""
+    """Verify that the feature map is positive and rejects empty sequences."""
     assert (positive_feature_map(np.array([[-2.0, 0.0]])) > 0).all()
     try:
         positive_feature_map(np.empty((0, 2)))
@@ -168,24 +168,24 @@ print('✅ 线性 Attention 递推状态测试通过。')
 
 ---
 
-🛑 **STOP HERE**：先完成递推状态更新并运行测试，再查看参考答案。
+🛑 **STOP HERE**: Complete the recurrent state update and run the tests first, then view the reference answer.
 
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 
 ```python
 def positive_feature_map(x: np.ndarray) -> np.ndarray:
-    """返回与 x 同形的正特征映射，避免归一化项为零。"""
+    """Return a positive feature map with the same shape as x, avoiding a zero normalization term."""
     if x.ndim != 2 or x.shape[0] == 0:
         raise ValueError('x 必须是非空 [seq_len, feature_dim] 二维数组')
-    # TODO 1：构造正特征映射
+    # TODO 1: Construct the positive feature map
     features = np.maximum(x, 0.0) + 1.0
     return features
 
 def linear_attention_scan(queries: np.ndarray, keys: np.ndarray, values: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """按 token 递推 S_t、z_t，并返回 outputs、final_state、final_normalizer。"""
+    """Recurse S_t and z_t token by token, and return outputs, final_state, final_normalizer."""
     if queries.shape != keys.shape or queries.ndim != 2 or values.ndim != 2 or queries.shape[0] != values.shape[0] or queries.shape[0] == 0:
         raise ValueError('queries、keys、values 必须共享非空序列长度，且 Q/K 形状一致')
     query_features, key_features = positive_feature_map(queries), positive_feature_map(keys)
@@ -193,10 +193,10 @@ def linear_attention_scan(queries: np.ndarray, keys: np.ndarray, values: np.ndar
     normalizer = np.zeros(queries.shape[1], dtype=float)
     outputs = []
     for query_feature, key_feature, value in zip(query_features, key_features, values):
-        # TODO 2：更新递推状态
+        # TODO 2: Update the recurrent state
         state = state + np.outer(key_feature, value)
         normalizer = normalizer + key_feature
-        # TODO 3：读取当前输出
+        # TODO 3: Read the current output
         denominator = float(query_feature @ normalizer)
         output = (query_feature @ state) / denominator
         outputs.append(output)
@@ -204,62 +204,62 @@ def linear_attention_scan(queries: np.ndarray, keys: np.ndarray, values: np.ndar
 
 ```
 
-### 解析
+### Analysis
 
-#### TODO 1：构造正特征映射
+#### TODO 1: Construct the positive feature map
 
-- `relu(x)+1` 只是教学用的正特征映射；它保证归一化项为正，但不代表某个真实线性注意力的完整核函数。
+- `relu(x)+1` is only a positive feature map for teaching; it guarantees that the normalization term is positive, but it does not represent the complete kernel function of any real linear attention.
 
-#### TODO 2：更新递推状态
+#### TODO 2: Update the recurrent state
 
-- `state` 累积 `φ(k_t)v_tᵀ`，`normalizer` 累积 `φ(k_t)`；两者形状不随序列长度增长。
+- `state` accumulates `φ(k_t)v_tᵀ`, and `normalizer` accumulates `φ(k_t)`; the shapes of both do not grow with the sequence length.
 
-#### TODO 3：读取当前输出
+#### TODO 3: Read the current output
 
-- 当前查询只能读取本步更新后的历史状态，所以修改未来 token 不应改变此前输出。该不变量证明递推的因果性，不证明它与 Softmax 注意力数值等价。
+- The current query can only read the historical state updated in this step, so modifying future tokens should not change earlier outputs. This invariant proves the causality of the recurrence, not that it is numerically equivalent to Softmax attention.
 
-### Step 5：GPU 机制实验——显式历史与固定递推状态
+### Step 5: GPU mechanism experiment — explicit history and a fixed recurrent state
 
-CPU 实验验证线性注意力的递推更新不变量；本实验固定单层、注意力头数、dtype 和长度阶梯，比较标准注意力的显式 K/V 历史与固定大小递推状态。首次运行先按[架构实验 Quickstart](../topic_discussion/llm_architecture_evolution/quickstart.md)创建并预检环境。
+The CPU experiment verifies the recurrent update invariants of linear attention; this experiment fixes a single layer, the number of attention heads, the dtype, and the length ladder, and compares the explicit K/V history of standard attention with a fixed-size recurrent state. On the first run, first create and pre-check the environment according to the [architecture experiment Quickstart](../topic_discussion/llm_architecture_evolution/quickstart.md).
 
-| CPU 机制价值 | GPU 实验价值 | 后续入口 |
+| Value of the CPU mechanism | Value of the GPU experiment | Follow-up entry |
 | --- | --- | --- |
-| 验证递推状态形状、因果性与更新顺序 | 比较状态字节、单步时间与峰值显存随长度的变化 | ARCH-HYBRID 比较多层混合计划；77 验证真实 checkpoint 的长序列质量 |
+| Verify the recurrent state shape, causality, and update order | Compare how state bytes, per-step time, and peak memory change with length | ARCH-HYBRID compares multi-layer hybrid plans; 77 verifies long-sequence quality on real checkpoints |
 
-#### 5.1 环境与固定工作负载
+#### 5.1 Environment and fixed workload
 
-本节使用 `ARCH-CUDA-MECHANISM` Profile。环境创建与预检见[架构实验 Quickstart](../topic_discussion/llm_architecture_evolution/quickstart.md)，候选、结果路径和证据状态见[架构实验资产表](../topic_discussion/llm_architecture_evolution/experiment_assets.md)。两条路径共用查询、状态宽度、数据类型、随机种子和测量方法，只改变读取完整 K/V 历史还是更新固定大小递推状态。
+This section uses the `ARCH-CUDA-MECHANISM` Profile. For environment creation and the pre-check, see the [architecture experiment Quickstart](../topic_discussion/llm_architecture_evolution/quickstart.md); for candidates, result paths, and evidence status, see the [architecture experiment asset table](../topic_discussion/llm_architecture_evolution/experiment_assets.md). Both paths share the query, the state width, the data type, the random seed, and the measurement method, and change only whether the full K/V history is read or a fixed-size recurrent state is updated.
 
-| 配置层 | 本次固定值 | 修改规则 |
+| Configuration layer | Fixed value in this section | Modification rule |
 | --- | --- | --- |
-| 实验身份 | `arch-linear-recurrence-v2`；默认结果标签 `default` | v2 分别分配两条路径的活动状态；改变状态定义、长度矩阵或测量协议后递增 workload 版本 |
-| 运行环境 | `ARCH-CUDA-MECHANISM`；单张 CUDA GPU | Profile 预检未通过时保持 `dry_run`，不生成机制证据 |
-| 配对变量 | 完整 Attention 历史 → 固定递推状态 | 两条路径必须共用 batch、head、dtype 与随机种子 |
-| 长度阶梯 | `[512, 2048, 8192]` | 观察显式历史字节随长度增长，而固定状态字节保持稳定 |
-| 状态宽度 | heads=8、head_dim=64、BF16 | 改变宽度或 dtype 后单独登记结果 |
-| 测量方法 | warmup=10、repeats=100；CUDA Event 批量计时 | 同时记录状态字节、输出有限性、平均单步时间和峰值显存 |
-| 结果资产 | `benchmarks/results/45_linear_recurrent_state_<RUN_LABEL>.json` | 正式复测使用唯一标签，保留旧结果 |
+| Experiment identity | `arch-linear-recurrence-v2`; default result label `default` | v2 allocates the active state of the two paths separately; increment the workload version after changing the state definition, the length matrix, or the measurement protocol |
+| Runtime environment | `ARCH-CUDA-MECHANISM`; a single CUDA GPU | Stay in `dry_run` when the Profile pre-check fails, and do not generate mechanism evidence |
+| Paired variable | Full Attention history → fixed recurrent state | Both paths must share batch, head, dtype, and random seed |
+| Length ladder | `[512, 2048, 8192]` | Observe that explicit history bytes grow with length while the fixed state bytes stay stable |
+| State width | heads=8, head_dim=64, BF16 | Register results separately after changing the width or the dtype |
+| Measurement method | warmup=10, repeats=100; CUDA Event batch timing | Record state bytes, output finiteness, mean per-step time, and peak memory at the same time |
+| Result asset | `benchmarks/results/45_linear_recurrent_state_<RUN_LABEL>.json` | Formal re-measurement uses a unique label and keeps the old results |
 
 
 ```python
-# 默认仅检查配置；完成 ARCH-CUDA-MECHANISM 预检后改为 real_gpu。
-RUN_MODE = 'dry_run'  # 默认值 dry_run：只登记计划；改为 real_gpu 执行真实单卡矩阵。
-RUN_LABEL = 'default'  # 默认值 default；正式复测改为唯一标签，避免覆盖旧结果。
-PROFILE_ID = 'ARCH-CUDA-MECHANISM'  # 固定环境身份；必须先通过同名 Profile 预检。
-SEMANTIC_ID = 'ARCH-RECURRENT-STATE-MECHANISM'  # 固定机制身份，不随复测改变。
-WORKLOAD_ID = 'arch-linear-recurrence-v2'  # v2 分离两条路径的活动状态。
-SEQUENCE_LENGTHS = [512, 2048, 8192]  # 默认单位为 token；显式历史随长度增长。
-NUM_HEADS = 8  # 默认值 8；决定显式历史和递推状态的宽度。
-HEAD_DIM = 64  # 默认值 64；单位为每个 Head 的特征维度。
-DTYPE = 'bfloat16'  # 默认值 bfloat16；改变后结果不可与旧精度直接合并。
-WARMUP = 10  # 默认值 10 次；只用于预热，不计入平均时间。
-REPEATS = 100  # 默认值 100 次；增大可降低计时波动，但会延长实验。
-RESULT_RELATIVE_PATH = f'benchmarks/results/45_linear_recurrent_state_{RUN_LABEL}.json'  # 仓库相对结果路径。
+# By default only the configuration is checked; set this to real_gpu after completing the ARCH-CUDA-MECHANISM pre-check.
+RUN_MODE = 'dry_run'  # Default dry_run: register the plan only; set to real_gpu to run the real single-GPU matrix.
+RUN_LABEL = 'default'  # Default default; formal re-measurement uses a unique label to avoid overwriting old results.
+PROFILE_ID = 'ARCH-CUDA-MECHANISM'  # Fixed environment identity; the Profile pre-check with the same name must pass first.
+SEMANTIC_ID = 'ARCH-RECURRENT-STATE-MECHANISM'  # Fixed mechanism identity; does not change with re-measurement.
+WORKLOAD_ID = 'arch-linear-recurrence-v2'  # v2 separates the active state of the two paths.
+SEQUENCE_LENGTHS = [512, 2048, 8192]  # Unit is token by default; explicit history grows with length.
+NUM_HEADS = 8  # Default 8; determines the width of the explicit history and the recurrent state.
+HEAD_DIM = 64  # Default 64; measured in feature dimensions per head.
+DTYPE = 'bfloat16'  # Default bfloat16; after changing it, results cannot be merged directly with the old precision.
+WARMUP = 10  # Default 10 iterations; used for warm-up only and excluded from the mean time.
+REPEATS = 100  # Default 100 iterations; increasing it reduces timing jitter but lengthens the experiment.
+RESULT_RELATIVE_PATH = f'benchmarks/results/45_linear_recurrent_state_{RUN_LABEL}.json'  # Repository-relative result path.
 print({'run_mode': RUN_MODE, 'profile': PROFILE_ID, 'workload': WORKLOAD_ID, 'lengths': SEQUENCE_LENGTHS, 'result': RESULT_RELATIVE_PATH})
 
 ```
 
-#### 5.2 执行并保存 JSON
+#### 5.2 Execute and save the JSON
 
 
 ```python
@@ -285,9 +285,9 @@ else:
 
 ```
 
-#### 5.3 读取结果
+#### 5.3 Read the results
 
-本单元只读取结果 JSON，并展示两种状态接口在全部长度档位上的状态字节、单步时间、峰值显存和有限值检查。
+This cell only reads the result JSON and displays the state bytes, per-step time, peak memory, and finiteness check of the two state interfaces across all length steps.
 
 
 ```python
@@ -309,22 +309,22 @@ else:
 
 ```
 
-#### 5.4 结果解释与下一步判断
+#### 5.4 Result interpretation and next-step decision
 
-先检查 `failure`、工作负载身份与输出有限性，再比较状态字节、单步时间和峰值显存。`rtx5070ti_recurrent_v2` 的结果确认显式历史随长度增长，而固定递推状态保持 0.0625 MiB。
+First check `failure`, the workload identity, and output finiteness, then compare state bytes, per-step time, and peak memory. The result of `rtx5070ti_recurrent_v2` confirms that explicit history grows with length, while the fixed recurrent state stays at 0.0625 MiB.
 
-完整长度矩阵由 5.3 展示。短序列仍受递推工作区影响，长序列才显出固定状态优势；该证据只验证单层状态接口，不代表真实 Mamba、线性注意力 Kernel 或任务质量。
+The complete length matrix is displayed by 5.3. Short sequences are still affected by the recurrent workspace, and only long sequences reveal the advantage of a fixed state; this evidence only verifies the single-layer state interface, and does not represent real Mamba, linear attention kernels, or task quality.
 
-| 观察项 | 读取字段 | 代表性结果 | 解释与动作 |
+| Observation | Field read | Representative result | Interpretation and action |
 | --- | --- | --- | --- |
-| 状态增长 | `state_bytes` | L=512 时为 1 / 0.0625 MiB；L=8192 时为 16 / 0.0625 MiB | 接受固定递推状态不随历史长度增长的机制结论 |
-| 时间与峰值 | `mean_step_ms`、`peak_memory_mb` | L=512 时工作区使递推峰值更高；L=8192 时递推时间约为显式历史的 53.6% | 只在长序列端点保留局部执行优势，继续验证混合层计划 |
-| 决策 | `decision`、`evidence_level` | `accept_fixed_state_growth_mechanism` | 接受状态增长机制；真实模型质量与专用 Kernel 另行复测 |
+| State growth | `state_bytes` | At L=512 it is 1 / 0.0625 MiB; at L=8192 it is 16 / 0.0625 MiB | Accept the mechanism conclusion that a fixed recurrent state does not grow with the history length |
+| Time and peak | `mean_step_ms`, `peak_memory_mb` | At L=512 the workspace makes the recurrent peak higher; at L=8192 the recurrent time is about 53.6% of the explicit history | Keep only the local execution advantage at the long-sequence endpoint, and continue verifying the hybrid layer plan |
+| Decision | `decision`, `evidence_level` | `accept_fixed_state_growth_mechanism` | Accept the state-growth mechanism; real model quality and dedicated kernels are re-measured separately |
 
-## 相关阅读
+## Related Reading
 
 - [Transformers are RNNs: Fast Autoregressive Transformers with Linear Attention](https://arxiv.org/abs/2006.16236)
 - [Mamba: Linear-Time Sequence Modeling with Selective State Spaces](https://arxiv.org/abs/2312.00752)
-- [大模型架构 · Attention 演化](../topic_discussion/llm_architecture_evolution/04_attention_evolution.md)
-- [ARCH-HYBRID-MEMORY：Attention、SSM 与混合记忆](./ARCH-HYBRID-MEMORY_Attention_SSM_Hybrid.md)
-- [77 长序列记忆架构基准](./77_Long_Sequence_Memory_Architecture_Benchmark.md)
+- [LLM Architecture Evolution · Attention Evolution](../topic_discussion/llm_architecture_evolution/04_attention_evolution.md)
+- [ARCH-HYBRID-MEMORY: Attention, SSM, and Hybrid Memory](./ARCH-HYBRID-MEMORY_Attention_SSM_Hybrid.md)
+- [77 Long-Sequence Memory Architecture Benchmark](./77_Long_Sequence_Memory_Architecture_Benchmark.md)
