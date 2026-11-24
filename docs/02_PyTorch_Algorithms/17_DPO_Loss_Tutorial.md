@@ -1,6 +1,6 @@
 # 17. DPO Loss Tutorial | 直接偏好优化损失
 
-**难度：** Hard | **环境：** [CPU 主线，GPU 可选](#runtime-environment) | **标签：** `后训练对齐`, `DPO`, `偏好优化` | **目标人群：** 训练机制学习者
+**Difficulty:** Hard | **Environment:** [CPU mainline, GPU optional](#runtime-environment) | **Tags:** `post-training alignment`, `DPO`, `preference optimization` | **Audience:** learners of training mechanisms
 
 > 🚀 **云端运行环境**
 >
@@ -12,98 +12,98 @@
 
 ---
 
-## 本节导读
+## Section Guide
 
-基于人类反馈的强化学习（RLHF）能调整模型的偏好倾向，但近端策略优化（PPO）的训练链路较重：要维护策略模型、参考模型、奖励模型和价值模型，还要处理采样、打分和策略更新的稳定性问题。
+Reinforcement learning from human feedback (RLHF) can adjust the model's preference tendencies, but the training chain of proximal policy optimization (PPO) is relatively heavy: it must maintain the policy model, reference model, reward model, and value model, and also handle sampling, scoring, and the stability of policy updates.
 
-DPO 的切入点更直接：偏好数据已经给出同一提示下的优选回答（`chosen`）与非优选回答（`rejected`），因此可以把二者的比较关系写成可优化的损失，让当前策略相对参考策略更偏向优选回答。完成后，你应该能解释偏好比较如何转成对数概率差值，以及 DPO 为什么能简化完整 RLHF 闭环。
+The entry point of DPO is more direct: the preference data already provides the preferred response (`chosen`) and the non-preferred response (`rejected`) under the same prompt, so the comparison relation between the two can be written as an optimizable loss that makes the current policy favor the preferred response more than the reference policy does. After completing this, you should be able to explain how the preference comparison turns into a log-probability difference, and why DPO can simplify the full RLHF loop.
 
-**关键词：** `DPO`, `偏好优化`, `损失`
+**Keywords:** `DPO`, `preference optimization`, `loss`
 
 ---
 <a id="runtime-environment"></a>
 
-## 运行环境
+## Runtime Environment
 
-- **基础练习：** 默认使用 [`BASE-CPU`](../guide.md#base-cpu)，运行 [Step 4 的题目与测试](#mechanism-practice)。
-- **框架核对：** 如需核对 TRL 的标准 DPO 损失，使用 [`PT-CPU`](../topic_discussion/post_training_optimization/quickstart.md#pt-cpu-quickstart)；该环境已包含基础练习依赖，可在完成 Step 4 后直接运行 [框架一致性核对](#framework-check)。
-- **GPU 实测：** 如需验证真实模型的偏好边际与更新资源，阅读 [Step 5](#gpu-experiment)；实验环境与固定工作负载见其中 5.1。
-
----
-## 前置阅读
-
-**导语：** 先理解 SFT 如何给出稳定的初始策略、PPO 为什么需要较重的在线链路，再用偏好数据看 DPO 如何把 chosen / rejected 的比较写成离线损失。
-
-- [15. End-to-End Fine-Tuning Experiment | 端到端微调实验](../02_PyTorch_Algorithms/15_End_to_End_Fine_Tuning_Experiment.md)
-- [16. RLHF PPO Memory | RLHF / PPO 资源桥接](../02_PyTorch_Algorithms/16_RLHF_PPO_Memory.md)
-
+- **Basic exercises:** Uses [`BASE-CPU`](../guide.md#base-cpu) by default and runs the [Step 4 questions and tests](#mechanism-practice).
+- **Framework check:** To check the standard DPO loss of TRL, use [`PT-CPU`](../topic_discussion/post_training_optimization/quickstart.md#pt-cpu-quickstart); this environment already contains the basic-exercise dependencies, so you can run the [framework consistency check](#framework-check) directly after completing Step 4.
+- **Real GPU measurement:** To verify the preference margin and update resources of a real model, read [Step 5](#gpu-experiment); the experiment environment and fixed workload are described in 5.1 there.
 
 ---
-## Step 1：离线偏好对为什么可以替代 PPO 的一部分链路
+## Prerequisite Reading
 
-DPO 的前提是已经有可信的离线偏好对：同一个输入下，优选回答比非优选回答更符合既定质量、安全或帮助性标准。它不再为每轮更新单独训练奖励模型和价值模型，而是比较当前策略与冻结参考策略对同一对回答的相对偏好。
+**Overview:** First understand how SFT provides a stable initial policy and why PPO needs a relatively heavy online chain, then use preference data to see how DPO writes the comparison of chosen / rejected as an offline loss.
 
-| 维度 | PPO / RLHF | DPO |
+- [15. End-to-End Fine-Tuning Experiment](../02_PyTorch_Algorithms/15_End_to_End_Fine_Tuning_Experiment.md)
+- [16. RLHF PPO Memory](../02_PyTorch_Algorithms/16_RLHF_PPO_Memory.md)
+
+
+---
+## Step 1: Why offline preference pairs can replace part of the PPO chain
+
+The premise of DPO is that credible offline preference pairs already exist: under the same input, the preferred response better meets the established quality, safety, or helpfulness standard than the non-preferred response. It no longer trains a separate reward model and value model for each round of updates; instead, it compares the relative preference of the current policy and the frozen reference policy over the same pair of responses.
+
+| Dimension | PPO / RLHF | DPO |
 | --- | --- | --- |
-| 主要反馈 | 采样后的奖励与优势 | 已标注的优选 / 非优选回答对 |
-| 主要模型状态 | 策略、参考、奖励与价值模型 | 当前策略与冻结参考策略 |
-| 是否主动探索 | 是，依赖采样与反馈 | 否，依赖离线数据覆盖 |
-| 适合的条件 | 环境反馈、探索或可验证奖励 | 偏好对已可靠、需要稳定离线训练 |
+| Main feedback | Reward and advantage after sampling | Labeled preferred / non-preferred response pairs |
+| Main model state | Policy, reference, reward, and value models | Current policy and frozen reference policy |
+| Active exploration | Yes, relies on sampling and feedback | No, relies on offline data coverage |
+| Suitable conditions | Environment feedback, exploration, or verifiable rewards | Preference pairs are already reliable and stable offline training is needed |
 
-![DPO 从偏好数据到策略更新的总览](../public/02_PyTorch_Algorithms/17_dpo_overview_cn.svg)
+![Overview of DPO from preference data to policy update](../public/02_PyTorch_Algorithms/17_dpo_overview_cn.svg)
 
-## Step 2：偏好对与参考策略构成什么训练契约
+## Step 2: What training contract do preference pairs and the reference policy form
 
-一条 DPO 样本必须让当前策略与参考策略比较同一输入下的优选和非优选回答。参考策略通常来自已完成监督微调的固定版本：监督微调先建立格式和基本任务能力，DPO 才能把后续变化解释为偏好调整，而不是重新学习任务格式。
+A DPO sample must let the current policy and the reference policy compare the preferred and non-preferred responses under the same input. The reference policy usually comes from a fixed version that has completed supervised fine-tuning: supervised fine-tuning first establishes the format and basic task ability, so DPO can interpret subsequent changes as preference adjustment rather than relearning the task format.
 
-| 契约 | 需要确认的事实 | 不满足时的风险 |
+| Contract | Fact that needs confirmation | Risk when not met |
 | --- | --- | --- |
-| 成对性 | 优选与非优选回答对应同一输入和约束 | 比较到的不是偏好差异 |
-| 偏好来源 | 差异来自正确性、帮助性或安全标准 | 模型学习长度、模板或泄漏线索 |
-| 参考策略 | 来自固定的监督微调版本 | 无法判断当前策略偏离了什么基线 |
-| 回答范围 | 两个策略评价完全相同的回答内容 | 输入提示或长度差异混入比较 |
-| 数据切分 | 训练与评测相互隔离 | 训练记忆被误判为偏好质量提升 |
+| Pairing | The preferred and non-preferred responses correspond to the same input and constraints | What is compared is not a preference difference |
+| Preference source | The difference comes from correctness, helpfulness, or a safety standard | The model learns length, template, or leakage cues |
+| Reference policy | Comes from a fixed supervised fine-tuning version | It is impossible to tell what baseline the current policy deviates from |
+| Response range | Both policies score exactly the same response content | Prompt or length differences mix into the comparison |
+| Data split | Training and evaluation are isolated from each other | Training memorization is mistaken for improved preference quality |
 
-## Step 3：隐式奖励、β 与 DPO 损失如何连接
+## Step 3: How the implicit reward, β, and the DPO loss connect
 
-DPO 先在回答范围聚合 Token 对数概率，再比较当前策略相对参考策略对两种回答的偏移。设 $m_t$ 只在回答 Token 上为 1，则回复得分为：
+DPO first aggregates token log probabilities over the response range, then compares the shift of the current policy relative to the reference policy on the two kinds of responses. Let $m_t$ be 1 only on response tokens; then the response score is:
 
 $$s_{\pi}(y\mid x)=\sum_{t=1}^{T}m_t\log \pi(y_t\mid x,y_{<t})$$
 
-长度归一化形式为 $\bar{s}_{\pi}=s_{\pi}/\sum_t m_t$。总和与均值定义了不同的比较口径；当前策略、参考策略以及优选、非优选回答必须使用同一种口径。
+The length-normalized form is $\bar{s}_{\pi}=s_{\pi}/\sum_t m_t$. Sum and mean define different comparison conventions; the current policy, the reference policy, and the preferred and non-preferred responses must all use the same convention.
 
-参考策略只提供固定比较锚点。$\operatorname{sg}$ 表示停止梯度：
+The reference policy only provides a fixed comparison anchor. $\operatorname{sg}$ denotes stop-gradient:
 
 $$d_y=s_{\pi_\theta}(y\mid x)-\operatorname{sg}\!\left(s_{\pi_{\mathrm{ref}}}(y\mid x)\right), \qquad y\in\{y^+,y^-\}$$
 
-系数 $\beta$ 缩放优选与非优选回答之间的相对偏移。标准 sigmoid DPO 的逐样本损失可写为：
+The coefficient $\beta$ scales the relative shift between the preferred and non-preferred responses. The per-sample loss of standard sigmoid DPO can be written as:
 
 $$z=\beta(d_{y^+}-d_{y^-}), \qquad \ell_{\mathrm{DPO}}=-\log\sigma(z)=\operatorname{softplus}(-z)$$
 
-因为 $\partial \ell/\partial z=\sigma(z)-1<0$，扩大优选回答的相对偏好间隔会降低损失。训练时再对 $B$ 个偏好对取平均：
+Because $\partial \ell/\partial z=\sigma(z)-1<0$, widening the relative preference margin of the preferred response lowers the loss. During training, average over $B$ preference pairs:
 
 $$\mathcal{L}_{\mathrm{batch}}=\frac{1}{B}\sum_{i=1}^{B}\ell_{\mathrm{DPO}}^{(i)}$$
 
-| 量 | 计算 | 作用 |
+| Quantity | Computation | Role |
 | --- | --- | --- |
-| 优选回答偏移 $d_{+}$ | 当前策略相对参考策略的变化 | 衡量优选回答被增强多少 |
-| 非优选回答偏移 $d_{-}$ | 当前策略相对参考策略的变化 | 衡量非优选回答被增强或抑制多少 |
-| 偏好间隔 $z$ | 两类回答偏移之差乘以 $\beta$ | 希望优选回答获得更大相对偏移 |
-| DPO 目标 | 偏好间隔的稳定对数逻辑目标 | 间隔越大，损失越小；batch 再做均值归约 |
+| Preferred response shift $d_{+}$ | Change of the current policy relative to the reference policy | Measures how much the preferred response is strengthened |
+| Non-preferred response shift $d_{-}$ | Change of the current policy relative to the reference policy | Measures how much the non-preferred response is strengthened or suppressed |
+| Preference margin $z$ | Difference between the two response shifts multiplied by $\beta$ | The preferred response is expected to obtain a larger relative shift |
+| DPO objective | Stable log-logistic objective of the preference margin | The larger the margin, the smaller the loss; the batch then applies mean reduction |
 
-![DPO 损失计算路径](../public/02_PyTorch_Algorithms/17_dpo_loss_flow_cn.svg)
+![DPO loss computation path](../public/02_PyTorch_Algorithms/17_dpo_loss_flow_cn.svg)
 
 <a id="mechanism-practice"></a>
 
-## Step 4：实现 DPO 的成对偏好损失
+## Step 4: Implement the pairwise preference loss of DPO
 
-题目区先把 token log probability 按 response mask 聚合为每条回复的可比得分，再建立 Policy 相对 Reference 的 chosen / rejected 偏移，最后构造数值稳定的成对偏好损失。聚合方式由调用方固定；同一次比较不能混用 sum 与 mean。
+The problem section first aggregates token log probability by the response mask into a comparable score for each response, then builds the chosen / rejected shift of the Policy relative to the Reference, and finally constructs a numerically stable pairwise preference loss. The aggregation method is fixed by the caller; a single comparison must not mix sum and mean.
 
-| TODO / 函数 | 学习者完成的机制 | 必须满足的约束 | 测试证据 |
+| TODO / function | Mechanism the learner completes | Constraint that must hold | Test evidence |
 | --- | --- | --- | --- |
-| TODO 1：聚合回答得分<br>`aggregate_response_logps` | 只聚合 response mask 内的 Token 对数概率 | 每条回复至少一个有效 Token；sum / mean 口径显式固定；屏蔽位置不传播非有限值 | 检查 sum / mean 聚合、屏蔽位置、零有效 Token 和输入形状 |
-| TODO 2：计算相对参考策略偏移<br>`dpo_loss` | 计算 chosen / rejected 相对 Reference 的偏移 | 四组回复得分形状一致，Reference 固定且不接收梯度 | 检查 chosen / rejected 的隐式奖励，并确认梯度只进入 Policy |
-| TODO 3：构造稳定偏好目标<br>`dpo_loss` | 构造 preference logit 与逐样本稳定损失 | `beta` 为正，chosen / rejected 方向不能颠倒，batch 归约由调用方完成 | 检查偏好方向、极端边际下的有限值、逐样本形状和 Batch 均值 |
+| TODO 1: Aggregate response scores<br>`aggregate_response_logps` | Aggregate only the token log probabilities inside the response mask | At least one valid token per response; the sum / mean convention is explicitly fixed; masked positions do not propagate non-finite values | Check sum / mean aggregation, masked positions, zero valid tokens, and input shapes |
+| TODO 2: Compute the shift relative to the reference policy<br>`dpo_loss` | Compute the shift of chosen / rejected relative to the Reference | The four response-score shapes agree; the Reference is fixed and receives no gradients | Check the implicit rewards of chosen / rejected and confirm that gradients enter only the Policy |
+| TODO 3: Construct a stable preference objective<br>`dpo_loss` | Construct the preference logit and a per-sample stable loss | `beta` is positive; the chosen / rejected direction must not be reversed; batch reduction is done by the caller | Check the preference direction, finite values under extreme margins, the per-sample shape, and the batch mean |
 
 
 ```python
@@ -117,7 +117,7 @@ import torch.nn.functional as F
 import math
 
 def aggregate_response_logps(token_logps, response_mask, normalize=False):
-    """按 response mask 聚合每条回复的 token log probability。"""
+    """Aggregate the token log probability of each response according to the response mask."""
     if token_logps.shape != response_mask.shape or token_logps.ndim != 2:
         raise ValueError("token_logps 与 response_mask 必须是同形二维张量")
     if response_mask.dtype != torch.bool:
@@ -129,7 +129,7 @@ def aggregate_response_logps(token_logps, response_mask, normalize=False):
     if not torch.isfinite(token_logps[mask]).all():
         raise ValueError("有效回复位置的 token_logps 必须为有限数")
     # ==========================================
-    # TODO 1：只聚合 response mask 内的 token；normalize=True 时按有效长度归一化。
+    # TODO 1: Aggregate only the tokens inside the response mask; normalize by the valid length when normalize=True.
     # response_logps = ???
     # ==========================================
     raise NotImplementedError("TODO 1：聚合 response token log probability")
@@ -143,10 +143,10 @@ def dpo_loss(
     reference_rejected_logps: torch.Tensor,
     beta: float = 0.1,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    """计算同一 prompt 下 chosen / rejected 的 DPO 损失。
+    """Compute the DPO loss of chosen / rejected under the same prompt.
 
-    四组 log probability 必须使用同一 tokenization 和回复范围；Reference 固定为
-    SFT 基线，用于度量 Policy 的偏好偏移。
+    The four sets of log probability must use the same tokenization and response range; the Reference is fixed to the
+    SFT baseline and is used to measure the preference shift of the Policy.
     """
     tensors = (policy_chosen_logps, policy_rejected_logps, reference_chosen_logps, reference_rejected_logps)
     if not (policy_chosen_logps.shape == policy_rejected_logps.shape == reference_chosen_logps.shape == reference_rejected_logps.shape):
@@ -160,7 +160,7 @@ def dpo_loss(
         raise ValueError("beta 必须是正有限数")
 
     # ==========================================
-    # TODO 2：冻结 Reference，分别计算 chosen / rejected 的 Policy—Reference 偏移。
+    # TODO 2: Freeze the Reference and compute the Policy—Reference shift of chosen / rejected separately.
     # chosen_log_ratio = ???
     # rejected_log_ratio = ???
     # ==========================================
@@ -170,7 +170,7 @@ def dpo_loss(
     rejected_rewards = beta * rejected_log_ratio
 
     # ==========================================
-    # TODO 3：用两条隐式奖励形成 preference logit，并计算稳定的 DPO loss。
+    # TODO 3: Form the preference logit from the two implicit rewards and compute a stable DPO loss.
     # preference_logits = ???
     # losses = ???
     # ==========================================
@@ -181,10 +181,10 @@ def dpo_loss(
 
 
 ```python
-# 测试目标：分别检查 response 聚合、隐式奖励、偏好方向、数值稳定性与输入契约。
+# Test goals: separately check response aggregation, implicit rewards, preference direction, numerical stability, and the input contract.
 
 def _dpo_fixture():
-    """构造 Policy 与 Reference 的成对偏好 log-prob 样例。"""
+    """Construct a paired-preference log-prob sample for the Policy and the Reference."""
     return (
         torch.tensor([-1.0, -1.2, -0.8, -1.5], requires_grad=True),
         torch.tensor([-3.0, -2.5, -4.0, -2.8], requires_grad=True),
@@ -193,7 +193,7 @@ def _dpo_fixture():
     )
 
 def test_response_logp_aggregation():
-    """验证回复掩码下的总和与长度归一化聚合。"""
+    """Verify sum and length-normalized aggregation under the response mask."""
     token_logps = torch.tensor([[-1.0, -2.0, -9.0], [-0.5, -1.5, -2.5]])
     mask = torch.tensor([[True, True, False], [False, True, True]])
     assert torch.allclose(aggregate_response_logps(token_logps, mask), torch.tensor([-3.0, -4.0]))
@@ -205,7 +205,7 @@ def test_response_logp_aggregation():
     ), "被屏蔽的非有限值不应污染回答得分"
 
 def test_response_logp_input_contract():
-    """验证回答掩码的形状和非空契约。"""
+    """Verify the shape and non-empty contract of the response mask."""
     try:
         aggregate_response_logps(torch.zeros(1, 2), torch.zeros(1, 3, dtype=torch.bool))
     except ValueError:
@@ -220,7 +220,7 @@ def test_response_logp_input_contract():
 
 
 def test_dpo_implicit_rewards():
-    """验证 chosen 与 rejected 的隐式奖励方向和形状。"""
+    """Verify the direction and shape of the implicit rewards for chosen and rejected."""
     values = _dpo_fixture()
     losses, chosen_rewards, rejected_rewards = dpo_loss(*values, beta=0.1)
     assert losses.shape == chosen_rewards.shape == rejected_rewards.shape == (4,)
@@ -228,7 +228,7 @@ def test_dpo_implicit_rewards():
     assert torch.allclose(rejected_rewards[0], torch.tensor(-0.1))
 
 def test_dpo_preference_direction_and_stability():
-    """验证偏好方向、数值稳定性和成对顺序反例。"""
+    """Verify the preference direction, numerical stability, and the paired-order counterexample."""
     values = _dpo_fixture()
     losses, _, _ = dpo_loss(*values, beta=0.1)
     assert torch.all(torch.isfinite(losses))
@@ -243,7 +243,7 @@ def test_dpo_preference_direction_and_stability():
     assert torch.all(torch.isfinite(extreme)), "极端偏好间隔下损失仍应保持有限"
 
 def test_dpo_batch_reduction():
-    """验证函数返回逐样本损失，batch 标量由调用方做均值归约。"""
+    """Verify that the function returns per-sample losses and that the caller performs mean reduction for the batch scalar."""
     values = _dpo_fixture()
     losses, _, _ = dpo_loss(*values, beta=0.1)
     batch_loss = losses.mean()
@@ -251,7 +251,7 @@ def test_dpo_batch_reduction():
     assert batch_loss.ndim == 0 and torch.isfinite(batch_loss)
 
 def test_dpo_gradient_path():
-    """验证 Policy 接收梯度而 Reference 保持冻结。"""
+    """Verify that the Policy receives gradients while the Reference stays frozen."""
     values = _dpo_fixture()
     losses, _, _ = dpo_loss(*values, beta=0.1)
     losses.mean().backward()
@@ -259,7 +259,7 @@ def test_dpo_gradient_path():
     assert values[2].grad is None and values[3].grad is None, "Reference 必须保持冻结"
 
 def test_dpo_input_contract():
-    """验证 log-prob 形状与 beta 的输入契约。"""
+    """Verify the input contract of log-prob shapes and beta."""
     values = _dpo_fixture()
     try:
         dpo_loss(values[0], values[1][:-1], values[2], values[3])
@@ -282,7 +282,7 @@ def test_dpo_input_contract():
         raise AssertionError("非法 DPO 数值或掩码必须被拒绝")
 
 def run_dpo_tests():
-    """运行 DPO 题目区的全部具名机制测试。"""
+    """Run all named mechanism tests in the DPO problem section."""
     test_response_logp_aggregation()
     test_response_logp_input_contract()
     test_dpo_implicit_rewards()
@@ -296,9 +296,9 @@ run_dpo_tests()
 
 ```
 
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 ```python
 import math
@@ -311,7 +311,7 @@ import math
 
 
 def aggregate_response_logps(token_logps, response_mask, normalize=False):
-    """按 response mask 聚合每条回复的 token log probability。"""
+    """Aggregate the token log probability of each response according to the response mask."""
     if token_logps.shape != response_mask.shape or token_logps.ndim != 2:
         raise ValueError("token_logps 与 response_mask 必须是同形二维张量")
     if response_mask.dtype != torch.bool:
@@ -322,7 +322,7 @@ def aggregate_response_logps(token_logps, response_mask, normalize=False):
         raise ValueError("每条回复至少需要一个有效 token")
     if not torch.isfinite(token_logps[mask]).all():
         raise ValueError("有效回复位置的 token_logps 必须为有限数")
-    # TODO 1：prompt / padding 不进入回复得分；normalize 控制 sum 或 mean 口径。
+    # TODO 1: prompt / padding does not enter the response score; normalize controls the sum or mean convention.
     response_logps = token_logps.masked_fill(~mask, 0.0).sum(dim=-1)
     if normalize:
         response_logps = response_logps / counts
@@ -336,10 +336,10 @@ def dpo_loss(
     reference_rejected_logps: torch.Tensor,
     beta: float = 0.1,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    """计算同一 prompt 下 chosen / rejected 的 DPO 损失。
+    """Compute the DPO loss of chosen / rejected under the same prompt.
 
-    四组 log probability 必须使用同一 tokenization 和回复范围；Reference 固定为
-    SFT 基线，用于度量 Policy 的偏好偏移。
+    The four sets of log probability must use the same tokenization and response range; the Reference is fixed to the
+    SFT baseline and is used to measure the preference shift of the Policy.
     """
     tensors = (policy_chosen_logps, policy_rejected_logps, reference_chosen_logps, reference_rejected_logps)
     if not (policy_chosen_logps.shape == policy_rejected_logps.shape == reference_chosen_logps.shape == reference_rejected_logps.shape):
@@ -352,12 +352,12 @@ def dpo_loss(
     if not math.isfinite(beta) or beta <= 0:
         raise ValueError("beta 必须是正有限数")
 
-    # TODO 2：分别计算 chosen / rejected 的 Policy—Reference 偏移。
+    # TODO 2: Compute the Policy—Reference shift of chosen / rejected separately.
     chosen_log_ratio = policy_chosen_logps - reference_chosen_logps.detach()
 
     rejected_log_ratio = policy_rejected_logps - reference_rejected_logps.detach()
 
-    # TODO 3：用两条隐式奖励形成 preference logit，并构造数值稳定的 DPO loss。
+    # TODO 3: Form the preference logit from the two implicit rewards and construct a numerically stable DPO loss.
     chosen_rewards = beta * chosen_log_ratio
     rejected_rewards = beta * rejected_log_ratio
     preference_logits = chosen_rewards - rejected_rewards
@@ -366,34 +366,34 @@ def dpo_loss(
 
 ```
 
-### 解析
+### Analysis
 
-#### TODO 1：聚合回复 log-prob
+#### TODO 1: Aggregate the response log-prob
 
-- 使用 `masked_fill(~response_mask, 0)` 排除 prompt 与 padding，再沿 token 维求和。
-- `normalize=True` 时除以有效 token 数；测试分别核对 sum、mean 与变长 mask。
+- Use `masked_fill(~response_mask, 0)` to exclude prompt and padding, then sum along the token dimension.
+- When `normalize=True`, divide by the number of valid tokens; the test checks sum, mean, and the variable-length mask separately.
 
-#### TODO 2：计算相对 Reference 的偏移
+#### TODO 2: Compute the shift relative to the Reference
 
-- chosen 与 rejected 分别计算 `policy_logp - reference_logp.detach()`。
-- Reference 固定为比较锚点，梯度测试确认只有 Policy 两支接收梯度。
+- Compute `policy_logp - reference_logp.detach()` for chosen and rejected separately.
+- The Reference is fixed as the comparison anchor, and the gradient test confirms that only the two Policy branches receive gradients.
 
-#### TODO 3：构造成对偏好损失
+#### TODO 3: Construct the pairwise preference loss
 
-- `beta` 缩放两条隐式奖励，`chosen_reward - rejected_reward` 形成 preference logit。
-- 使用 `-F.logsigmoid(preference_logits)` 保持数值稳定；方向对调测试确认 loss 增大。
+- `beta` scales the two implicit rewards, and `chosen_reward - rejected_reward` forms the preference logit.
+- Use `-F.logsigmoid(preference_logits)` to keep numerical stability; the direction-swap test confirms that the loss increases.
 
 <a id="framework-check"></a>
 
-## 框架一致性核对（可选）
+## Framework Consistency Check (Optional)
 
-下面使用受控的逐 Token 对数概率调用 TRL 的标准 sigmoid DPO 损失路径，不下载模型。核对只比较回答 Token 求和与 Batch 损失；由于使用 `PT-CPU` 固定版本中的内部损失入口，版本变化时必须重新核对入口语义。
+Below, controlled per-token log probabilities are used to call the standard sigmoid DPO loss path of TRL, without downloading a model. The check compares only the response token sum and the batch loss; because it uses the internal loss entry point of the fixed `PT-CPU` version, the entry semantics must be re-checked whenever the version changes.
 
-| 核对项 | 本节口径 | TRL 路径 | 通过条件 |
+| Check item | Convention in this section | TRL path | Passing condition |
 | --- | --- | --- | --- |
-| 回答得分 | 有效回答 Token 对数概率求和 | `DPOTrainer._compute_loss` 汇总逐 Token 对数概率 | 受控 Token 分数还原为给定的优选与非优选序列分数 |
-| 标准 DPO | reverse KL、sigmoid、固定 Reference | `f_divergence_type='reverse_kl'`、`loss_types=['sigmoid']` | 相同 $\beta$ 和 Reference 分数下，两条路径的 Batch 损失一致 |
-| Batch 归约 | 逐样本损失取均值 | Trainer 返回标量均值 | 框架标量等于本节逐样本损失的均值 |
+| Response score | Sum of log probabilities of valid response tokens | `DPOTrainer._compute_loss` aggregates per-token log probabilities | The controlled token scores reproduce the given preferred and non-preferred sequence scores |
+| Standard DPO | reverse KL, sigmoid, fixed Reference | `f_divergence_type='reverse_kl'`, `loss_types=['sigmoid']` | With the same $\beta$ and Reference scores, the batch losses of both paths agree |
+| Batch reduction | Mean of per-sample losses | The Trainer returns the scalar mean | The framework scalar equals the mean of the per-sample losses in this section |
 
 
 ```python
@@ -409,7 +409,7 @@ except ImportError:
         "reason": "请使用 PT-CPU 环境运行本单元",
     }
 else:
-    # 内部损失入口只需要单进程 gather 语义，不启动完整 Trainer。
+    # The internal loss entry point only needs single-process gather semantics and does not start the full Trainer.
     class _LocalAccelerator:
         device = torch.device("cpu")
 
@@ -421,7 +421,7 @@ else:
         def gather(value):
             return value
 
-    # 受控策略直接返回指定对数概率，避免模型前向引入额外误差。
+    # The controlled policy returns the specified log probabilities directly, avoiding extra error introduced by a model forward.
     class _ControlledPolicy:
         training = True
 
@@ -432,7 +432,7 @@ else:
             return self.output
 
     def check_dpo_framework_conformance():
-        """核对本节 DPO 序列得分与 TRL 内部损失入口。"""
+        """Check the DPO sequence scores in this section against the TRL internal loss entry point."""
         beta = 0.1
         policy_chosen = torch.tensor([-1.0, -1.2, -0.8, -1.5])
         policy_rejected = torch.tensor([-3.0, -2.5, -4.0, -2.8])
@@ -443,7 +443,7 @@ else:
             reference_chosen, reference_rejected, beta=beta,
         )
 
-        # TRL 按优选在前、非优选在后的 Batch 排列，并对回答 Token 求和。
+        # TRL arranges the batch with preferred first and non-preferred second, and sums over response tokens.
         sequence_scores = torch.cat([policy_chosen, policy_rejected])
         per_token_logps = sequence_scores[:, None].repeat(1, 2) / 2
         controlled_output = SimpleNamespace(
@@ -503,59 +503,59 @@ framework_check
 
 <a id="gpu-experiment"></a>
 
-## Step 5：可选 GPU 实验——真实模型偏好边际与有限更新
+## Step 5: Optional GPU experiment — real-model preference margin and limited updates
 
-CPU 题目确认 DPO 目标的方向、数值稳定性与梯度隔离；GPU 实验在同一模型快照、同一偏好对和同一 LoRA 配置下扫描 `beta`，观察真实模型的偏好边际、更新代价与显存。
+The CPU problems confirm the direction, numerical stability, and gradient isolation of the DPO objective; the GPU experiment scans `beta` under the same model snapshot, the same preference pairs, and the same LoRA configuration, and observes the preference margin, update cost, and memory of a real model.
 
-| 学习问题 | CPU 已确认 | GPU 要确认 |
+| Learning question | Already confirmed on CPU | To confirm on GPU |
 |:---|:---|:---|
-| DPO 是否把更新推向 chosen | 张量级 loss 与梯度方向 | 真实回复 log-prob 的 chosen/rejected 边际是否增大 |
-| `beta` 改变什么 | 偏好 logit 的缩放 | 同一更新预算下的 loss、边际和梯度变化 |
-| 单卡机制证据能说明什么 | Reference 保持冻结 | LoRA 更新可执行、资源可记录；不替代数据集级质量评测 |
+| Whether DPO pushes the update toward chosen | Tensor-level loss and gradient direction | Whether the chosen/rejected margin of real response log-probs increases |
+| What `beta` changes | Scaling of the preference logit | Changes in loss, margin, and gradients under the same update budget |
+| What single-GPU mechanism evidence can show | The Reference stays frozen | LoRA updates are executable and resources can be recorded; this does not replace dataset-level quality evaluation |
 
 <a id="gpu-experiment-setup"></a>
 
-### 5.1 环境与固定工作负载
+### 5.1 Environment and fixed workload
 
-本实验使用 [`PT-RL-CUDA`](../gpu_environment_assets.md#pt-rl-cuda)。首次运行先完成[后训练优化实验 Quickstart](../topic_discussion/post_training_optimization/quickstart.md#pt-rl-cuda-quickstart)；已有环境通过 Profile 预检后，从同一解释器启动 JupyterLab。页面、工作负载和结果状态见[后训练优化实验资产表](../topic_discussion/post_training_optimization/experiment_assets.md)。普通复测只修改 `RUN_MODE` 与 `RUN_LABEL`；模型、偏好对、LoRA 配置和候选 `beta` 变化时递增 `WORKLOAD_VERSION`。
+This experiment uses [`PT-RL-CUDA`](../gpu_environment_assets.md#pt-rl-cuda). On the first run, complete the [post-training optimization experiment Quickstart](../topic_discussion/post_training_optimization/quickstart.md#pt-rl-cuda-quickstart) first; an existing environment only needs to pass the Profile pre-check and start JupyterLab from the same interpreter. For the page, workload, and result status, see the [post-training optimization experiment asset table](../topic_discussion/post_training_optimization/experiment_assets.md). A normal re-run only changes `RUN_MODE` and `RUN_LABEL`; when the model, preference pairs, LoRA configuration, or candidate `beta` changes, increment `WORKLOAD_VERSION`.
 
-| 配置项 | 默认值 | 作用 |
+| Configuration item | Default value | Role |
 |:---|:---|:---|
-| Profile | `PT-RL-CUDA` | 单卡 DPO / GRPO 机制环境；参考容量为 12 GB 级单卡 |
-| 模型 | `Qwen/Qwen2.5-0.5B-Instruct@main` | 5.2 自动解析并记录不可变 commit |
-| 偏好数据 | 4 组固定 prompt/chosen/rejected | 隔离数据变化，只比较 DPO 更新机制 |
-| 候选 | `beta = 0.05 / 0.10 / 0.30` | 比较约束缩放对真实偏好边际的影响 |
-| 更新预算 | LoRA，4 个 optimizer step | 在 12 GB 级单卡内形成可复查的有限更新证据 |
+| Profile | `PT-RL-CUDA` | Single-GPU DPO / GRPO mechanism environment; reference capacity is a 12 GB-class single GPU |
+| Model | `Qwen/Qwen2.5-0.5B-Instruct@main` | 5.2 automatically resolves and records an immutable commit |
+| Preference data | 4 fixed prompt/chosen/rejected groups | Isolate data changes and compare only the DPO update mechanism |
+| Candidates | `beta = 0.05 / 0.10 / 0.30` | Compare the effect of constraint scaling on the real preference margin |
+| Update budget | LoRA, 4 optimizer steps | Form reviewable limited-update evidence within a 12 GB-class single GPU |
 
 
 ```python
-# 学习者入口：普通复测通常只修改这两项。
-RUN_MODE = "dry_run"  # 默认值 dry_run；改为 real_gpu 才执行真实 DPO 更新。
-RUN_LABEL = "default"  # 默认值 default；正式复测改为唯一标签，避免覆盖结果。
+# Learner entry point: a normal re-run usually changes only these two items.
+RUN_MODE = "dry_run"  # Default dry_run; change to real_gpu to execute real DPO updates.
+RUN_LABEL = "default"  # Default default; for a formal re-run change to a unique label to avoid overwriting results.
 
-# 模型快照：main 会在 5.2 自动解析并记录为不可变 commit。
+# Model snapshot: main is automatically resolved in 5.2 and recorded as an immutable commit.
 MODEL_ID = "Qwen/Qwen2.5-0.5B-Instruct"
 MODEL_REVISION = "main"
-LOCAL_FILES_ONLY = False  # 默认值 False；相同快照已缓存且需离线运行时改为 True。
+LOCAL_FILES_ONLY = False  # Default False; change to True when the same snapshot is cached and an offline run is needed.
 
-# 固定工作负载：改变以下参数后递增 WORKLOAD_VERSION。
+# Fixed workload: increment WORKLOAD_VERSION after changing the parameters below.
 ENVIRONMENT_PROFILE = "PT-RL-CUDA"
 WORKLOAD_ID = "pt-dpo-real-model-update"
 WORKLOAD_VERSION = "v1"
-BETA_CANDIDATES = [0.05, 0.10, 0.30]  # DPO 偏好 logit 的三档缩放候选。
-MAX_LENGTH = 128  # prompt 与 response 合并后的最大 Token 数。
-LORA_RANK = 8  # 低秩适配器秩；固定可训练参数预算。
-LORA_ALPHA = 16  # LoRA 缩放分子，实际缩放为 alpha / rank。
-UPDATE_STEPS = 4  # 每个 beta 使用相同的有效 optimizer update 数。
-LEARNING_RATE = 2e-4  # 仅更新 LoRA 参数。
+BETA_CANDIDATES = [0.05, 0.10, 0.30]  # Three scaling candidates for the DPO preference logit.
+MAX_LENGTH = 128  # Maximum number of tokens after prompt and response are concatenated.
+LORA_RANK = 8  # Rank of the low-rank adapter; fixes the trainable parameter budget.
+LORA_ALPHA = 16  # LoRA scaling numerator; the actual scaling is alpha / rank.
+UPDATE_STEPS = 4  # Each beta uses the same number of effective optimizer updates.
+LEARNING_RATE = 2e-4  # Only LoRA parameters are updated.
 SEED = 42
 OUTPUT_RELATIVE_PATH = f"benchmarks/results/pt_dpo/{WORKLOAD_ID}_{RUN_LABEL}.json"
 
 ```
 
-### 5.2 执行配对实验并保存 JSON
+### 5.2 Execute the paired experiment and save the JSON
 
-5.2 对每个 `beta` 从同一不可变模型快照重新开始：先关闭 LoRA 得到冻结 Reference 分数，再执行相同次数的 DPO 更新，最后记录真实偏好边际、耗时与峰值显存。
+5.2 restarts from the same immutable model snapshot for each `beta`: first disable LoRA to obtain the frozen Reference scores, then perform the same number of DPO updates, and finally record the real preference margin, elapsed time, and peak memory.
 
 
 ```python
@@ -666,9 +666,9 @@ print(result["decision"], result["failure"])
 
 ```
 
-### 5.3 读取结果
+### 5.3 Read the results
 
-本节只读取当前 `RUN_LABEL` 对应的 JSON，不回退到其他运行。先检查 failure，再比较三档 `beta` 的偏好准确率、平均边际、更新时间与峰值显存。
+This section only reads the JSON corresponding to the current `RUN_LABEL` and does not fall back to other runs. First check failure, then compare the preference accuracy, mean margin, update time, and peak memory of the three `beta` candidates.
 
 
 ```python
@@ -684,21 +684,21 @@ else:
 
 ```
 
-### 5.4 解释证据与决策
+### 5.4 Interpret the evidence and the decision
 
-先确认三档候选来自同一模型 commit、偏好对与更新预算，再判断边际方向；速度和显存只用于描述这次有限更新，不据此声称模型整体偏好质量已经改善。RTX 5070 Ti 实测中三档候选均形成正偏好边际，机制链可以接受。
+First confirm that the three candidates come from the same model commit, preference pairs, and update budget, then judge the margin direction; speed and memory are only used to describe this limited update, and no claim is made from them that the model's overall preference quality has improved. In the RTX 5070 Ti measurement, all three candidates form a positive preference margin, so the mechanism chain is acceptable.
 
-| 观察项 | 读取字段 | 当前结果 | 解释与动作 |
+| Observation | Field read | Current result | Interpretation and action |
 |:---|:---|:---|:---|
-| 运行与口径 | `failure`、model commit、偏好对 hash、更新预算 | `rtx5070ti_dpo_v1`；无失败；固定 commit | 任一固定条件变化时整体重跑 |
-| 机制与路径 | Reference 冻结状态、`beta`、`losses`、`gradient_norms` | 三档 loss 均下降，梯度有限 | Reference 冻结与更新路径成立 |
-| 正确性或质量 | `preference_accuracy`、`mean_preference_margin` | 准确率均为 1.0；平均边际 7.57–8.12 | 仅证明固定偏好对上的更新方向 |
-| 资源与性能 | `median_update_ms`、`p95_update_ms`、`peak_allocated_bytes` | 中位更新时间 117.72–122.65 ms；峰值约 3.43 GB | 不外推整体偏好质量或完整训练吞吐 |
-| 证据与决策 | `evidence_level`、`decision` | `real_model_dpo_mechanism_benchmark`；`accept_mechanism` | 接受 DPO 机制方向；真实质量仍需独立评测 |
+| Run and convention | `failure`, model commit, preference-pair hash, update budget | `rtx5070ti_dpo_v1`; no failure; fixed commit | Re-run everything when any fixed condition changes |
+| Mechanism and path | Reference frozen state, `beta`, `losses`, `gradient_norms` | Loss decreases for all three candidates; gradients are finite | The Reference freezing and the update path hold |
+| Correctness or quality | `preference_accuracy`, `mean_preference_margin` | Accuracy is 1.0 for all; mean margin 7.57–8.12 | Only proves the update direction on the fixed preference pairs |
+| Resources and performance | `median_update_ms`, `p95_update_ms`, `peak_allocated_bytes` | Median update time 117.72–122.65 ms; peak about 3.43 GB | Do not extrapolate overall preference quality or full training throughput |
+| Evidence and decision | `evidence_level`, `decision` | `real_model_dpo_mechanism_benchmark`; `accept_mechanism` | Accept the DPO mechanism direction; real quality still needs independent evaluation |
 
-## 相关阅读
+## Related Reading
 
-- [Part 02 · 18 GRPO：组相对策略优化损失](../02_PyTorch_Algorithms/18_GRPO_Loss_Tutorial.md)
-- [Part 02 · 50 偏好数据与评测](../02_PyTorch_Algorithms/50_Preference_Data_and_Evaluation.md)
-- [DPO 原论文](https://arxiv.org/abs/2305.18290)
-- [TRL DPOTrainer 文档](https://huggingface.co/docs/trl/dpo_trainer)
+- [Part 02 · 18 GRPO: Group Relative Policy Optimization Loss](../02_PyTorch_Algorithms/18_GRPO_Loss_Tutorial.md)
+- [Part 02 · 50 Preference Data and Evaluation](../02_PyTorch_Algorithms/50_Preference_Data_and_Evaluation.md)
+- [The original DPO paper](https://arxiv.org/abs/2305.18290)
+- [TRL DPOTrainer documentation](https://huggingface.co/docs/trl/dpo_trainer)

@@ -1,5 +1,5 @@
 # 25. Quantization W8A16 | W8A16 量化
-**难度：** Medium | **环境：** [CPU 主线，GPU 可选](#runtime-environment) | **标签：** `量化压缩`, `W8A16`, `granularity` | **目标人群：** 理解线性层与数值精度的读者
+**Difficulty:** Medium | **Environment:** [CPU-first, GPU optional](#runtime-environment) | **Tags:** `quantization compression`, `W8A16`, `granularity` | **Audience:** readers who understand linear layers and numerical precision
 
 > 🚀 **云端运行环境**
 >
@@ -11,36 +11,36 @@
 
 ---
 
-## 本节导读
+## Section Guide
 
-同一组权重改成 INT8 后，为什么不能直接代入原来的矩阵乘法？量化不是只改变数据类型：系统还必须保存缩放因子（scale）、必要时保存零点（zero point），并明确这些参数由整个张量、每个输出通道还是每个分组共享。不同粒度会同时改变恢复误差、元数据和计算内核读取方式。
+After the same set of weights is changed to INT8, why can it not be substituted directly into the original matrix multiplication? Quantization does not only change the data type: the system must also store a scale, store a zero point when necessary, and specify whether these parameters are shared by the whole tensor, each output channel, or each group. Different granularities simultaneously change the restoration error, metadata, and the read pattern of the compute kernel.
 
-本节以 W8A16 线性层为例，先建立对称与非对称量化表示，再比较逐张量（per-tensor）、逐通道（per-channel）和逐组（per-group）粒度，最后判断低比特存储怎样转化为计算收益。其中 W8 表示权重以 8 位保存，A16 表示激活采用 16 位格式；这个名称描述表示约定，不自动等于纯整数执行。
+This section uses the W8A16 linear layer as an example: it first establishes symmetric and asymmetric quantized representations, then compares per-tensor, per-channel, and per-group granularity, and finally determines how low-bit storage translates into compute gains. Here, W8 means the weights are stored in 8 bits, and A16 means the activations use a 16-bit format; this name describes the representation convention and is not automatically equivalent to pure integer execution.
 
-**关键词：** `W8A16`, `scale`, `zero point`, `granularity`, `dequantization`
+**Keywords:** `W8A16`, `scale`, `zero point`, `granularity`, `dequantization`
 
 ---
 
 <a id="runtime-environment"></a>
 
-## 运行环境
+## Runtime Environment
 
-- **基础练习与框架核对：** 使用 [`BASE-CPU`](../guide.md#base-cpu)，运行 [Step 4](#mechanism-practice) 后继续完成 [框架一致性核对](#framework-check)。
-- **GPU 实测：** 使用 `Q-CUDA-MECHANISM`；实验环境、运行配置与固定工作负载见 [Step 5](#gpu-experiment)。
-
----
-## 前置阅读
-
-先理解浮点数据类型与整数映射，再观察权重表示、粒度和执行路径如何改变成本。
-
-- [Part 01 · 01 Data Types and Precision | 数据类型与精度](../01_Hardware_Math_and_Systems/01_Data_Types_and_Precision.md)
-- [Part 01 · 21 Quantization Theory | 量化理论与 INT4/INT8](../01_Hardware_Math_and_Systems/21_Quantization_Theory_and_INT4_INT8.md)
+- **Basic exercises and framework check:** Uses [`BASE-CPU`](../guide.md#base-cpu), runs [Step 4](#mechanism-practice), and then continues with the [framework consistency check](#framework-check).
+- **Real GPU measurement:** Uses `Q-CUDA-MECHANISM`; for the experiment environment, run configuration, and fixed workload, see [Step 5](#gpu-experiment).
 
 ---
+## Prerequisite Reading
 
-## Step 1：整数码、缩放因子与零点如何表示权重
+First understand floating-point data types and integer mapping, and then observe how the weight representation, granularity, and execution path change the cost.
 
-量化状态至少包含整数码和缩放因子；非对称量化还需要零点表示实数零落在哪个整数码点。令 $x_i$ 为浮点值，$q_i$ 为整数码，$s>0$ 为缩放因子，$z$ 为零点，$[q_{\min},q_{\max}]$ 为整数码范围。对称量化常取 $z=0$：
+- [Part 01 · 01 Data Types and Precision](../01_Hardware_Math_and_Systems/01_Data_Types_and_Precision.md)
+- [Part 01 · 21 Quantization Theory](../01_Hardware_Math_and_Systems/21_Quantization_Theory_and_INT4_INT8.md)
+
+---
+
+## Step 1: How integer codes, scales, and zero points represent weights
+
+Quantized state contains at least an integer code and a scale; asymmetric quantization also needs a zero point to indicate which integer code the real number zero falls on. Let $x_i$ be a floating-point value, $q_i$ an integer code, $s>0$ a scale, $z$ a zero point, and $[q_{\min},q_{\max}]$ the integer code range. Symmetric quantization commonly takes $z=0$:
 
 $$
 s=\frac{\max_i|x_i|}{q_{\max}},\qquad
@@ -48,7 +48,7 @@ q_i=\operatorname{clip}\left(\operatorname{round}\frac{x_i}{s},q_{\min},q_{\max}
 \hat{x}_i=sq_i.
 $$
 
-非对称量化使用包含实数零的范围：$x_{\min}=\min(0,\min_i x_i)$、$x_{\max}=\max(0,\max_i x_i)$，再计算 $s$ 与 $z$。若只使用全正或全负数据自身的端点，零点裁剪后可能使端部数值饱和；全零输入则用正下限保护缩放因子。恢复近似值 $\hat{x}_i$ 的关系为：
+Asymmetric quantization uses a range that includes real zero: $x_{\min}=\min(0,\min_i x_i)$, $x_{\max}=\max(0,\max_i x_i)$, and then computes $s$ and $z$. If only the endpoints of all-positive or all-negative data are used, clipping the zero point may saturate values at the ends; for all-zero input, a positive lower bound protects the scale. The relation for restoring the approximate value $\hat{x}_i$ is:
 
 $$
 s=\frac{x_{\max}-x_{\min}}{q_{\max}-q_{\min}},\quad
@@ -60,48 +60,48 @@ q_i=\operatorname{clip}\left(\operatorname{round}\frac{x_i}{s}+z,q_{\min},q_{\ma
 \hat{x}_i=s(q_i-z).
 $$
 
-| 表示 | 适用条件 | 优点 | 代价 |
+| Representation | Applicable condition | Advantage | Cost |
 |:---|:---|:---|:---|
-| 对称量化 | 分布大致围绕零 | 映射和计算内核更简单 | 偏移分布可能浪费码点 |
-| 非对称量化 | 分布存在明显偏移 | 更充分覆盖观测范围 | 需要保存并处理零点 |
-| W8A16 | 权重 8-bit、激活 16-bit | 降低权重存储与读取成本 | 不保证矩阵乘采用纯整数内核 |
+| Symmetric quantization | Distribution roughly centered on zero | Simpler mapping and compute kernel | A shifted distribution may waste code points |
+| Asymmetric quantization | Distribution has an obvious offset | Covers the observed range more fully | Requires storing and handling the zero point |
+| W8A16 | Weights 8-bit, activations 16-bit | Reduces weight storage and read cost | Does not guarantee the matrix multiply uses a pure integer kernel |
 
-![W8A16 量化流程图](../public/02_PyTorch_Algorithms/25_quantization_pipeline_cn.svg)
+![W8A16 quantization pipeline diagram](../public/02_PyTorch_Algorithms/25_quantization_pipeline_cn.svg)
 
-## Step 2：量化粒度如何改变误差与元数据
+## Step 2: How quantization granularity changes error and metadata
 
-粒度决定多少个权重共享一组量化参数。共享范围越大，缩放因子数量越少，但异常值更容易压缩其他数值的有效码点；范围越小，局部误差通常更低，却会增加缩放因子、零点和核函数索引成本。比较粒度时，量化值、缩放因子、零点和尾组都必须进入字节账本。本题区分理论最少元数据与实际保存的张量：对称表示数学上不需要零点，但教学状态仍存有零点张量，实际字节不能漏算；恢复出的临时浮点权重也不属于持久状态。
+Granularity determines how many weights share one set of quantization parameters. The larger the sharing range, the fewer scales there are, but outliers more easily compress the effective code points of other values; the smaller the range, the lower the local error is usually, but it increases the cost of scales, zero points, and kernel indexing. When comparing granularities, the quantized values, scales, zero points, and tail groups must all enter the byte ledger. This problem distinguishes the theoretical minimum metadata from the actually stored tensors: a symmetric representation does not mathematically need a zero point, but the teaching state still stores a zero-point tensor, so the actual bytes must not be undercounted; the temporary floating-point weights produced by restoration are also not persistent state.
 
-| 粒度 | 参数共享范围 | 缩放因子数量 | 典型取舍 |
+| Granularity | Parameter sharing range | Number of scales | Typical trade-off |
 |---|---|---:|---|
-| 逐张量 | 整个权重张量 | 1 | 元数据最少，容易受全局异常值影响 |
-| 逐通道 | 每个输出通道 | `out_features` | Linear 常用，误差与实现复杂度较平衡 |
-| 逐组 | 每个输出通道内固定长度 group | `out_features × ceil(in_features / group_size)` | 局部误差更低，元数据与计算内核约束更多 |
+| Per-tensor | The entire weight tensor | 1 | Least metadata, easily affected by global outliers |
+| Per-channel | Each output channel | `out_features` | Commonly used by Linear, with a more balanced error and implementation complexity |
+| Per-group | A fixed-length group within each output channel | `out_features × ceil(in_features / group_size)` | Lower local error, with more metadata and compute-kernel constraints |
 
-## Step 3：反量化发生在哪里，为什么会影响真实性能
+## Step 3: Where dequantization happens, and why it affects real performance
 
-仅权重量化（weight-only quantization）描述的是“权重以低比特保存”，不是“整个线性层使用整数算术”。反量化可以发生在算子调用前，也可以与矩阵乘融合；不同位置决定中间权重是否落地，以及低比特表示能否转化为真实的访存和延迟收益。
+Weight-only quantization describes "weights are stored in low bits", not "the entire linear layer uses integer arithmetic". Dequantization can happen before the operator call, or be fused with the matrix multiply; the location determines whether intermediate weights land in memory and whether the low-bit representation can translate into real memory-access and latency gains.
 
-| 执行路径 | 反量化位置 | 可以证明什么 | 不能直接推出什么 |
+| Execution path | Dequantization location | What it can prove | What cannot be inferred directly |
 |---|---|---|---|
-| eager dequantization | 通用矩阵乘前显式恢复浮点权重 | 表示、误差与状态账本 | 量化计算内核加速 |
-| fused dequant + matmul | 计算内核读取低比特权重时恢复 | 减少中间权重与访存 | 端到端服务收益 |
-| integer / low-precision 计算内核 | 目标计算单元直接消费受支持格式 | 真实低精度执行 | 其他形状、硬件和工作负载的收益 |
+| eager dequantization | Explicitly restore floating-point weights before the general matrix multiply | Representation, error, and state ledger | Quantized compute-kernel speedup |
+| fused dequant + matmul | Restore when the compute kernel reads low-bit weights | Fewer intermediate weights and memory accesses | End-to-end serving gain |
+| integer / low-precision compute kernel | The target compute unit directly consumes the supported format | Real low-precision execution | Gains for other shapes, hardware, and workloads |
 
-![W8A16 反量化与计算路径](../public/02_PyTorch_Algorithms/25_dequantization_paths_cn.svg)
+![W8A16 dequantization and compute paths](../public/02_PyTorch_Algorithms/25_dequantization_paths_cn.svg)
 
 <a id="mechanism-practice"></a>
 
-## Step 4：实现量化参数、粒度状态与 W8A16 前向
+## Step 4: Implement quantization parameters, granularity state, and the W8A16 forward pass
 
-题目区用二维权重和一个教学 Linear 复现 W8A16 的表示链。骨架已经提供粒度循环、状态保存、通用反量化和粒度对照汇总；你需要分别补全对称与非对称量化参数、尾组数量，以及显式反量化前向。完成后，`compare_granularity_tradeoffs` 会把三个粒度转换成同口径的误差与字节账本。
+The problem area uses a two-dimensional weight and a teaching Linear to reproduce the W8A16 representation chain. The skeleton already provides the granularity loop, state saving, general dequantization, and the granularity comparison summary; you need to complete the symmetric and asymmetric quantization parameters, the tail-group count, and the explicit dequantization forward pass separately. After completion, `compare_granularity_tradeoffs` converts the three granularities into an error and byte ledger under the same convention.
 
-| TODO / 函数 | 学习者完成的机制 | 必须满足的约束 | 测试证据 |
+| TODO / function | Mechanism the learner completes | Constraint that must be satisfied | Test evidence |
 |:---|:---|:---|:---|
-| TODO 1：计算对称量化参数<br>`calculate_qparams` | 用绝对最大值生成对称缩放因子和零点 | 缩放因子有限且为正，`zero_point=0` | 正负范围与全零张量 |
-| TODO 2：计算非对称量化参数<br>`calculate_qparams` | 用最小值和最大值生成非对称缩放因子和零点 | 先把实数零纳入范围，再计算正缩放与合法零点 | 全正／全负、常量与混合范围 |
-| TODO 3：划分量化尾组<br>`quantize_weight` | 计算最后一维的分组数 | 向上取整，不丢弃不足一组的尾部 | 三种粒度的状态形状与尾组恢复 |
-| TODO 4：恢复权重并执行前向<br>`W8A16Linear.forward` | 恢复与输入同数据类型的权重并执行线性前向 | 不修改持久化 INT8 状态，偏置与输入类型一致 | FP32/FP16 形状、数据类型与显式参考结果 |
+| TODO 1: Compute symmetric quantization parameters<br>`calculate_qparams` | Generate a symmetric scale and zero point from the absolute maximum | The scale is finite and positive, and `zero_point=0` | Positive and negative ranges and an all-zero tensor |
+| TODO 2: Compute asymmetric quantization parameters<br>`calculate_qparams` | Generate an asymmetric scale and zero point from the minimum and maximum | First include real zero in the range, then compute a positive scale and a valid zero point | All-positive / all-negative, constant, and mixed ranges |
+| TODO 3: Partition quantization tail groups<br>`quantize_weight` | Compute the number of groups along the last dimension | Round up and do not drop a tail shorter than one group | State shapes of the three granularities and tail-group restoration |
+| TODO 4: Restore weights and execute the forward pass<br>`W8A16Linear.forward` | Restore weights with the same data type as the input and execute the linear forward pass | Do not modify the persistent INT8 state, and keep the bias consistent with the input type | FP32/FP16 shapes, data types, and explicit reference results |
 
 
 ```python
@@ -116,30 +116,30 @@ import torch.nn.functional as F
 def calculate_qparams(
     values: torch.Tensor, *, symmetric: bool, eps: float = 1e-8
 ) -> tuple[torch.Tensor, torch.Tensor, int, int]:
-    """返回缩放因子、零点、qmin 和 qmax。"""
+    """Return the scale, zero point, qmin, and qmax."""
     if values.numel() == 0 or not values.is_floating_point():
         raise ValueError("values must be a non-empty floating tensor")
     if not isfinite(eps) or eps <= 0 or not bool(torch.isfinite(values).all()):
         raise ValueError('eps 必须为有限正数，量化输入必须有限')
     qmin, qmax = (-127, 127) if symmetric else (-128, 127)
     if symmetric:
-        # TODO 1（对称量化参数）：用 absmax 覆盖正负范围，并保持零点为零。
-        # 注意：全零 Tensor 也必须得到正缩放因子，且统计过程不保留计算图。
-        # absmax = ???      # 浮点权重的绝对最大值。
-        # scale = ???       # 有限且为正的缩放因子。
-        # zero_point = ???  # 与缩放因子同设备的零值 Tensor。
+        # TODO 1 (symmetric quantization parameters): use absmax to cover the positive and negative range and keep the zero point at zero.
+        # Note: an all-zero Tensor must also get a positive scale, and the statistics process must not retain the computation graph.
+        # absmax = ???      # Absolute maximum of the floating-point weights.
+        # scale = ???       # Finite and positive scale.
+        # zero_point = ???  # Zero-valued Tensor on the same device as the scale.
         raise NotImplementedError("TODO 1: calculate symmetric qparams")
-    # TODO 2（非对称量化参数）：用 min/max 覆盖整数区间，并把零点裁剪到合法码值。
-    # 注意：常量 Tensor 不能产生零缩放因子。
-    # minimum = ???     # 把 0 纳入范围后的最小值。
-    # maximum = ???     # 把 0 纳入范围后的最大值。
-    # scale = ???       # 覆盖完整整数区间的正缩放因子。
-    # zero_point = ???  # 裁剪到 [qmin, qmax] 的整数零点。
+    # TODO 2 (asymmetric quantization parameters): use min/max to cover the integer interval and clip the zero point to a valid code value.
+    # Note: a constant Tensor must not produce a zero scale.
+    # minimum = ???     # Minimum after including 0 in the range.
+    # maximum = ???     # Maximum after including 0 in the range.
+    # scale = ???       # Positive scale covering the full integer interval.
+    # zero_point = ???  # Integer zero point clipped to [qmin, qmax].
     raise NotImplementedError("TODO 2: calculate asymmetric qparams")
 
 
 def _quantize_chunk(chunk: torch.Tensor, *, symmetric: bool):
-    """按局部范围生成整数码和恢复所需参数。"""
+    """Generate integer codes and the parameters required for restoration based on the local range."""
     scale, zero_point, qmin, qmax = calculate_qparams(chunk, symmetric=symmetric)
     quantized = torch.clamp(torch.round(chunk / scale + zero_point), qmin, qmax).to(torch.int8)
     return quantized, scale, zero_point
@@ -149,7 +149,7 @@ def quantize_weight(
     weight: torch.Tensor, *, granularity: str = "per_channel",
     group_size: int | None = None, symmetric: bool = True,
 ) -> dict[str, torch.Tensor | str | int]:
-    """沿最后一维建立逐张量、逐通道或逐组权重量化状态。"""
+    """Build per-tensor, per-channel, or per-group weight quantization state along the last dimension."""
     if weight.ndim != 2 or weight.numel() == 0 or not weight.is_floating_point() or not bool(torch.isfinite(weight).all()):
         raise ValueError("weight must be a 2D floating tensor")
     if granularity not in {"per_tensor", "per_channel", "per_group"}:
@@ -169,8 +169,8 @@ def quantize_weight(
     effective_group_size = in_features if granularity == "per_channel" else group_size
     if type(effective_group_size) is not int or effective_group_size <= 0:
         raise ValueError("per_group quantization requires a positive group_size")
-    # TODO 3（粒度划分）：计算最后一维需要的 group 数；不足一组的尾部也要占一个 group。
-    # n_groups = ???  # 沿 in_features 向上取整后的分组数。
+    # TODO 3 (granularity partition): compute the number of groups needed along the last dimension; a tail shorter than one group must also occupy one group.
+    # n_groups = ???  # Number of groups after rounding in_features up.
     raise NotImplementedError("TODO 3: count groups without dropping the tail")
     quantized = torch.empty_like(weight, dtype=torch.int8)
     scales = torch.empty((out_features, n_groups), dtype=torch.float32, device=weight.device)
@@ -193,7 +193,7 @@ def quantize_weight(
 
 
 def dequantize_weight(state: dict[str, torch.Tensor | str | int], dtype: torch.dtype) -> torch.Tensor:
-    """按状态中的粒度恢复近似浮点权重。"""
+    """Restore approximate floating-point weights according to the granularity in the state."""
     quantized = state["quantized"]
     scale = state["scale"]
     zero_point = state["zero_point"]
@@ -215,7 +215,7 @@ def compare_granularity_tradeoffs(
     weight: torch.Tensor, inputs: torch.Tensor, *, group_sizes: tuple[int, ...] = (32, 64, 128),
     symmetric: bool = True,
 ) -> list[dict[str, float | int | str]]:
-    """在相同权重与输入上汇总粒度的 qparam、状态字节和恢复误差。"""
+    """Summarize the granularity's qparams, state bytes, and restoration error on the same weights and inputs."""
     if inputs.shape[-1] != weight.shape[1]:
         raise ValueError("inputs last dimension must match weight in_features")
     specs = [("per_tensor", None), ("per_channel", None)]
@@ -256,7 +256,7 @@ def compare_granularity_tradeoffs(
 
 
 class W8A16Linear(nn.Module):
-    """保存 INT8 权重与逐通道量化参数，并以高精度激活执行教学前向。"""
+    """Store INT8 weights and per-channel quantization parameters, and execute the teaching forward pass with high-precision activations."""
 
     def __init__(self, in_features: int, out_features: int):
         super().__init__()
@@ -268,7 +268,7 @@ class W8A16Linear(nn.Module):
         self.bias = nn.Parameter(torch.zeros(out_features))
 
     def from_float(self, linear_layer: nn.Linear):
-        """把浮点 Linear 转为对称逐通道 W8A16 状态。"""
+        """Convert a floating-point Linear into symmetric per-channel W8A16 state."""
         if linear_layer.weight.shape != self.weight_int8.shape:
             raise ValueError("linear layer shape does not match")
         state = quantize_weight(linear_layer.weight.detach(), granularity="per_channel", symmetric=True)
@@ -283,26 +283,26 @@ class W8A16Linear(nn.Module):
         return self
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """显式反量化权重，再执行高精度激活路径。"""
+        """Explicitly dequantize the weights, then execute the high-precision activation path."""
         state = {"quantized": self.weight_int8, "scale": self.scale,
                  "zero_point": self.zero_point, "granularity": "per_channel",
                  "group_size": self.in_features}
-        # TODO 4（反量化前向）：恢复与输入同数据类型的权重，再执行线性计算。
-        # 注意：bias 也要转换到输入数据类型；不要修改持久化的 INT8 状态。
-        # weight = ???  # 与输入数据类型一致的恢复权重。
-        # output = ???  # 使用恢复权重和同数据类型 bias 的线性层输出。
+        # TODO 4 (dequantization forward pass): restore weights with the same data type as the input, then perform the linear computation.
+        # Note: the bias must also be converted to the input data type; do not modify the persistent INT8 state.
+        # weight = ???  # Restored weights matching the input data type.
+        # output = ???  # Linear layer output using the restored weights and a bias of the same data type.
         raise NotImplementedError("TODO 4: dequantize weights and run linear")
 
 ```
 
-## 测试
+## Test
 
-测试分别验证量化参数、粒度状态、尾组以及 W8A16 前向契约；每个机制 TODO 都有独立测试入口。
+The tests respectively verify quantization parameters, granularity state, tail groups, and the W8A16 forward contract; each mechanism TODO has an independent test entry.
 
 ```python
-# 机制测试：量化参数、粒度状态、尾组和 W8A16 反量化前向。
+# Mechanism tests: quantization parameters, granularity state, tail groups, and the W8A16 dequantization forward pass.
 def test_symmetric_qparams_contract():
-    """TODO 1：对称量化保持零点为零，并处理全零范围。"""
+    """TODO 1: Symmetric quantization keeps the zero point at zero and handles an all-zero range."""
     symmetric = calculate_qparams(torch.tensor([-2.0, 1.0]), symmetric=True)
     assert symmetric[1].item() == 0
     assert symmetric[2:] == (-127, 127)
@@ -310,7 +310,7 @@ def test_symmetric_qparams_contract():
 
 
 def test_asymmetric_qparams_contract():
-    """TODO 2：非对称量化覆盖偏移范围，并处理常量 Tensor。"""
+    """TODO 2: Asymmetric quantization covers the offset range and handles a constant Tensor."""
     asymmetric = calculate_qparams(torch.tensor([1.0, 3.0]), symmetric=False)
     constant = calculate_qparams(torch.ones(4), symmetric=False)
     assert asymmetric[1].item() != 0
@@ -319,7 +319,7 @@ def test_asymmetric_qparams_contract():
 
 
 def test_granularity_state_shapes():
-    """TODO 3：三种粒度产生不同数量的量化参数，并保留权重形状。"""
+    """TODO 3: The three granularities produce different numbers of quantization parameters while preserving the weight shape."""
     weight = torch.tensor([[1.0, -2.0, 3.0, -4.0, 5.0], [0.5, 0.25, -0.75, 1.5, -2.0]])
     tensor_state = quantize_weight(weight, granularity="per_tensor")
     channel_state = quantize_weight(weight, granularity="per_channel")
@@ -331,7 +331,7 @@ def test_granularity_state_shapes():
 
 
 def test_tail_group_and_dequantization():
-    """非整除尾组不会丢失，恢复结果保持有限。"""
+    """A non-divisible tail group is not lost, and the restored result remains finite."""
     weight = torch.arange(10, dtype=torch.float32).reshape(2, 5) - 4
     state = quantize_weight(weight, granularity="per_group", group_size=3, symmetric=False)
     restored = dequantize_weight(state, torch.float32)
@@ -341,7 +341,7 @@ def test_tail_group_and_dequantization():
 
 
 def test_granularity_tradeoff_matrix():
-    """粒度矩阵同时报告最小 qparam 字节、总状态字节和误差。"""
+    """The granularity matrix reports the minimum qparam bytes, total state bytes, and error together."""
     weight = torch.tensor([[0.1, 0.2, 5.0, 6.0], [-0.2, -0.1, -4.0, -5.0]])
     inputs = torch.tensor([[1.0, -1.0, 0.5, -0.5]])
     rows = compare_granularity_tradeoffs(weight, inputs, group_sizes=(2,))
@@ -353,7 +353,7 @@ def test_granularity_tradeoff_matrix():
 
 
 def test_w8a16_linear_contract():
-    """TODO 4：教学前向与显式逐通道反量化参考结果一致。"""
+    """TODO 4: The teaching forward pass matches the explicit per-channel dequantization reference result."""
     torch.manual_seed(42)
     fp_linear = nn.Linear(8, 4)
     quantized = W8A16Linear(8, 4).from_float(fp_linear)
@@ -366,14 +366,14 @@ def test_w8a16_linear_contract():
 
 
 def test_fp16_activation_contract():
-    """A16 路径保持激活和输出为 FP16。"""
+    """The A16 path keeps activations and outputs in FP16."""
     layer = W8A16Linear(8, 4).from_float(nn.Linear(8, 4))
     output = layer(torch.randn(2, 8, dtype=torch.float16))
     assert output.dtype == torch.float16 and output.shape == (2, 4)
 
 
 def test_asymmetric_range_and_constant_reconstruction():
-    """范围包含零，单侧分布和常量不能在零点裁剪后饱和。"""
+    """The range includes zero; one-sided distributions and constants must not saturate after zero-point clipping."""
     for values in (torch.tensor([[1.0, 3.0]]), torch.tensor([[-3.0, -1.0]]),
                    torch.ones(1, 4), -torch.ones(1, 4), torch.zeros(1, 4)):
         state = quantize_weight(values, granularity='per_tensor', symmetric=False)
@@ -382,7 +382,7 @@ def test_asymmetric_range_and_constant_reconstruction():
 
 
 def test_actual_state_bytes_and_bias_reset():
-    """实际状态包含已分配零点，重复转换不能残留上一层偏置。"""
+    """The actual state includes an allocated zero point, and repeated conversion must not leave the previous layer's bias behind."""
     weight = torch.arange(8, dtype=torch.float32).reshape(2, 4)
     rows = compare_granularity_tradeoffs(weight, torch.ones(1, 4), group_sizes=(2,))
     for row in rows:
@@ -398,7 +398,7 @@ def test_actual_state_bytes_and_bias_reset():
 
 
 def test_invalid_quantization_inputs():
-    """非有限输入、无效缩放下限和非整数分组必须明确失败。"""
+    """Non-finite inputs, an invalid scale lower bound, and a non-integer group must fail explicitly."""
     calls = [lambda: calculate_qparams(torch.tensor([float('nan')]), symmetric=False),
              lambda: calculate_qparams(torch.ones(2), symmetric=True, eps=0),
              lambda: quantize_weight(torch.empty(0, 3)),
@@ -433,41 +433,41 @@ print("✅ W8A16 机制测试通过：qparams、粒度、尾组与反量化前�
 
 🛑 **STOP HERE** 🛑
 <br><br><br><br><br><br><br><br><br><br>
-> 请先尝试自己完成代码并跑通测试。<br>
-> 如果遇到困难，再向下查看参考代码与解析。
+> Try to complete the code yourself and get the tests passing first.<br>
+> If you run into difficulties, scroll down to view the reference code and analysis.
 <br><br><br><br><br><br><br><br><br><br>
 
 ---
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 ```python
 def calculate_qparams(
     values: torch.Tensor, *, symmetric: bool, eps: float = 1e-8
 ) -> tuple[torch.Tensor, torch.Tensor, int, int]:
-    """返回缩放因子、零点、qmin 和 qmax。"""
+    """Return the scale, zero point, qmin, and qmax."""
     if values.numel() == 0 or not values.is_floating_point():
         raise ValueError("values must be a non-empty floating tensor")
     if not isfinite(eps) or eps <= 0 or not bool(torch.isfinite(values).all()):
         raise ValueError('eps 必须为有限正数，量化输入必须有限')
     qmin, qmax = (-127, 127) if symmetric else (-128, 127)
-    # TODO 1（对称量化参数）：用 absmax 覆盖正负范围，并保持零点为零。
-    # 注意：全零 Tensor 也必须得到正缩放因子，且统计过程不保留计算图。
-    # absmax = ???      # 浮点权重的绝对最大值。
-    # scale = ???       # 有限且为正的缩放因子。
-    # zero_point = ???  # 与缩放因子同设备的零值 Tensor。
+    # TODO 1 (symmetric quantization parameters): use absmax to cover the positive and negative range and keep the zero point at zero.
+    # Note: an all-zero Tensor must also get a positive scale, and the statistics process must not retain the computation graph.
+    # absmax = ???      # Absolute maximum of the floating-point weights.
+    # scale = ???       # Finite and positive scale.
+    # zero_point = ???  # Zero-valued Tensor on the same device as the scale.
     if symmetric:
         absmax = values.detach().float().abs().max().clamp_min(eps)
         scale = absmax / qmax
         zero_point = torch.zeros_like(scale)
         return scale, zero_point, qmin, qmax
-    # TODO 2（非对称量化参数）：用 min/max 覆盖整数区间，并把零点裁剪到合法码值。
-    # 注意：常量 Tensor 不能产生零缩放因子。
-    # minimum = ???     # 把 0 纳入范围后的最小值。
-    # maximum = ???     # 把 0 纳入范围后的最大值。
-    # scale = ???       # 覆盖完整整数区间的正缩放因子。
-    # zero_point = ???  # 裁剪到 [qmin, qmax] 的整数零点。
+    # TODO 2 (asymmetric quantization parameters): use min/max to cover the integer interval and clip the zero point to a valid code value.
+    # Note: a constant Tensor must not produce a zero scale.
+    # minimum = ???     # Minimum after including 0 in the range.
+    # maximum = ???     # Maximum after including 0 in the range.
+    # scale = ???       # Positive scale covering the full integer interval.
+    # zero_point = ???  # Integer zero point clipped to [qmin, qmax].
     zero = values.new_zeros((), dtype=torch.float32)
     minimum = torch.minimum(values.detach().float().min(), zero)
     maximum = torch.maximum(values.detach().float().max(), zero)
@@ -477,7 +477,7 @@ def calculate_qparams(
 
 
 def _quantize_chunk(chunk: torch.Tensor, *, symmetric: bool):
-    """按局部范围生成整数码和恢复所需参数。"""
+    """Generate integer codes and the parameters required for restoration based on the local range."""
     scale, zero_point, qmin, qmax = calculate_qparams(chunk, symmetric=symmetric)
     quantized = torch.clamp(torch.round(chunk / scale + zero_point), qmin, qmax).to(torch.int8)
     return quantized, scale, zero_point
@@ -487,7 +487,7 @@ def quantize_weight(
     weight: torch.Tensor, *, granularity: str = "per_channel",
     group_size: int | None = None, symmetric: bool = True,
 ) -> dict[str, torch.Tensor | str | int]:
-    """沿最后一维建立逐张量、逐通道或逐组权重量化状态。"""
+    """Build per-tensor, per-channel, or per-group weight quantization state along the last dimension."""
     if weight.ndim != 2 or weight.numel() == 0 or not weight.is_floating_point() or not bool(torch.isfinite(weight).all()):
         raise ValueError("weight must be a 2D floating tensor")
     if granularity not in {"per_tensor", "per_channel", "per_group"}:
@@ -507,8 +507,8 @@ def quantize_weight(
     effective_group_size = in_features if granularity == "per_channel" else group_size
     if type(effective_group_size) is not int or effective_group_size <= 0:
         raise ValueError("per_group quantization requires a positive group_size")
-    # TODO 3（粒度划分）：计算最后一维需要的 group 数；不足一组的尾部也要占一个 group。
-    # n_groups = ???  # 沿 in_features 向上取整后的分组数。
+    # TODO 3 (granularity partition): compute the number of groups needed along the last dimension; a tail shorter than one group must also occupy one group.
+    # n_groups = ???  # Number of groups after rounding in_features up.
     n_groups = (in_features + effective_group_size - 1) // effective_group_size
     quantized = torch.empty_like(weight, dtype=torch.int8)
     scales = torch.empty((out_features, n_groups), dtype=torch.float32, device=weight.device)
@@ -531,7 +531,7 @@ def quantize_weight(
 
 
 def dequantize_weight(state: dict[str, torch.Tensor | str | int], dtype: torch.dtype) -> torch.Tensor:
-    """按状态中的粒度恢复近似浮点权重。"""
+    """Restore approximate floating-point weights according to the granularity in the state."""
     quantized = state["quantized"]
     scale = state["scale"]
     zero_point = state["zero_point"]
@@ -553,7 +553,7 @@ def compare_granularity_tradeoffs(
     weight: torch.Tensor, inputs: torch.Tensor, *, group_sizes: tuple[int, ...] = (32, 64, 128),
     symmetric: bool = True,
 ) -> list[dict[str, float | int | str]]:
-    """在相同权重与输入上汇总粒度的 qparam、状态字节和恢复误差。"""
+    """Summarize the granularity's qparams, state bytes, and restoration error on the same weights and inputs."""
     if inputs.shape[-1] != weight.shape[1]:
         raise ValueError("inputs last dimension must match weight in_features")
     specs = [("per_tensor", None), ("per_channel", None)]
@@ -594,7 +594,7 @@ def compare_granularity_tradeoffs(
 
 
 class W8A16Linear(nn.Module):
-    """保存 INT8 权重与逐通道量化参数，并以高精度激活执行教学前向。"""
+    """Store INT8 weights and per-channel quantization parameters, and execute the teaching forward pass with high-precision activations."""
 
     def __init__(self, in_features: int, out_features: int):
         super().__init__()
@@ -606,7 +606,7 @@ class W8A16Linear(nn.Module):
         self.bias = nn.Parameter(torch.zeros(out_features))
 
     def from_float(self, linear_layer: nn.Linear):
-        """把浮点 Linear 转为对称逐通道 W8A16 状态。"""
+        """Convert a floating-point Linear into symmetric per-channel W8A16 state."""
         if linear_layer.weight.shape != self.weight_int8.shape:
             raise ValueError("linear layer shape does not match")
         state = quantize_weight(linear_layer.weight.detach(), granularity="per_channel", symmetric=True)
@@ -621,11 +621,11 @@ class W8A16Linear(nn.Module):
         return self
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """显式反量化权重，再执行高精度激活路径。"""
-        # TODO 4（反量化前向）：恢复与输入同数据类型的权重，再执行线性计算。
-        # 注意：bias 也要转换到输入数据类型；不要修改持久化的 INT8 状态。
-        # weight = ???  # 与输入数据类型一致的恢复权重。
-        # output = ???  # 使用恢复权重和同数据类型 bias 的线性层输出。
+        """Explicitly dequantize the weights, then execute the high-precision activation path."""
+        # TODO 4 (dequantization forward pass): restore weights with the same data type as the input, then perform the linear computation.
+        # Note: the bias must also be converted to the input data type; do not modify the persistent INT8 state.
+        # weight = ???  # Restored weights matching the input data type.
+        # output = ???  # Linear layer output using the restored weights and a bias of the same data type.
         state = {"quantized": self.weight_int8, "scale": self.scale,
                  "zero_point": self.zero_point, "granularity": "per_channel",
                  "group_size": self.in_features}
@@ -635,39 +635,39 @@ class W8A16Linear(nn.Module):
 
 ```
 
-### 解析
+### Analysis
 
-#### TODO 1：计算对称量化参数
+#### TODO 1: Compute symmetric quantization parameters
 
-- 对称表示用绝对最大值覆盖正负范围，并固定 `zero_point=0`；全零范围仍必须产生正缩放因子。
-- 答案用 `eps` 限制范围下界；正负输入和全零输入测试分别证明映射关系和零范围边界成立。
+- The symmetric representation uses the absolute maximum to cover the positive and negative range and fixes `zero_point=0`; an all-zero range must still produce a positive scale.
+- The answer uses `eps` to bound the range from below; the positive/negative input and all-zero input tests respectively prove that the mapping relation and the zero-range boundary hold.
 
-#### TODO 2：计算非对称量化参数
+#### TODO 2: Compute asymmetric quantization parameters
 
-- 先扩展观测范围以包含实数零，再计算缩放与合法零点；全正、全负和常量输入也应保留端点。
-- 答案先计算正缩放因子，再舍入并裁剪零点；单侧分布和正负常量的恢复误差测试阻止端点饱和。
+- First expand the observed range to include real zero, then compute the scale and a valid zero point; all-positive, all-negative, and constant inputs should also retain their endpoints.
+- The answer first computes a positive scale, then rounds and clips the zero point; the restoration error tests for one-sided distributions and positive/negative constants prevent endpoint saturation.
 
-#### TODO 3：划分量化尾组
+#### TODO 3: Partition quantization tail groups
 
-- 分组数必须对最后一维向上取整，否则不足一组的权重会丢失量化状态。
-- 答案用向上取整生成分组数；三种粒度和不可整除尾组测试核对状态形状、恢复形状，以及理论最少字节与实际张量字节的差异。
+- The group count must round up the last dimension; otherwise weights shorter than one group would lose their quantization state.
+- The answer uses ceiling division to generate the group count; the three-granularity and non-divisible tail-group tests check the state shapes, restoration shapes, and the difference between the theoretical minimum bytes and the actual tensor bytes.
 
-#### TODO 4：恢复权重并执行前向
+#### TODO 4: Restore weights and execute the forward pass
 
-- 教学前向必须使恢复权重与偏置匹配输入数据类型，同时保持持久化 INT8 状态不变。
-- 答案显式反量化后执行线性运算；FP32、FP16 与显式参考测试证明形状、类型和数值结果一致。
+- The teaching forward pass must make the restored weights and bias match the input data type while keeping the persistent INT8 state unchanged.
+- The answer explicitly dequantizes and then performs the linear operation; the FP32, FP16, and explicit reference tests prove that the shapes, types, and numerical results agree.
 
 <a id="framework-check"></a>
 
-## 框架一致性核对（可选）
+## Framework Consistency Check (Optional)
 
-使用 PyTorch 的 `MinMaxObserver` 与逐张量伪量化算子核对参数和恢复结果。两侧使用相同码值范围与缩放下限，分别覆盖对称混合分布，以及非对称全正、全负、常量与全零输入；这里核对数值映射，不测低比特计算内核。
+Use PyTorch's `MinMaxObserver` and the per-tensor fake-quantization operator to check the parameters and restoration results. Both sides use the same code-value range and scale lower bound, covering a symmetric mixed distribution as well as asymmetric all-positive, all-negative, constant, and all-zero inputs respectively; this checks the numerical mapping rather than the low-bit compute kernel.
 
-| 核对对象 | Step 4 教学实现 | 成熟框架 CPU 路径 | 共同输入与通过条件 |
+| Item checked | Step 4 teaching implementation | Mature framework CPU path | Shared input and passing condition |
 | --- | --- | --- | --- |
-| 缩放与零点 | `calculate_qparams` | `MinMaxObserver` | 相同码值范围、缩放下限与输入；参数一致 |
-| 量化后恢复 | `quantize_weight` 与 `dequantize_weight` | PyTorch 逐张量伪量化 | 相同输入；逐元素误差在容差内 |
-| 持久状态 | 整数码、缩放与零点张量 | 对应 Observer 参数 | 码值范围合法，状态形状与粒度一致 |
+| Scale and zero point | `calculate_qparams` | `MinMaxObserver` | Same code-value range, scale lower bound, and input; parameters agree |
+| Post-quantization restoration | `quantize_weight` and `dequantize_weight` | PyTorch per-tensor fake quantization | Same input; element-wise error within tolerance |
+| Persistent state | Integer code, scale, and zero-point tensors | Corresponding Observer parameters | Code-value range is valid, and state shape and granularity agree |
 
 
 ```python
@@ -675,7 +675,7 @@ from torch.ao.quantization.observer import MinMaxObserver
 
 
 def check_w8a16_framework_conformance():
-    """核对本节对称量化映射与 PyTorch Observer、伪量化语义。"""
+    """Check this section's symmetric quantization mapping against PyTorch Observer and fake-quantization semantics."""
     values = torch.tensor([-3.0, -0.7, 0.0, 0.9, 2.4], dtype=torch.float32)
     local_scale, local_zero_point, qmin, qmax = calculate_qparams(values, symmetric=True)
 
@@ -739,66 +739,66 @@ framework_check
 
 <a id="gpu-experiment"></a>
 
-## Step 5：可选 GPU 实验——用 torchao 比较 FP16 与 W8A16
+## Step 5: Optional GPU experiment — comparing FP16 and W8A16 with torchao
 
-CPU 题目确认整数码、缩放因子、量化粒度和反量化误差；GPU 实验把同一模型层转换为 torchao INT8 仅权重表示，分别测量物理状态、输出偏差和不同 Token 负载下的执行时间。这样可以区分“权重更小”“结果仍可信”和“当前负载更快”三个结论。
+The CPU problems confirm the integer code, scale, quantization granularity, and dequantization error; the GPU experiment converts the same model layer into a torchao INT8 weight-only representation and separately measures the physical state, output deviation, and execution time under different Token loads. This separates three conclusions: "smaller weights", "results still trustworthy", and "faster under the current load".
 
-| 学习问题 | CPU 已确认 | GPU 要确认 |
+| Learning question | Confirmed on CPU | To confirm on GPU |
 |---|---|---|
-| W8A16 的表示与执行收益是否一致 | 量化参数、粒度状态和显式反量化 | 真实量化状态是否缩小、输出是否保持一致、哪些层与 Token 负载获得执行收益 |
+| Whether the W8A16 representation and execution gain agree | Quantization parameters, granularity state, and explicit dequantization | Whether the real quantized state shrinks, whether outputs stay consistent, and which layers and Token loads gain execution benefit |
 
-### 5.1 环境、真实层角色与 Token 负载矩阵
+### 5.1 Environment, real layer roles, and the Token load matrix
 
-本实验使用 `Q-CUDA-MECHANISM`。首次运行请先完成[量化机制 GPU 环境 Quickstart](../topic_discussion/quantization_compression/quickstart.md#q-cuda-mechanism-quickstart)，已有环境只需激活、执行 Profile 预检并从同一解释器启动 JupyterLab。预检确认存在 ROS、系统 Python 或用户目录污染时，再查看[环境隔离故障处理](../gpu_environment_assets.md#environment-isolation-troubleshooting)；正常环境不需要修改 `PYTHONPATH`。
+This experiment uses `Q-CUDA-MECHANISM`. On the first run, complete the [Quantization Mechanism GPU Environment Quickstart](../topic_discussion/quantization_compression/quickstart.md#q-cuda-mechanism-quickstart) first; for an existing environment, just activate it, run the Profile pre-check, and start JupyterLab from the same interpreter. If the pre-check confirms ROS, system Python, or user-directory contamination, then see [Environment Isolation Troubleshooting](../gpu_environment_assets.md#environment-isolation-troubleshooting); a normal environment does not need `PYTHONPATH` changes.
 
-| 配置层 | 本节固定口径 | 修改规则 |
+| Configuration layer | Fixed convention in this section | Modification rule |
 |---|---|---|
-| 运行环境 | `Q-CUDA-MECHANISM`；单张 NVIDIA GPU；参考显存 8 GiB | 不与 vLLM/SGLang 环境混装；预检失败时先修复环境 |
-| 工作负载 | `Qwen/Qwen2.5-0.5B-Instruct`；`q_proj`、`gate_proj`、`down_proj`；Token 数 1、32、256 | 改变模型、层角色或长度矩阵后新建工作负载版本 |
-| 配对变量 | FP16 Linear → torchao INT8 仅权重量化 | baseline 与 candidate 共用权重来源和随机输入，只改变权重表示 |
-| 测量方法 | 张量子类展开后的物理状态；CUDA Event 分块计时；输出误差 | 不用逻辑形状推断压缩字节，不用单次主机计时判断微小 Kernel |
-| 结果资产 | `benchmarks/results/25_torchao_w8a16_layer_microbenchmark_<run_label>.json` | 正式复测固定模型提交哈希并使用唯一运行标签 |
+| Runtime environment | `Q-CUDA-MECHANISM`; a single NVIDIA GPU; reference memory 8 GiB | Do not co-install with vLLM/SGLang environments; fix the environment first if the pre-check fails |
+| Workload | `Qwen/Qwen2.5-0.5B-Instruct`; `q_proj`, `gate_proj`, `down_proj`; Token counts 1, 32, 256 | Create a new workload version after changing the model, layer roles, or length matrix |
+| Paired variable | FP16 Linear → torchao INT8 weight-only quantization | baseline and candidate share the weight source and random inputs, changing only the weight representation |
+| Measurement method | Physical state after unpacking the tensor subclass; CUDA Event chunked timing; output error | Do not infer compressed bytes from logical shapes, and do not judge tiny Kernels with a single host-side timing |
+| Result asset | `benchmarks/results/25_torchao_w8a16_layer_microbenchmark_<run_label>.json` | Formal re-measurements pin the model commit hash and use a unique run label |
 
-该工作负载不下载数据集或加载分词器，只下载模型权重并构造固定随机激活。`dry_run` 用于核对配置，`real_gpu` 执行真实矩阵；运行开关不会安装依赖或修复环境。
+This workload does not download a dataset or load a tokenizer; it downloads only the model weights and constructs fixed random activations. `dry_run` checks the configuration, and `real_gpu` executes the real matrix; the run switch does not install dependencies or repair the environment.
 
 
 ```python
-# 此单元设置运行模式、结果标签、模型与固定工作负载；运行前需通过 Q-CUDA-MECHANISM 预检。
-# 学习者入口：普通复测通常只修改这两项。
-RUN_MODE = "dry_run"  # 默认值 dry_run：只登记计划；改为 real_gpu 才执行真实 GPU 矩阵。
-RUN_LABEL = "default"  # 默认值 default；正式复测改为唯一标签，避免覆盖同名结果。
+# This cell sets the run mode, result label, model, and fixed workload; the Q-CUDA-MECHANISM pre-check must pass before running.
+# Learner entry point: an ordinary re-measurement usually changes only these two items.
+RUN_MODE = "dry_run"  # Default dry_run: only registers the plan; change to real_gpu to execute the real GPU matrix.
+RUN_LABEL = "default"  # Default default; formal re-measurement uses a unique label to avoid overwriting same-named results.
 
-# 模型来源：main 会在 5.2 自动解析并记录为本次运行实际使用的 commit。
-MODEL_ID = "Qwen/Qwen2.5-0.5B-Instruct"  # 真实层来源；换模型后结果不可直接合并。
-MODEL_REVISION = "main"  # 请求的 Hub revision；可填写分支、标签或 commit hash。
+# Model source: main is automatically resolved in 5.2 and recorded as the commit actually used by this run.
+MODEL_ID = "Qwen/Qwen2.5-0.5B-Instruct"  # Source of the real layers; results cannot be merged directly after changing the model.
+MODEL_REVISION = "main"  # Requested Hub revision; a branch, tag, or commit hash can be provided.
 
-# 固定工作负载：改变层角色、输入形状或 Token 矩阵后递增协议版本。
-ENVIRONMENT_PROFILE = "Q-CUDA-MECHANISM"  # 固定环境身份；必须先通过同名 Profile 预检。
-WORKLOAD_ID = "quant-w8a16-layer"  # 稳定工作负载身份，不在 ID 中重复编码版本。
-WORKLOAD_VERSION = "v3"  # v3 使用 median/P95 双阈值识别加速候选。
-TARGET_LAYERS = ("q_proj", "gate_proj", "down_proj")  # 覆盖 Attention 与两类 MLP 投影。
-TOKEN_COUNTS = (1, 32, 256)  # 覆盖 Decode 到较大 Prefill 类 Token 负载。
+# Fixed workload: increment the protocol version after changing layer roles, input shapes, or the Token matrix.
+ENVIRONMENT_PROFILE = "Q-CUDA-MECHANISM"  # Fixed environment identity; must first pass the same-named Profile pre-check.
+WORKLOAD_ID = "quant-w8a16-layer"  # Stable workload identity; do not encode the version redundantly in the ID.
+WORKLOAD_VERSION = "v3"  # v3 uses dual median/P95 thresholds to identify speedup candidates.
+TARGET_LAYERS = ("q_proj", "gate_proj", "down_proj")  # Covers Attention and both types of MLP projections.
+TOKEN_COUNTS = (1, 32, 256)  # Covers Token loads from Decode to larger Prefill-like loads.
 
-# 固定测量协议：普通复测保持不变，修改后应更新 WORKLOAD_VERSION。
-WARMUP_STEPS = 10  # 预热次数；不进入统计。
-REPEAT_STEPS = 20  # 独立计时块数量；用于计算中位数和 P95。
-INNER_LOOPS = 100  # 每个计时块内的前向次数；用于降低微小 Kernel 的计时噪声。
-MEANINGFUL_MEDIAN_RATIO = 0.90  # 候选中位延迟至少降低 10%，才进入加速候选。
-STABLE_P95_RATIO = 0.95  # 候选 P95 至少降低 5%，排除只改善中位数的抖动。
-SEED = 42  # 固定随机激活；改变后必须另存运行记录。
+# Fixed measurement protocol: keep unchanged for ordinary re-measurement; update WORKLOAD_VERSION after modification.
+WARMUP_STEPS = 10  # Number of warmup iterations; excluded from statistics.
+REPEAT_STEPS = 20  # Number of independent timing blocks; used to compute the median and P95.
+INNER_LOOPS = 100  # Number of forward passes within each timing block; used to reduce timing noise for tiny Kernels.
+MEANINGFUL_MEDIAN_RATIO = 0.90  # The candidate median latency must drop by at least 10% to become a speedup candidate.
+STABLE_P95_RATIO = 0.95  # The candidate P95 must drop by at least 5%, excluding jitter that only improves the median.
+SEED = 42  # Fixed random activations; after changing it, save a separate run record.
 
-# 派生输出：路径只由 RUN_LABEL 决定，不需要单独修改。
-OUTPUT_RELATIVE_PATH = f"benchmarks/results/25_torchao_w8a16_layer_microbenchmark_{RUN_LABEL}.json"  # 仓库相对结果路径；由 5.2 锚定到仓库根目录。
+# Derived output: the path is determined only by RUN_LABEL and does not need separate modification.
+OUTPUT_RELATIVE_PATH = f"benchmarks/results/25_torchao_w8a16_layer_microbenchmark_{RUN_LABEL}.json"  # Repository-relative result path; anchored to the repository root by 5.2.
 
 ```
 
-### 5.2 执行层角色 × Token 负载配对实验
+### 5.2 Execute the layer-role × Token-load paired experiment
 
-执行单元从同一模型检查点复制 FP16 层和 INT8 仅权重候选，对每个层角色与 Token 负载复用相同输入。物理状态通过 TorchAO 张量子类的内部张量统计，执行时间通过 CUDA Event 分块测量，最终将容量、误差、延迟和失败状态写入同一份 JSON。
+The execution cell copies FP16 layers and INT8 weight-only candidates from the same model checkpoint, reusing the same inputs for each layer role and Token load. Physical state is measured from the internal tensors of the TorchAO tensor subclass, execution time is measured with CUDA Event chunks, and capacity, error, latency, and failure state are finally written into the same JSON.
 
 
 ```python
-# 5.2 读取 5.1 的唯一配置，执行层角色 × Token 负载配对实验并保存 JSON。
+# 5.2 reads the single configuration from 5.1, executes the layer-role × Token-load paired experiment, and saves JSON.
 from tools.notebook_runtime import package_version, resolve_model_commit
 from tools.project_runtime import resolve_project_root
 from tools.quantization_runtime import tensor_storage_components
@@ -819,7 +819,7 @@ OUTPUT_PATH = REPO_ROOT / OUTPUT_RELATIVE_PATH
 
 
 def measure(module, inputs):
-    """使用 CUDA Event 分块测量单次前向延迟与增量峰值显存。"""
+    """Use CUDA Event chunks to measure single-forward latency and incremental peak memory."""
     with torch.inference_mode():
         for _ in range(WARMUP_STEPS):
             module(inputs)
@@ -937,7 +937,7 @@ if RUN_MODE == "real_gpu":
 
         execution_stage = "model_and_layer_loading"
         torch.manual_seed(SEED)
-        # 模型保留在 CPU，只把当前配对层复制到 GPU，避免整模型驻留干扰局部显存证据。
+        # Keep the model on CPU and copy only the current paired layer to GPU, avoiding whole-model residency that would interfere with local memory evidence.
         model = AutoModelForCausalLM.from_pretrained(
             MODEL_ID,
             revision=loader_revision,
@@ -1071,13 +1071,13 @@ print(json.dumps(result, ensure_ascii=False, indent=2))
 
 ```
 
-### 5.3 读取配对实验结果
+### 5.3 Read the paired experiment results
 
-读取单元汇总每个层角色与 Token 负载的物理状态缩减、输出余弦相似度和候选/基线延迟比。原始延迟比小于 1 只表示本次统计领先；只有中位延迟比不高于 0.90 且 P95 延迟比不高于 0.95，才记为加速候选。稳定性能结论至少需要两个独立运行标签的同口径结果；工作负载版本、模型提交或测量方法不同的记录不得合并比较。
+The reading cell summarizes the physical state reduction, output cosine similarity, and candidate/baseline latency ratio for each layer role and Token load. A raw latency ratio below 1 only means this statistical run is ahead; only a median latency ratio no higher than 0.90 and a P95 latency ratio no higher than 0.95 are recorded as speedup candidates. A stable performance conclusion requires same-convention results from at least two independent run labels; records with different workload versions, model commits, or measurement methods must not be merged for comparison.
 
 
 ```python
-# 5.3 只读取 5.2 保存的 JSON，不重复下载模型或执行量化。
+# 5.3 only reads the JSON saved in 5.2, without re-downloading the model or running quantization.
 if OUTPUT_PATH.exists():
     saved = json.loads(OUTPUT_PATH.read_text(encoding="utf-8"))
     matrix = saved.get("measurement_matrix", saved.get("measurements", []))
@@ -1116,30 +1116,30 @@ else:
 
 ```
 
-### 5.4 解释容量、误差与执行代价
+### 5.4 Interpret capacity, error, and execution cost
 
-先检查 `failure` 与 `evidence_level`，再按“物理状态 → 数值质量 → 执行时间”的顺序判断。容量通过展开量化张量内部的整数数据与缩放因子统计；速度只在当前层形状、Token 负载和 GPU 上成立。仅权重量化可以节省容量，但不保证每个负载都更快。
+First check `failure` and `evidence_level`, then judge in the order "physical state → numerical quality → execution time". Capacity is measured by unpacking the integer data and scales inside the quantized tensor; speed holds only for the current layer shapes, Token loads, and GPU. Weight-only quantization can save capacity, but it does not guarantee that every load is faster.
 
-本地 RTX 5070 Ti 对 Qwen2.5-0.5B 的复测中，三类真实层都获得约 50% 的物理状态缩减，局部输出余弦相似度均高于 0.9999；9 组负载中只有 `q_proj × 32 Token` 同时通过中位数与 P95 阈值。这个候选仍需独立复测，不能据此宣称 W8A16 已获得稳定加速。默认模型保持 0.5B，以较低下载与显存成本验证表示、质量和局部执行机制。
+In the local RTX 5070 Ti re-measurement of Qwen2.5-0.5B, all three real layer types achieve about 50% physical state reduction, and the local output cosine similarity is above 0.9999 in all cases; among the 9 load groups, only `q_proj × 32 Token` passes both the median and P95 thresholds. This candidate still needs an independent re-measurement, and it cannot be used to claim that W8A16 has achieved a stable speedup. The default model stays at 0.5B to verify the representation, quality, and local execution mechanism at lower download and memory cost.
 
-`accept_for_capacity_only` 表示压缩状态和局部数值质量已通过，但当前微基准没有形成显著速度候选。`accept_for_capacity_with_speedup_candidates` 也只表示某些层与负载同时通过 median/P95 阈值；至少使用两个独立运行标签复测后，才能将候选升级为稳定性能结论。两种结果都不能直接替代端到端吞吐测试。
+`accept_for_capacity_only` means the compressed state and local numerical quality have passed, but the current microbenchmark has not formed a significant speed candidate. `accept_for_capacity_with_speedup_candidates` also only means that some layers and loads pass both the median/P95 thresholds; only after re-measurement with at least two independent run labels can the candidate be upgraded to a stable performance conclusion. Neither result can directly replace an end-to-end throughput test.
 
-| 观察项 | 读取字段 | 判断问题 |
+| Observation item | Field read | Question judged |
 |---|---|---|
-| 形状与负载 | `layer`、`input_shape`、`token_count` | 收益是否只出现在特定层或 Token 数 |
-| 表示路径 | `candidate.weight_type`、`candidate.storage_components` | 是否生成量化张量及其整数数据、缩放因子等物理组件 |
-| 容量收益 | `baseline.state_bytes`、`candidate.state_bytes`、`state_storage_reduction_ratio` | INT8 仅权重状态是否真实缩小，而非只改变逻辑 dtype |
-| 数值影响 | `output_mse`、`output_cosine_similarity` | 容量变化是否仍保持可接受的局部输出一致性 |
-| 执行代价 | `median_latency_ms`、`p95_latency_ms`、两种 `latency_ratio` | 中位数和 P95 是否同时达到加速候选阈值 |
-| 临时状态 | `incremental_peak_bytes` | 候选执行是否引入更多增量工作区 |
-| 证据与决策 | `summary`、`failure`、`evidence_level`、`decision` | 结论是容量可用、存在加速候选，还是需要调整配置 |
+| Shape and load | `layer`, `input_shape`, `token_count` | Whether the gain appears only for specific layers or Token counts |
+| Representation path | `candidate.weight_type`, `candidate.storage_components` | Whether a quantized tensor and its physical components such as integer data and scales are generated |
+| Capacity gain | `baseline.state_bytes`, `candidate.state_bytes`, `state_storage_reduction_ratio` | Whether the INT8 weight-only state actually shrinks rather than only changing the logical dtype |
+| Numerical impact | `output_mse`, `output_cosine_similarity` | Whether the capacity change still preserves acceptable local output consistency |
+| Execution cost | `median_latency_ms`, `p95_latency_ms`, both `latency_ratio` values | Whether the median and P95 both reach the speedup-candidate thresholds |
+| Temporary state | `incremental_peak_bytes` | Whether candidate execution introduces more incremental workspace |
+| Evidence and decision | `summary`, `failure`, `evidence_level`, `decision` | Whether the conclusion is usable capacity, a speedup candidate, or a configuration that needs adjustment |
 
-## 相关阅读
+## Related Reading
 
-理解表示与实际存储后，继续比较校准方法怎样改变候选，并确认目标后端支持的执行路径。
+After understanding the representation and actual storage, continue by comparing how calibration methods change the candidate and confirming the execution paths supported by the target backend.
 
-- [Transformers：torchao quantization](https://huggingface.co/docs/transformers/main/quantization/torchao)
-- [torchao：Quantization API](https://docs.pytorch.org/ao/stable/api_reference/api_ref_quantization.html)
-- [52. Quantization Calibration and Error | 量化校准与误差控制](./52_Quantization_Calibration_and_Error.md)
-- [40. GPTQ and AWQ Weight Quantization | GPTQ 与 AWQ 权重量化](./40_GPTQ_and_AWQ_Weight_Quantization.md)
-- [53. Activation Quantization and SmoothQuant | 激活量化与 SmoothQuant](./53_Activation_Quantization_and_SmoothQuant.md)
+- [Transformers: torchao quantization](https://huggingface.co/docs/transformers/main/quantization/torchao)
+- [torchao: Quantization API](https://docs.pytorch.org/ao/stable/api_reference/api_ref_quantization.html)
+- [52. Quantization Calibration and Error](./52_Quantization_Calibration_and_Error.md)
+- [40. GPTQ and AWQ Weight Quantization](./40_GPTQ_and_AWQ_Weight_Quantization.md)
+- [53. Activation Quantization and SmoothQuant](./53_Activation_Quantization_and_SmoothQuant.md)

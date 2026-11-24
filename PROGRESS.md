@@ -1,8 +1,8 @@
 # PROGRESS.md — English Translation Progress
 
 > **Last updated:** 2026-11-24  
-> **Overall:** 93 / 472 source files translated (19.7%)  
-> **Current focus:** M3 Part 02 batch `02-1` (notebooks 00–14) is complete; next is batch `02-2` (notebooks 15–25)
+> **Overall:** 104 / 472 source files translated (22.0%)  
+> **Current focus:** M3 Part 02 batch `02-2` (notebooks 15–25) is complete; next is batch `02-3` (notebooks 26–36)
 
 This file is the single source of truth for translation status. Update it
 after every file and every batch. Do not delete completed rows.
@@ -25,7 +25,7 @@ after every file and every batch. Do not delete completed rows.
 | M0 | Bootstrap and dry run | 0 | 0 | 0 | 0 | 0 | ✅ |
 | M1 | Part 00 — Prerequisites | 26 | 26 | 0 | 0 | 0 | 100% |
 | M2 | Part 01 — Hardware, Math, and Systems | 41 | 41 | 0 | 0 | 0 | 100% |
-| M3 | Part 02 — PyTorch Algorithms | 136 | 26 | 0 | 0 | 110 | 19.1% |
+| M3 | Part 02 — PyTorch Algorithms | 136 | 37 | 0 | 0 | 99 | 27.2% |
 | M4 | Part 03 — Triton Kernels | 26 | 0 | 0 | 0 | 26 | 0% |
 | M5 | Part 04 — CUDA and System Optimization | 25 | 0 | 0 | 0 | 25 | 0% |
 | M6 | Part 05 — Integrated Projects and Decisions | 13 | 0 | 0 | 0 | 13 | 0% |
@@ -34,7 +34,7 @@ after every file and every batch. Do not delete completed rows.
 | M9 | Docs-only pages | 14 | 0 | 0 | 0 | 14 | 0% |
 | M10 | Ancillary development and environment docs (optional) | 5 | 0 | 0 | 0 | 5 | 0% |
 | M11 | Regeneration and final QA | 0 | 0 | 0 | 0 | 0 | — |
-| **Total** | | **472** | **93** | **0** | **0** | **379** | **19.7%** |
+| **Total** | | **472** | **104** | **0** | **0** | **368** | **22.0%** |
 
 Update the counts as you go. A file counts as “Translated” only when it
 meets the definition of done in `AGENTS.md` §13. “Reviewed” means a second
@@ -42,11 +42,11 @@ agent checked it and confirmed the same criteria.
 
 ## Current focus
 
-**M3 Part 02 batch `02-1` is complete.** Notebooks 00–14 are translated, mirrored, and checked.
+**M3 Part 02 batch `02-2` is complete.** Notebooks 15–25 are translated, mirrored, and checked.
 
 Next focus:
 
-- Proceed to batch `02-2` (notebooks 15–25).
+- Proceed to batch `02-3` (notebooks 26–36).
 - The group pages already point at those notebooks, so each notebook batch also completes the reading paths described by `2_1.md`–`2_10.md`.
 
 ### M0 dry-run notes
@@ -198,17 +198,17 @@ notes. Append `· reviewed`, `· blocked: reason`, or a short note as needed.
 
 #### 02-2 — Notebooks 15–25 (11 files, 39,978 CJK)
 
-- [ ] `02_PyTorch_Algorithms/15_End_to_End_Fine_Tuning_Experiment.ipynb`
-- [ ] `02_PyTorch_Algorithms/16_RLHF_PPO_Memory.ipynb`
-- [ ] `02_PyTorch_Algorithms/17_DPO_Loss_Tutorial.ipynb`
-- [ ] `02_PyTorch_Algorithms/18_GRPO_Loss_Tutorial.ipynb`
-- [ ] `02_PyTorch_Algorithms/19_Activation_Checkpointing.ipynb`
-- [ ] `02_PyTorch_Algorithms/20_FlashAttention_Sim.ipynb`
-- [ ] `02_PyTorch_Algorithms/21_Decoding_Strategies.ipynb`
-- [ ] `02_PyTorch_Algorithms/22_vLLM_PagedAttention.ipynb`
-- [ ] `02_PyTorch_Algorithms/23_Speculative_Decoding.ipynb`
-- [ ] `02_PyTorch_Algorithms/24_Prefix_Cache_Matching_and_Reuse.ipynb`
-- [ ] `02_PyTorch_Algorithms/25_Quantization_W8A16.ipynb`
+- [x] `02_PyTorch_Algorithms/15_End_to_End_Fine_Tuning_Experiment.ipynb`
+- [x] `02_PyTorch_Algorithms/16_RLHF_PPO_Memory.ipynb`
+- [x] `02_PyTorch_Algorithms/17_DPO_Loss_Tutorial.ipynb`
+- [x] `02_PyTorch_Algorithms/18_GRPO_Loss_Tutorial.ipynb`
+- [x] `02_PyTorch_Algorithms/19_Activation_Checkpointing.ipynb`
+- [x] `02_PyTorch_Algorithms/20_FlashAttention_Sim.ipynb`
+- [x] `02_PyTorch_Algorithms/21_Decoding_Strategies.ipynb`
+- [x] `02_PyTorch_Algorithms/22_vLLM_PagedAttention.ipynb`
+- [x] `02_PyTorch_Algorithms/23_Speculative_Decoding.ipynb`
+- [x] `02_PyTorch_Algorithms/24_Prefix_Cache_Matching_and_Reuse.ipynb`
+- [x] `02_PyTorch_Algorithms/25_Quantization_W8A16.ipynb`
 
 #### 02-3 — Notebooks 26–36 (11 files, 39,405 CJK)
 
@@ -711,6 +711,7 @@ notes. Append `· reviewed`, `· blocked: reason`, or a short note as needed.
 | 2026-11-24 | OpenCode | M2 `01-C` (groups 1E + 1F, 8 notebooks) + M2 close-out | 8 | Structure diff, AST (docstrings normalized), cell metadata/outputs, comment/docstring CJK scan, `json.tool` + `nbformat.validate` on all 8, full Part 01 mirror rebuild, mirror and chapter-link checks | 0 CJK in markdown prose beyond the numbered H1 subtitles and 0 in code comments/docstrings; heading levels, table column counts, and link/image targets match the baseline; remaining code CJK is `raise ValueError`/`print` string literals plus dict values, left unchanged per the string-literal policy; no notebook outputs changed; `convert_notebook.py --dir` + `sync_docs_navigation.py --part` regenerated only the 8 changed mirrors; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; M2 closed at 41/41 |
 | 2026-11-24 | OpenCode | M3 `02-P` (intro, 2_1–2_10, 11 pages) | 11 | Structure diff, residual-CJK scan, mirror check, chapter links | 0 CJK in prose or headings; the only residual CJK is one compatibility anchor on `2_10.md` (`#project-chains-and-stable-ids--项目链与稳定身份`), preserved for an inbound link from `docs/part02_result_assets.md`; heading levels, table shapes, link/image targets, blank lines, and fences match the baseline; mirrors regenerated for the 11 pages only; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; `check_docs_links.py` could not build (no `vitepress`), and its internal rebuild rewrote 54 out-of-scope Part 02 notebook mirrors with whitespace-only noise, which was reverted |
 | 2026-11-24 | OpenCode | M3 `02-1` (notebooks 00–14, 15 notebooks) | 15 | Structure diff, AST (docstrings normalized), cell metadata/outputs, comment/docstring CJK scan, `json.tool` + `nbformat.validate` on all 15, mirror check, chapter links | 0 CJK in markdown prose beyond the numbered H1 subtitles and 0 in code comments/docstrings; heading levels, table shapes, list structure, link/image targets, and line counts match the baseline; remaining code CJK is `print`/`assert`/`raise` string literals plus dict values, left unchanged; no notebook outputs changed; mirrors regenerated for the 15 notebooks only; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; batch translated by four parallel subagents and independently re-validated |
+| 2026-11-24 | OpenCode | M3 `02-2` (notebooks 15–25, 11 notebooks) | 11 | Structure diff, AST (docstrings normalized), cell metadata/outputs, comment/docstring CJK scan, `json.tool` + `nbformat.validate` on all 11, mirror check, chapter links | 0 CJK in markdown prose beyond the numbered H1 subtitles and 0 in code comments/docstrings; the only extra markdown CJK is a preserved Chinese anchor in `20` (`#机制实验注册表`); table shapes, list structure, and link/image targets match the baseline (line-count deltas are trailing-newline only); remaining code CJK is `print`/`assert`/`raise`/dict-value literals plus stored outputs, left unchanged; mirrors regenerated for the 11 notebooks only; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by five parallel subagents and independently re-validated |
 
 ## Roadblocks and quirks
 
@@ -774,6 +775,12 @@ Add new terms discovered during translation. Later, merge them into
 | CPU 主线 | CPU mainline | `02_PyTorch_Algorithms/00–14` notebooks | CPU-first execution path; `CPU-first` is kept when it appears as a display metadata value |
 | 题目区 | problem area | `02_PyTorch_Algorithms/02`, `08`, `11`, `14` | Exercise section that learners complete before the reference answer |
 | 硬件倍数对齐 | hardware multiple alignment | `02_PyTorch_Algorithms/02_SwiGLU_Activation` | Rounding an intermediate width up to a hardware-friendly multiple |
+| 有效更新 | effective update | `02_PyTorch_Algorithms/15_End_to_End_Fine_Tuning_Experiment` | One optimizer parameter write-back after a complete logical batch; the unit counted by the scheduler and records |
+| 逻辑批次 | logical batch | `02_PyTorch_Algorithms/02`, `13`, `15` | All samples that jointly contribute to one effective update |
+| 隐式奖励 | implicit reward | `02_PyTorch_Algorithms/17_DPO_Loss_Tutorial` | Policy-minus-reference response score used by DPO |
+| 组内优势 | intra-group advantage | `02_PyTorch_Algorithms/18_GRPO_Loss_Tutorial` | Reward advantage normalized within a candidate group |
+| 代理比率 | proxy ratio | `02_PyTorch_Algorithms/18_GRPO_Loss_Tutorial` | Response-level ratio used to approximate the per-token policy ratio |
+| 词元 | token | `02_PyTorch_Algorithms/15`, `17`, `18` | Text unit; identifiers such as `Token` in code stay unchanged |
 
 ## Content issues
 
@@ -792,6 +799,13 @@ Translate it faithfully anyway; do not fix it.
 | `02_PyTorch_Algorithms/05_LLaMA3_Block_Tutorial.ipynb` | `LlamaMLP` docstring differs between the exercise skeleton and the reference answer | Both translated as written |
 | `02_PyTorch_Algorithms/01_RMSNorm_Tutorial.ipynb`, `02_SwiGLU_Activation.ipynb` | Related-reading links use a redundant `../02_PyTorch_Algorithms/` hop from inside the same directory | Targets preserved |
 | `02_PyTorch_Algorithms/04_Attention_MHA_GQA.ipynb` | “P1: performance analysis and bottleneck localization” points to notebook 13 rather than the P1 page used by the label elsewhere | Target left unchanged |
+| `02_PyTorch_Algorithms/15_End_to_End_Fine_Tuning_Experiment.ipynb` | H1 reads “SFT Training Lifecycle” rather than matching the file name “End-to-End Fine-Tuning Experiment”; other pages use different labels for this notebook | H1 preserved; mismatch left unfixed |
+| `02_PyTorch_Algorithms/21_Decoding_Strategies.ipynb` | H1 uses a fullwidth `｜` separator, and the notebook mentions stop reasons without implementing EOS handling | Separator and content preserved |
+| `02_PyTorch_Algorithms/18_GRPO_Loss_Tutorial.ipynb` | The reference cell repeats `import math` three times, and its invalid-call list repeats three identical cases | Preserved as-is |
+| `02_PyTorch_Algorithms/20_FlashAttention_Sim.ipynb` | Link target keeps the Chinese anchor `#机制实验注册表` in `topic_discussion/inference_optimization/experiment_assets.md` | Anchor preserved because it addresses an existing heading |
+| `02_PyTorch_Algorithms/22_vLLM_PagedAttention.ipynb` | The Step 2 sentence about request length and the block table has two possible readings | Translated with the stricter reading |
+| `02_PyTorch_Algorithms/23_Speculative_Decoding.ipynb` | §5.4 keeps a BF16 ULP divergence claim and a forward reference to “68”; both are unverified in this file | Translated as written |
+| `02_PyTorch_Algorithms/25_Quantization_W8A16.ipynb` | §5.1 retains the original mention of “ROS” contamination checks | Translated as written |
 | `02_PyTorch_Algorithms/2_8.md`, `2_9.md`, `2_10.md` | Links target files that do not exist: `75_Memory_Budget_Compression_Project.ipynb`, `87_Model_Internal_Parallel_Benchmark.ipynb`, `41_FP8_and_KV_Cache_Quantization.ipynb`, and `../topic_discussion/operator_optimization/05_cost_model_and_profiling.md` | Link targets left unchanged; broken-link list recorded here |
 
 ## How to update this file

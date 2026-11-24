@@ -1,6 +1,6 @@
 # 18. GRPO Loss Tutorial | 组相对策略优化与可验证奖励
 
-**难度：** Medium-Hard | **环境：** [CPU 主线，GPU 可选](#runtime-environment) | **标签：** `后训练对齐`, `GRPO`, `RLVR` | **目标人群：** 已理解偏好与策略优化基础的学习者
+**Difficulty:** Medium-Hard | **Environment:** [CPU mainline, GPU optional](#runtime-environment) | **Tags:** `post-training alignment`, `GRPO`, `RLVR` | **Audience:** learners who already understand the basics of preference and policy optimization
 
 > 🚀 **云端运行环境**
 >
@@ -12,54 +12,54 @@
 
 ---
 
-## 本节导读
+## Section Guide
 
-同一个提示往往可以采样出多个候选回答。组相对策略优化（GRPO）先在同组内比较候选奖励，再把相对优势送入受裁剪的策略更新，从而减少对显式价值模型的依赖。
+A single prompt can often be sampled into multiple candidate responses. Group Relative Policy Optimization (GRPO) first compares candidate rewards within the same group, then feeds the relative advantages into a clipped policy update, thereby reducing the dependence on an explicit value model.
 
-GRPO 规定如何更新策略，可验证奖励强化学习（RLVR）规定奖励如何由答案检查、代码执行或环境终态产生，两者不是同一个概念。本节建立“候选组—验证器奖励—组内优势—受约束更新”的机制链，并检查奖励无差异、验证器覆盖不足和代理指标失真时为什么不能直接采用训练结果。
+GRPO specifies how the policy is updated, while reinforcement learning with verifiable rewards (RLVR) specifies how rewards are produced by answer checking, code execution, or the terminal state of an environment; the two are not the same concept. This section builds the mechanism chain of “candidate group—verifier reward—intra-group advantage—constrained update” and examines why training results cannot be adopted directly when rewards show no difference, verifier coverage is insufficient, or proxy metrics are distorted.
 <a id="runtime-environment"></a>
 
-## 运行环境
+## Runtime Environment
 
-- **基础练习：** 默认使用 [`BASE-CPU`](../guide.md#base-cpu)，运行 [Step 4 的题目与测试](#mechanism-practice)。
-- **框架核对：** 如需核对 TRL 的标准 GRPO 目标，使用 [`PT-CPU`](../topic_discussion/post_training_optimization/quickstart.md#pt-cpu-quickstart)；该环境已包含基础练习依赖，可在完成 Step 4 后直接运行 [框架一致性核对](#framework-check)。
-- **GPU 实测：** 如需验证真实模型的验证器奖励、组内优势与更新资源，阅读 [Step 5](#gpu-experiment)；实验环境与固定工作负载见其中 5.1。
-
----
-## 前置阅读
-
-**导语：** 先理解最小 SFT 闭环以及 PPO 的策略比率与裁剪，再看同一提示的多个候选如何形成组相对训练信号。
-
-- [15. End-to-End Fine-Tuning Experiment | 端到端微调实验](../02_PyTorch_Algorithms/15_End_to_End_Fine_Tuning_Experiment.md)
-- [16. RLHF PPO Memory | RLHF / PPO 资源桥接](../02_PyTorch_Algorithms/16_RLHF_PPO_Memory.md)
+- **Basic exercises:** Use [`BASE-CPU`](../guide.md#base-cpu) by default, and run the [Step 4 problems and tests](#mechanism-practice).
+- **Framework check:** To check TRL's standard GRPO objective, use [`PT-CPU`](../topic_discussion/post_training_optimization/quickstart.md#pt-cpu-quickstart); this environment already contains the basic exercise dependencies, and the [framework conformance check](#framework-check) can be run directly after completing Step 4.
+- **GPU experiment:** To verify the verifier rewards, intra-group advantages, and update resources of a real model, read [Step 5](#gpu-experiment); the experiment environment and fixed workload are described in 5.1 therein.
 
 ---
-## Step 1：同一输入的候选如何变成相对训练信号
+## Prerequisite Reading
 
-GRPO 为同一个输入或任务采样多个候选回答；在工具场景中，每个候选也可以是一条完整轨迹。奖励可以来自奖励模型、规则验证器或环境反馈，更新方向则由候选在本组中的相对位置决定。PPO 与 GRPO 都可以使用在线奖励，DPO 使用已有的离线偏好对；RLVR 是前两者可接入的奖励来源，而不是第三种策略更新算法。组内归一化能够降低不同任务奖励尺度的影响，但不能证明奖励规则覆盖了真实任务质量。
+**Overview:** First understand the minimal SFT loop and PPO's policy ratio and clipping, then see how multiple candidates for the same prompt form a group-relative training signal.
 
-| 维度 | GRPO 回答什么 | RLVR 回答什么 | 两者共同需要的证据 |
+- [15. End-to-End Fine-Tuning Experiment](../02_PyTorch_Algorithms/15_End_to_End_Fine_Tuning_Experiment.md)
+- [16. RLHF PPO Memory](../02_PyTorch_Algorithms/16_RLHF_PPO_Memory.md)
+
+---
+## Step 1: How candidates for the same input become a relative training signal
+
+GRPO samples multiple candidate responses for the same input or task; in tool-use scenarios, each candidate can also be a complete trajectory. Rewards can come from a reward model, a rule-based verifier, or environment feedback, while the update direction is determined by the candidate's relative position within its group. Both PPO and GRPO can use online rewards, whereas DPO uses existing offline preference pairs; RLVR is a reward source that the former two can connect to, not a third policy-update algorithm. Intra-group normalization can reduce the effect of reward scales across different tasks, but it cannot prove that the reward rules cover true task quality.
+
+| Dimension | What GRPO answers | What RLVR answers | Evidence both require |
 |:---|:---|:---|:---|
-| 候选组织 | 同一提示下哪些回答或轨迹进入一组 | 哪些结果可以被规则或环境检查 | 组规模、采样策略与候选身份 |
-| 反馈来源 | 接收候选级奖励，不限定奖励提供者 | 由答案、测试或环境终态产生可检查奖励 | 验证器版本、输入输出与失败类型 |
-| 相对基线 | 用组内中心和尺度构造优势 | 不规定优势如何计算 | 奖励离散度与零方差组比例 |
-| 策略更新 | 用策略比率、裁剪和有效回答范围更新参数 | 可配合 GRPO，也可配合 PPO | 策略版本、裁剪比例与更新稳定性 |
-| 质量判断 | 只优化收到的相对信号 | 只验证已经编码的规则 | 独立评测、失败样本与奖励投机检查 |
+| Candidate organization | Which responses or trajectories under the same prompt enter a group | Which results can be checked by rules or the environment | Group size, sampling strategy, and candidate identity |
+| Feedback source | Receives candidate-level rewards without restricting the reward provider | Produces checkable rewards from answers, tests, or the environment's terminal state | Verifier version, inputs and outputs, and failure types |
+| Relative baseline | Builds advantages from the intra-group center and scale | Does not specify how advantages are computed | Reward dispersion and the proportion of zero-variance groups |
+| Policy update | Updates parameters using the policy ratio, clipping, and the valid response range | Can be paired with GRPO or with PPO | Policy version, clip fraction, and update stability |
+| Quality judgment | Only optimizes the received relative signal | Only verifies rules that have already been encoded | Independent evaluation, failure samples, and reward hacking checks |
 
-![GRPO 从候选组到策略更新的总览](../public/02_PyTorch_Algorithms/18_grpo_overview_cn.svg)
+![Overview of GRPO from candidate groups to policy updates](../public/02_PyTorch_Algorithms/18_grpo_overview_cn.svg)
 
 
-## Step 2：组内优势、策略裁剪与参考策略如何共同限制更新
+## Step 2: How intra-group advantages, policy clipping, and the reference policy jointly constrain the update
 
-每个候选组先以组内平均奖励建立比较基线，再用组内尺度归一化相对差异。组内优势决定“提高还是降低”候选概率，当前策略与采样策略的比率限制单次更新幅度，参考策略 KL 则限制策略长期偏离稳定基线。采样策略和参考策略可能来自同一快照，但承担的职责不同。
+Each candidate group first establishes a comparison baseline from the intra-group mean reward, then normalizes the relative differences by the intra-group scale. The intra-group advantage determines whether to “increase or decrease” the candidate probability, the ratio between the current policy and the sampling policy limits the magnitude of a single update, and the reference-policy KL limits long-term drift of the policy away from a stable baseline. The sampling policy and the reference policy may come from the same snapshot, but they serve different responsibilities.
 
-对组 $g$ 中候选 $i$，先计算候选级优势：
+For candidate $i$ in group $g$, first compute the candidate-level advantage:
 
 $$
 A_i = \frac{r_i-\mu_g}{\max(\sigma_g, \varepsilon)}.
 $$
 
-对候选中的有效 Token $t$，策略比率和裁剪目标为：
+For a valid Token $t$ in the candidate, the policy ratio and the clipped objective are:
 
 $$
 \rho_{i,t}=\exp\!\left(\log \pi_\theta(y_{i,t})-\log \pi_{old}(y_{i,t})\right),
@@ -69,14 +69,14 @@ $$
 s_{i,t}=\min\!\left(\rho_{i,t}A_i,\;\operatorname{clip}(\rho_{i,t},1-\epsilon,1+\epsilon)A_i\right).
 $$
 
-本节采用 TRL 标准 GRPO 路径使用的非负逐 Token KL 估计：
+This section uses the non-negative per-Token KL estimate used by the standard TRL GRPO path:
 
 $$
 d_{i,t}=\log \pi_{ref}(y_{i,t})-\log \pi_\theta(y_{i,t}),\qquad
 \widehat D_{KL,i,t}=\exp(d_{i,t})-d_{i,t}-1.
 $$
 
-候选先在自己的有效回答 Token 内求均值，再在候选间等权：
+Each candidate is first averaged over its own valid response Tokens, and then the candidates are equally weighted:
 
 $$
 \mathcal L_{GRPO}=
@@ -85,42 +85,42 @@ $$
 \sum_t m_{i,t}\left[-s_{i,t}+\beta\widehat D_{KL,i,t}\right].
 $$
 
-当 $\beta=0$ 时不使用参考策略惩罚；奖励相同或只有一个候选时，$A_i=0$，组内比较不应凭空制造更新方向。
+When $\beta=0$, no reference-policy penalty is used; when rewards are identical or there is only one candidate, $A_i=0$, and the intra-group comparison should not manufacture an update direction out of nothing.
 
-| 约束 | 比较对象 | 机制作用 | 失效时的风险 |
+| Constraint | Comparison target | Mechanism effect | Risk when it fails |
 | --- | --- | --- | --- |
-| 组内优势 | 同一提示的候选奖励 | 去除任务间共同基线 | 跨任务奖励尺度主导更新 |
-| 策略裁剪 | 当前策略与采样策略 | 限制一次更新的概率比率 | 单步更新过强 |
-| Reference KL | 当前策略与参考策略 | 限制长期漂移 | 奖励投机或能力退化 |
-| Response mask | 有效回答 Token | 排除提示词与 Padding | 无效位置污染目标 |
+| Intra-group advantage | Candidate rewards for the same prompt | Removes the shared baseline across tasks | Reward scales across tasks dominate the update |
+| Policy clipping | Current policy and sampling policy | Limits the probability ratio of one update | A single step updates too strongly |
+| Reference KL | Current policy and reference policy | Limits long-term drift | Reward hacking or capability degradation |
+| Response mask | Valid response Tokens | Excludes prompt and Padding | Invalid positions contaminate the objective |
 
-![GRPO 目标函数的约束与聚合路径](../public/02_PyTorch_Algorithms/18_grpo_objective_constraints.svg)
+![Constraints and aggregation path of the GRPO objective](../public/02_PyTorch_Algorithms/18_grpo_objective_constraints.svg)
 
-## Step 3：把组内排名与真实质量分开验证
+## Step 3: Verify intra-group ranking separately from true quality
 
-组内优势、策略比率、裁剪比例和 KL 只能说明优化过程是否稳定，不能证明候选的真实质量正在提高。RLVR 还要证明每个奖励分量来自可复现的验证过程，并用独立证据排查奖励投机：验证器版本、输入契约、超时和不可判定行为必须固定，正确性、格式、执行结果与约束信号也应分别记录；如果只保留混合总分，就无法区分模型学会了任务还是只学会了通过某条规则。
+Intra-group advantages, policy ratios, clip fractions, and KL can only show whether the optimization process is stable; they cannot prove that the true quality of candidates is improving. RLVR must also prove that each reward component comes from a reproducible verification process, and use independent evidence to investigate reward hacking: the verifier version, input contract, timeouts, and unjudgeable behavior must be fixed, and correctness, format, execution results, and constraint signals should also be recorded separately; if only a mixed total score is kept, it is impossible to distinguish whether the model has learned the task or only learned to pass a certain rule.
 
-| 奖励分量 | 常见来源 | 失真表现 | 必须同时检查的证据 |
+| Reward component | Common source | Distortion symptom | Evidence that must also be checked |
 | --- | --- | --- | --- |
-| 正确性 | 答案匹配、单元测试、环境终态 | 利用验证器漏洞 | 隐藏评测与失败样本 |
-| 格式 | 标签、JSON、工具调用结构 | 格式通过但任务失败 | 格式通过率与独立正确率 |
-| 长度与风格 | 长度惩罚、冗余与风格规则 | 截断推理或模板化 | 输出长度分布与任务质量 |
-| 安全与策略约束 | 分类器、规则或人工偏好 | 过度拒答或分布偏差 | 拒答率、帮助性与分组结果 |
-| 稳定性约束 | 当前策略与参考策略的差异 | 更新过强或停滞 | KL、策略比率、裁剪比例与失败运行 |
-| 验证状态 | 通过、失败、超时或不可判定 | 把系统失败误记为任务失败 | 验证器版本、错误类型与重试记录 |
+| Correctness | Answer matching, unit tests, environment terminal state | Exploiting verifier loopholes | Hidden evaluation and failure samples |
+| Format | Tags, JSON, tool-call structure | Format passes but the task fails | Format pass rate and independent correctness rate |
+| Length and style | Length penalty, redundancy and style rules | Truncated reasoning or templated output | Output length distribution and task quality |
+| Safety and policy constraints | Classifier, rules, or human preference | Excessive refusal or distribution bias | Refusal rate, helpfulness, and grouped results |
+| Stability constraints | Difference between current and reference policy | Updates too strong or stagnating | KL, policy ratio, clip fraction, and failed runs |
+| Verification status | Pass, fail, timeout, or unjudgeable | Recording a system failure as a task failure | Verifier version, error type, and retry records |
 
 <a id="mechanism-practice"></a>
 
-## Step 4：实现组内优势、裁剪目标与参考策略约束
+## Step 4: Implement intra-group advantages, the clipped objective, and the reference-policy constraint
 
-题目区使用二维 Token 对数概率、回答掩码、候选奖励和组标识复现 GRPO 目标。骨架提供固定旧策略、参考策略和奖励；学习者补全组内优势、策略比率、裁剪目标、可选参考策略 KL 和候选等权聚合。测试覆盖多组、单元素组、近零方差、变长回答和梯度隔离。
+The problem area reproduces the GRPO objective using two-dimensional Token log-probabilities, response masks, candidate rewards, and group identifiers. The skeleton provides a fixed old policy, a reference policy, and rewards; learners complete the intra-group advantages, policy ratio, clipped objective, optional reference-policy KL, and candidate equal-weight aggregation. The tests cover multiple groups, single-element groups, near-zero variance, variable-length responses, and gradient isolation.
 
-| TODO / 函数 | 学习者完成的机制 | 必须满足的约束 | 测试证据 |
+| TODO / function | Mechanism the learner completes | Constraint that must hold | Test evidence |
 | --- | --- | --- | --- |
-| TODO 1 / `compute_group_advantages` | 按 `group_ids` 计算候选级相对优势 | 每组均值为零，单元素组优势为零 | 多组、单元素组与近零方差 |
-| TODO 2 / `compute_grpo_loss`：策略比率 | 比较当前策略与采样策略 | 旧策略固定且不接收梯度 | Ratio 与梯度隔离 |
-| TODO 3 / `compute_grpo_loss`：受约束 Token 损失 | 组合裁剪目标与可选 Reference KL | 保留优势方向；KL 非负；Reference 固定 | 裁剪边界、KL 与梯度隔离 |
-| TODO 4 / `compute_grpo_loss`：候选等权聚合 | 每条 Response 先按有效 Token 求均值 | 每个候选至少一个有效 Token | 变长 Mask 与候选权重 |
+| TODO 1 / `compute_group_advantages` | Compute candidate-level relative advantages by `group_ids` | Each group has zero mean, and a single-element group has zero advantage | Multiple groups, single-element groups, and near-zero variance |
+| TODO 2 / `compute_grpo_loss`: policy ratio | Compare the current policy with the sampling policy | The old policy is fixed and receives no gradient | Ratio and gradient isolation |
+| TODO 3 / `compute_grpo_loss`: constrained Token loss | Combine the clipped objective with the optional Reference KL | Preserve the advantage direction; KL is non-negative; Reference is fixed | Clipping boundaries, KL, and gradient isolation |
+| TODO 4 / `compute_grpo_loss`: candidate equal-weight aggregation | Average each Response over its valid Tokens | Each candidate has at least one valid Token | Variable-length Mask and candidate weights |
 
 ```python
 import torch
@@ -132,7 +132,7 @@ import torch
 import math
 
 def compute_group_advantages(rewards, group_ids, eps=1e-6):
-    """在每个 prompt 组内标准化候选 reward。"""
+    """Standardize candidate rewards within each prompt group."""
     if rewards.ndim != 1 or rewards.numel() == 0 or rewards.shape != group_ids.shape:
         raise ValueError("rewards 与 group_ids 必须是同形非空一维张量")
     eps = float(eps)
@@ -143,7 +143,7 @@ def compute_group_advantages(rewards, group_ids, eps=1e-6):
         group_mask = group_ids == group_id
         group_rewards = rewards[group_mask]
         # ==========================================
-        # TODO 1：逐组计算中心化 reward、稳定尺度和相对 advantage。
+        # TODO 1: Compute the centered reward, stable scale, and relative advantage for each group.
         # centered = ???
         # scale = ???
         # advantages[group_mask] = ???
@@ -153,21 +153,21 @@ def compute_group_advantages(rewards, group_ids, eps=1e-6):
 
 
 def compute_grpo_loss(log_probs_new, log_probs_old, rewards, group_ids, response_mask=None, clip_range=0.2, eps=1e-6, log_probs_ref=None, beta=0.0):
-    """计算简化 GRPO loss：组内相对优势与 PPO 风格裁剪。
+    """Compute the simplified GRPO loss: intra-group relative advantages with PPO-style clipping.
 
     Args:
-        log_probs_new: 当前策略的 token 对数概率，形状 [候选数, 序列长度]。
-        log_probs_old: 采样时旧策略的同位置对数概率。
-        rewards: 每个候选的外部 reward，形状 [候选数]。
-        group_ids: 标记候选属于哪个 prompt 组的整数 ID。
-        response_mask: 有效 response token 的布尔掩码。
-        clip_range: ratio 的单步允许偏移。
-        eps: 组内标准差的数值保护项。
-        log_probs_ref: 可选参考策略的同位置对数概率。
-        beta: Reference KL 的非负权重；为零时不启用该约束。
+        log_probs_new: Token log-probabilities of the current policy, shape [number of candidates, sequence length].
+        log_probs_old: Log-probabilities at the same positions from the old policy used at sampling time.
+        rewards: External reward for each candidate, shape [number of candidates].
+        group_ids: Integer IDs marking which prompt group each candidate belongs to.
+        response_mask: Boolean mask of valid response tokens.
+        clip_range: Allowed single-step deviation of the ratio.
+        eps: Numerical safeguard for the intra-group standard deviation.
+        log_probs_ref: Optional log-probabilities at the same positions from the reference policy.
+        beta: Non-negative weight of the Reference KL; when zero, this constraint is disabled.
 
     Note:
-        reward 只负责形成组内排序；独立质量仍需在 held-out 评测中确认。
+        The reward is only responsible for forming the intra-group ordering; independent quality still needs to be confirmed on a held-out evaluation.
     """
     if log_probs_new.ndim != 2 or log_probs_new.numel() == 0 or log_probs_new.shape != log_probs_old.shape:
         raise ValueError("新旧策略 log_probs 必须是同形非空二维张量")
@@ -190,14 +190,14 @@ def compute_grpo_loss(log_probs_new, log_probs_old, rewards, group_ids, response
     advantages = compute_group_advantages(rewards, group_ids, eps=eps)
 
     # ==========================================
-    # TODO 2：冻结旧策略记录，计算 token 级策略比率及其裁剪值。
+    # TODO 2: Freeze the old-policy record, and compute the token-level policy ratio and its clipped value.
     raise NotImplementedError("TODO 2：请完成当前机制")
     # ratio = ???
     # clipped_ratio = ???
     # ==========================================
 
     # ==========================================
-    # TODO 3：广播候选优势，构造裁剪目标与可选 Reference KL。
+    # TODO 3: Broadcast the candidate advantages, and construct the clipped objective and the optional Reference KL.
     raise NotImplementedError("TODO 3：请完成当前机制")
     # token_advantages = ???
     # surrogate = ???
@@ -207,7 +207,7 @@ def compute_grpo_loss(log_probs_new, log_probs_old, rewards, group_ids, response
     # ==========================================
 
     # ==========================================
-    # TODO 4：每个候选先按有效 token 求均值，再在候选间等权聚合。
+    # TODO 4: First average each candidate over its valid tokens, then aggregate candidates with equal weight.
     raise NotImplementedError("TODO 4：请完成当前机制")
     # token_counts = ???
     # per_candidate = ???
@@ -216,13 +216,13 @@ def compute_grpo_loss(log_probs_new, log_probs_old, rewards, group_ids, response
     return loss, advantages
 ```
 
-## 测试
+## Test
 
 ```python
-# 测试目标：分别验证组内归一化、裁剪、Reference KL、梯度和输入契约。
+# Test objectives: separately verify intra-group normalization, clipping, Reference KL, gradients, and the input contract.
 
 def _grpo_fixture():
-    """构造多组、变长掩码和单元素组的 GRPO 样例。"""
+    """Construct GRPO examples with multiple groups, variable-length masks, and single-element groups."""
     return (
         torch.tensor([[-1.0, -0.5], [-0.5, -0.7], [-1.5, -0.4], [-0.2, -0.9], [-0.8, -1.0]], requires_grad=True),
         torch.tensor([[-1.1, -0.4], [-0.4, -0.8], [-1.6, -0.5], [-0.3, -0.8], [-0.8, -1.1]], requires_grad=True),
@@ -233,7 +233,7 @@ def _grpo_fixture():
     )
 
 def test_grpo_group_advantage():
-    """验证组内优势中心化与单元素组处理。"""
+    """Verify intra-group advantage centering and single-element group handling."""
     new, old, ref, rewards, group_ids, mask = _grpo_fixture()
     _, advantages = compute_grpo_loss(new, old, rewards, group_ids, mask)
     for gid in group_ids.unique(sorted=True):
@@ -242,7 +242,7 @@ def test_grpo_group_advantage():
     assert advantages[-1].item() == 0.0, "单元素组没有相对排序信号"
 
 def test_grpo_constraints_and_gradient():
-    """验证裁剪、Reference KL 和固定目标的梯度隔离。"""
+    """Verify clipping, Reference KL, and gradient isolation of the fixed targets."""
     new, old, ref, rewards, group_ids, mask = _grpo_fixture()
     loss_without_kl, _ = compute_grpo_loss(new, old, rewards, group_ids, mask)
     loss, _ = compute_grpo_loss(
@@ -257,7 +257,7 @@ def test_grpo_constraints_and_gradient():
     assert ref.grad is None, "参考策略不应接收梯度"
 
 def test_grpo_candidate_equal_weighting():
-    """验证不同回复长度的候选先聚合再等权。"""
+    """Verify that candidates with different response lengths are aggregated first and then equally weighted."""
     new = torch.zeros(2, 2)
     old = torch.zeros(2, 2)
     rewards = torch.tensor([0.0, 2.0])
@@ -267,7 +267,7 @@ def test_grpo_candidate_equal_weighting():
     assert torch.allclose(loss, torch.tensor(0.0)), "长短候选应先各自聚合再等权"
 
 def test_grpo_input_contract():
-    """验证张量形状和数值参数的输入契约。"""
+    """Verify the input contract for tensor shapes and numeric parameters."""
     new, old, ref, rewards, group_ids, mask = _grpo_fixture()
     invalid_calls = (
         lambda: compute_grpo_loss(new, old[:-1], rewards, group_ids, mask),
@@ -292,7 +292,7 @@ def test_grpo_input_contract():
         raise AssertionError("非法输入应被拒绝")
 
 def run_grpo_tests():
-    """运行 GRPO 题目区的全部具名机制测试。"""
+    """Run all named mechanism tests in the GRPO problem area."""
     test_grpo_group_advantage()
     test_grpo_constraints_and_gradient()
     test_grpo_candidate_equal_weighting()
@@ -307,15 +307,15 @@ run_grpo_tests()
 
 🛑 **STOP HERE** 🛑
 <br><br><br><br><br><br><br><br><br><br>
-> 请先尝试自己完成代码并跑通测试。<br>
-> 如果你正在 Colab 中运行，并且遇到困难没有思路，可以向下滚动查看参考答案。
+> Please first try to complete the code yourself and get the tests passing.<br>
+> If you are running in Colab and are stuck without an idea, you can scroll down to view the reference answer.
 <br><br><br><br><br><br><br><br><br><br>
 
 ---
 
-## 参考代码与解析
+## Reference Code and Explanation
 
-### 代码
+### Code
 
 ```python
 import math
@@ -328,7 +328,7 @@ import math
 
 
 def compute_group_advantages(rewards, group_ids, eps=1e-6):
-    """在每个 prompt 组内标准化候选 reward。"""
+    """Standardize candidate rewards within each prompt group."""
     if rewards.ndim != 1 or rewards.numel() == 0 or rewards.shape != group_ids.shape:
         raise ValueError("rewards 与 group_ids 必须是同形非空一维张量")
     eps = float(eps)
@@ -338,7 +338,7 @@ def compute_group_advantages(rewards, group_ids, eps=1e-6):
     for group_id in group_ids.unique(sorted=True):
         group_mask = group_ids == group_id
         group_rewards = rewards[group_mask]
-        # TODO 1：候选只与同一 prompt 的组内均值和尺度比较。
+        # TODO 1: A candidate is compared only with the mean and scale of its own prompt group.
         centered = group_rewards - group_rewards.mean()
         scale = group_rewards.std(unbiased=False).clamp_min(eps)
         advantages[group_mask] = centered / scale
@@ -346,7 +346,7 @@ def compute_group_advantages(rewards, group_ids, eps=1e-6):
 
 
 def compute_grpo_loss(log_probs_new, log_probs_old, rewards, group_ids, response_mask=None, clip_range=0.2, eps=1e-6, log_probs_ref=None, beta=0.0):
-    """计算简化 GRPO loss：组内相对优势与 PPO 风格裁剪。"""
+    """Compute the simplified GRPO loss: intra-group relative advantages with PPO-style clipping."""
     if log_probs_new.ndim != 2 or log_probs_new.numel() == 0 or log_probs_new.shape != log_probs_old.shape:
         raise ValueError("新旧策略 log_probs 必须是同形非空二维张量")
     if rewards.shape[0] != log_probs_new.shape[0] or group_ids.shape != rewards.shape:
@@ -367,11 +367,11 @@ def compute_grpo_loss(log_probs_new, log_probs_old, rewards, group_ids, response
 
     advantages = compute_group_advantages(rewards, group_ids, eps=eps)
 
-    # TODO 2：当前策略与采样策略形成 token 级比率。
+    # TODO 2: The current policy and the sampling policy form a token-level ratio.
     ratio = torch.exp(log_probs_new - log_probs_old.detach())
     clipped_ratio = torch.clamp(ratio, 1.0 - clip_range, 1.0 + clip_range)
 
-    # TODO 3：候选优势广播到 Token；可选 Reference KL 限制长期漂移。
+    # TODO 3: Broadcast candidate advantages to Tokens; the optional Reference KL limits long-term drift.
     token_advantages = advantages.detach().unsqueeze(-1)
     surrogate = ratio * token_advantages
     clipped_surrogate = clipped_ratio * token_advantages
@@ -382,7 +382,7 @@ def compute_grpo_loss(log_probs_new, log_probs_old, rewards, group_ids, response
         per_token_kl = torch.exp(ref_delta) - ref_delta - 1.0
         per_token_loss = per_token_loss + beta * per_token_kl
 
-    # TODO 4：先在每个候选内部按有效 Token 求均值，再让候选等权。
+    # TODO 4: First average within each candidate over its valid Tokens, then make candidates equally weighted.
     mask = response_mask.bool()
     token_counts = mask.sum(dim=-1)
     per_candidate = (per_token_loss * mask).sum(dim=-1) / token_counts
@@ -390,43 +390,43 @@ def compute_grpo_loss(log_probs_new, log_probs_old, rewards, group_ids, response
     return loss, advantages
 ```
 
-### 解析
+### Explanation
 
-#### TODO 1：计算候选级组内优势
+#### TODO 1: Compute candidate-level intra-group advantages
 
-- 对每个 `group_id` 计算 `centered = reward - group_mean`，再除以 `std.clamp_min(eps)`。
-- 单元素组的 centered 为零，测试确认不会凭空制造相对优势。
+- For each `group_id`, compute `centered = reward - group_mean`, then divide by `std.clamp_min(eps)`.
+- A single-element group has centered equal to zero, and the test confirms that no relative advantage is manufactured out of nothing.
 
-#### TODO 2：计算策略比率
+#### TODO 2: Compute the policy ratio
 
-- 使用 `torch.exp(log_probs_new - log_probs_old.detach())` 形成逐 token ratio。
-- `torch.clamp` 给出允许区间，梯度测试确认旧策略不接收梯度。
+- Use `torch.exp(log_probs_new - log_probs_old.detach())` to form the per-token ratio.
+- `torch.clamp` gives the allowed interval, and the gradient test confirms that the old policy receives no gradient.
 
-#### TODO 3：构造受约束的 Token 级损失
+#### TODO 3: Construct the constrained Token-level loss
 
-- 用 `unsqueeze(-1)` 将候选级 advantage 广播到该候选的 token。
-- 原始与裁剪 Surrogate 通过 `torch.minimum` 形成保守目标。
-- 提供 Reference 时，加入非负逐 Token KL；`detach()` 保证 Reference 不接收梯度。
+- Use `unsqueeze(-1)` to broadcast the candidate-level advantage to the candidate's tokens.
+- The original and clipped Surrogate form the conservative objective through `torch.minimum`.
+- When a Reference is provided, a non-negative per-Token KL is added; `detach()` ensures that the Reference receives no gradient.
 
-#### TODO 4：让候选等权参与更新
+#### TODO 4: Let candidates participate in the update with equal weight
 
-- 每条 response 先除以自己的有效 token 数，再在候选维取均值。
-- 变长 mask 测试确认长候选不会仅因 token 更多而获得更大权重。
+- Each response is first divided by its own number of valid tokens, then averaged over the candidate dimension.
+- The variable-length mask test confirms that a long candidate does not receive a larger weight merely because it has more tokens.
 
 <a id="framework-check"></a>
 
-## 框架一致性核对（可选）
+## Framework Conformance Check (Optional)
 
-下面先让两项确定性奖励函数经过 `GRPOTrainer` 的奖励入口，再使用受控的逐 Token 对数概率调用标准 `grpo` 损失路径。核对覆盖奖励函数输出、不可评分值、组内优势、Token 级策略比率、双侧裁剪、Reference KL 与回答等权归约；全程不下载模型。
+Below, two deterministic reward functions first pass through the `GRPOTrainer` reward entry point, and then controlled per-Token log-probabilities are used to call the standard `grpo` loss path. The check covers reward-function outputs, unscorable values, intra-group advantages, Token-level policy ratios, two-sided clipping, Reference KL, and equal-weight response reduction; no model is downloaded throughout.
 
-| 核对项 | 本节计算 | TRL 路径 | 通过条件 |
+| Check item | Computation in this section | TRL path | Pass condition |
 | --- | --- | --- | --- |
-| 奖励函数 | 正确性与格式分别返回回答级分数 | `GRPOTrainer._calculate_rewards` | 每项奖励进入独立列，`None` 转为 `NaN` |
-| 奖励合并 | 各项分数乘固定权重；所有项缺失的回答不可评分 | `reward_weights` 与 `NaN` 规则 | 可评分回答得到预期总分，不可评分回答保持 `NaN` |
-| 组内优势 | 每组 Reward 中心化并按组内标准差缩放 | `scale_rewards='group'` | 两组回答分别得到 $[-1,1]$ 的相对优势 |
-| 策略约束 | Token 级比率与双侧裁剪 | `importance_sampling_level='token'`、`loss_type='grpo'` | 配置入口保持 Token 级标准 GRPO 计算 |
-| Reference 约束 | $\exp(d)-d-1$，权重为 $\beta$ | `beta > 0` 且关闭 Bias correction | 相同 Reference 分数与 $\beta$ 下目标值一致 |
-| 归约 | 每条候选按有效 Token 求均值，再对候选取均值 | 标准 `grpo` 归约 | 框架损失与本节完整目标数值一致 |
+| Reward function | Correctness and format each return a response-level score | `GRPOTrainer._calculate_rewards` | Each reward enters a separate column, and `None` becomes `NaN` |
+| Reward combination | Each score is multiplied by a fixed weight; a response missing all items is unscorable | `reward_weights` and the `NaN` rule | Scorable responses get the expected total score, and unscorable responses remain `NaN` |
+| Intra-group advantage | Rewards in each group are centered and scaled by the intra-group standard deviation | `scale_rewards='group'` | The two groups of responses each get relative advantages in $[-1,1]$ |
+| Policy constraint | Token-level ratio and two-sided clipping | `importance_sampling_level='token'`, `loss_type='grpo'` | The configuration entry preserves standard Token-level GRPO computation |
+| Reference constraint | $\exp(d)-d-1$, with weight $\beta$ | `beta > 0` and Bias correction disabled | The objective value matches under the same Reference score and $\beta$ |
+| Reduction | Each candidate is averaged over valid Tokens, then candidates are averaged | Standard `grpo` reduction | The framework loss matches the complete objective in this section numerically |
 
 ```python
 from collections import defaultdict
@@ -441,7 +441,7 @@ except ImportError:
         "reason": "请使用 PT-CPU 环境运行本单元",
     }
 else:
-    # 内部损失入口只需要单进程归约与 gather 语义，不启动完整 Trainer。
+    # The internal loss entry point only needs single-process reduction and gather semantics, so a full Trainer is not started.
     class _LocalAccelerator:
         num_processes = 1
         device = torch.device("cpu")
@@ -463,7 +463,7 @@ else:
         training = False
 
     def check_grpo_framework_conformance():
-        """核对本节 GRPO 目标与 TRL 固定配置下的内部损失路径。"""
+        """Check the GRPO objective in this section against the internal loss path under a fixed TRL configuration."""
         new = torch.tensor([[-1.0, -0.5], [-0.5, -0.7], [-1.5, -0.4], [-0.2, -0.9]])
         old = torch.tensor([[-1.1, -0.4], [-0.4, -0.8], [-1.6, -0.5], [-0.3, -0.8]])
         ref = torch.tensor([[-1.2, -0.7], [-0.8, -0.9], [-1.7, -0.8], [-0.6, -1.1]])
@@ -476,7 +476,7 @@ else:
             clip_range=clip_range, log_probs_ref=ref, beta=beta,
         )
 
-        # 绕过真实模型前向，只向 TRL 提供与本节计算相同的受控 Token 对数概率。
+        # Bypass the real model forward pass and provide TRL only with the same controlled Token log-probabilities used in this section.
         def controlled_logps(_model, *_args, **_kwargs):
             return new, torch.zeros_like(new), None
 
@@ -489,7 +489,7 @@ else:
             use_bias_correction_kl=False,
         )
         model = _ControlledPolicy()
-        # 仅补齐内部损失入口读取的配置和状态，以隔离目标函数而非训练生命周期。
+        # Only fill in the configuration and state read by the internal loss entry point, to isolate the objective function rather than the training lifecycle.
         trainer = SimpleNamespace(
             model=model,
             _get_per_token_logps_and_entropies=controlled_logps,
@@ -513,7 +513,7 @@ else:
         )
 
         def correctness_reward(prompts, completions, expected_answer, **kwargs):
-            """正确答案得 1 分；无法解析的回答交给其他奖励函数处理。"""
+            """A correct answer scores 1; responses that cannot be parsed are handled by other reward functions."""
             scores = []
             for completion, answer in zip(completions, expected_answer):
                 text = completion.strip()
@@ -521,7 +521,7 @@ else:
             return scores
 
         def integer_format_reward(prompts, completions, **kwargs):
-            """只对纯整数字符串给出格式分数，其余返回缺失。"""
+            """Give a format score only for pure-integer strings; return missing for the rest."""
             return [1.0 if completion.strip().isdigit() else None for completion in completions]
 
         reward_inputs = [
@@ -592,69 +592,69 @@ else:
     framework_check = check_grpo_framework_conformance()
 
 framework_check
+
 ```
 
 <a id="gpu-experiment"></a>
 
-## Step 5：可选 GPU 实验——验证器奖励、组内优势与有限更新
+## Step 5: Optional GPU experiment — verifier rewards, intra-group advantages, and limited updates
 
-CPU 题目确认组内归一化、策略比率和裁剪目标；GPU 实验让确定性验证器对固定候选逐项生成正确性与格式奖励，再比较最小候选组和扩展候选组的组内优势与有限更新。固定候选用于隔离采样噪声，该实验使用序列平均对数概率差的指数作为回答级代理比率，只验证奖励接入组内优势更新的局部机制；它不同于 Step 2 的逐 Token GRPO 目标，不构成该目标的 GPU 等价验证，不把两档差异归因于纯组规模变化。
+The CPU problems confirm intra-group normalization, the policy ratio, and the clipped objective; the GPU experiment lets a deterministic verifier generate correctness and format rewards item by item for fixed candidates, then compares the intra-group advantages and limited updates of the minimal candidate group and the expanded candidate group. Fixed candidates are used to isolate sampling noise; this experiment uses the exponential of the difference in sequence-mean log-probabilities as a response-level proxy ratio, verifying only the local mechanism by which rewards feed into the intra-group advantage update; it differs from the per-Token GRPO objective in Step 2 and does not constitute a GPU-equivalent validation of that objective, and it does not attribute the difference between the two tiers to a pure change in group size.
 
-| 学习问题 | CPU 已确认 | GPU 要确认 |
+| Learning question | Confirmed on CPU | To confirm on GPU |
 |:---|:---|:---|
-| 验证器如何产生奖励 | 奖励作为候选级固定输入 | 正确性、格式与验证状态是否分别记录并可复算 |
-| 组内奖励如何进入更新 | 优势的均值、尺度与正负方向 | 真实回复对数概率是否沿组内优势方向分离 |
-| 候选覆盖改变什么 | 候选只在同组比较 | 加入格式异常和不可判定候选后，奖励、优势与资源证据怎样变化 |
-| 奖励塌缩时会怎样 | 近零方差受 `eps` 保护 | 全等奖励产生零优势，不应伪造有效更新证据 |
+| How the verifier produces rewards | Rewards are fixed candidate-level inputs | Whether correctness, format, and verification status are recorded separately and can be recomputed |
+| How intra-group rewards enter the update | The mean, scale, and sign direction of advantages | Whether real response log-probabilities separate along the intra-group advantage direction |
+| What candidate coverage changes | Candidates are compared only within the same group | How rewards, advantages, and resource evidence change after adding format anomalies and unjudgeable candidates |
+| What happens when rewards collapse | Near-zero variance is protected by `eps` | Identical rewards produce zero advantages, and valid update evidence should not be fabricated |
 
 <a id="gpu-experiment-setup"></a>
 
-### 5.1 环境与固定工作负载
+### 5.1 Environment and fixed workload
 
-本实验使用 [`PT-RL-CUDA`](../gpu_environment_assets.md#pt-rl-cuda)。首次运行先完成[后训练优化实验 Quickstart](../topic_discussion/post_training_optimization/quickstart.md#pt-rl-cuda-quickstart)；已有环境通过 Profile 预检后，从同一解释器启动 JupyterLab。页面、工作负载和结果状态见[后训练优化实验资产表](../topic_discussion/post_training_optimization/experiment_assets.md)。普通复测只修改 `RUN_MODE` 与 `RUN_LABEL`。
+This experiment uses [`PT-RL-CUDA`](../gpu_environment_assets.md#pt-rl-cuda). For the first run, first complete the [post-training optimization experiment Quickstart](../topic_discussion/post_training_optimization/quickstart.md#pt-rl-cuda-quickstart); after an existing environment passes the Profile preflight, start JupyterLab from the same interpreter. Page, workload, and result status are described in the [post-training optimization experiment asset table](../topic_discussion/post_training_optimization/experiment_assets.md). A normal re-measurement only changes `RUN_MODE` and `RUN_LABEL`.
 
-| 配置项 | 默认值 | 作用 |
+| Configuration item | Default value | Role |
 |:---|:---|:---|
-| Profile | `PT-RL-CUDA` | 单卡偏好优化与 RL 机制环境；参考容量为 12 GB 级单卡 |
-| 模型 | `Qwen/Qwen2.5-0.5B-Instruct@main` | 5.2 自动解析并记录不可变 commit |
-| 候选组 | 2 个提示，每组最多 4 个固定候选 | 保持候选内容与奖励规则可复查 |
-| 验证器 | `integer-answer-v1` | 分别记录答案正确性、格式与不可判定状态 |
-| 候选条件 | `minimal_pair` / `expanded_group` | 比较最小正确/错误对与包含边缘状态的扩展候选组 |
-| 更新预算 | LoRA，4 个优化器步骤 | 只验证真实模型梯度、分离方向和资源 |
-
+| Profile | `PT-RL-CUDA` | Single-GPU preference optimization and RL mechanism environment; reference capacity is a 12 GB-class single GPU |
+| Model | `Qwen/Qwen2.5-0.5B-Instruct@main` | 5.2 automatically resolves and records the immutable commit |
+| Candidate groups | 2 prompts, at most 4 fixed candidates per group | Keeps candidate content and reward rules reviewable |
+| Verifier | `integer-answer-v1` | Records answer correctness, format, and unjudgeable status separately |
+| Candidate condition | `minimal_pair` / `expanded_group` | Compares the minimal correct/incorrect pair with an expanded candidate group containing edge states |
+| Update budget | LoRA, 4 optimizer steps | Verifies only real-model gradients, separation direction, and resources |
 
 ```python
-# 学习者入口：普通复测通常只修改这两项。
-RUN_MODE = "dry_run"  # 默认值 dry_run；改为 real_gpu 才执行真实 GRPO 更新。
-RUN_LABEL = "default"  # 默认值 default；正式复测改为唯一标签，避免覆盖结果。
+# Learner entry point: a normal re-measurement usually changes only these two items.
+RUN_MODE = "dry_run"  # Default dry_run; change to real_gpu to execute a real GRPO update.
+RUN_LABEL = "default"  # Default default; for a formal re-measurement use a unique label to avoid overwriting results.
 
-# 模型快照：main 会在 5.2 自动解析并记录为不可变 commit。
+# Model snapshot: main is automatically resolved and recorded as an immutable commit in 5.2.
 MODEL_ID = "Qwen/Qwen2.5-0.5B-Instruct"
 MODEL_REVISION = "main"
-LOCAL_FILES_ONLY = False  # 默认值 False；相同快照已缓存且需离线运行时改为 True。
+LOCAL_FILES_ONLY = False  # Default False; change to True when the same snapshot is already cached and offline execution is required.
 
-# 固定工作负载：改变以下参数后递增 WORKLOAD_VERSION。
+# Fixed workload: increment WORKLOAD_VERSION after changing the following parameters.
 ENVIRONMENT_PROFILE = "PT-RL-CUDA"
 WORKLOAD_ID = "pt-grpo-real-model-update"
-WORKLOAD_VERSION = "v3"  # v3 将两档输入定义为候选覆盖条件，并取消自动选优。
-VERIFIER_ID = "integer-answer-v1"  # 固定答案解析、正确性与格式规则的版本。
-CORRECTNESS_WEIGHT = 1.0  # 正确性奖励默认权重。
-FORMAT_WEIGHT = 0.1  # 仅输出整数的格式奖励默认权重。
-CANDIDATE_SETS = [{"name": "minimal_pair", "group_size": 2}, {"name": "expanded_group", "group_size": 4}]  # 两档同时改变候选数量与边缘状态覆盖。
-MAX_LENGTH = 96  # prompt 与 response 合并后的最大 Token 数。
-CLIP_RANGE = 0.2  # 新旧策略比率的对称裁剪范围。
-LORA_RANK = 8  # 低秩适配器秩；固定可训练参数预算。
-LORA_ALPHA = 16  # LoRA 缩放分子，实际缩放为 alpha / rank。
-UPDATE_STEPS = 4  # 每档候选条件使用相同的有效更新数。
-LEARNING_RATE = 2e-4  # 仅更新 LoRA 参数。
+WORKLOAD_VERSION = "v3"  # v3 defines the two tiers of input as candidate-coverage conditions and removes automatic best-selection.
+VERIFIER_ID = "integer-answer-v1"  # Version of the fixed answer parsing, correctness, and format rules.
+CORRECTNESS_WEIGHT = 1.0  # Default weight of the correctness reward.
+FORMAT_WEIGHT = 0.1  # Default weight of the format reward that only outputs an integer.
+CANDIDATE_SETS = [{"name": "minimal_pair", "group_size": 2}, {"name": "expanded_group", "group_size": 4}]  # The two tiers change both the candidate count and edge-state coverage.
+MAX_LENGTH = 96  # Maximum number of Tokens after prompt and response are combined.
+CLIP_RANGE = 0.2  # Symmetric clipping range for the old/new policy ratio.
+LORA_RANK = 8  # Rank of the low-rank adapter; fixes the trainable-parameter budget.
+LORA_ALPHA = 16  # LoRA scaling numerator; the effective scale is alpha / rank.
+UPDATE_STEPS = 4  # Each tier of candidate condition uses the same number of effective updates.
+LEARNING_RATE = 2e-4  # Only LoRA parameters are updated.
 SEED = 42
 OUTPUT_RELATIVE_PATH = f"benchmarks/results/pt_grpo/{WORKLOAD_ID}_{RUN_LABEL}.json"
 
 ```
 
-### 5.2 执行组内对照并保存 JSON
+### 5.2 Run the intra-group comparison and save JSON
 
-5.2 先用同一版本验证器为固定候选生成奖励分量，再让每档候选条件从同一模型快照重新开始。结果记录验证器通过率、不可判定数、奖励离散度、非零优势、策略分离、裁剪比例、更新时间和峰值显存；全等奖励只用于验证零方差保护。
+5.2 first uses the same verifier version to generate reward components for fixed candidates, then restarts each tier of candidate condition from the same model snapshot. The results record verifier pass rates, the number of unjudgeable cases, reward dispersion, non-zero advantages, policy separation, clip fraction, update time, and peak memory; identical rewards are used only to verify the zero-variance guard.
 
 
 ```python
@@ -793,9 +793,9 @@ print(result["decision"], result["failure"])
 
 ```
 
-### 5.3 读取结果
+### 5.3 Read the results
 
-本节只读取当前 `RUN_LABEL` 对应的 JSON。先确认验证器身份、奖励分量和不可判定状态均已记录，再检查奖励离散度与零方差保护，最后比较两档候选覆盖条件的策略分离、裁剪比例、耗时和显存。
+This section only reads the JSON corresponding to the current `RUN_LABEL`. First confirm that the verifier identity, reward components, and unjudgeable status have all been recorded, then check reward dispersion and the zero-variance guard, and finally compare policy separation, clip fraction, time, and memory across the two tiers of candidate-coverage conditions.
 
 
 ```python
@@ -811,23 +811,23 @@ else:
 
 ```
 
-### 5.4 解释证据与决策
+### 5.4 Interpret the evidence and decision
 
-先核对验证器版本、奖励分量和不可判定状态，再解释组内优势与策略分离。RTX 5070 Ti 的 v3 `default3` 已完成最小候选组与扩展候选组对照；两档都产生有效优势和策略分离，最高分离度只作为诊断字段，不代表扩展候选组或更大组规模更优。
+First check the verifier version, reward components, and unjudgeable status, then interpret the intra-group advantages and policy separation. The v3 `default3` run on an RTX 5070 Ti has completed the comparison between the minimal candidate group and the expanded candidate group; both tiers produce valid advantages and policy separation, and the highest separation is only a diagnostic field, not an indication that the expanded candidate group or a larger group size is better.
 
-| 观察项 | 读取字段 | 当前结果 | 解释与动作 |
+| Observation item | Field read | Current result | Interpretation and action |
 |:---|:---|:---|:---|
-| 运行与口径 | `failure`、模型 commit、workload version | v3 `default3` 无失败；模型 commit 为 `7ae5576…`; workload 为 v3 | 候选、验证器规则或更新预算变化时整体重跑 |
-| 验证器契约 | `verifier`、`correctness_pass_rate`、`format_pass_rate`、`unjudgeable_count` | 最小组 / 扩展组：正确率均为 0.50；格式通过率 1.00 / 0.625；扩展组有 1 个不可判定候选 | 验证器分量和失败状态可复算，不能只保留总奖励 |
-| 机制与路径 | `reward_std_mean`、`nonzero_advantages`、`zero_variance_guard_passed` | 奖励标准差 0.500 / 0.489；非零优势 4 / 8；零方差保护通过 | 奖励到组内优势的机制链成立 |
-| 正确性或质量 | `policy_separation`、`mean_clip_fraction`、`gradient_norms` | 最小组 / 扩展组：分离度 1.476 / 1.731；裁剪比例 0.438 / 0.594；扩展组最后一步梯度范数为 0 | 两档方向均正确；扩展组已出现裁剪饱和迹象 |
-| 资源与性能 | `median_update_ms`、`p95_update_ms`、`peak_allocated_bytes` | 最小组 / 扩展组：中位更新时间 47.58 / 76.88 ms；峰值显存 2.16 / 3.29 GB | 只说明本候选覆盖变化的代价，不作纯组规模归因 |
-| 证据与决策 | `evidence_level`、`decision`、`highest_separation_candidate` | v3 为 `accept_mechanism`；扩展组分离度更高但裁剪率为 0.594，最后一步梯度为 0 | 接受验证器奖励到 GRPO 更新的机制；扩展组用于暴露裁剪饱和，不作为自动选优结果 |
+| Run and protocol | `failure`, model commit, workload version | v3 `default3` has no failure; model commit is `7ae5576…`; workload is v3 | Re-run in full when candidates, verifier rules, or the update budget change |
+| Verifier contract | `verifier`, `correctness_pass_rate`, `format_pass_rate`, `unjudgeable_count` | Minimal group / expanded group: correctness is 0.50 for both; format pass rate 1.00 / 0.625; the expanded group has 1 unjudgeable candidate | Verifier components and failure status are recomputable; do not keep only the total reward |
+| Mechanism and path | `reward_std_mean`, `nonzero_advantages`, `zero_variance_guard_passed` | Reward standard deviation 0.500 / 0.489; non-zero advantages 4 / 8; zero-variance guard passed | The mechanism chain from rewards to intra-group advantages holds |
+| Correctness or quality | `policy_separation`, `mean_clip_fraction`, `gradient_norms` | Minimal group / expanded group: separation 1.476 / 1.731; clip fraction 0.438 / 0.594; the final-step gradient norm in the expanded group is 0 | Both tiers have the correct direction; the expanded group already shows signs of clipping saturation |
+| Resources and performance | `median_update_ms`, `p95_update_ms`, `peak_allocated_bytes` | Minimal group / expanded group: median update time 47.58 / 76.88 ms; peak memory 2.16 / 3.29 GB | Describes only the cost of this candidate-coverage change; do not attribute it purely to group size |
+| Evidence and decision | `evidence_level`, `decision`, `highest_separation_candidate` | v3 is `accept_mechanism`; the expanded group has higher separation but a clip rate of 0.594 and a final-step gradient of 0 | Accept the mechanism from verifier rewards to the GRPO update; the expanded group is used to expose clipping saturation, not as an automatic best-selection result |
 
-## 相关阅读
+## Related Reading
 
-- [Part 02 · 17 DPO 离线偏好优化](../02_PyTorch_Algorithms/17_DPO_Loss_Tutorial.md)
-- [Part 02 · 50 偏好数据与评测](../02_PyTorch_Algorithms/50_Preference_Data_and_Evaluation.md)
-- [Part 02 · 85 GRPO 组内对齐项目](../02_PyTorch_Algorithms/85_GRPO_Groupwise_Alignment_Project.md)
-- [DeepSeekMath / GRPO 论文](https://arxiv.org/abs/2402.03300)
-- [TRL GRPOTrainer 文档](https://huggingface.co/docs/trl/grpo_trainer)
+- [Part 02 · 17 DPO Offline Preference Optimization](../02_PyTorch_Algorithms/17_DPO_Loss_Tutorial.md)
+- [Part 02 · 50 Preference Data and Evaluation](../02_PyTorch_Algorithms/50_Preference_Data_and_Evaluation.md)
+- [Part 02 · 85 GRPO Groupwise Alignment Project](../02_PyTorch_Algorithms/85_GRPO_Groupwise_Alignment_Project.md)
+- [DeepSeekMath / GRPO paper](https://arxiv.org/abs/2402.03300)
+- [TRL GRPOTrainer documentation](https://huggingface.co/docs/trl/grpo_trainer)

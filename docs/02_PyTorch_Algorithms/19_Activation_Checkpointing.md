@@ -1,6 +1,6 @@
 # 19. Activation Checkpointing | 激活检查点
 
-**难度：** Hard | **环境：** [CPU 主线，GPU 可选](#runtime-environment) | **标签：** `显存优化`, `激活值`, `Checkpointing` | **目标人群：** 显存优化学习者
+**Difficulty:** Hard | **Environment:** [CPU mainline, GPU optional](#runtime-environment) | **Tags:** `memory optimization`, `activation values`, `Checkpointing` | **Audience:** memory optimization learners
 
 > 🚀 **云端运行环境**
 >
@@ -12,88 +12,87 @@
 
 ---
 
-## 本节导读
+## Section Guide
 
-训练大模型时，参数只是显存账本的一部分；随着训练规模和上下文长度变化，计算过程中产生的中间状态也会形成资源压力。本节从“反向传播需要哪些中间状态”这个问题出发，带你观察直接保存与重算分别改变了什么代价。
+When training large models, parameters are only part of the memory ledger; as training scale and context length change, intermediate states produced during computation also create resource pressure. Starting from the question “which intermediate states does backpropagation need”, this section walks you through what costs direct storage and recomputation change respectively.
 
-本节沿着一次训练的前向—反向链路，比较“直接保存激活值”和“保存边界、反向重算”两条路径。学习重点是判断哪些状态仍需保存、哪些计算会被重放，以及检查点粒度如何共同改变容量与计算代价。
+This section follows the forward—backward chain of one training step and compares two paths: “store activation values directly” and “store boundaries, recompute in the backward pass”. The learning focus is to determine which states still need to be stored, which computations will be replayed, and how checkpoint granularity jointly changes capacity and computational cost.
 
-**关键词：** `activation checkpointing`, `recompute`
+**Keywords:** `activation checkpointing`, `recompute`
 
 <a id="runtime-environment"></a>
 
-## 运行环境
+## Runtime Environment
 
-- **基础练习：** 默认使用 [`BASE-CPU`](../guide.md#base-cpu)，运行 [Step 4 的题目与测试](#mechanism-practice)。
-- **框架核对：** 使用 [`TRAIN-CPU`](../topic_discussion/backpropagation_training_mechanism/quickstart.md#train-cpu-quickstart)，完成 Step 4 后运行 [框架一致性核对](#framework-check)。
-- **GPU 实测：** 使用 `TRAIN-CUDA-MECHANISM`，按 [Step 5](#gpu-experiment) 的说明配置并运行。
+- **Basic exercises:** Use [`BASE-CPU`](../guide.md#base-cpu) by default, and run the [Step 4 problems and tests](#mechanism-practice).
+- **Framework check:** Use [`TRAIN-CPU`](../topic_discussion/backpropagation_training_mechanism/quickstart.md#train-cpu-quickstart), and run the [framework conformance check](#framework-check) after completing Step 4.
+- **GPU experiment:** Use `TRAIN-CUDA-MECHANISM`, and configure and run it as described in [Step 5](#gpu-experiment).
 
 ---
-## 前置阅读
+## Prerequisite Reading
 
-**导语：** 阅读本节前，先确认你能说清一次训练中前向、loss 与 backward 的关系，以及 activation 为什么会在反向阶段被使用；随后再把“保存 activation”的需要转化为“保存边界、按需重算”的实现问题。
+**Overview:** Before reading this section, first confirm that you can explain the relationship between the forward pass, loss, and backward pass in one training step, and why activations are used during the backward stage; then turn the need to “store activations” into the implementation question of “store boundaries and recompute on demand”.
 
-- [09. Activation and Loss Backward | 激活与损失反向](../02_PyTorch_Algorithms/09_Activation_and_Loss_Backward.md)：理解 activation 如何参与 loss 的反向传播。
-- [P0: 12. PyTorch Data Interface and Training Lifecycle | 数据接口与训练生命周期](../00_Prerequisites/12_PyTorch_Minimal_Training_Interface.md)：若训练循环还不熟悉，先回顾前向、loss、backward 与参数更新的顺序。
+- [09. Activation and Loss Backward](../02_PyTorch_Algorithms/09_Activation_and_Loss_Backward.md): understand how activations participate in the backward propagation of the loss.
+- [P0: 12. PyTorch Data Interface and Training Lifecycle](../00_Prerequisites/12_PyTorch_Minimal_Training_Interface.md): if you are not yet familiar with the training loop, first review the order of the forward pass, loss, backward pass, and parameter update.
 ---
+## Step 1: Which states Checkpoint stores and which computations it recomputes in the backward pass
 
-## Step 1：Checkpoint 保存哪些状态、反向重算哪些计算
+A training step first performs the forward computation, then the backward propagation. The forward pass produces activations, and the backward pass needs to use these intermediate states to compute gradients; as sequence length, batch, or the number of layers increases, activations can become a source of memory pressure. Activation checkpointing (referred to below as checkpoint) is a storage strategy for the forward stage: it changes “retain the activations inside a segment” into “retain the boundaries and recompute the segment during the backward pass”, trading additional computation for less activation residency.
 
-一次训练步骤先执行前向计算，再执行反向传播。前向会产生 activation，反向需要利用这些中间状态计算梯度；当序列长度、batch 或层数增加时，activation 可能成为显存压力来源。Activation checkpointing（激活检查点，下文简称 checkpoint）是前向阶段的保存策略：它将“保留区段内部 activation”改为“保留边界、在反向时重算区段”，以额外计算换取更少的 activation 驻留。
+Here, a model Block refers to a sequentially executable computational unit, for example the Transformer Decoder Layer in [05. LLaMA3 Block Tutorial](../02_PyTorch_Algorithms/05_LLaMA3_Block_Tutorial.md), not a CUDA thread block. Let a contiguous segment receive the boundary state $h_{in}$, internally produce several intermediate activations in sequence, and finally output $h_{out}$; the normal path retains these intermediate states, while the checkpoint path retains only the boundary states needed for recomputation and re-executes the segment during the backward stage.
 
-这里的模型 Block 指可顺序执行的计算单元，例如 [05. LLaMA3 Block Tutorial](../02_PyTorch_Algorithms/05_LLaMA3_Block_Tutorial.md) 中的 Transformer Decoder Layer，而不是 CUDA thread block。设连续区段接收边界状态 $h_{in}$，内部依次产生若干中间 activation，最后输出 $h_{out}$；普通路径保留这些中间状态，checkpoint 路径只保留重算所需的边界状态，并在反向阶段重新执行该区段。
-
-| 比较阶段 | 普通保存路径 | Checkpoint 路径 | 主要观察量 |
+| Comparison stage | Normal storage path | Checkpoint path | Main observed quantities |
 | --- | --- | --- | --- |
-| 前向阶段 | 保存区段内部的中间状态 | 只保存重算所需的区段边界 | activation 驻留量与 peak memory |
-| 反向阶段 | 直接读取已保存的中间状态 | 重新执行区段前向，再读取重算结果 | 重算次数、step time 与吞吐 |
-| 机制验证 | 输出和梯度作为比较基线 | 输出和梯度应与普通路径一致 | 输出、输入梯度、参数梯度与随机状态 |
+| Forward stage | Store the intermediate states inside the segment | Store only the segment boundaries needed for recomputation | Activation residency and peak memory |
+| Backward stage | Read the stored intermediate states directly | Re-execute the segment forward pass, then read the recomputed results | Recompute count, step time, and throughput |
+| Mechanism verification | Outputs and gradients serve as the comparison baseline | Outputs and gradients should match the normal path | Output, input gradients, parameter gradients, and random state |
 
-![Checkpoint 训练路径：保存边界、反向重算与一致性验证](../public/02_PyTorch_Algorithms/19_checkpoint_overview.svg)
+![Checkpoint training path: storing boundaries, backward recomputation, and consistency verification](../public/02_PyTorch_Algorithms/19_checkpoint_overview.svg)
 
-## Step 2：为什么重算后仍应得到相同梯度
-进入反向时，checkpoint 会从已保存的区段边界重新执行该段前向，恢复局部反向所需的中间状态。设区段函数为 $f_\theta$，普通路径与重算路径要满足
+## Step 2: Why recomputation should still produce the same gradients
+When entering the backward pass, checkpoint re-executes the segment forward pass from the stored segment boundary, restoring the intermediate states needed for the local backward pass. Let the segment function be $f_\theta$; the normal path and the recomputation path must satisfy
 
 $$
 f_\theta^{save}(h_{in})=f_\theta^{recompute}(h_{in}),\qquad
 \nabla_{h_{in},\theta}L_{save}=\nabla_{h_{in},\theta}L_{recompute}.
 $$
 
-其中 $\theta$ 是区段参数；第一项约束输出，第二项约束输入与参数梯度。要得到这些等价结果，重算必须重放与原前向等价的计算上下文。
+where $\theta$ is the segment parameter; the first term constrains the output, and the second constrains the input and parameter gradients. To obtain these equivalent results, recomputation must replay a computational context equivalent to the original forward pass.
 
-随机层说明了这条条件为何必要：若区段内包含 Dropout，而重算时使用了不同的随机状态，新的 activation 就可能不同，随后得到的梯度也不再能与普通路径对齐。外部副作用同样会破坏这项前提。
+Stochastic layers show why this condition is necessary: if the segment contains Dropout and recomputation uses a different random state, the new activations may differ, and the gradients obtained afterward can no longer align with the normal path. External side effects can likewise break this premise.
 
-| 一致性对象 | 重算时必须保持什么 | 未保持时可能出现什么 | 本节如何验证 |
+| Consistency object | What must be preserved during recomputation | What may happen if it is not preserved | How this section verifies it |
 | --- | --- | --- | --- |
-| 区段输入与执行顺序 | 从同一边界状态按相同 Block 顺序重跑 | 重算 activation 偏离原前向 | 比较输出与输入梯度 |
-| 参数与随机状态 | 使用相同参数；随机层恢复对应随机状态 | Dropout 等随机结果变化，梯度失配 | 比较参数梯度；检查随机状态 |
-| 无外部副作用 | 不读取两次执行之间可能变化的外部状态 | 第二次执行产生不同结果 | 将重算函数保持为可重放的前向计算 |
+| Segment input and execution order | Re-run from the same boundary state in the same Block order | Recomputed activations deviate from the original forward pass | Compare outputs and input gradients |
+| Parameters and random state | Use the same parameters; restore the corresponding random state for stochastic layers | Random results such as Dropout change, and gradients mismatch | Compare parameter gradients; check the random state |
+| No external side effects | Do not read external state that may change between the two executions | The second execution produces different results | Keep the recomputation function as a replayable forward computation |
 
-## Step 3：区段边界与粒度如何影响显存和重算次数
+## Step 3: How segment boundaries and granularity affect memory and recompute count
 
-checkpoint 粒度决定每个重算区段覆盖多少个连续模型 Block。设模型共有 $L$ 个 Block，每段覆盖 $g$ 个，则区段数约为 $N_{seg}=\lceil L/g\rceil$；尾部不足 $g$ 个 Block 时仍形成一个完整区段。较小的 $g$ 产生更多边界和更短的单次重算，较大的 $g$ 减少边界但扩大每次重算范围。
+Checkpoint granularity determines how many contiguous model Blocks each recomputation segment covers. Let the model have $L$ Blocks in total and each segment cover $g$ of them; the number of segments is approximately $N_{seg}=\lceil L/g\rceil$; when the tail has fewer than $g$ Blocks, it still forms a complete segment. A smaller $g$ produces more boundaries and shorter per-recompute work, while a larger $g$ reduces boundaries but expands the scope of each recomputation.
 
-下面的比较只说明执行组织方式：粒度不会给出固定的显存节省比例。参数、梯度和 optimizer state 仍在训练账本中，实际收益必须在固定模型、输入形状和运行环境下测量。
+The comparison below only describes how execution is organized: granularity does not yield a fixed memory-saving ratio. Parameters, gradients, and optimizer state are still in the training ledger, and the actual benefit must be measured under a fixed model, input shape, and runtime environment.
 
-| 区段粒度 | 保存边界的变化 | 反向重算范围 | 需要实际测量的结果 |
+| Segment granularity | Change in stored boundaries | Scope of backward recomputation | Results that must be measured |
 | --- | --- | --- | --- |
-| 每个 Block 单独成段 | 边界较多 | 每次只重算一个 Block | peak memory、重算次数与 step time |
-| 多个连续 Block 成段 | 边界数量下降 | 每次重算一个连续区段 | 与细粒度方案的显存—时间交换 |
-| 整条连续路径作为一段 | 只保留外部边界 | 单次重算范围最大 | 是否仍满足显存与时间预算 |
+| Each Block forms its own segment | More boundaries | Recompute only one Block each time | Peak memory, recompute count, and step time |
+| Multiple contiguous Blocks form a segment | Fewer boundaries | Recompute one contiguous segment each time | Memory—time trade-off versus the fine-grained scheme |
+| The entire contiguous path forms one segment | Only the outer boundaries are retained | The largest scope for a single recomputation | Whether the memory and time budgets are still met |
 
-![Checkpoint 边界与粒度](../public/02_PyTorch_Algorithms/19_checkpoint_granularity.svg)
+![Checkpoint boundaries and granularity](../public/02_PyTorch_Algorithms/19_checkpoint_granularity.svg)
 
 <a id="mechanism-practice"></a>
 
-## Step 4：实现区段重算并核对输出与梯度
+## Step 4: Implement segment recomputation and check outputs and gradients
 
-现在把前面的重算机制落实为三步：先为单个 Block 建立 checkpoint 路径，再规划连续 Block 的 segment 边界，最后将该边界计划用于分段 checkpoint。题目区只要求补全这三处机制；闭包绑定、普通前向 baseline 和循环骨架已提供。
+Now put the recomputation mechanism above into practice in three steps: first establish a checkpoint path for a single Block, then plan the segment boundaries for contiguous Blocks, and finally apply that boundary plan to segmented checkpointing. The problem area only requires completing these three mechanisms; the closure binding, the normal forward baseline, and the loop skeleton are already provided.
 
-| TODO / 函数 | 学习者完成的机制 | 必须满足的约束 | 测试证据 |
+| TODO / function | Mechanism the learner completes | Constraint that must hold | Test evidence |
 | --- | --- | --- | --- |
-| TODO 1 · `run_with_checkpointing` | 为当前 Block 应用 checkpoint | 输入为当前 `x`；使用 `use_reentrant=False` | 输出、输入梯度与参数梯度一致；反向阶段的 Block 调用次数增加 |
-| TODO 2 · `build_checkpoint_segments` | 生成 segment 边界 | `[start, end)` 连续、不重叠、覆盖尾段；非法粒度报错 | 尾段、空序列、`segment_size=1` 与非法输入 |
-| TODO 3 · `run_with_segment_checkpointing` | 对当前 segment 应用 checkpoint | 使用已绑定的 `segment_forward`；更新当前 `x` | 分段路径与 baseline 一致；`segment_size=1` 等价于逐 Block 路径 |
+| TODO 1 · `run_with_checkpointing` | Apply checkpoint to the current Block | The input is the current `x`; use `use_reentrant=False` | Outputs, input gradients, and parameter gradients match; the number of Block calls during the backward stage increases |
+| TODO 2 · `build_checkpoint_segments` | Generate segment boundaries | `[start, end)` is contiguous, non-overlapping, and covers the tail; an invalid granularity raises an error | Tail segment, empty sequence, `segment_size=1`, and invalid input |
+| TODO 3 · `run_with_segment_checkpointing` | Apply checkpoint to the current segment | Use the already-bound `segment_forward`; update the current `x` | The segmented path matches the baseline; `segment_size=1` is equivalent to the per-Block path |
 
 
 
@@ -106,9 +105,9 @@ from torch.utils.checkpoint import checkpoint
 
 ```python
 class SimpleTransformerBlock(nn.Module):
-    """提供前向 activation 的简化残差 FFN Block。
+    """A simplified residual FFN Block that provides forward activations.
 
-    本节只借它观察 activation 的保存与重算，不代表完整 Transformer Block。
+    This section uses it only to observe activation storage and recomputation; it does not represent a complete Transformer Block.
     """
     def __init__(self, dim):
         super().__init__()
@@ -118,62 +117,62 @@ class SimpleTransformerBlock(nn.Module):
             nn.Linear(dim * 4, dim)
         )
         self.norm = nn.LayerNorm(dim)
-
+        
     def forward(self, x):
-        # out 代表反向传播可能需要读取的区段内部 activation。
+        # out represents an in-segment activation that the backward pass may need to read.
         out = self.ffn(self.norm(x))
         return x + out
 
 def run_without_checkpointing(blocks: nn.ModuleList, x: torch.Tensor) -> torch.Tensor:
-    """普通前向 baseline，不使用 checkpoint 按顺序执行所有 Block。
+    """Normal forward baseline that executes all Blocks in order without using checkpoint.
 
-    与两条 checkpoint 路径保持相同输入和输出接口，作为输出与梯度对照。
+    It keeps the same input and output interface as the two checkpoint paths and serves as the output and gradient reference.
 
     Args:
-        blocks: 按顺序排列、可接收隐藏状态的 Block 列表。
-        x: 输入隐藏状态，形状通常为 [batch, seq, dim]，需与 Block 维度兼容。
+        blocks: List of Blocks arranged in order that can receive the hidden state.
+        x: Input hidden state, usually of shape [batch, seq, dim], and must be compatible with the Block dimensions.
 
     Returns:
-        所有 Block 执行后的隐藏状态。
+        The hidden state after all Blocks have executed.
     """
     for block in blocks:
         x = block(x)
     return x
 
 def run_with_checkpointing(blocks: nn.ModuleList, x: torch.Tensor) -> torch.Tensor:
-    """对每个 Block 单独启用梯度 checkpoint。
+    """Enable gradient checkpoint separately for each Block.
 
     Args:
-        blocks: 按顺序排列、可接收隐藏状态的 Block 列表。
-        x: 输入隐藏状态，形状通常为 [batch, seq, dim]；测试中令其参与梯度计算。
+        blocks: List of Blocks arranged in order that can receive the hidden state.
+        x: Input hidden state, usually of shape [batch, seq, dim]; the tests make it participate in gradient computation.
 
     Returns:
-        经过逐 Block checkpoint 的输出隐藏状态。
+        The output hidden state after per-Block checkpointing.
 
     Note:
-        使用 use_reentrant=False；区段内部 activation 会在反向阶段按需重算。
+        Uses use_reentrant=False; in-segment activations are recomputed on demand during the backward stage.
     """
     for block in blocks:
         # ==========================================
-        # TODO 1：建立逐 Block 重算边界
-        # 作用：通过 checkpoint 执行当前 block，并把结果写回隐藏状态。
-        # 注意：使用 use_reentrant=False，输入仍为当前 x。
-        # x = ???  # 当前 Block 的 checkpoint 输出
+        # TODO 1: Establish a per-Block recomputation boundary
+        # Effect: execute the current block through checkpoint and write the result back to the hidden state.
+        # Note: use use_reentrant=False, and the input is still the current x.
+        # x = ???  # checkpoint output of the current Block
         # ==========================================
         raise NotImplementedError("TODO 1：请用 checkpoint 更新 x")
     return x
 
 def build_checkpoint_segments(num_blocks: int, segment_size: int) -> list[tuple[int, int]]:
-    """将 checkpoint 粒度转换为可执行的连续区间计划。
+    """Convert checkpoint granularity into an executable contiguous interval plan.
 
-    区间覆盖 `[0, num_blocks)` 且不重叠；分段路径据此确定保存边界和重算范围。
+    The intervals cover `[0, num_blocks)` and do not overlap; the segmented path uses them to determine storage boundaries and recomputation scope.
 
     Args:
-        num_blocks: 连续模型 Block 的总数（例如 Transformer Block 层数），不是 CUDA thread block；必须非负。
-        segment_size: 每个 checkpoint segment 覆盖的连续模型 Block 数，必须为正。
+        num_blocks: Total number of contiguous model Blocks (for example, the number of Transformer Block layers), not a CUDA thread block; must be non-negative.
+        segment_size: Number of contiguous model Blocks covered by each checkpoint segment, must be positive.
 
     Returns:
-        `(start, end)` 列表；当 `num_blocks=0` 时为空，尾段仍被保留。
+        A list of `(start, end)`; empty when `num_blocks=0`, and the tail segment is still retained.
     """
     if num_blocks < 0:
         raise ValueError("num_blocks must be non-negative")
@@ -181,9 +180,9 @@ def build_checkpoint_segments(num_blocks: int, segment_size: int) -> list[tuple[
         raise ValueError("segment_size must be positive")
 
     # ==========================================
-    # TODO 2：生成连续的 checkpoint 区段
-    # 作用：用半开区间覆盖 [0, num_blocks)，并保留不足 segment_size 的尾段。
-    # ranges = ???  # 连续且不重叠的 (start, end) 列表
+    # TODO 2: Generate contiguous checkpoint segments
+    # Effect: cover [0, num_blocks) with half-open intervals, and retain a tail segment shorter than segment_size.
+    # ranges = ???  # list of contiguous and non-overlapping (start, end)
     # ==========================================
     raise NotImplementedError("TODO 2：请生成 ranges")
     return ranges
@@ -191,22 +190,22 @@ def build_checkpoint_segments(num_blocks: int, segment_size: int) -> list[tuple[
 def run_with_segment_checkpointing(
     blocks: nn.ModuleList, x: torch.Tensor, segment_size: int = 2
 ) -> torch.Tensor:
-    """按 segment 边界计划对连续 Block 启用 checkpoint。
+    """Enable checkpoint for contiguous Blocks according to the segment boundary plan.
 
-    每个区段使用已绑定的 `segment_forward`；`segment_size` 改变保存边界和单次重算范围。
+    Each segment uses the already-bound `segment_forward`; `segment_size` changes the storage boundaries and the scope of a single recomputation.
 
     Args:
-        blocks: 按顺序排列、可接收隐藏状态的 Block 列表。
-        x: 输入隐藏状态，形状通常为 [batch, seq, dim]，需与 Block 维度兼容。
-        segment_size: 每个 checkpoint segment 覆盖的连续模型 Block 数，必须为正；
-            默认值 2 仅用于演示分段与尾段：5 个 Block 会得到 `(0, 2)`、`(2, 4)`、`(4, 5)`；
-            它不是通用性能推荐，最后一个 segment 可以不足该大小。
+        blocks: List of Blocks arranged in order that can receive the hidden state.
+        x: Input hidden state, usually of shape [batch, seq, dim], and must be compatible with the Block dimensions.
+        segment_size: Number of contiguous model Blocks covered by each checkpoint segment, must be positive;
+            the default value 2 is only used to demonstrate segmentation and the tail segment: 5 Blocks yield `(0, 2)`, `(2, 4)`, `(4, 5)`;
+            it is not a general performance recommendation, and the last segment may be smaller than this size.
 
     Returns:
-        经过分段 checkpoint 的输出隐藏状态。
+        The output hidden state after segmented checkpointing.
 
     Note:
-        `segment_size=1` 对应逐 Block 粒度；更大的值会扩大单次重算范围。
+        `segment_size=1` corresponds to per-Block granularity; larger values expand the scope of a single recomputation.
     """
     if segment_size <= 0:
         raise ValueError("segment_size must be positive")
@@ -214,32 +213,32 @@ def run_with_segment_checkpointing(
     for start, end in build_checkpoint_segments(len(blocks), segment_size):
         segment = blocks[start:end]
 
-        # 当前 segment 已通过默认参数绑定，避免反向重算时读取后续循环的区段。
+        # The current segment has been bound through a default argument so that backward recomputation does not read the segment from a later loop iteration.
         def segment_forward(hidden, blocks=segment):
             return run_without_checkpointing(blocks, hidden)
 
 
         # ==========================================
-        # TODO 3：建立分段重算边界
-        # 作用：通过 checkpoint 执行已绑定的 segment_forward，并更新隐藏状态。
-        # 注意：使用 use_reentrant=False，避免改变本节的反向语义。
-        # x = ???  # 当前 segment 的 checkpoint 输出
+        # TODO 3: Establish a segmented recomputation boundary
+        # Effect: execute the already-bound segment_forward through checkpoint and update the hidden state.
+        # Note: use use_reentrant=False to avoid changing the backward semantics of this section.
+        # x = ???  # checkpoint output of the current segment
         # ==========================================
         raise NotImplementedError("TODO 3：请对 segment_forward 应用 checkpoint")
     return x
 
 ```
 
-## 测试
+## Test
 
-运行下方 CPU 机制测试，检查 segment 边界、checkpoint 路径与普通路径的结果和梯度一致性，以及 backward 是否确实发生重算。GPU 显存与时间测量见 Step 5。
+Run the CPU mechanism test below to check segment boundaries, the consistency of results and gradients between the checkpoint paths and the normal path, and whether backward actually triggers recomputation. GPU memory and time measurements are in Step 5.
 
 ```python
-# 各路径使用初始权重相同但彼此独立的 Block 副本，避免比较受到状态共享影响。
+# Each path uses independent Block copies with identical initial weights, so the comparison is not affected by shared state.
 import copy
 
 class CountingBlock(SimpleTransformerBlock):
-    """记录 forward 次数，以区分普通前向与反向重算。"""
+    """Record the number of forward calls to distinguish the normal forward pass from backward recomputation."""
     def __init__(self, dim):
         super().__init__(dim)
         self.forward_calls = 0
@@ -255,9 +254,9 @@ def _parameter_grads(blocks):
     return [parameter.grad.detach().clone() for parameter in blocks.parameters()]
 
 def _run_and_collect(runner, blocks, x):
-    """运行一条路径并收集数值、梯度与重算证据。
+    """Run one path and collect numeric, gradient, and recomputation evidence.
 
-    使用 `output.sum()` 仅为统一构造反向传播，不代表训练 loss。
+    Using `output.sum()` is only to construct the backward pass uniformly; it does not represent a training loss.
     """
     output = runner(blocks, x)
     calls_before_backward = _forward_calls(blocks)
@@ -302,10 +301,10 @@ def _assert_segment_plan(num_layers):
         raise AssertionError("非法 segment 参数应被拒绝")
 
 def test_activation_checkpointing_mechanism():
-    """验证区段计划、数值一致性、参数梯度与反向重算。"""
+    """Verify the segment plan, numeric consistency, parameter gradients, and backward recomputation."""
     torch.manual_seed(42)
     dim = 128
-    num_layers = 5  # 特意让最后一个 segment 不完整
+    num_layers = 5  # Deliberately make the last segment incomplete
     _assert_segment_plan(num_layers)
 
     template_blocks = nn.ModuleList([CountingBlock(dim) for _ in range(num_layers)])
@@ -366,14 +365,14 @@ run_checkpointing_test()
 
 🛑 **STOP HERE** 🛑
 <br><br><br><br><br><br><br><br><br><br>
-> 请先尝试自己完成代码并跑通测试。<br>
-> 如果你正在 Colab 中运行，并且遇到困难没有思路，可以向下滚动查看参考答案。
+> Please first try to complete the code yourself and get the tests passing.<br>
+> If you are running in Colab and are stuck without an idea, you can scroll down to view the reference answer.
 <br><br><br><br><br><br><br><br><br><br>
 
 ---
-## 参考代码与解析
+## Reference Code and Explanation
 
-### 代码
+### Code
 
 ```python
 import torch
@@ -381,9 +380,9 @@ import torch.nn as nn
 from torch.utils.checkpoint import checkpoint
 
 class SimpleTransformerBlock(nn.Module):
-    """提供前向 activation 的简化残差 FFN Block。
+    """A simplified residual FFN Block that provides forward activations.
 
-    本节只借它观察 activation 的保存与重算，不代表完整 Transformer Block。
+    This section uses it only to observe activation storage and recomputation; it does not represent a complete Transformer Block.
     """
     def __init__(self, dim):
         super().__init__()
@@ -393,22 +392,22 @@ class SimpleTransformerBlock(nn.Module):
             nn.Linear(dim * 4, dim)
         )
         self.norm = nn.LayerNorm(dim)
-
+        
     def forward(self, x):
         out = self.ffn(self.norm(x))
         return x + out
 
 def run_without_checkpointing(blocks: nn.ModuleList, x: torch.Tensor) -> torch.Tensor:
-    """普通前向 baseline，不使用 checkpoint 按顺序执行所有 Block。
+    """Normal forward baseline that executes all Blocks in order without using checkpoint.
 
-    与两条 checkpoint 路径保持相同输入和输出接口，作为输出与梯度对照。
+    It keeps the same input and output interface as the two checkpoint paths and serves as the output and gradient reference.
 
     Args:
-        blocks: 按顺序排列、可接收隐藏状态的 Block 列表。
-        x: 输入隐藏状态，形状通常为 [batch, seq, dim]，需与 Block 维度兼容。
+        blocks: List of Blocks arranged in order that can receive the hidden state.
+        x: Input hidden state, usually of shape [batch, seq, dim], and must be compatible with the Block dimensions.
 
     Returns:
-        所有 Block 执行后的隐藏状态。
+        The hidden state after all Blocks have executed.
     """
     for block in blocks:
         x = block(x)
@@ -416,63 +415,63 @@ def run_without_checkpointing(blocks: nn.ModuleList, x: torch.Tensor) -> torch.T
 
 def run_with_checkpointing(blocks: nn.ModuleList, x: torch.Tensor) -> torch.Tensor:
     """
-    对每个 Block 单独启用梯度 checkpoint。
+    Enable gradient checkpoint separately for each Block.
 
     Args:
-        blocks: 按顺序排列、可接收隐藏状态的 Block 列表。
-        x: 输入隐藏状态，形状通常为 [batch, seq, dim]；测试中令其参与梯度计算。
+        blocks: List of Blocks arranged in order that can receive the hidden state.
+        x: Input hidden state, usually of shape [batch, seq, dim]; the tests make it participate in gradient computation.
 
     Returns:
-        经过逐 Block checkpoint 的输出隐藏状态。
+        The output hidden state after per-Block checkpointing.
 
     Note:
-        使用 use_reentrant=False；区段内部 activation 会在反向阶段按需重算。
+        Uses use_reentrant=False; in-segment activations are recomputed on demand during the backward stage.
     """
     for block in blocks:
-        # TODO 1：逐 Block checkpoint，更新当前隐藏状态。
+        # TODO 1: Per-Block checkpoint, updating the current hidden state.
         x = checkpoint(block, x, use_reentrant=False)
     return x
 
 def build_checkpoint_segments(num_blocks: int, segment_size: int) -> list[tuple[int, int]]:
-    """将 checkpoint 粒度转换为可执行的连续区间计划。
+    """Convert checkpoint granularity into an executable contiguous interval plan.
 
-    区间覆盖 `[0, num_blocks)` 且不重叠；分段路径据此确定保存边界和重算范围。
+    The intervals cover `[0, num_blocks)` and do not overlap; the segmented path uses them to determine storage boundaries and recomputation scope.
 
     Args:
-        num_blocks: 连续模型 Block 的总数（例如 Transformer Block 层数），不是 CUDA thread block；必须非负。
-        segment_size: 每个 checkpoint segment 覆盖的连续模型 Block 数，必须为正。
+        num_blocks: Total number of contiguous model Blocks (for example, the number of Transformer Block layers), not a CUDA thread block; must be non-negative.
+        segment_size: Number of contiguous model Blocks covered by each checkpoint segment, must be positive.
 
     Returns:
-        `(start, end)` 列表；当 `num_blocks=0` 时为空，尾段仍被保留。
+        A list of `(start, end)`; empty when `num_blocks=0`, and the tail segment is still retained.
     """
     if num_blocks < 0:
         raise ValueError("num_blocks must be non-negative")
     if segment_size <= 0:
         raise ValueError("segment_size must be positive")
 
-    # TODO 2：生成覆盖完整 Block 序列的半开区间。
+    # TODO 2: Generate half-open intervals covering the complete Block sequence.
     ranges = [(start, min(start + segment_size, num_blocks)) for start in range(0, num_blocks, segment_size)]
     return ranges
 
 def run_with_segment_checkpointing(
     blocks: nn.ModuleList, x: torch.Tensor, segment_size: int = 2
 ) -> torch.Tensor:
-    """按 segment 边界计划对连续 Block 启用 checkpoint。
+    """Enable checkpoint for contiguous Blocks according to the segment boundary plan.
 
-    每个区段使用已绑定的 `segment_forward`；`segment_size` 改变保存边界和单次重算范围。
+    Each segment uses the already-bound `segment_forward`; `segment_size` changes the storage boundaries and the scope of a single recomputation.
 
     Args:
-        blocks: 按顺序排列、可接收隐藏状态的 Block 列表。
-        x: 输入隐藏状态，形状通常为 [batch, seq, dim]，需与 Block 维度兼容。
-        segment_size: 每个 checkpoint segment 覆盖的连续模型 Block 数，必须为正；
-            默认值 2 仅用于演示分段与尾段：5 个 Block 会得到 `(0, 2)`、`(2, 4)`、`(4, 5)`；
-            它不是通用性能推荐，最后一个 segment 可以不足该大小。
+        blocks: List of Blocks arranged in order that can receive the hidden state.
+        x: Input hidden state, usually of shape [batch, seq, dim], and must be compatible with the Block dimensions.
+        segment_size: Number of contiguous model Blocks covered by each checkpoint segment, must be positive;
+            the default value 2 is only used to demonstrate segmentation and the tail segment: 5 Blocks yield `(0, 2)`, `(2, 4)`, `(4, 5)`;
+            it is not a general performance recommendation, and the last segment may be smaller than this size.
 
     Returns:
-        经过分段 checkpoint 的输出隐藏状态。
+        The output hidden state after segmented checkpointing.
 
     Note:
-        `segment_size=1` 对应逐 Block 粒度；更大的值会扩大单次重算范围。
+        `segment_size=1` corresponds to per-Block granularity; larger values expand the scope of a single recomputation.
     """
     if segment_size <= 0:
         raise ValueError("segment_size must be positive")
@@ -483,46 +482,46 @@ def run_with_segment_checkpointing(
         def segment_forward(hidden, blocks=segment):
             return run_without_checkpointing(blocks, hidden)
 
-        # TODO 3：对当前 segment 启用 checkpoint，更新隐藏状态。
+        # TODO 3: Enable checkpoint for the current segment and update the hidden state.
         x = checkpoint(segment_forward, x, use_reentrant=False)
     return x
 
 ```
 
-### 解析
+### Explanation
 
-#### TODO 1：逐 Block checkpoint
+#### TODO 1: Per-Block checkpoint
 
-- 使用 `checkpoint(block, x, use_reentrant=False)` 更新当前隐藏状态。
-- 它为单个模型 Block 建立重算边界，减少区段内部部分 activation 的长期驻留。
+- Use `checkpoint(block, x, use_reentrant=False)` to update the current hidden state.
+- It establishes a recomputation boundary for a single model Block, reducing the long-term residency of some in-segment activations.
 
-#### TODO 2：生成 segment 边界
+#### TODO 2: Generate segment boundaries
 
-- 使用连续的半开区间 `[start, end)` 覆盖完整 Block 序列。
-- 末段不足 `segment_size` 时仍保留；空序列返回空计划。
+- Use contiguous half-open intervals `[start, end)` to cover the complete Block sequence.
+- The final segment is retained even when it is shorter than `segment_size`; an empty sequence returns an empty plan.
 
-#### TODO 3：分段 checkpoint
+#### TODO 3: Segmented checkpoint
 
-- 用 `blocks=segment` 绑定当前区段，再对 `segment_forward` 调用 checkpoint。
-- 这样反向重算的是当前连续 Block 区段，而不是循环结束后的最后一个区段。
+- Bind the current segment with `blocks=segment`, then call checkpoint on `segment_forward`.
+- In this way, the backward pass recomputes the current contiguous Block segment rather than the last segment after the loop ends.
 <a id="framework-check"></a>
 
-## 框架一致性核对（可选）
+## Framework Conformance Check (Optional)
 
-下面直接核对 PyTorch 非重入 checkpoint 的输出、梯度和重算行为；显存—时间交换仍由 Step 5 测量。
+Below, directly check the outputs, gradients, and recomputation behavior of PyTorch's non-reentrant checkpoint; the memory—time trade-off is still measured in Step 5.
 
-| 核对对象 | 本节实现 | 成熟框架入口 | 通过条件 |
+| Check object | Implementation in this section | Mature framework entry point | Pass condition |
 | --- | --- | --- | --- |
-| 前向输出 | 普通 Block 顺序执行 | `torch.utils.checkpoint.checkpoint` | 相同参数和输入下输出一致 |
-| 输入与参数梯度 | 普通路径反向 | 非重入 checkpoint 反向 | 输入梯度和全部参数梯度一致 |
-| 反向重算 | 普通路径调用次数 | checkpoint 路径调用次数 | checkpoint 路径在反向阶段再次执行区段 |
+| Forward output | Normal Blocks executed in order | `torch.utils.checkpoint.checkpoint` | Outputs match under the same parameters and inputs |
+| Input and parameter gradients | Normal-path backward | Non-reentrant checkpoint backward | Input gradients and all parameter gradients match |
+| Backward recomputation | Call count on the normal path | Call count on the checkpoint path | The checkpoint path re-executes the segment during the backward stage |
 
 ```python
 from importlib.metadata import version
 
 
 def check_checkpoint_framework_conformance():
-    """核对 PyTorch checkpoint 的输出、梯度与反向重算行为。"""
+    """Check the output, gradient, and backward recomputation behavior of PyTorch checkpoint."""
     torch.manual_seed(42)
 
     class CountedBlock(SimpleTransformerBlock):
@@ -571,54 +570,54 @@ framework_check
 
 <a id="gpu-experiment"></a>
 
-## Step 5：可选 GPU 实验——Checkpoint 显存—时间对照
+## Step 5: Optional GPU experiment — Checkpoint memory—time comparison
 
-CPU 题目确认保存、重算和分段边界；GPU 实验进一步比较普通路径与逐 Block checkpoint 的输出、梯度、峰值显存和训练 step 时间。
+The CPU problems confirm storage, recomputation, and segment boundaries; the GPU experiment further compares the outputs, gradients, peak memory, and training step time of the normal path and per-Block checkpointing.
 
-| 学习问题 | CPU 已确认 | GPU 要确认与后续使用 |
+| Learning question | Confirmed on CPU | To confirm on GPU and use later |
 | --- | --- | --- |
-| 激活检查点能否用可接受的重算时间降低真实训练峰值 | checkpoint 边界、分段计划和反向重算语义 | 输出/梯度是否一致，以及当前 shape 下的显存收益和时间代价；结果可进入组合策略复测 |
+| Whether activation checkpointing can lower the real training peak with acceptable recomputation time | Checkpoint boundaries, the segment plan, and backward recomputation semantics | Whether outputs/gradients match, and the memory benefit and time cost under the current shape; the result can feed into a combined-strategy re-measurement |
 
-#### 5.1 环境与固定工作负载
+#### 5.1 Environment and fixed workload
 
-本实验使用 `TRAIN-CUDA-MECHANISM`。首次运行先完成[专题 Quickstart](../topic_discussion/backpropagation_training_mechanism/quickstart.md#train-cuda-mechanism-quickstart)，已有环境需先通过同名 Profile 预检。本页下载固定的 Qwen2.5-0.5B checkpoint，以固定文本构造训练批次，不下载外部数据集。
+This experiment uses `TRAIN-CUDA-MECHANISM`. For the first run, first complete the [topic Quickstart](../topic_discussion/backpropagation_training_mechanism/quickstart.md#train-cuda-mechanism-quickstart); an existing environment must first pass the Profile preflight with the same name. This page downloads a fixed Qwen2.5-0.5B checkpoint and constructs training batches from fixed text without downloading an external dataset.
 
-| 配置层 | 本节固定口径 | 修改规则 |
+| Configuration layer | Fixed protocol in this section | Modification rule |
 | --- | --- | --- |
-| 运行环境 | 单张 CUDA GPU；`TRAIN-CUDA-MECHANISM` | Profile 预检未返回 `status=ok` 时停止实验 |
-| 资源档位 | 建议至少 8 GiB；RTX 5070 Ti 上 baseline 峰值约 4.22 GiB | baseline 与 checkpoint 都必须成功；显存不足时依次减小序列长度和 batch，并使用新标签 |
-| 工作负载 | `Qwen/Qwen2.5-0.5B`；batch 2；序列长度 512 | 改变模型、commit、长度或重复次数后使用新的运行标签 |
-| 配对变量 | 普通训练图 → Transformers 原生 gradient checkpointing | 共用 checkpoint、Token、dtype、损失和随机种子 |
-| 测量方法 | loss/全局梯度范数差异；step median/P95；allocated/reserved 峰值 | 先过正确性门槛，再解释容量—时间交换 |
-| 结果资产 | `benchmarks/results/train_activation_checkpointing/<semantic_id>_<run_label>.json` | 正式复测使用唯一标签并保留旧结果 |
+| Runtime environment | A single CUDA GPU; `TRAIN-CUDA-MECHANISM` | Stop the experiment if the Profile preflight does not return `status=ok` |
+| Resource tier | At least 8 GiB recommended; the baseline peak on an RTX 5070 Ti is about 4.22 GiB | Both baseline and checkpoint must succeed; if memory is insufficient, reduce the sequence length and batch in turn and use a new label |
+| Workload | `Qwen/Qwen2.5-0.5B`; batch 2; sequence length 512 | Use a new run label after changing the model, commit, length, or repeat count |
+| Paired variable | Normal training graph → native Transformers gradient checkpointing | Share the checkpoint, Tokens, dtype, loss, and random seed |
+| Measurement method | Difference in loss/global gradient norm; step median/P95; allocated/reserved peak | Pass the correctness gate first, then interpret the capacity—time trade-off |
+| Result asset | `benchmarks/results/train_activation_checkpointing/<semantic_id>_<run_label>.json` | Formal re-measurements use a unique label and retain old results |
 
 
 ```python
-RUN_MODE = "dry_run"  # 默认值 dry_run：只核对配置；改为 real_gpu 执行真实 GPU 矩阵。
-RUN_LABEL = "default"  # 默认值 default；正式复测改为唯一标签，已验证结果使用 b2s512_default2。
-PROFILE_ID = "TRAIN-CUDA-MECHANISM"  # 默认环境 Profile；本节不支持与其他专题环境混装。
-SEMANTIC_ID = "TRAIN-CHECKPOINT"  # 默认稳定机制 ID；结果聚合与跨页引用均使用该值。
-MODEL_ID = "Qwen/Qwen2.5-0.5B"  # 默认真实模型；四节共用同一 checkpoint。
-MODEL_REVISION = "main"  # 默认请求主分支；5.2 会解析并记录不可变 commit。
-LOCAL_FILES_ONLY = False  # 默认值 False：允许首次下载；确认相同 commit 已缓存后可改为 True。
+RUN_MODE = "dry_run"  # Default dry_run: only check the configuration; change to real_gpu to execute the real GPU matrix.
+RUN_LABEL = "default"  # Default default; formal re-measurements use a unique label; the validated result uses b2s512_default2.
+PROFILE_ID = "TRAIN-CUDA-MECHANISM"  # Default environment Profile; this section does not support mixing with other topic environments.
+SEMANTIC_ID = "TRAIN-CHECKPOINT"  # Default stable mechanism ID; result aggregation and cross-page references both use this value.
+MODEL_ID = "Qwen/Qwen2.5-0.5B"  # Default real model; the four sections share the same checkpoint.
+MODEL_REVISION = "main"  # By default, request the main branch; 5.2 resolves and records the immutable commit.
+LOCAL_FILES_ONLY = False  # Default False: allow the first download; change to True after confirming that the same commit is cached.
 GPU_CONFIG = {
-    "dtype": "bfloat16", # 默认值 bfloat16；降低直接 FP16 反向的溢出风险。
-    "batch_size": 2,      # 本轮值 2；与序列 512 共同放大 activation 压力。
-    "seq_len": 512,       # 本轮值 512 Token；用于验证容量收益是否越过门槛。
-    "warmup": 1,          # 默认值 1；不计入统计的预热轮数。
-    "repeats": 20,        # 默认值 20；用于稳定比较 median 与 P95。
-    "min_memory_reduction_mb": 32.0,  # 至少减少 32 MB，排除 allocator 微小波动。
-    "min_memory_reduction_ratio": 0.01, # 至少降低 1%，才视为可用容量收益。
-    "seed": 42,           # 默认值 42；固定模型初始化与输入。
-    "prompts": ["Explain why activation checkpointing trades compute for memory."],  # 固定训练文本。
+    "dtype": "bfloat16", # Default bfloat16; reduces the overflow risk of a direct FP16 backward pass.
+    "batch_size": 2,      # Value for this run: 2; together with sequence 512, amplifies activation pressure.
+    "seq_len": 512,       # Value for this run: 512 Tokens; used to verify whether the capacity benefit crosses the gate.
+    "warmup": 1,          # Default 1; number of warmup rounds not included in the statistics.
+    "repeats": 20,        # Default 20; used to compare median and P95 stably.
+    "min_memory_reduction_mb": 32.0,  # Reduce by at least 32 MB to exclude small allocator fluctuations.
+    "min_memory_reduction_ratio": 0.01, # A reduction of at least 1% is required to count as a usable capacity benefit.
+    "seed": 42,           # Default 42; fixes model initialization and inputs.
+    "prompts": ["Explain why activation checkpointing trades compute for memory."],  # Fixed training text.
 }
-RESULTS_RELATIVE_DIR = "benchmarks/results/train_activation_checkpointing"  # 默认结果目录；正式结果按 RUN_LABEL 分文件保存。
+RESULTS_RELATIVE_DIR = "benchmarks/results/train_activation_checkpointing"  # Default result directory; formal results are saved in separate files by RUN_LABEL.
 
 ```
 
-#### 5.2 执行并保存 JSON
+#### 5.2 Execute and save JSON
 
-运行下方单元会从同一 Qwen checkpoint 分别加载普通路径与 Transformers 原生 gradient checkpointing 路径，先检查 loss 和全局梯度范数，再将模型 commit、配置与资源指标保存为结果 JSON。
+Running the cell below loads the normal path and the native Transformers gradient checkpointing path separately from the same Qwen checkpoint, first checks the loss and global gradient norm, and then saves the model commit, configuration, and resource metrics as a result JSON.
 
 
 ```python
@@ -767,9 +766,9 @@ else:
 
 ```
 
-#### 5.3 读取结果
+#### 5.3 Read the results
 
-读取同一 `RUN_LABEL` 的稳定结果文件；本单元不重新执行模型。先核对证据等级和数值一致性，再比较 checkpoint 的峰值显存与训练 step 时间。
+Read the stable result file for the same `RUN_LABEL`; this cell does not re-execute the model. First check the evidence level and numeric consistency, then compare the peak memory and training step time of checkpointing.
 
 
 ```python
@@ -789,27 +788,27 @@ else:
 
 ```
 
-#### 5.4 解释证据与决策
+#### 5.4 Interpret the evidence and decision
 
-`b2s512_default2` 已在 RTX 5070 Ti Laptop GPU 上完成配对复测。普通路径与原生 checkpoint 的 loss、全局梯度范数完全一致；候选峰值 allocated 从 4221.73 MB 降至 2799.57 MB，越过 32 MB 与 1% 的双重资源门槛。
+`b2s512_default2` has completed a paired re-measurement on an RTX 5070 Ti Laptop GPU. The loss and global gradient norm of the normal path and native checkpointing are exactly consistent; the candidate peak allocated memory drops from 4221.73 MB to 2799.57 MB, crossing the dual resource gate of 32 MB and 1%.
 
-Checkpoint 将 median step 时间从 139.56 ms 增至 166.42 ms，代价约 19.2%，但换得约 33.7% 的 allocated 峰值下降，因此本工作负载判定为 `accept`。该结论只说明容量—时间交换成立，不代表 checkpoint 会提升训练吞吐。
+Checkpointing increases the median step time from 139.56 ms to 166.42 ms, a cost of about 19.2%, but obtains about a 33.7% reduction in the allocated peak, so this workload is judged as `accept`. This conclusion only shows that the capacity—time trade-off holds; it does not mean that checkpointing improves training throughput.
 
-| 观察项 | 读取字段 | 当前结果 | 解释与动作 |
+| Observation item | Field read | Current result | Interpretation and action |
 | --- | --- | --- | --- |
-| 运行与口径 | `failure`、`profile_id`、`workload` | 无失败；Qwen2.5-0.5B，batch 2 × 512，BF16 | 改变模型、shape、dtype 或随机种子后使用新标签 |
-| 机制与路径 | baseline / candidate、原生 checkpoint 状态 | 普通路径 → 原生 gradient checkpointing | 候选确实启用逐 Block 重算路径 |
-| 正确性 | `loss_abs_diff`、`gradient_norm_relative_diff` | 均为 0，检查通过 | 当前确定性工作负载下未观察到语义漂移 |
-| 资源与性能 | allocated 峰值、step median/P95 | 峰值 −33.7%；median +19.2%；P95 +12.4% | 容量收益显著，代价是反向重算时间 |
-| 证据与决策 | `evidence_level`、`decision` | `real_model_mechanism_benchmark`；`accept` | 可进入 checkpoint / offload 组合项目复测 |
+| Run and protocol | `failure`, `profile_id`, `workload` | No failure; Qwen2.5-0.5B, batch 2 × 512, BF16 | Use a new label after changing the model, shape, dtype, or random seed |
+| Mechanism and path | baseline / candidate, native checkpoint state | Normal path → native gradient checkpointing | The candidate indeed enables the per-Block recomputation path |
+| Correctness | `loss_abs_diff`, `gradient_norm_relative_diff` | Both are 0; the check passes | No semantic drift is observed under the current deterministic workload |
+| Resources and performance | allocated peak, step median/P95 | Peak −33.7%; median +19.2%; P95 +12.4% | The capacity benefit is significant, at the cost of backward recomputation time |
+| Evidence and decision | `evidence_level`, `decision` | `real_model_mechanism_benchmark`; `accept` | Can proceed to a combined checkpoint / offload project re-measurement |
 
-## 相关阅读
+## Related Reading
 
-Checkpoint 的核心思想是用重算换取更少 activation 驻留。机制、单策略复测与多策略决策可按下面顺序延伸。
+The core idea of Checkpoint is to trade recomputation for less activation residency. The mechanism, single-strategy re-measurement, and multi-strategy decision can be extended in the following order.
 
-- [P0: 18. Memory Accounting and Runtime Evidence | 显存账本与运行时证据](../00_Prerequisites/18_Memory_Profiling_and_Optimization.md)：将参数、梯度、optimizer state 与 activation 放入同一训练显存账本。
-- [Training Deep Nets with Sublinear Memory Cost 原论文](https://arxiv.org/abs/1604.06174)
-- [PyTorch `torch.utils.checkpoint` 官方文档](https://pytorch.org/docs/stable/checkpoint.html)
-- [42. 激活卸载](../02_PyTorch_Algorithms/42_Activation_Offload.md)：理解将 activation 移出设备的另一条策略。
-- [74. Profiling 与证据收口](../02_PyTorch_Algorithms/74_Profiling_Driven_End_to_End_Optimization.md)：学习用 trace 与指标解释训练侧瓶颈。
-- [76. Checkpoint 与 Offload 对比项目](../02_PyTorch_Algorithms/76_Activation_Checkpoint_Offload_Benchmark.md)：在固定预算下比较多种显存策略，并形成决策。
+- [P0: 18. Memory Accounting and Runtime Evidence](../00_Prerequisites/18_Memory_Profiling_and_Optimization.md): place parameters, gradients, optimizer state, and activations into the same training memory ledger.
+- [Training Deep Nets with Sublinear Memory Cost original paper](https://arxiv.org/abs/1604.06174)
+- [PyTorch `torch.utils.checkpoint` official documentation](https://pytorch.org/docs/stable/checkpoint.html)
+- [42. Activation Offload](../02_PyTorch_Algorithms/42_Activation_Offload.md): understand the other strategy of moving activations off the device.
+- [74. Profiling and Evidence Closure](../02_PyTorch_Algorithms/74_Profiling_Driven_End_to_End_Optimization.md): learn to use traces and metrics to explain training-side bottlenecks.
+- [76. Checkpoint and Offload Comparison Project](../02_PyTorch_Algorithms/76_Activation_Checkpoint_Offload_Benchmark.md): compare multiple memory strategies under a fixed budget and form a decision.

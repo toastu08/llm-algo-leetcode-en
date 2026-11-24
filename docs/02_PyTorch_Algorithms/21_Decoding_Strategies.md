@@ -1,6 +1,6 @@
 # 21. Decoding Strategies | Decoding Strategies｜解码策略
 
-**难度：** Medium | **环境：** [CPU 主线](#runtime-environment) | **标签：** `推理优化`, `解码`, `采样` | **目标人群：** 理解概率与张量运算的学习者
+**Difficulty:** Medium | **Environment:** [CPU-first](#runtime-environment) | **Tags:** `inference optimization`, `decoding`, `sampling` | **Audience:** learners who understand probability and tensor operations
 
 > 🚀 **云端运行环境**
 >
@@ -10,71 +10,69 @@
 > [![Open In Studio](https://img.shields.io/badge/Open%20In-ModelScope-blueviolet?logo=alibabacloud)](https://modelscope.cn/my/mynotebook) *(国内推荐：魔搭社区免费实例)*
 
 
-## 本节导读
+## Section Guide
 
-模型在每个生成位置给出词表中各词元的未归一化分数（logits）。解码策略决定如何改变分布、限制候选集合，并从中选择下一个词元（token），从而在确定性与多样性之间取舍。
+At each generation position, the model produces unnormalized scores (logits) for every token in the vocabulary. The decoding strategy determines how to change the distribution, restrict the candidate set, and choose the next token from it, trading off determinism against diversity.
 
-本节先建立贪心解码基线，再比较温度、Top-K 和 Top-p 对分布与候选集合的影响。
+This section first establishes a greedy decoding baseline, then compares the effects of temperature, Top-K, and Top-p on the distribution and the candidate set.
 
 <a id="runtime-environment"></a>
 
-## 运行环境
+## Runtime Environment
 
-- **基础练习：** 使用 [BASE-CPU](../guide.md#base-cpu)，运行本页的 CPU 题目与测试。
+- **Basic exercises:** Uses [BASE-CPU](../guide.md#base-cpu) and runs the CPU problems and tests on this page.
 
-## 前置阅读
+## Prerequisite Reading
 
-先回顾注意力模块如何产生当前位置的表示，以及模型如何将表示映射为词表 logits；然后观察不同解码规则怎样改变候选集合和采样结果。
-- [04. Attention MHA GQA | 注意力机制：MHA、MQA、GQA](./04_Attention_MHA_GQA.md)
+First review how the attention module produces the representation of the current position and how the model maps the representation to vocabulary logits; then observe how different decoding rules change the candidate set and the sampling result.
+- [04. Attention MHA GQA](./04_Attention_MHA_GQA.md)
 
 ---
 
-## Step 1：从词表分数到下一个 Token
+## Step 1: From vocabulary scores to the next Token
 
-贪心解码始终选择最高分 Token，结果确定；采样解码则从归一化概率中抽取结果。温度和候选截断位于选择之前，它们在本轮处理分数，不直接改写模型权重或已有 KV 缓存；选出的词元会进入下一轮上下文，因此会影响后续状态。正温度 $T$ 把分数 $z$ 变为 $z/T$，再经 Softmax 得到概率。
+Greedy decoding always selects the highest-scoring Token, so the result is deterministic; sampling decoding instead draws the result from the normalized probabilities. Temperature and candidate truncation sit before selection; they process the scores in this round and do not directly rewrite the model weights or the existing KV Cache; the selected token enters the next round's context and therefore affects the subsequent state. A positive temperature $T$ turns a score $z$ into $z/T$, which then passes through Softmax to produce probabilities.
 
-| 路径 | 主要处理 | 输出与观察重点 |
+| Path | Main processing | Output and observation focus |
 | --- | --- | --- |
-| 原始词表分数 | 描述各 Token 的相对偏好 | 排序与分布形状 |
-| 贪心解码 | 选择最高分 Token | 结果确定，可作为基线 |
-| 采样解码 | 按归一化概率抽样 | 结果具有随机性 |
-| Top-K / Top-p | 在采样前缩小候选集合 | 候选数量或累计概率质量变化 |
+| Raw vocabulary scores | Describe the relative preference for each Token | Ordering and distribution shape |
+| Greedy decoding | Select the highest-scoring Token | Deterministic result, usable as a baseline |
+| Sampling decoding | Sample from the normalized probabilities | The result is random |
+| Top-K / Top-p | Shrink the candidate set before sampling | Change in candidate count or cumulative probability mass |
 
-![解码策略流程](../public/02_PyTorch_Algorithms/21_decoding_pipeline.svg)
+![Decoding strategy pipeline](../public/02_PyTorch_Algorithms/21_decoding_pipeline.svg)
+## Step 2: How the candidate-processing order changes the distribution
 
-## Step 2：候选处理顺序如何改变分布
+This section uses the order "temperature scaling → Top-K → Top-p → probability normalization → selection". Temperature changes the sharpness of the distribution but preserves the ordering; Top-K fixes the ranking range; Top-p determines the candidate boundary from the cumulative probability mass. A very low temperature is still not equivalent to greedy decoding, because the sampling path may still select a non-highest-scoring Token.
 
-本节采用“温度缩放 → Top-K → Top-p → 概率归一化 → 选择”的顺序。温度改变分布尖锐程度但保持排序；Top-K 固定排名范围；Top-p 根据累计概率质量决定候选边界。温度很低仍不等同于贪心解码，因为采样路径仍可能选择非最高分 Token。
-
-| 阶段 | 输入 | 输出或作用 | 观察重点 |
+| Stage | Input | Output or effect | Observation focus |
 | --- | --- | --- | --- |
-| 温度缩放 | 原始词表分数、温度 $T$ | 缩放后的分数 | 排序不变，尖锐程度改变 |
-| Top-K | 缩放后的分数、$K$ | 排名前 K 的候选 | 同分边界可能保留更多候选 |
-| Top-p | 候选分布、$p$ | 覆盖累计概率阈值的最小集合 | 必须保留首次达到阈值的边界 Token |
-| 选择 | 最终候选分布 | 一个下一个 Token | 贪心取最大值，采样按概率抽取 |
+| Temperature scaling | Raw vocabulary scores, temperature $T$ | Scaled scores | Ordering unchanged, sharpness changes |
+| Top-K | Scaled scores, $K$ | The top-K candidates | Tied boundaries may keep more candidates |
+| Top-p | Candidate distribution, $p$ | The smallest set covering the cumulative probability threshold | The boundary Token that first reaches the threshold must be kept |
+| Selection | Final candidate distribution | One next Token | Greedy takes the maximum, sampling draws by probability |
 
-## Step 3：Top-p 如何确定候选边界
+## Step 3: How Top-p determines the candidate boundary
 
-Top-p 先按概率从高到低累计，保留累计质量首次达到或超过阈值的边界 Token。若排序后的概率为 `[0.5, 0.3, 0.1, 0.05, 0.05]`，当 $p=0.85$ 时，前三个 Token 构成最小候选集合。若累计概率恰好等于阈值，也应在该位置停止扩展，而不是再多保留一个词元。候选集合确定后，其内部概率重新归一化。
+Top-p first accumulates probabilities from high to low and keeps the boundary Token at which the cumulative mass first reaches or exceeds the threshold. If the sorted probabilities are `[0.5, 0.3, 0.1, 0.05, 0.05]`, then at $p=0.85$ the first three Tokens form the minimal candidate set. If the cumulative probability equals the threshold exactly, expansion should also stop at that position rather than keeping one more token. Once the candidate set is fixed, the probabilities inside it are renormalized.
 
-| 处理阶段 | 机制作用 | 示例检查点 |
+| Processing stage | Mechanism | Example checkpoint |
 | --- | --- | --- |
-| 概率排序 | 建立从高到低的累计顺序 | 原词表位置暂不参与边界判断 |
-| 累计概率 | 找到首次达到阈值的位置 | $0.5, 0.8, 0.9$ 在第三项越过 $0.85$ |
-| 保留边界 | 把首次达到阈值的 Token 纳入集合 | 不能误删第三个 Token |
-| 重新归一化 | 在保留集合内恢复总概率为 1 | 被排除 Token 不再参与采样 |
+| Probability sorting | Establish the high-to-low accumulation order | Original vocabulary positions do not take part in boundary decisions yet |
+| Cumulative probability | Find the position that first reaches the threshold | $0.5, 0.8, 0.9$ crosses $0.85$ at the third item |
+| Boundary retention | Include the Token that first reaches the threshold in the set | The third Token must not be deleted by mistake |
+| Renormalization | Restore the total probability to 1 within the retained set | Excluded Tokens no longer take part in sampling |
 
-![Top-p 边界保留示意](../public/02_PyTorch_Algorithms/21_top_p_boundary.svg)
+![Top-p boundary retention illustration](../public/02_PyTorch_Algorithms/21_top_p_boundary.svg)
+## Step 4: Implement candidate filtering and verify the decoding flow
 
-## Step 4：实现候选过滤并验证解码流程
+Given vocabulary scores, this problem asks you to complete temperature scaling and the two kinds of candidate filtering; the selection step and the token-by-token append loop are provided by the skeleton. The loop ends after a fixed number of new tokens and does not include EOS (end-of-sequence token) handling; a complete request also needs to record the stop reason. The tests check boundary candidates, batch dimensions, invalid parameters, and selection results under a fixed seed.
 
-本题给定词表分数，补全温度缩放和两类候选过滤；选择与逐词元追加循环由骨架提供。循环按固定新增长度结束，不包含 EOS（终止词元）处理；完整请求还需记录停止原因。测试核对边界候选、批量维度、非法参数与固定种子的选择结果。
-
-| TODO / 函数 | 学习者完成的机制 | 必须满足的约束 | 测试证据 |
+| TODO / function | Mechanism the learner completes | Constraint that must be satisfied | Test evidence |
 | --- | --- | --- | --- |
-| TODO 1 · `apply_temperature` | 校验温度并缩放词表分数 | 保持排序、形状、数据类型与设备 | 正常缩放、排序不变与非法温度 |
-| TODO 2 · `apply_top_k` | 按第 K 大值过滤候选 | 同分候选一起保留，其余位置被屏蔽 | 普通候选、同分边界与批量输入 |
-| TODO 3 · `apply_top_p` | 保留累计概率边界并恢复词表顺序 | 首次达到阈值的 Token 不能被删除 | 边界集合、非法阈值与批量输入 |
+| TODO 1 · `apply_temperature` | Validate the temperature and scale the vocabulary scores | Preserve ordering, shape, data type, and device | Normal scaling, unchanged ordering, and invalid temperature |
+| TODO 2 · `apply_top_k` | Filter candidates by the K-th largest value | Keep tied candidates together and mask the remaining positions | Ordinary candidates, tied boundaries, and batch input |
+| TODO 3 · `apply_top_p` | Keep the cumulative-probability boundary and restore vocabulary order | The Token that first reaches the threshold must not be deleted | Boundary set, invalid threshold, and batch input |
 
 
 ```python
@@ -85,12 +83,12 @@ import torch.nn.functional as F
 
 ```python
 def apply_temperature(logits: torch.Tensor, temperature: float) -> torch.Tensor:
-    """在概率归一化前缩放词表分数。"""
+    """Scale the vocabulary scores before probability normalization."""
     # ==========================================
-    # TODO 1：校验温度并缩放词表分数。
+    # TODO 1: Validate the temperature and scale the vocabulary scores.
     # ==========================================
-    # temperature_is_valid = ???  # temperature 是有限正数时为 True。
-    # scaled_logits = ???  # 保持形状、数据类型、设备和排序的缩放结果。
+    # temperature_is_valid = ???  # True when temperature is a finite positive number.
+    # scaled_logits = ???  # Scaled result that keeps the shape, data type, device, and ordering.
     raise NotImplementedError("TODO 1：请校验温度并缩放")
     if not temperature_is_valid:
         raise ValueError("temperature 必须是有限正数")
@@ -98,7 +96,7 @@ def apply_temperature(logits: torch.Tensor, temperature: float) -> torch.Tensor:
 
 
 def apply_top_k(logits: torch.Tensor, top_k: int) -> torch.Tensor:
-    """按第 K 大值筛选词表分数，同分边界一起保留。"""
+    """Filter the vocabulary scores by the K-th largest value, keeping tied boundaries together."""
     if top_k is None:
         return logits
     if not isinstance(top_k, int) or isinstance(top_k, bool) or top_k < 0:
@@ -106,16 +104,16 @@ def apply_top_k(logits: torch.Tensor, top_k: int) -> torch.Tensor:
     if top_k == 0 or top_k >= logits.size(-1):
         return logits
     # ==========================================
-    # TODO 2：按第 K 大值形成候选掩码。
+    # TODO 2: Form the candidate mask from the K-th largest value.
     # ==========================================
-    # kth_values = ???  # 每个样本的第 K 大阈值，保留最后一维。
-    # filtered_logits = ???  # 小于阈值的位置设为负无穷。
+    # kth_values = ???  # K-th largest threshold for each sample, keeping the last dimension.
+    # filtered_logits = ???  # Positions below the threshold are set to negative infinity.
     raise NotImplementedError("TODO 2：请实现 Top-K 过滤")
     return filtered_logits
 
 
 def apply_top_p(logits: torch.Tensor, top_p: float) -> torch.Tensor:
-    """保留累计概率首次达到阈值的最小候选集合。"""
+    """Keep the minimal candidate set at which the cumulative probability first reaches the threshold."""
     if top_p is None or top_p == 1.0:
         return logits
     if not 0.0 < top_p < 1.0:
@@ -124,10 +122,10 @@ def apply_top_p(logits: torch.Tensor, top_p: float) -> torch.Tensor:
     cumulative_probs = torch.cumsum(F.softmax(sorted_logits, dim=-1), dim=-1)
     remove_mask = cumulative_probs >= top_p
     # ==========================================
-    # TODO 3：保留边界 Token，并恢复原词表顺序。
+    # TODO 3: Keep the boundary Token and restore the original vocabulary order.
     # ==========================================
-    # shifted_mask = ???  # remove_mask 右移一位后的边界保留掩码。
-    # restored_logits = ???  # 屏蔽候选后恢复到原词表顺序的结果。
+    # shifted_mask = ???  # Boundary-retention mask after shifting remove_mask right by one.
+    # restored_logits = ???  # Result restored to the original vocabulary order after masking the candidates.
     raise NotImplementedError("TODO 3：请实现 Top-p 边界过滤")
     remove_mask[..., 1:] = shifted_mask
     remove_mask[..., 0] = False
@@ -136,7 +134,7 @@ def apply_top_p(logits: torch.Tensor, top_p: float) -> torch.Tensor:
 
 
 def decode_next_token(logits, temperature=0.7, top_k=50, top_p=0.9, do_sample=True, generator=None):
-    """应用候选策略并选择一个 Token。"""
+    """Apply the candidate strategies and select one Token."""
     if logits.dim() == 1:
         logits = logits.unsqueeze(0)
     elif logits.dim() != 2:
@@ -151,7 +149,7 @@ def decode_next_token(logits, temperature=0.7, top_k=50, top_p=0.9, do_sample=Tr
 
 
 def autoregressive_decode(prompt_ids, logits_fn, max_new_tokens, **decode_kwargs):
-    """逐 Token 调用词表分数函数并追加结果。"""
+    """Call the vocabulary score function Token by Token and append the results."""
     tokens = prompt_ids.clone()
     for _ in range(max_new_tokens):
         step_logits = logits_fn(tokens)
@@ -163,19 +161,19 @@ def autoregressive_decode(prompt_ids, logits_fn, max_new_tokens, **decode_kwargs
 
 ```
 
-## 测试
+## Test
 
-测试分别验证温度、Top-K、Top-p、选择路径和批量输入契约。
+The tests verify the temperature, Top-K, Top-p, the selection path, and the batch-input contract separately.
 
 
 ```python
 def _fixture_logits():
-    """返回包含明确排序关系的固定词表分数。"""
+    """Return fixed vocabulary scores with an explicit ordering relationship."""
     return torch.tensor([[0.1, 2.3, 0.4, 1.2, -0.5, 4.0, 3.1, 0.0, 1.1, -1.0]])
 
 
 def test_temperature_contract():
-    """验证温度缩放保持排序、形状和数据类型，并拒绝非法温度。"""
+    """Verify that temperature scaling preserves ordering, shape, and data type, and rejects invalid temperatures."""
     logits = _fixture_logits()
     scaled = apply_temperature(logits, 0.5)
     assert torch.allclose(scaled[0, 5] - scaled[0, 6], (logits[0, 5] - logits[0, 6]) * 2)
@@ -190,7 +188,7 @@ def test_temperature_contract():
 
 
 def test_top_k_filtering():
-    """验证 Top-K 阈值、同分边界和张量属性。"""
+    """Verify the Top-K threshold, tied boundaries, and tensor attributes."""
     logits = _fixture_logits().to(dtype=torch.float64)
     filtered = apply_top_k(logits, 3)
     assert torch.isfinite(filtered).sum().item() == 3
@@ -200,7 +198,7 @@ def test_top_k_filtering():
 
 
 def test_top_p_boundary():
-    """验证 Top-p 保留首次越过阈值的边界 Token。"""
+    """Verify that Top-p keeps the boundary Token that first crosses the threshold."""
     logits = _fixture_logits().to(dtype=torch.float64)
     filtered = apply_top_p(logits, 0.8)
     assert torch.isfinite(filtered).sum().item() == 3
@@ -217,7 +215,7 @@ def test_top_p_boundary():
 
 
 def test_selection_and_autoregressive_loop():
-    """验证贪心选择、可复现采样和逐 Token 状态推进。"""
+    """Verify greedy selection, reproducible sampling, and Token-by-Token state advancement."""
     logits = _fixture_logits()
     assert decode_next_token(logits, 1.0, 0, 1.0, do_sample=False).item() == 5
     g1, g2 = torch.Generator().manual_seed(7), torch.Generator().manual_seed(7)
@@ -234,7 +232,7 @@ def test_selection_and_autoregressive_loop():
 
 
 def test_batch_and_input_contract():
-    """验证批量输入沿词表维处理，并保持批量维。"""
+    """Verify that batch input is processed along the vocabulary dimension and keeps the batch dimension."""
     logits = _fixture_logits().repeat(2, 1)
     assert apply_top_k(logits, 3).shape == logits.shape
     assert apply_top_p(logits, 0.8).shape == logits.shape
@@ -254,23 +252,23 @@ print("✅ 解码策略测试通过")
 
 🛑 **STOP HERE** 🛑
 <br><br><br><br><br><br><br><br><br><br>
-> 请先尝试自己完成代码并跑通测试。<br>
-> 如果遇到困难，再向下查看参考代码与解析。
+> Try to complete the code yourself and get the tests passing first.<br>
+> If you get stuck, then scroll down to view the reference code and analysis.
 <br><br><br><br><br><br><br><br><br><br>
 
 ---
 
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 
 ```python
 # ==========================================
-# TODO 1：校验温度并缩放词表分数。
+# TODO 1: Validate the temperature and scale the vocabulary scores.
 # ==========================================
 def apply_temperature(logits: torch.Tensor, temperature: float) -> torch.Tensor:
-    """在概率归一化前缩放词表分数。"""
+    """Scale the vocabulary scores before probability normalization."""
     temperature_is_valid = torch.isfinite(torch.tensor(temperature)).item() and temperature > 0
     if not temperature_is_valid:
         raise ValueError("temperature 必须是有限正数")
@@ -279,10 +277,10 @@ def apply_temperature(logits: torch.Tensor, temperature: float) -> torch.Tensor:
 
 
 # ==========================================
-# TODO 2：按第 K 大值形成候选掩码。
+# TODO 2: Form the candidate mask from the K-th largest value.
 # ==========================================
 def apply_top_k(logits: torch.Tensor, top_k: int) -> torch.Tensor:
-    """按第 K 大值筛选词表分数，同分边界一起保留。"""
+    """Filter the vocabulary scores by the K-th largest value, keeping tied boundaries together."""
     if top_k is None:
         return logits
     if not isinstance(top_k, int) or isinstance(top_k, bool) or top_k < 0:
@@ -295,10 +293,10 @@ def apply_top_k(logits: torch.Tensor, top_k: int) -> torch.Tensor:
 
 
 # ==========================================
-# TODO 3：保留边界 Token，并恢复原词表顺序。
+# TODO 3: Keep the boundary Token and restore the original vocabulary order.
 # ==========================================
 def apply_top_p(logits: torch.Tensor, top_p: float) -> torch.Tensor:
-    """保留累计概率首次达到阈值的最小候选集合。"""
+    """Keep the minimal candidate set at which the cumulative probability first reaches the threshold."""
     if top_p is None or top_p == 1.0:
         return logits
     if not 0.0 < top_p < 1.0:
@@ -315,7 +313,7 @@ def apply_top_p(logits: torch.Tensor, top_p: float) -> torch.Tensor:
 
 
 def decode_next_token(logits, temperature=0.7, top_k=50, top_p=0.9, do_sample=True, generator=None):
-    """应用候选策略并选择一个 Token。"""
+    """Apply the candidate strategies and select one Token."""
     if logits.dim() == 1:
         logits = logits.unsqueeze(0)
     elif logits.dim() != 2:
@@ -330,7 +328,7 @@ def decode_next_token(logits, temperature=0.7, top_k=50, top_p=0.9, do_sample=Tr
 
 
 def autoregressive_decode(prompt_ids, logits_fn, max_new_tokens, **decode_kwargs):
-    """逐 Token 调用词表分数函数并追加结果。"""
+    """Call the vocabulary score function Token by Token and append the results."""
     tokens = prompt_ids.clone()
     for _ in range(max_new_tokens):
         step_logits = logits_fn(tokens)
@@ -342,30 +340,30 @@ def autoregressive_decode(prompt_ids, logits_fn, max_new_tokens, **decode_kwargs
 
 ```
 
-### 解析
+### Analysis
 
-#### TODO 1：温度缩放
+#### TODO 1: Temperature scaling
 
-- 温度对全部词表分数使用同一缩放比例，改变归一化后的尖锐程度。温度必须是有限正数；缩放保持形状、数据类型、设备和 Token 排序。
-- 测试核对分数差的缩放比例、排序不变和非法温度错误。
+- Temperature applies the same scaling factor to all vocabulary scores, changing the sharpness after normalization. The temperature must be a finite positive number; scaling preserves the shape, data type, device, and Token ordering.
+- The tests check the scaling factor of the score differences, the unchanged ordering, and the invalid-temperature error.
 
-#### TODO 2：Top-K 候选过滤
+#### TODO 2: Top-K candidate filtering
 
-- 用第 K 大分数作为候选边界，保留所有不低于边界的位置。同分 Token 一起保留，因此候选数可能超过 K；输出张量属性保持不变。
-- 测试覆盖普通候选、同分边界、批量输入和张量属性。
+- Use the K-th largest score as the candidate boundary and keep every position not below it. Tied Tokens are kept together, so the candidate count may exceed K; the output tensor attributes stay unchanged.
+- The tests cover ordinary candidates, tied boundaries, batch input, and tensor attributes.
 
-#### TODO 3：Top-p 候选过滤
+#### TODO 3: Top-p candidate filtering
 
-- 在概率排序空间找到累计质量边界，保留边界 Token 后恢复原词表顺序。首次达到阈值的 Token 必须保留；候选之外的位置不再参与最终采样。
-- 测试核对保留集合、原词表位置、批量输入和非法阈值。
+- Find the cumulative-mass boundary in the probability-sorted space, keep the boundary Token, and then restore the original vocabulary order. The Token that first reaches the threshold must be kept; positions outside the candidates no longer take part in the final sampling.
+- The tests check the retained set, the original vocabulary positions, batch input, and invalid thresholds.
 
-## 相关阅读
+## Related Reading
 
-继续观察一次选择如何扩展为请求生成，以及投机验证怎样保持采样语义。
+Continue by observing how one selection expands into request generation, and how speculative verification preserves the sampling semantics.
 
-- [Nucleus Sampling 原论文](https://arxiv.org/abs/1904.09751)
-- [Transformers 文本生成策略文档](https://huggingface.co/docs/transformers/main/en/main_classes/text_generation)
-- [vLLM SamplingParams 文档](https://docs.vllm.ai/en/latest/api/vllm/sampling_params.html)
-- [Part 02 · 23 投机解码](./23_Speculative_Decoding.md)
-- [Part 02 · 35 原生多 Token 预测](./35_Multi_Token_Decoding.md)
-- [Part 02 · 36 解码调度](./36_Decode_Scheduling.md)
+- [The original Nucleus Sampling paper](https://arxiv.org/abs/1904.09751)
+- [Transformers text generation strategies documentation](https://huggingface.co/docs/transformers/main/en/main_classes/text_generation)
+- [vLLM SamplingParams documentation](https://docs.vllm.ai/en/latest/api/vllm/sampling_params.html)
+- [Part 02 · 23 Speculative Decoding](./23_Speculative_Decoding.md)
+- [Part 02 · 35 Native Multi-Token Prediction](./35_Multi_Token_Decoding.md)
+- [Part 02 · 36 Decode Scheduling](./36_Decode_Scheduling.md)
