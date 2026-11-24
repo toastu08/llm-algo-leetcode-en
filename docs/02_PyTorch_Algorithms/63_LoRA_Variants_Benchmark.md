@@ -1,6 +1,6 @@
 # 63. LoRA Variants Benchmark | LoRA 变体选型项目
 
-**难度：** Hard | **环境：** [CPU 主线，GPU 可选](#runtime-environment) | **标签：** `监督微调`, `LoRA`, `候选选型` | **目标人群：** 理解LoRA、需要比较微调配置的读者
+**Difficulty:** Hard | **Environment:** [CPU mainline, GPU optional](#runtime-environment) | **Tags:** `supervised fine-tuning`, `LoRA`, `candidate selection` | **Audience:** readers who understand LoRA and need to compare fine-tuning configurations
 
 > 🚀 **云端运行环境**
 >
@@ -12,87 +12,87 @@
 
 ---
 
-## 本节导读
+## Section Guide
 
-增大LoRA的秩会增加可训练参数，却不保证在当前数据和训练步数下得到更好的回答。若同时调整缩放或目标层，即使评测损失下降，也难以判断哪项变化起了作用；很小的损失差还可能随随机种子改变。
+Increasing the LoRA rank adds trainable parameters, but does not guarantee better answers under the current data and training steps. If scaling or target modules are adjusted at the same time, even a lower evaluation loss makes it hard to tell which change had an effect; a very small loss difference may also change with the random seed.
 
-本节在同一模型、数据和更新预算下比较秩配置，先检查每次运行的质量与资源，再用共享随机种子比较损失差。若差异落入预先规定的允许范围，就优先选择显存和步时更低的配置。数据来自已通过检查的固定清单，选中的配置与适配器供后续训练项目复用。
+This section compares rank configurations under the same model, data, and update budget. It first checks the quality and resources of each run, then compares loss differences using shared random seeds. If the difference falls within a pre-specified allowed band, the configuration with lower memory and step time is preferred. The data comes from a fixed manifest that has already passed checks, and the selected configuration and adapter are reused by later training projects.
 
-**关键词：** `LoRA`, `秩与缩放`, `共享随机种子`, `配对损失差`, `资源比较`
+**Keywords:** `LoRA`, `rank and scaling`, `shared random seed`, `paired loss difference`, `resource comparison`
 
 ---
 
 <a id="runtime-environment"></a>
 
-## 运行环境
+## Runtime Environment
 
-- **CPU练习：** 使用 [BASE-CPU](../guide.md#base-cpu)，运行Step4、测试与参考代码。
-- **真实候选对照：** 使用 [PT-SFT-CUDA](../topic_discussion/post_training_optimization/quickstart.md#pt-sft-cuda-quickstart) 的单卡环境；模型、数据与训练预算见Step5。CPU练习不加载模型或占用GPU。
+- **CPU exercise:** use [BASE-CPU](../guide.md#base-cpu) to run Step 4, the tests, and the reference code.
+- **Real candidate comparison:** use the single-GPU environment of [PT-SFT-CUDA](../topic_discussion/post_training_optimization/quickstart.md#pt-sft-cuda-quickstart); see Step 5 for the model, data, and training budget. The CPU exercise does not load the model or occupy a GPU.
 
-## 前置阅读
+## Prerequisite Reading
 
-先理解低秩分支、缩放与参数数量，再确认用于比较的数据已经去重并与评测任务分开。
+First understand the low-rank branch, scaling, and parameter count, then confirm that the data used for comparison has been deduplicated and kept separate from the evaluation task.
 
-- [Part 02 · 14 低秩适配教程](./14_LoRA_Tutorial.md)：回看低秩分支、缩放与零初始化。
-- [Part 02 · 31 LoRA变体缩放与预算](./31_LoRA_Variants_Theory.md)：区分相同秩与相同参数上限的比较。
-- [Part 02 · 64 SFT数据质量项目](./64_SFT_Data_Quality_Project.md)：读取通过检查的样本与固定切分。
+- [Part 02 · 14 Low-Rank Adaptation Tutorial](./14_LoRA_Tutorial.md): review the low-rank branch, scaling, and zero initialization.
+- [Part 02 · 31 LoRA Variant Scaling and Budget](./31_LoRA_Variants_Theory.md): distinguish comparisons at the same rank from those under the same parameter cap.
+- [Part 02 · 64 SFT Data Quality Project](./64_SFT_Data_Quality_Project.md): read the samples that passed checks and the fixed split.
 
-## Step 1：固定训练条件，比较不同秩配置
+## Step 1: Fix the training conditions and compare different rank configurations
 
-本项目固定模型版本、数据切分、训练步数、学习率、目标层和随机种子集合，只改变LoRA秩这一配置字段。秩控制低秩分支的宽度；标准LoRA的增量还乘以缩放系数 $s=\alpha/r$。例如固定 $\alpha=16$ 时，秩4、8、16对应的系数分别为4、2、1。因此本次比较同时包含参数数量与派生缩放的变化，回答的是“哪份秩配置适合这次训练”，而不是孤立测量容量的作用。
+This project fixes the model version, data split, training steps, learning rate, target modules, and random-seed set, and changes only the LoRA rank configuration field. The rank controls the width of the low-rank branch; the standard LoRA increment is also multiplied by the scaling factor $s=\alpha/r$. For example, with $\alpha=16$ fixed, ranks 4, 8, and 16 correspond to factors 4, 2, and 1. This comparison therefore includes both the change in parameter count and the derived scaling change, and answers "which rank configuration suits this training run" rather than measuring the effect of capacity in isolation.
 
-每份配置都从同一基座重新训练，得到独立评测损失、显存与步时；通过检查后才比较资源。这里的训练预算是相同样本顺序、每步一条样本和相同更新次数，不能据此推断更长训练后的排名。
+Each configuration is retrained from the same base and yields an independent evaluation loss, memory, and step time; resources are compared only after checks pass. The training budget here is the same sample order, one sample per step, and the same number of updates, so it cannot be used to infer the ranking after longer training.
 
-| 比较对象 | 本次条件 | 为什么需要记录 |
+| Comparison object | Condition in this run | Why it must be recorded |
 | --- | --- | --- |
-| 秩与缩放 | 秩4／8／16，缩放超参数固定16 | 实际系数随秩变化，不能只解释为参数增加 |
-| 模型与数据 | 相同基座提交、训练／评测成员、分词与最大长度 | 排除输入或起点变化 |
-| 训练预算 | 相同学习率、样本顺序和更新次数 | 比较相同短训练预算下的结果 |
-| 适配范围 | 相同目标层和随机失活率 | 避免同时改变更新位置与正则化 |
-| 重复运行 | 每个候选使用同一组随机种子 | 按同一个种子对应两份运行，比较损失差 |
+| Rank and scaling | Ranks 4/8/16, scaling hyperparameter fixed at 16 | The actual factor changes with rank and cannot be explained as a parameter increase alone |
+| Model and data | Same base commit, training/evaluation members, tokenization, and maximum length | Rules out changes in the input or starting point |
+| Training budget | Same learning rate, sample order, and number of updates | Compares results under the same short training budget |
+| Adaptation scope | Same target modules and dropout rate | Avoids changing the update location and regularization at the same time |
+| Repeated runs | The same set of random seeds for each candidate | Matches two runs by the same seed to compare loss differences |
 
-![LoRA秩配置与共同实验条件](../public/02_PyTorch_Algorithms/63_lora_variant_experiment_flow.svg)
+![LoRA rank configurations and common experiment conditions](../public/02_PyTorch_Algorithms/63_lora_variant_experiment_flow.svg)
 
-## Step 2：怎样比较评测损失、显存与吞吐
+## Step 2: How to compare evaluation loss, memory, and throughput
 
-本项目的评测先对每条样本的有效监督词元取平均损失，再对全部评测样本取平均。设样本 $i$ 的损失总和为 $S_i$、有效目标数为 $N_i>0$，样本总数为 $M$，则 $L_{\mathrm{example}}=\frac1M\sum_i S_i/N_i$。它让每条样本权重相同，与13／15节的全词元平均 $\sum_i S_i/\sum_i N_i$ 不同。例如两条回答分别有2、6个目标，平均损失为1、3，则本项目指标为2，全词元平均为2.5。比较候选必须使用同一种计算方法和同一批评测样本。
+This project's evaluation first averages the loss over each sample's valid supervised tokens, then averages over all evaluation samples. Let the total loss of sample $i$ be $S_i$, its number of valid targets be $N_i>0$, and the total number of samples be $M$; then $L_{\mathrm{example}}=\frac1M\sum_i S_i/N_i$. This gives every sample the same weight, unlike the all-token average $\sum_i S_i/\sum_i N_i$ in sections 13/15. For example, if two responses have 2 and 6 targets and average losses of 1 and 3, this project's metric is 2 while the all-token average is 2.5. Candidates must be compared with the same computation method and the same batch of evaluation samples.
 
-损失、显存是上限，吞吐是下限，每一项都要通过。监督词元吞吐按训练更新计时窗口计算，包含前向、反向和优化器更新；不包含模型加载、评测和适配器保存。峰值分配显存则包含训练及训练后的评测，因而不是“纯训练峰值”。每次重复都检查这些指标，不能只凭候选摘要通过就跳过原始运行。
+Loss and memory are upper bounds while throughput is a lower bound, and every item must pass. Supervised-token throughput is computed over the training-update timing window and includes the forward pass, backward pass, and optimizer update; it excludes model loading, evaluation, and adapter saving. Peak allocated memory covers training and the evaluation after training, so it is not a "pure training peak". These metrics are checked for every repeat, and a passing candidate summary does not justify skipping the raw runs.
 
-| 检查对象 | 通过条件 | 不通过时 |
+| Check object | Pass condition | When it fails |
 | --- | --- | --- |
-| 固定条件 | 声明的共同条件相同，没有未声明的配置变化 | 修正比较条件后再运行 |
-| 运行状态 | 所需运行全部成功，指标有限且非负 | 保留失败记录，修复或补测 |
-| 独立评测损失 | 每次重复均不超过上限 | 排除该候选 |
-| 峰值分配显存 | 每次重复均不超过预算 | 排除该候选 |
-| 监督词元吞吐 | 每次重复均不低于下限 | 排除该候选 |
-| 指标余量 | 分别记录距离各自门槛还有多少 | 按失败原因调整配置，不合成加权总分 |
+| Fixed conditions | The declared common conditions are identical with no undeclared configuration changes | Fix the comparison conditions and rerun |
+| Run status | All required runs succeed and metrics are finite and non-negative | Keep the failure record, repair or re-measure |
+| Independent evaluation loss | Every repeat is within the upper bound | Exclude the candidate |
+| Peak allocated memory | Every repeat is within the budget | Exclude the candidate |
+| Supervised-token throughput | Every repeat is at or above the lower bound | Exclude the candidate |
+| Metric margin | Record separately how much room remains to each gate | Adjust the configuration by failure cause; do not combine into a weighted total score |
 
-## Step 3：按共享种子比较损失差，再选择低代价配置
+## Step 3: Compare loss differences by shared seed, then choose the low-cost configuration
 
-配对是把同一个随机种子下的两份运行对应起来。每个候选需要相同种子集合，种子不能重复，运行次数达到下限；缺一份运行就先补齐。随后检查同一候选损失的最大值与最小值之差，避免把波动过大的结果用于细小差异的比较。
+Pairing matches two runs under the same random seed. Each candidate needs the same seed set, seeds must not repeat, and the run count must reach the lower bound; fill in a missing run first. Then check the difference between the maximum and minimum loss of the same candidate, so that highly volatile results are not used to compare small differences.
 
-先找出重复损失中位数最低的候选作为参考，再逐种子相减，取差值的中位数。其绝对值不超过预设允许偏差的候选，进入资源比较；这里的“质量等价”指满足这条数值规则，不是统计检验或所有任务质量相同。在这些候选中，依次比较重复运行的峰值显存中位数、步时中位数，最后用名称消除完全相同情况下的顺序差异。
+First find the candidate with the lowest median repeated loss as the reference, then subtract seed by seed and take the median of the differences. Candidates whose absolute value does not exceed the preset allowed deviation enter the resource comparison; "quality equivalence" here means meeting this numeric rule, not a statistical test or identical quality on all tasks. Among these candidates, compare the median peak memory of the repeated runs, then the median step time, and finally use the name to break ordering differences when the values are exactly the same.
 
-| 判断 | 使用的结果 | 后续动作 |
+| Judgment | Result used | Next action |
 | --- | --- | --- |
-| 种子缺失、重复或运行失败 | 无法组成完整配对 | `tune`：补测或修复，暂不选择 |
-| 单次质量或资源未达标 | 候选摘要及逐次运行指标 | 排除该候选；全部排除则`reject` |
-| 重复损失波动过大 | 最大损失减最小损失超过上限 | `tune`：先检查波动原因 |
-| 配对损失差在允许范围内 | 逐种子损失差中位数的绝对值不超过阈值 | 进入显存、步时比较 |
-| 选出配置 | 所有检查通过后选择代价较低者 | `accept`：推荐当前负载下的配置；真实交接还需核对适配器文件 |
+| Seeds missing, duplicated, or a run failed | A complete pairing cannot be formed | `tune`: re-measure or repair, do not select yet |
+| A single run misses quality or resource gates | The candidate summary and per-run metrics | Exclude the candidate; if all are excluded, `reject` |
+| Repeated-loss volatility is too high | Maximum loss minus minimum loss exceeds the upper bound | `tune`: first check the cause of the volatility |
+| Paired loss difference is within the allowed range | The absolute median per-seed loss difference is within the threshold | Enter the memory and step-time comparison |
+| Configuration selected | After all checks pass, choose the lower-cost one | `accept`: recommend the configuration for the current workload; a real handoff still requires checking the adapter files |
 
-![配对损失差与资源选择](../public/02_PyTorch_Algorithms/63_lora_cpu_todo_flow.svg)
+![Paired loss differences and resource selection](../public/02_PyTorch_Algorithms/63_lora_cpu_todo_flow.svg)
 
-## Step 4：实现候选检查与配对选择
+## Step 4: Implement candidate checks and paired selection
 
-题目给出基线配置、候选摘要和逐种子的质量／资源记录。骨架提供输入校验、变化字段、逐次门槛、配对组织、损失差及排序；你将补全可比条件、门槛组合和配对损失差判断。测试包含未声明的配置变化、非法数值、摘要通过但重复运行失败，以及“逐种子差的中位数”与“两个中位数相减”不同的反例。
+The problem provides the baseline configuration, candidate summaries, and per-seed quality/resource records. The skeleton provides input validation, changed fields, per-run gates, pairing organization, loss differences, and sorting; you will complete the comparability condition, the gate combination, and the paired loss-difference judgment. The tests cover undeclared configuration changes, invalid values, a summary that passes while a repeated run fails, and a counterexample where "the median of per-seed differences" differs from "the difference of the two medians".
 
-| 任务与目的 | 已知条件 | 完成标准 | 测试验证 |
+| Task and purpose | Known conditions | Completion criterion | Test verification |
 | --- | --- | --- | --- |
-| TODO 1：检查候选是否真正可比 | 固定字段变化、候选字段变化与未声明变化 | 固定字段不变、恰有一个声明字段变化，且无其他变化 | 步数变化、多个字段变化、漏列的长度变化与零变化 |
-| TODO 2：逐项检查质量与资源 | 运行、损失、显存和吞吐的检查结果 | 全部通过才允许继续 | 质量更好也不能抵消显存超限，阈值等号与非法数值分别检查 |
-| TODO 3：判断配对损失差是否落入允许范围 | 逐种子损失差的中位数与允许偏差 | 按绝对偏差判断，等号计入 | 配对中位数反例、阈值内外和输入顺序变化 |
+| TODO 1: Check whether candidates are truly comparable | Fixed-field changes, candidate-field changes, and undeclared changes | Fixed fields unchanged, exactly one declared field changed, and no other changes | Step-count change, multiple-field change, an unlisted length change, and zero change |
+| TODO 2: Check quality and resources item by item | Check results for runs, loss, memory, and throughput | Continue only when all pass | Better quality cannot offset exceeded memory; the threshold equality case and invalid values are checked separately |
+| TODO 3: Judge whether the paired loss difference falls within the allowed range | The median per-seed loss difference and the allowed deviation | Judge by absolute deviation, including equality | A paired-median counterexample, values inside and outside the threshold, and input-order changes |
 
 
 ```python
@@ -105,7 +105,7 @@ from typing import Any, Dict, List
 
 ```python
 def _validate_lora_gates(gates: Dict[str, float]) -> None:
-    """检查门槛的方向、有限值及最少配对次数。"""
+    """Check the direction and finite values of the gates and the minimum number of paired repeats."""
     for key in (
         "maximum_eval_loss", "maximum_peak_allocated_bytes",
         "minimum_tokens_per_second", "maximum_repeat_eval_loss_spread",
@@ -119,7 +119,7 @@ def _validate_lora_gates(gates: Dict[str, float]) -> None:
 
 
 def _validate_lora_measurement(candidate: Dict[str, Any]) -> None:
-    """在门槛比较前检查名称、运行状态及质量和资源数值。"""
+    """Check the name, run status, and quality and resource values before gate comparison."""
     if not isinstance(candidate["name"], str) or not candidate["name"].strip():
         raise ValueError("候选名称不能为空")
     if not isinstance(candidate["status"], str) or not candidate["status"].strip():
@@ -139,7 +139,7 @@ def check_candidate_comparability(
     fixed_fields: List[str],
     allowed_variant_fields: List[str],
 ) -> Dict[str, Any]:
-    """列出固定条件、候选配置及未声明字段的变化。"""
+    """List changes in fixed conditions, candidate configuration, and undeclared fields."""
     for fields in (fixed_fields, allowed_variant_fields):
         if (not isinstance(fields, list) or not fields
                 or any(not isinstance(field, str) or not field for field in fields)
@@ -159,8 +159,8 @@ def check_candidate_comparability(
         field for field in sorted((baseline.keys() | candidate.keys()) - tracked - {"name"})
         if baseline.get(field, missing) != candidate.get(field, missing)
     ]
-    # TODO 1：检查候选是否真正可比
-    # comparable = ???  # bool；固定条件未变、恰有一个候选字段变化，且没有未声明的变化。
+    # TODO 1: Check whether the candidates are truly comparable
+    # comparable = ???  # bool; fixed conditions unchanged, exactly one candidate field changed, and no undeclared changes.
     raise NotImplementedError("TODO 1：检查候选是否真正可比")
     return {
         "comparable": comparable,
@@ -171,7 +171,7 @@ def check_candidate_comparability(
 
 
 def evaluate_lora_candidate(candidate: Dict[str, Any], gates: Dict[str, float]) -> Dict[str, Any]:
-    """逐项比较损失、显存上限与吞吐下限，保留失败项和余量。"""
+    """Compare loss and the memory upper bound and the throughput lower bound item by item, keeping failures and margins."""
     _validate_lora_gates(gates)
     _validate_lora_measurement(candidate)
     checks = {
@@ -185,8 +185,8 @@ def evaluate_lora_candidate(candidate: Dict[str, Any], gates: Dict[str, float]) 
         "memory": gates["maximum_peak_allocated_bytes"] - candidate["peak_allocated_bytes"],
         "throughput": candidate["supervised_tokens_per_second"] - gates["minimum_tokens_per_second"],
     }
-    # TODO 2：逐项检查质量与资源
-    # eligible = ???  # bool；执行、损失、显存与吞吐检查是否同时通过。
+    # TODO 2: Check quality and resources item by item
+    # eligible = ???  # bool; whether the execution, loss, memory, and throughput checks pass at the same time.
     raise NotImplementedError("TODO 2：逐项检查质量与资源")
     return {
         "name": candidate["name"], "eligible": eligible,
@@ -200,7 +200,7 @@ def select_lora_candidate(
     repeat_results: List[Dict[str, Any]],
     gates: Dict[str, float],
 ) -> Dict[str, Any]:
-    """检查逐种子损失及资源，再比较损失差和重复波动。"""
+    """Check per-seed losses and resources, then compare loss differences and repeat volatility."""
     _validate_lora_gates(gates)
     if not candidates:
         raise ValueError("候选列表不能为空")
@@ -272,8 +272,8 @@ def select_lora_candidate(
     for item in summaries:
         deltas = [losses_by_candidate[item["name"]][seed] - best_losses[seed] for seed in shared_seeds]
         item["paired_delta_median"] = statistics.median(deltas)
-        # TODO 3：判断配对损失差是否落入允许范围
-        # quality_equivalent = ???  # bool；逐种子损失差的中位数是否位于允许偏差内，等号计入。
+        # TODO 3: Judge whether the paired loss difference falls within the allowed range
+        # quality_equivalent = ???  # bool; whether the median per-seed loss difference lies within the allowed deviation, with equality included.
         raise NotImplementedError("TODO 3：判断配对损失差是否落入允许范围")
         if quality_equivalent:
             equivalent.append(item)
@@ -285,14 +285,14 @@ def select_lora_candidate(
 
 ```
 
-## 测试
+## Test
 
-先运行题目区再执行这些用例；核对固定条件、逐次门槛与损失差计算，而不要求某个秩在真实训练中必然获胜。
+Run the problem area first, then execute these cases; check the fixed conditions, per-run gates, and the loss-difference computation, without requiring any rank to necessarily win in real training.
 
 
 ```python
 def _lora_selection_fixture():
-    """构造候选、门槛和配对复测的共享样例。"""
+    """Build a shared example of candidates, gates, and paired repeats."""
     baseline = {
         "model_commit": "m1", "data_commit": "d1", "steps": 12, "seed": 42,
         "rank": 8, "alpha": 16, "dropout": 0.0, "target_modules": ["q_proj", "v_proj"],
@@ -322,7 +322,7 @@ def _lora_selection_fixture():
 
 
 def test_candidate_comparability():
-    """验证单变量变化通过，固定预算漂移被拒绝。"""
+    """Verify that a single-variable change passes and fixed-budget drift is rejected."""
     baseline, _, _, _ = _lora_selection_fixture()
     rank16 = {**baseline, "rank": 16}
     report = check_candidate_comparability(
@@ -345,7 +345,7 @@ def test_candidate_comparability():
 
 
 def test_candidate_hard_gates():
-    """验证资源失败不能被更好的质量值抵消。"""
+    """Verify that a resource failure cannot be offset by a better quality value."""
     _, gates, candidates, _ = _lora_selection_fixture()
     assert evaluate_lora_candidate(candidates[2], gates)["failed_checks"] == ["memory"]
     boundary = {**candidates[0], "final_eval_loss": gates["maximum_eval_loss"],
@@ -357,7 +357,7 @@ def test_candidate_hard_gates():
 
 
 def test_quality_equivalent_selection():
-    """验证共享种子配对、失败处理和质量等价带内的资源选择。"""
+    """Verify shared-seed pairing, failure handling, and resource selection within the quality-equivalence band."""
     _, gates, candidates, repeats = _lora_selection_fixture()
     selection = select_lora_candidate(candidates, repeats, gates)
     assert selection["decision"] == "accept"
@@ -377,7 +377,7 @@ def test_quality_equivalent_selection():
 
 
 def test_undeclared_changes_and_input_validation():
-    """检查未列入比较表的配置变化、重复名称和非法门槛。"""
+    """Check configuration changes not listed in the comparison table, duplicate names, and invalid gates."""
     baseline, gates, candidates, repeats = _lora_selection_fixture()
     fixed = ["model_commit", "data_commit", "steps", "seed"]
     variants = ["rank", "alpha", "dropout", "target_modules"]
@@ -414,7 +414,7 @@ def test_undeclared_changes_and_input_validation():
 
 
 def test_repeated_measurements_cannot_bypass_gates():
-    """候选摘要通过时，每条重复运行仍须通过损失、显存与吞吐门槛。"""
+    """When the candidate summary passes, every repeat run must still pass the loss, memory, and throughput gates."""
     _, gates, candidates, repeats = _lora_selection_fixture()
     for field, value, failed_check in (
         ("final_eval_loss", 2.0, "repeat_quality"),
@@ -441,7 +441,7 @@ def test_repeated_measurements_cannot_bypass_gates():
 
 
 def test_paired_differences_and_inclusive_band():
-    """用非线性中位数反例区分逐种子差与两个独立中位数之差。"""
+    """Use a nonlinear-median counterexample to distinguish the per-seed difference from the difference of two independent medians."""
     _, gates, candidates, repeats = _lora_selection_fixture()
     gates = {**gates, "minimum_repeat_count": 3, "maximum_repeat_eval_loss_spread": 3.0,
              "maximum_eval_loss": 3.0, "quality_equivalence_band": 0.0}
@@ -484,20 +484,20 @@ print("LoRA配置比较、逐次门槛与配对选择测试通过。")
 
 🛑 **STOP HERE** 🛑
 <br><br><br><br><br><br><br><br><br><br>
-> 请先尝试自己完成代码并跑通测试。<br>
-> 如果你正在 Colab 中运行，并且遇到困难没有思路，可以向下滚动查看参考答案。
+> Please first try to complete the code yourself and get the tests passing.<br>
+> If you are running in Colab and are stuck without ideas, you can scroll down to view the reference answer.
 <br><br><br><br><br><br><br><br><br><br>
 
 ---
 
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 
 ```python
 def _validate_lora_gates(gates: Dict[str, float]) -> None:
-    """检查门槛的方向、有限值及最少配对次数。"""
+    """Check the direction and finite values of the gates and the minimum number of paired repeats."""
     for key in (
         "maximum_eval_loss", "maximum_peak_allocated_bytes",
         "minimum_tokens_per_second", "maximum_repeat_eval_loss_spread",
@@ -511,7 +511,7 @@ def _validate_lora_gates(gates: Dict[str, float]) -> None:
 
 
 def _validate_lora_measurement(candidate: Dict[str, Any]) -> None:
-    """在门槛比较前检查名称、运行状态及质量和资源数值。"""
+    """Check the name, run status, and quality and resource values before gate comparison."""
     if not isinstance(candidate["name"], str) or not candidate["name"].strip():
         raise ValueError("候选名称不能为空")
     if not isinstance(candidate["status"], str) or not candidate["status"].strip():
@@ -531,7 +531,7 @@ def check_candidate_comparability(
     fixed_fields: List[str],
     allowed_variant_fields: List[str],
 ) -> Dict[str, Any]:
-    """列出固定条件、候选配置及未声明字段的变化。"""
+    """List changes in fixed conditions, candidate configuration, and undeclared fields."""
     for fields in (fixed_fields, allowed_variant_fields):
         if (not isinstance(fields, list) or not fields
                 or any(not isinstance(field, str) or not field for field in fields)
@@ -551,7 +551,7 @@ def check_candidate_comparability(
         field for field in sorted((baseline.keys() | candidate.keys()) - tracked - {"name"})
         if baseline.get(field, missing) != candidate.get(field, missing)
     ]
-    # TODO 1：检查候选是否真正可比
+    # TODO 1: Check whether the candidates are truly comparable
     comparable = not fixed_mismatches and len(changed_variant_fields) == 1 and not untracked_changes
     return {
         "comparable": comparable,
@@ -562,7 +562,7 @@ def check_candidate_comparability(
 
 
 def evaluate_lora_candidate(candidate: Dict[str, Any], gates: Dict[str, float]) -> Dict[str, Any]:
-    """逐项比较损失、显存上限与吞吐下限，保留失败项和余量。"""
+    """Compare loss and the memory upper bound and the throughput lower bound item by item, keeping failures and margins."""
     _validate_lora_gates(gates)
     _validate_lora_measurement(candidate)
     checks = {
@@ -576,7 +576,7 @@ def evaluate_lora_candidate(candidate: Dict[str, Any], gates: Dict[str, float]) 
         "memory": gates["maximum_peak_allocated_bytes"] - candidate["peak_allocated_bytes"],
         "throughput": candidate["supervised_tokens_per_second"] - gates["minimum_tokens_per_second"],
     }
-    # TODO 2：逐项检查质量与资源
+    # TODO 2: Check quality and resources item by item
     eligible = all(checks.values())
     return {
         "name": candidate["name"], "eligible": eligible,
@@ -590,7 +590,7 @@ def select_lora_candidate(
     repeat_results: List[Dict[str, Any]],
     gates: Dict[str, float],
 ) -> Dict[str, Any]:
-    """检查逐种子损失及资源，再比较损失差和重复波动。"""
+    """Check per-seed losses and resources, then compare loss differences and repeat volatility."""
     _validate_lora_gates(gates)
     if not candidates:
         raise ValueError("候选列表不能为空")
@@ -662,7 +662,7 @@ def select_lora_candidate(
     for item in summaries:
         deltas = [losses_by_candidate[item["name"]][seed] - best_losses[seed] for seed in shared_seeds]
         item["paired_delta_median"] = statistics.median(deltas)
-        # TODO 3：判断配对损失差是否落入允许范围
+        # TODO 3: Judge whether the paired loss difference falls within the allowed range
         quality_equivalent = abs(item["paired_delta_median"]) <= gates["quality_equivalence_band"]
         if quality_equivalent:
             equivalent.append(item)
@@ -674,47 +674,47 @@ def select_lora_candidate(
 
 ```
 
-### 解析
+### Analysis
 
-#### TODO 1：检查候选是否真正可比
+#### TODO 1: Check whether the candidates are truly comparable
 
-- 固定条件必须相同，只有一个声明的候选字段变化，未列入比较表的其他字段也不能悄悄改变。名称只是记录标识，不作为训练配置差异。
-- 将三个条件同时满足作为可比条件。测试在改变秩的同时，把未列入字段表的最大长度从256改为512，确认不能因为表内只变了秩就放行。
+- The fixed conditions must be identical, exactly one declared candidate field must change, and other fields not listed in the comparison table must not change silently. The name is only a record identifier and does not count as a training-configuration difference.
+- Comparability requires all three conditions at once. While changing the rank, the test also changes the maximum length, which is not in the field table, from 256 to 512, confirming that a change cannot pass merely because the only change inside the table is the rank.
 
-#### TODO 2：逐项检查质量与资源
+#### TODO 2: Check quality and resources item by item
 
-- 损失和显存不超过上限、吞吐不低于下限，而且运行成功，四项必须同时成立。比较前先拒绝非有限值、负数等非法事实。
-- 质量最好的候选仍可能因显存超限被排除。重复运行再次调用同一检查：即使摘要合格，某次损失或资源不达标也会排除候选；排序使用重复运行的资源中位数。
+- Loss and memory must not exceed their upper bounds, throughput must not fall below its lower bound, and the run must succeed; all four must hold at the same time. Invalid facts such as non-finite values and negative numbers are rejected before comparison.
+- The candidate with the best quality can still be excluded for exceeding memory. Repeated runs call the same check again: even if the summary qualifies, one run whose loss or resource misses the gate excludes the candidate; sorting uses the median resources of the repeated runs.
 
-#### TODO 3：判断配对损失差是否落入允许范围
+#### TODO 3: Judge whether the paired loss difference falls within the allowed range
 
-- 对同一种子的损失先相减，再取中位数，最后比较绝对差是否不超过允许偏差。两个候选各自取中位数再相减，不是同一种计算。
-- 反例中两组损失为`[0,0,2]`和`[0,1,1]`：逐种子差为`[0,1,-1]`、中位数为0，两个独立中位数之差却为1。阈值等号与输入顺序测试另外确认边界和稳定选择。
+- Subtract losses under the same seed first, then take the median, and finally compare whether the absolute difference does not exceed the allowed deviation. Taking the median of each candidate and then subtracting is not the same computation.
+- In the counterexample the two loss groups are `[0,0,2]` and `[0,1,1]`: the per-seed differences are `[0,1,-1]` with a median of 0, while the difference of the two independent medians is 1. The threshold-equality and input-order tests additionally confirm the boundary and stable selection.
 
-## Step 5：真实 LoRA 候选选型
+## Step 5: Real LoRA candidate selection
 
-CPU 题目区验证候选可比性、质量等价带和资源排序；真实实验在固定模型、数据、更新预算与共享随机种子下比较三个 LoRA 秩候选。
+The CPU problem area verifies candidate comparability, the quality-equivalence band, and resource sorting; the real experiment compares three LoRA rank candidates under a fixed model, data, update budget, and shared random seeds.
 
-| 对照层 | 输入 | 主要证据 | 输出与证据边界 |
+| Comparison layer | Input | Main evidence | Output and evidence boundary |
 |:---|:---|:---|:---|
-| CPU 选型器 | 人工构造的候选与重复结果 | 可比性、质量等价区间、资源排序 | 只确认选型规则，不判断真实候选 |
-| 真实候选矩阵 | 固定数据、模型与多组配对随机种子 | 评测损失分布、显存、步时、吞吐与适配器 | 输出选型清单；不外推到其他模型或任务 |
+| CPU selector | Manually constructed candidates and repeat results | Comparability, quality-equivalence interval, resource sorting | Confirms only the selection rules, not real candidates |
+| Real candidate matrix | Fixed data, model, and multiple paired random seeds | Evaluation-loss distribution, memory, step time, throughput, and adapters | Outputs the selection manifest; does not extrapolate to other models or tasks |
 
-合法阶段为`prepare → measure → close`。准备只核对合同和本地数据清单；测量保存原始矩阵与适配器；交接重新读取文件，生成报告和回执。修改5.1后按六层顺序运行。
+The valid stages are `prepare → measure → close`. Preparation only checks the contract and the local data manifest; measurement saves the raw matrix and adapters; handoff re-reads the files and generates the report and receipt. After modifying 5.1, run in the six-layer order.
 
-### 5.1 运行意图与配置
+### 5.1 Run intent and configuration
 
-按[后训练优化 Quickstart](../topic_discussion/post_training_optimization/quickstart.md#pt-sft-cuda-quickstart)准备 `PT-SFT-CUDA` 环境。12 GB 单卡使用 Qwen2.5-0.5B、长度 256、三个秩候选和相同更新预算。
+Prepare the `PT-SFT-CUDA` environment according to the [post-training optimization Quickstart](../topic_discussion/post_training_optimization/quickstart.md#pt-sft-cuda-quickstart). A 12 GB single GPU uses Qwen2.5-0.5B, length 256, three rank candidates, and the same update budget.
 
 ```python
-RUN_LABEL = "replace_with_unique_label"  # 新运行的唯一标签；历史标签只在5.6登记。
-RUN_STAGE = "prepare"  # prepare只检查，measure采集，close读取并交接。
+RUN_LABEL = "replace_with_unique_label"  # Unique label for a new run; historical labels are only registered in 5.6.
+RUN_STAGE = "prepare"  # prepare only checks, measure collects, close reads and hands off.
 
 ```
 
-### 5.2 环境与输入预检
+### 5.2 Environment and input preflight
 
-准备与收尾在CPU上读取固定合同和已归档数据清单；只有`measure`检查PT-SFT-CUDA并加载真实模型。上游清单绑定SHA256、分词器提交和样本成员，不依赖历史绝对路径。
+Preparation and closeout read the fixed contract and the archived data manifest on the CPU; only `measure` checks PT-SFT-CUDA and loads the real model. The upstream manifest binds the SHA256, tokenizer commit, and sample members and does not depend on historical absolute paths.
 
 
 ```python
@@ -762,16 +762,16 @@ print({"stage": RUN_STAGE, "profile": CONTRACT["environment_profile"],
 
 ```
 
-### 5.3 固定候选与门槛
+### 5.3 Fixed candidates and gates
 
-| 项目 | 固定条件 |
+| Item | Fixed condition |
 |:---|:---|
-| 上游数据 | 64 节 `accept` 数据准入清单及其数据集提交哈希 |
-| 候选变量 | 仅改变秩（`rank`），其余LoRA字段固定；实际系数按 `alpha/r` 随秩变化 |
-| 比较预算 | 相同样本、更新步数、学习率、长度和配对随机种子集合 |
-| 硬门槛 | 每次执行成功，评测损失、峰值显存和监督词元吞吐通过 |
-| 稳定性 | 每个候选重复次数达标，评测损失极差不超过阈值 |
-| 选择规则 | 先进入最佳质量的等价带，再比较显存和步时 |
+| Upstream data | The `accept` data admission manifest from section 64 and its dataset commit hash |
+| Candidate variable | Only the rank (`rank`) changes and the other LoRA fields are fixed; the actual factor changes with rank as `alpha/r` |
+| Comparison budget | The same samples, update steps, learning rate, length, and paired random-seed set |
+| Hard gates | Every execution succeeds and the evaluation loss, peak memory, and supervised-token throughput pass |
+| Stability | Each candidate reaches the required repeat count and the evaluation-loss range does not exceed the threshold |
+| Selection rule | First enter the equivalence band of the best quality, then compare memory and step time |
 
 ```python
 MODEL_ID = CONTRACT["model"]["id"]
@@ -797,7 +797,7 @@ for item in CANDIDATES:
         raise ValueError("候选只能改变秩，其他LoRA条件须相同")
 
 def select_lora_candidate_for_run(results, gates, expected_names, expected_seeds):
-    """核对候选与共享种子矩阵，再按质量等价和资源成本选择候选。"""
+    """Check the candidate and shared-seed matrix, then select a candidate by quality equivalence and resource cost."""
     import statistics
 
     import math
@@ -872,9 +872,9 @@ print({"candidates": CANDIDATES, "workload": CONTRACT["workload"],
 
 ```
 
-### 5.4 测量并保存原始证据
+### 5.4 Measure and save raw evidence
 
-每个候选从同一基座提交开始，使用相同训练／评测样本与随机种子。首个种子保存适配器，并在该运行记录中绑定路径与哈希；其余重复保存质量和资源指标。此阶段不生成最终清单。
+Each candidate starts from the same base commit and uses the same training/evaluation samples and random seeds. The first seed saves an adapter and binds its path and hash in that run record; the remaining repeats save quality and resource metrics. This stage does not generate the final manifest.
 
 
 ```python
@@ -928,9 +928,9 @@ else:
 
 ```
 
-### 5.5 独立读取并核对扫描结果
+### 5.5 Independently read and check the sweep results
 
-从JSON重新核对标签、合同、来源、完整候选矩阵、逐次指标与适配器哈希，再按配对损失差选择配置。收尾可在新Kernel中按5.1–5.6运行，不依赖测量单元留下的变量。
+Re-check the label, contract, source, complete candidate matrix, per-run metrics, and adapter hashes from JSON, then select the configuration by paired loss difference. Closeout can run 5.1–5.6 in a new kernel without depending on variables left by the measurement cell.
 
 
 ```python
@@ -945,29 +945,29 @@ else:
 
 ```
 
-### 5.6 形成选型清单并保存适配器配置
+### 5.6 Form the selection manifest and save the adapter configuration
 
-`close`保存项目报告与登记回执，仅`accept`生成交接清单；所选适配器明确绑定保存它的种子，候选质量摘要则来自全部重复。报告或清单缺失时可补齐，内容一致时复用，同名内容冲突时停止。
+`close` saves the project report and registration receipt, and only `accept` generates a handoff manifest; the selected adapter is explicitly bound to the seed that saved it, while the candidate quality summaries come from all repeats. Missing reports or manifests can be filled in, identical content is reused, and a same-name content conflict stops the process.
 
-| 决策项 | 实测证据 | 结果 | 后续动作 |
+| Decision item | Measured evidence | Result | Next action |
 |:---|:---|:---|:---|
-| 配对重复 | rank 4 / 8 / 16 均使用种子 42、123、2024 | 通过 | 保留完整 3 × 3 矩阵 |
-| 质量等价 | 三个候选的配对损失差中位数均位于 0.01 等价带内 | 通过 | 再比较资源成本 |
-| 资源排序 | rank 4 的峰值分配显存和中位步时最低 | 选中 rank 4 | 交给 62 正式训练 |
-| 项目决策 | 候选矩阵、适配器与哈希完整 | `accept` | 保存选型清单 |
+| Paired repeats | Ranks 4 / 8 / 16 all use seeds 42, 123, 2024 | Pass | Keep the complete 3 × 3 matrix |
+| Quality equivalence | The median paired loss differences of all three candidates lie within the 0.01 equivalence band | Pass | Compare resource cost next |
+| Resource sorting | Rank 4 has the lowest peak allocated memory and median step time | Rank 4 selected | Hand off to 62 for formal training |
+| Project decision | The candidate matrix, adapters, and hashes are complete | `accept` | Save the selection manifest |
 
-以下为旧协议归档，新v3合同尚无真实采集记录。以下归档使用逐样本平均评测损失、固定α下的秩配置和12次更新，三个候选满足预设0.01损失偏差规则。它支持当前短预算下的配置选择，未使用13／15节的全词元加权指标；切换损失算法时应重新定义门槛并用新标签复测。
+The following is an archive under the old protocol; the new v3 contract has no real collection record yet. The archive uses per-sample average evaluation loss, rank configurations under a fixed α, and 12 updates, and the three candidates satisfy the preset 0.01 loss-deviation rule. It supports configuration selection under the current short budget and does not use the all-token weighted metric from sections 13/15; when switching the loss algorithm, redefine the gates and re-measure with a new label.
 
-**当前登记结果**
+**Current registration result**
 
-| 字段 | 登记内容 |
+| Field | Registered content |
 | --- | --- |
-| 项目与标签 | 63 节 LoRA 秩选型；`lora_variant_selection_v2` |
-| 运行条件 | rank 4 / 8 / 16；共享种子 42、123、2024；固定模型、数据和更新预算 |
-| 原始证据 | [候选扫描](../../benchmarks/results/63_lora_variants/lora_variant_sweep_lora_variant_selection_v2.json) |
-| 正式证据 | 候选扫描内保存配对质量、稳定性、吞吐和显存指标 |
-| 清单与交接 | [选型清单](../../benchmarks/results/63_lora_variants/lora_variant_delivery_lora_variant_selection_v2.json)；本地 adapters 由清单记录 |
-| 结论 | `accept`：当前固定负载选择 rank 4，交给 62 节正式训练 |
+| Project and label | Section 63 LoRA rank selection; `lora_variant_selection_v2` |
+| Run conditions | rank 4 / 8 / 16; shared seeds 42, 123, 2024; fixed model, data, and update budget |
+| Raw evidence | [Candidate sweep](../../benchmarks/results/63_lora_variants/lora_variant_sweep_lora_variant_selection_v2.json) |
+| Formal evidence | The candidate sweep stores paired quality, stability, throughput, and memory metrics |
+| Manifest and handoff | [Selection manifest](../../benchmarks/results/63_lora_variants/lora_variant_delivery_lora_variant_selection_v2.json); local adapters are recorded by the manifest |
+| Conclusion | `accept`: choose rank 4 for the current fixed workload and hand off to section 62 for formal training |
 
 ```python
 if RUN_STAGE == "close":
@@ -981,10 +981,10 @@ else:
 
 ```
 
-## 相关阅读
+## Related Reading
 
-理解固定预算下的秩配置选择后，可继续核对框架实现，再检查更长训练中的保存、重载与恢复。
+After understanding rank configuration selection under a fixed budget, continue by checking the framework implementation, then inspect saving, reloading, and recovery during longer training.
 
-- [PEFT LoRA接口](https://huggingface.co/docs/peft/package_reference/lora)：对照秩、缩放、目标层及适配器配置。
-- [Part 02 · 65 QLoRA低资源选型](./65_QLoRA_Selection_Project.md)：把底座精度、质量与容量约束加入比较。
-- [Part 02 · 62 指令微调项目](./62_Instruction_Fine_Tuning_Project.md)：使用所选配置完成训练并核对产物重载。
+- [PEFT LoRA interface](https://huggingface.co/docs/peft/package_reference/lora): compare rank, scaling, target modules, and adapter configuration.
+- [Part 02 · 65 QLoRA Low-Resource Selection](./65_QLoRA_Selection_Project.md): add base precision, quality, and capacity constraints to the comparison.
+- [Part 02 · 62 Instruction Fine-Tuning Project](./62_Instruction_Fine_Tuning_Project.md): complete training with the selected configuration and check artifact reloading.

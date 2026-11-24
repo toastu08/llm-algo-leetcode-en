@@ -1,6 +1,6 @@
 # 65. QLoRA Selection Project | QLoRA 选型项目
 
-**难度：** Hard | **环境：** CPU + 单卡 GPU | **标签：** `量化压缩`, `QLoRA`, `选型` | **目标人群：** 项目决策练习者
+**Difficulty:** Hard | **Environment:** CPU + single GPU | **Tags:** `quantization compression`, `QLoRA`, `selection` | **Audience:** project decision-making practitioners
 
 > 🚀 **云端运行环境**
 >
@@ -12,71 +12,71 @@
 
 ---
 
-## 本节导读
+## Section Guide
 
-当显存有限、又不能明显牺牲验证质量时，NF4 QLoRA 能否替代 BF16 LoRA？本节固定数据准入结果、模型提交、LoRA 配置与有效 batch，只改变冻结底座表示；再用显存、训练速度、独立验证与 adapter 产物判断低比特路径是否值得采用。
+When memory is limited but validation quality cannot be sacrificed noticeably, can NF4 QLoRA replace BF16 LoRA? This section fixes the data admission result, model commit, LoRA config, and effective batch, and changes only the frozen base representation; it then uses memory, training speed, independent validation, and the adapter artifacts to judge whether the low-bit path is worth adopting.
 
-CPU 题目区先验证身份、预算与证据是否足以比较；GPU 实验再生成可复测的 QLoRA 选型记录。输出包括固定 workload、两条训练路径的测量、低比特生效状态、adapter 哈希与 `accept / tune / reject` 决策。
+The CPU problem area first verifies whether identity, budget, and evidence are sufficient for a comparison; the GPU experiment then produces a re-measurable QLoRA selection record. The outputs include the fixed workload, the measurements of the two training paths, the low-bit activation state, the adapter hashes, and an `accept / tune / reject` decision.
 
-**关键词：** QLoRA、NF4、冻结底座、有效 batch、训练产物
+**Keywords:** QLoRA, NF4, frozen base, effective batch, training artifacts
 
 ---
-## 前置阅读
+## Prerequisite Reading
 
-**导语：** 进入本项目前，先能说明 LoRA、有效 batch 和低比特权重如何组合，再在预算约束下判断是否采用 QLoRA。
-- [14. LoRA Tutorial | LoRA 教程](./14_LoRA_Tutorial.md)
-- [11. Gradient Accumulation | 梯度累积](./11_Gradient_Accumulation.md)
-- [15. End-to-End Fine-Tuning Experiment | 端到端微调实验](./15_End_to_End_Fine_Tuning_Experiment.md)
-- [26. QLoRA and 4bit Quantization | QLoRA 与 4-bit 量化](./26_QLoRA_and_4bit_Quantization.md)
+**Introduction:** Before entering this project, first be able to explain how LoRA, the effective batch, and low-bit weights combine, and then judge under a budget constraint whether to adopt QLoRA.
+- [14. LoRA Tutorial](./14_LoRA_Tutorial.md)
+- [11. Gradient Accumulation](./11_Gradient_Accumulation.md)
+- [15. End-to-End Fine-Tuning Experiment](./15_End_to_End_Fine_Tuning_Experiment.md)
+- [26. QLoRA and 4bit Quantization](./26_QLoRA_and_4bit_Quantization.md)
 ---
 
-### Step 1：固定任务与预算，明确要比较什么
+### Step 1: Fix the task and the budget, and clarify what is being compared
 
-输入是 64 节的数据准入 manifest、固定模型提交和相同 LoRA 配置（分别训练 adapter）。问题不是“QLoRA 是否更省显存”这一孤立事实，而是它能否在给定显存上限内保留可接受的验证质量，并生成可定位的 adapter。
+The inputs are the data admission manifest from section 64, a fixed model commit, and the same LoRA config (training the adapters separately). The question is not the isolated fact of "whether QLoRA saves more memory", but whether it can preserve acceptable validation quality within a given memory cap and produce a locatable adapter.
 
-| 输入或约束 | 固定内容 | 产生的判断 |
+| Input or constraint | Fixed content | Judgment it produces |
 |:---|:---|:---|
-| 数据准入 | 样本 ID、训练/验证切分与 template | 两条路径是否学习同一任务 |
-| 更新语义 | rank、alpha、target modules、学习率与有效 batch | 差异能否归因于冻结底座表示 |
-| 资源预算 | 峰值显存上限、最小可行 micro-batch | 候选能否进入真实训练 |
-| 交付要求 | 独立验证、低比特生效、adapter 与哈希 | 结果能否被后续实验复测 |
+| Data admission | Sample IDs, train/validation split, and template | Whether the two paths learn the same task |
+| Update semantics | rank, alpha, target modules, learning rate, and effective batch | Whether the difference can be attributed to the frozen base representation |
+| Resource budget | Peak memory cap, minimum feasible micro-batch | Whether the candidate can enter real training |
+| Delivery requirements | Independent validation, low-bit activation, adapter and hashes | Whether the result can be re-measured by later experiments |
 
-![QLoRA 的预算选型](../public/02_PyTorch_Algorithms/65_qlora_selection_flow.svg)
+![Budget-based selection of QLoRA](../public/02_PyTorch_Algorithms/65_qlora_selection_flow.svg)
 
-### Step 2：保持更新语义，只改变冻结底座表示
+### Step 2: Keep the update semantics and change only the frozen base representation
 
-BF16 LoRA 与 NF4 QLoRA 使用同一模型提交、相同数据切分、相同随机种子组、相同 LoRA 配置和有效 batch。目标是对照冻结底座表示；真实 NF4 路径还包含 k-bit preparation，需同时记录其 dtype 与梯度检查点行为，不能将全部差异归因于表示。
+BF16 LoRA and NF4 QLoRA use the same model commit, the same data split, the same random seed set, the same LoRA config, and the same effective batch. The goal is to compare the frozen base representation; the real NF4 path also includes k-bit preparation, whose dtype and gradient checkpointing behavior must be recorded at the same time, so not all differences can be attributed to the representation.
 
-| 比较对象 | 必须固定 | 主要变化 | 观察字段 |
+| Comparison object | Must be fixed | Main change | Observed fields |
 |:---|:---|:---|:---|
-| 模型与数据 | revision、tokenizer、数据 manifest、种子组 | 无 | 独立验证损失与样本身份 |
-| 训练路径 | rank、alpha、target modules、学习率、有效 batch | 无 | 可训练参数与更新次数 |
-| 冻结底座 | 相同模型权重 | BF16 / NF4 + double quant | 峰值、保留显存与低比特生效状态 |
-| 容量测量 | seq_len、步数、OOM 处理 | micro-batch 阶梯 | 最大可行 micro-batch |
+| Model and data | revision, tokenizer, data manifest, seed set | none | Independent validation loss and sample identity |
+| Training path | rank, alpha, target modules, learning rate, effective batch | none | Trainable parameters and update count |
+| Frozen base | Same model weights | BF16 / NF4 + double quant | Peak and reserved memory, and the low-bit activation state |
+| Capacity measurement | seq_len, steps, OOM handling | micro-batch ladder | Maximum feasible micro-batch |
 
-### Step 3：从资源账本走到可交付训练证据
+### Step 3: Move from the resource ledger to deliverable training evidence
 
-账本只能估计容量；真实训练还必须确认 NF4 是否加载、生效的训练路径、峰值显存、独立验证、失败运行和 adapter 哈希。只有这些证据处于同一 workload，才允许给出低资源选型结论。
+The ledger can only estimate capacity; real training must additionally confirm whether NF4 is loaded, the training path in effect, peak memory, independent validation, failed runs, and the adapter hashes. Only when this evidence belongs to the same workload may a low-resource selection conclusion be given.
 
-| 证据 | 最少记录 | 可以作出的判断 |
+| Evidence | Minimum record | Judgment that can be made |
 |:---|:---|:---|
-| CPU 账本 | 冻结底座、adapter、梯度、优化器、激活与量化元数据 | 候选是否值得进入 GPU 对照 |
-| GPU 配对重复 | 峰值、步时、吞吐、独立验证、失败运行 | 固定 workload 下的资源与质量差异 |
-| 容量阶梯 | 每档 micro-batch 的成功或 OOM | 低比特路径是否扩大可行规模 |
-| artifact | 模型提交、LoRA 配置、adapter 哈希、结果 JSON | 候选能否被定位与复测 |
+| CPU ledger | Frozen base, adapter, gradients, optimizer, activations, and quantization metadata | Whether the candidate is worth entering the GPU comparison |
+| GPU paired repeats | Peak, step time, throughput, independent validation, failed runs | Resource and quality differences under a fixed workload |
+| Capacity ladder | Success or OOM at each micro-batch rung | Whether the low-bit path expands the feasible scale |
+| artifact | Model commit, LoRA config, adapter hash, result JSON | Whether the candidate can be located and re-measured |
 
-![训练账本与 QLoRA 证据链](../public/02_PyTorch_Algorithms/65_qlora_memory_ledger.svg)
+![Training ledger and the QLoRA evidence chain](../public/02_PyTorch_Algorithms/65_qlora_memory_ledger.svg)
 
-### Step 4（CPU 代码练习）：核对比较身份、证据与交付动作
+### Step 4 (CPU code exercise): Check the comparison identity, evidence, and delivery action
 
-题目区不模拟训练速度，也不为候选编造总分。它依次检查两条路径是否属于同一 workload、QLoRA 证据是否达到可比较条件，以及结果应进入交付、调参还是拒绝。
+The problem area does not simulate training speed, nor does it invent an overall score for candidates. It checks in order whether the two paths belong to the same workload, whether the QLoRA evidence reaches comparable conditions, and whether the result should proceed to delivery, tuning, or rejection.
 
-| 类型 | 函数 | 学习者需要完成的内容 | 测试关注点 |
+| Type | Function | What the learner must complete | Test focus |
 |:---|:---|:---|:---|
-| 辅助函数 | `validate_qlora_candidate` / `validate_budget_and_quality` | 检查字段、数值与预算 | 缺失、非法和非有限值 |
-| TODO 1 | `same_workload_identity` | 比较模型、数据、adapter 与有效 batch 身份 | 单个字段漂移必须阻断比较 |
-| TODO 2 | `candidate_passes_gates` | 将真实证据、低比特生效、质量和容量合成硬门槛 | 估算或单次 smoke 不能进入交付 |
-| TODO 3 | `choose_qlora_action` | 从两条可比较路径的证据决定交付动作 | `accept / tune / reject` 与失败原因 |
+| Helper functions | `validate_qlora_candidate` / `validate_budget_and_quality` | Check fields, values, and budget | Missing, invalid, and non-finite values |
+| TODO 1 | `same_workload_identity` | Compare model, data, adapter, and effective-batch identity | A single drifting field must block the comparison |
+| TODO 2 | `candidate_passes_gates` | Combine real evidence, low-bit activation, quality, and capacity into a hard gate | Estimates or a single smoke run cannot enter delivery |
+| TODO 3 | `choose_qlora_action` | Decide the delivery action from the evidence of two comparable paths | `accept / tune / reject` and failure reasons |
 
 ```python
 from typing import Dict, List
@@ -85,13 +85,13 @@ from typing import Dict, List
 
 
 ```python
-# 题目区只挖空三项选型机制：比较身份、门槛判断与策略决策。
-# 输入校验、失败原因和报告字段由骨架提供；每个 TODO 都能由对应测试独立验证。
+# The problem area blanks out only three selection mechanisms: comparing identity, judging the gate, and making the strategy decision.
+# Input validation, failure reasons, and report fields are provided by the skeleton; each TODO can be verified independently by the corresponding test.
 
 import math
 
 def build_memory_ledger(base_weight_mb: float, trainable_param_mb: float, gradient_mb: float, optimizer_state_mb: float, activation_mb: float, quant_metadata_mb: float = 0.0, peak_memory_mb: float = None, peak_reserved_mb: float = None, evidence: str = 'estimated') -> Dict[str, object]:
-    """汇总训练显存对象，并区分账本估算与 CUDA 峰值。"""
+    """Summarize the training memory objects and distinguish ledger estimates from CUDA peaks."""
     values = {
         'base_weight_mb': base_weight_mb, 'trainable_param_mb': trainable_param_mb,
         'gradient_mb': gradient_mb, 'optimizer_state_mb': optimizer_state_mb,
@@ -111,7 +111,7 @@ def build_memory_ledger(base_weight_mb: float, trainable_param_mb: float, gradie
     return report
 
 def validate_qlora_candidate(candidate: Dict[str, object]) -> List[str]:
-    """检查候选是否具备进入预算筛选的完整测量与证据字段。"""
+    """Check whether the candidate has the complete measurement and evidence fields required for budget screening."""
     errors = []
     required = ('name', 'strategy', 'quantization', 'evidence', 'memory_mb', 'max_micro_batch', 'tokens_per_s', 'val_loss')
     for key in required:
@@ -140,7 +140,7 @@ def validate_qlora_candidate(candidate: Dict[str, object]) -> List[str]:
     return errors
 
 def validate_budget_and_quality(budget: Dict[str, float], quality_floor: Dict[str, float]) -> Dict[str, object]:
-    """检查显存上限、吞吐下限和验证损失上限是否完整。"""
+    """Check whether the memory cap, throughput floor, and validation loss ceiling are complete."""
     required_budget_keys = ['memory_cap_mb', 'min_micro_batch', 'min_tokens_per_s']
     required_quality_keys = ['max_val_loss']
     missing_keys = [key for key in required_budget_keys if key not in budget]
@@ -170,7 +170,7 @@ def validate_budget_and_quality(budget: Dict[str, float], quality_floor: Dict[st
     return {'is_valid': len(missing_keys) == 0, 'missing_keys': missing_keys}
 
 def _candidate_failure_reasons(candidate: Dict[str, object], budget: Dict[str, float], quality_floor: Dict[str, float]) -> List[str]:
-    """给出候选未通过的门槛；报告字段由骨架统一生成。"""
+    """Give the gates the candidate failed; the report fields are generated by the skeleton."""
     reasons = []
     if candidate['memory_mb'] > budget['memory_cap_mb']:
         reasons.append('memory')
@@ -184,44 +184,44 @@ def _candidate_failure_reasons(candidate: Dict[str, object], budget: Dict[str, f
 
 
 def same_workload_identity(baseline: Dict[str, object], candidate: Dict[str, object]) -> bool:
-    """确认两条训练路径只在冻结底座表示上不同。"""
+    """Confirm that the two training paths differ only in the frozen base representation."""
     baseline_identity = baseline.get('identity', {})
     candidate_identity = candidate.get('identity', {})
     required = ('model_commit', 'data_manifest_hash', 'adapter_signature', 'effective_batch', 'max_length', 'update_steps', 'seed_set')
-    # TODO 1（比较身份）：每个必需字段都存在且完全一致，才允许比较两条训练路径。
-    # 变量提示：baseline_identity、candidate_identity、required。
+    # TODO 1 (compare identity): compare the two training paths only when every required field exists and is exactly identical.
+    # Variable hint: baseline_identity, candidate_identity, required.
     raise NotImplementedError('TODO 1：请验证两条路径的 workload identity')
 
 
 def candidate_passes_gates(candidate: Dict[str, object], budget: Dict[str, float], quality_floor: Dict[str, float]) -> bool:
-    """判断候选是否达到进入 GPU 对照的资源与质量门槛。"""
+    """Judge whether the candidate reaches the resource and quality gates for entering the GPU comparison."""
     if validate_qlora_candidate(candidate) or not validate_budget_and_quality(budget, quality_floor)['is_valid']:
         return False
     memory_ok = candidate['memory_mb'] <= budget['memory_cap_mb']
     scale_ok = candidate['max_micro_batch'] >= budget['min_micro_batch']
     throughput_ok = candidate['tokens_per_s'] >= budget['min_tokens_per_s']
     quality_ok = candidate['val_loss'] <= quality_floor['max_val_loss']
-    # TODO 2（候选准入）：只有资源、规模、速度和质量同时通过，候选才可进入 GPU 对照。
-    # 变量提示：memory_ok、scale_ok、throughput_ok、quality_ok。
+    # TODO 2 (candidate admission): the candidate may enter the GPU comparison only when resource, scale, speed, and quality all pass at the same time.
+    # Variable hint: memory_ok, scale_ok, throughput_ok, quality_ok.
     raise NotImplementedError('TODO 2：请判断候选是否通过四项门槛')
 
 
 def candidate_rank_key(candidate: Dict[str, object]) -> tuple[float, float, float, float]:
-    """定义可行候选的比较顺序：更省显存，再更大可行规模、更高吞吐和更低损失。"""
+    """Define the comparison order for feasible candidates: less memory first, then larger feasible scale, higher throughput, and lower loss."""
     return (candidate['memory_mb'], -candidate['max_micro_batch'], -candidate['tokens_per_s'], candidate['val_loss'])
 
 
 def choose_qlora_action(summary: Dict[str, object]) -> str:
-    """根据身份、实测证据和 QLoRA 候选状态选择交付动作。"""
+    """Choose the delivery action based on identity, measured evidence, and the QLoRA candidate state."""
     qlora_evaluation = summary.get('qlora_evaluation')
-    # TODO 3（交付决策）：没有可行候选 -> reject；身份不一致或不是配对 GPU 实测 -> tune；
-    # QLoRA 可行、低比特已生效且资源最优 -> accept；其余 -> tune。
-    # 变量提示：summary['feasible_count']、summary['identity_match']、summary['best_strategy']、qlora_evaluation。
+    # TODO 3 (delivery decision): no feasible candidate -> reject; identity mismatch or not a paired GPU measurement -> tune;
+    # QLoRA feasible, low bit active, and resource-optimal -> accept; otherwise -> tune.
+    # Variable hint: summary['feasible_count'], summary['identity_match'], summary['best_strategy'], qlora_evaluation.
     raise NotImplementedError('TODO 3：请完成 QLoRA 策略决策')
 
 
 def evaluate_qlora_candidate(candidate: Dict[str, object], budget: Dict[str, float], quality_floor: Dict[str, float]) -> Dict[str, object]:
-    """调用门槛机制，并由骨架生成候选评估记录。"""
+    """Invoke the gate mechanism; the skeleton generates the candidate evaluation record."""
     errors = validate_qlora_candidate(candidate)
     if errors:
         raise ValueError(f'非法 QLoRA 候选 {candidate.get("name", "unknown")}: {errors}')
@@ -237,7 +237,7 @@ def evaluate_qlora_candidate(candidate: Dict[str, object], budget: Dict[str, flo
 
 
 def summarize_low_resource_candidates(candidates: List[Dict[str, object]], budget: Dict[str, float], quality_floor: Dict[str, float]) -> Dict[str, object]:
-    """汇总低比特训练候选并保留 QLoRA 对照结果；报告字段由骨架提供。"""
+    """Summarize low-bit training candidates and keep the QLoRA comparison result; report fields are provided by the skeleton."""
     if not validate_budget_and_quality(budget, quality_floor)['is_valid']:
         raise ValueError('非法预算或质量门槛')
     evaluations = [evaluate_qlora_candidate(candidate, budget, quality_floor) for candidate in candidates]
@@ -270,7 +270,7 @@ def summarize_low_resource_candidates(candidates: List[Dict[str, object]], budge
 
 
 def decide_qlora_project(summary: Dict[str, object]) -> Dict[str, object]:
-    """将策略机制转换成项目报告；这部分不是题目挖空。"""
+    """Turn the strategy mechanism into a project report; this part is not a problem blank."""
     decision = choose_qlora_action(summary)
     details = {
         'accept': ('qlora_is_best_feasible_option', 'promote_to_training_run'),
@@ -284,8 +284,8 @@ def decide_qlora_project(summary: Dict[str, object]) -> Dict[str, object]:
 
 
 ```python
-# 测试目标：分别验证门槛组合、候选排序和项目决策；最后再检查完整链路。
-# 这些测试复用题目区的输入契约与结果接口，不依赖 GPU 或真实模型加载。
+# Test targets: verify the gate combination, the candidate ranking, and the project decision separately; finally check the complete chain.
+# These tests reuse the input contract and result interface of the problem area and do not depend on a GPU or real model loading.
 
 def _budget():
     return {'memory_cap_mb': 12000.0, 'min_micro_batch': 1, 'min_tokens_per_s': 18.0}
@@ -399,7 +399,7 @@ def test_qlora_fail_closed_boundaries():
 test_qlora_fail_closed_boundaries()
 
 def _load_visible_run_gate():
-    """仅编译页面纯函数，禁止执行 GPU、导出和结果登记单元。"""
+    """Compile only the page's pure functions; do not execute the GPU, export, or result-registration cells."""
     import ast
     import json
     from pathlib import Path
@@ -436,16 +436,16 @@ test_visible_qlora_comparison_gate()
 
 🛑 **STOP HERE** 🛑
 
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 
 ```python
 import math
 
 def build_memory_ledger(base_weight_mb: float, trainable_param_mb: float, gradient_mb: float, optimizer_state_mb: float, activation_mb: float, quant_metadata_mb: float = 0.0, peak_memory_mb: float = None, peak_reserved_mb: float = None, evidence: str = 'estimated') -> Dict[str, object]:
-    """汇总训练显存对象，并区分估算值与 CUDA 峰值。"""
+    """Summarize the training memory objects and distinguish estimates from CUDA peaks."""
     values = {
         'base_weight_mb': base_weight_mb, 'trainable_param_mb': trainable_param_mb,
         'gradient_mb': gradient_mb, 'optimizer_state_mb': optimizer_state_mb,
@@ -465,7 +465,7 @@ def build_memory_ledger(base_weight_mb: float, trainable_param_mb: float, gradie
     return report
 
 def validate_qlora_candidate(candidate: Dict[str, object]) -> List[str]:
-    """检查候选是否具备进入预算筛选的完整测量与证据字段。"""
+    """Check whether the candidate has the complete measurement and evidence fields required for budget screening."""
     errors = []
     required = ('name', 'strategy', 'quantization', 'evidence', 'memory_mb', 'max_micro_batch', 'tokens_per_s', 'val_loss')
     for key in required:
@@ -494,7 +494,7 @@ def validate_qlora_candidate(candidate: Dict[str, object]) -> List[str]:
     return errors
 
 def validate_budget_and_quality(budget: Dict[str, float], quality_floor: Dict[str, float]) -> Dict[str, object]:
-    """检查显存、可行规模、吞吐和验证损失门槛是否完整。"""
+    """Check whether the memory, feasible-scale, throughput, and validation-loss gates are complete."""
     required_budget_keys = ['memory_cap_mb', 'min_micro_batch', 'min_tokens_per_s']
     required_quality_keys = ['max_val_loss']
     missing_keys = [key for key in required_budget_keys if key not in budget]
@@ -524,7 +524,7 @@ def validate_budget_and_quality(budget: Dict[str, float], quality_floor: Dict[st
     return {'is_valid': len(missing_keys) == 0, 'missing_keys': missing_keys}
 
 def _candidate_failure_reasons(candidate: Dict[str, object], budget: Dict[str, float], quality_floor: Dict[str, float]) -> List[str]:
-    """给出候选未通过的门槛；报告字段由骨架统一生成。"""
+    """Give the gates the candidate failed; the report fields are generated by the skeleton."""
     reasons = []
     if candidate['memory_mb'] > budget['memory_cap_mb']:
         reasons.append('memory')
@@ -538,36 +538,36 @@ def _candidate_failure_reasons(candidate: Dict[str, object], budget: Dict[str, f
 
 
 def same_workload_identity(baseline: Dict[str, object], candidate: Dict[str, object]) -> bool:
-    """确认两条训练路径只在冻结底座表示上不同。"""
+    """Confirm that the two training paths differ only in the frozen base representation."""
     baseline_identity = baseline.get('identity', {})
     candidate_identity = candidate.get('identity', {})
     required = ('model_commit', 'data_manifest_hash', 'adapter_signature', 'effective_batch', 'max_length', 'update_steps', 'seed_set')
-    # TODO 1（比较身份）：所有身份字段存在且完全一致才允许比较。
+    # TODO 1 (compare identity): comparison is allowed only when all identity fields exist and are exactly identical.
     return all(baseline_identity.get(key) not in (None, '', [], {}) and baseline_identity.get(key) == candidate_identity.get(key) for key in required)
 
 
 def candidate_passes_gates(candidate: Dict[str, object], budget: Dict[str, float], quality_floor: Dict[str, float]) -> bool:
-    """判断候选是否达到进入 GPU 对照的资源与质量门槛。"""
+    """Judge whether the candidate reaches the resource and quality gates for entering the GPU comparison."""
     if validate_qlora_candidate(candidate) or not validate_budget_and_quality(budget, quality_floor)['is_valid']:
         return False
     memory_ok = candidate['memory_mb'] <= budget['memory_cap_mb']
     scale_ok = candidate['max_micro_batch'] >= budget['min_micro_batch']
     throughput_ok = candidate['tokens_per_s'] >= budget['min_tokens_per_s']
     quality_ok = candidate['val_loss'] <= quality_floor['max_val_loss']
-    # TODO 2（候选准入）：资源、规模、速度和质量同时通过，候选才可进入 GPU 对照。
+    # TODO 2 (candidate admission): only when resource, scale, speed, and quality all pass may the candidate enter the GPU comparison.
     return memory_ok and scale_ok and throughput_ok and quality_ok
 
 
 def candidate_rank_key(candidate: Dict[str, object]) -> tuple[float, float, float, float]:
-    """定义可行候选的比较顺序：更省显存，再更大可行规模、更高吞吐和更低损失。"""
-    # 只对已通过硬门槛的候选使用该稳定排序。
+    """Define the comparison order for feasible candidates: less memory first, then larger feasible scale, higher throughput, and lower loss."""
+    # Use this stable ordering only for candidates that already passed the hard gates.
     return (candidate['memory_mb'], -candidate['max_micro_batch'], -candidate['tokens_per_s'], candidate['val_loss'])
 
 
 def choose_qlora_action(summary: Dict[str, object]) -> str:
-    """根据身份、实测证据和 QLoRA 候选状态选择交付动作。"""
+    """Choose the delivery action based on identity, measured evidence, and the QLoRA candidate state."""
     qlora_evaluation = summary.get('qlora_evaluation')
-    # TODO 3（交付决策）：估算或单次 smoke 只能保留为 tune，不能写成选型结论。
+    # TODO 3 (delivery decision): estimates or a single smoke run can only remain as tune and cannot be written as a selection conclusion.
     if summary['feasible_count'] == 0:
         return 'reject'
     if not summary.get('pair_complete') or summary.get('baseline_evidence_level') != 'real_gpu_paired_repeat' or summary.get('qlora_quantization') != 'nf4':
@@ -580,7 +580,7 @@ def choose_qlora_action(summary: Dict[str, object]) -> str:
 
 
 def evaluate_qlora_candidate(candidate: Dict[str, object], budget: Dict[str, float], quality_floor: Dict[str, float]) -> Dict[str, object]:
-    """调用门槛机制，并由骨架生成候选评估记录。"""
+    """Invoke the gate mechanism; the skeleton generates the candidate evaluation record."""
     errors = validate_qlora_candidate(candidate)
     if errors:
         raise ValueError(f'非法 QLoRA 候选 {candidate.get("name", "unknown")}: {errors}')
@@ -596,7 +596,7 @@ def evaluate_qlora_candidate(candidate: Dict[str, object], budget: Dict[str, flo
 
 
 def summarize_low_resource_candidates(candidates: List[Dict[str, object]], budget: Dict[str, float], quality_floor: Dict[str, float]) -> Dict[str, object]:
-    """汇总低比特训练候选并保留 QLoRA 对照结果；报告字段由骨架提供。"""
+    """Summarize low-bit training candidates and keep the QLoRA comparison result; report fields are provided by the skeleton."""
     if not validate_budget_and_quality(budget, quality_floor)['is_valid']:
         raise ValueError('非法预算或质量门槛')
     evaluations = [evaluate_qlora_candidate(candidate, budget, quality_floor) for candidate in candidates]
@@ -629,7 +629,7 @@ def summarize_low_resource_candidates(candidates: List[Dict[str, object]], budge
 
 
 def decide_qlora_project(summary: Dict[str, object]) -> Dict[str, object]:
-    """将策略机制转换成项目报告；这部分不是题目挖空。"""
+    """Turn the strategy mechanism into a project report; this part is not a problem blank."""
     decision = choose_qlora_action(summary)
     details = {
         'accept': ('qlora_is_best_feasible_option', 'promote_to_training_run'),
@@ -641,60 +641,60 @@ def decide_qlora_project(summary: Dict[str, object]) -> Dict[str, object]:
 
 ```
 
-### 解析
+### Analysis
 
-题目区的三处 TODO 分别对应项目比较中的身份、准入和交付判断；字段校验、失败原因和报告结构由骨架提供。
+The three TODOs in the problem area correspond to the identity, admission, and delivery judgments in the project comparison; field validation, failure reasons, and the report structure are provided by the skeleton.
 
-**TODO 1：比较身份一致性**
+**TODO 1: Compare identity consistency**
 
-- 两条路径必须使用相同模型提交、数据 manifest、LoRA 配置、有效 batch、长度、更新步数与种子组。
-- 任一字段漂移都会改变训练语义或 workload，因此不能把测量差异归因于 NF4。
+- The two paths must use the same model commit, data manifest, LoRA config, effective batch, length, update steps, and seed set.
+- Any drifting field changes the training semantics or the workload, so a measurement difference cannot be attributed to NF4.
 
-**TODO 2：候选准入**
+**TODO 2: Candidate admission**
 
-- 显存、可行 micro-batch、吞吐和验证质量必须同时通过，候选才值得进入 GPU 配对复测。
-- 这里的通过只代表“可以测”；最终 GPU 交付仍要求低比特路径生效、配对重复和 artifact 证据；CPU 简化摘要不核验磁盘 artifact。
+- Memory, feasible micro-batch, throughput, and validation quality must all pass at the same time before the candidate is worth entering the paired GPU re-measurement.
+- Passing here only means "can be measured"; final GPU delivery still requires the low-bit path to be active, repeated pairing, and artifact evidence; the simplified CPU summary does not verify on-disk artifacts.
 
-**TODO 3：QLoRA 交付决策**
+**TODO 3: QLoRA delivery decision**
 
-- 没有可行候选时 `reject`；身份不一致、仅有估算或单次 smoke 时 `tune`；只有 QLoRA 通过配对 GPU 重复、低比特已生效且资源最优时才 `accept`。
-- `tune` 的下一步是补齐身份、容量、重复或量化路径证据，而不是直接扩大结论。
+- `reject` when there is no feasible candidate; `tune` when the identity does not match or when there are only estimates or a single smoke run; `accept` only when QLoRA passes paired GPU repeats, the low bit is active, and the resources are optimal.
+- The next step for `tune` is to fill in identity, capacity, repeat, or quantization-path evidence, not to widen the conclusion directly.
 
-同策略重复候选或同名候选不能用 first-match 静默选取；最终配对采用必须具有唯一 LoRA 与 QLoRA、双侧配对实测标签和真实 NF4 状态。容量采用与速度采用是不同判断，不能以资源排序替代速度收益。
+Repeated candidates of the same strategy or candidates with the same name cannot be silently picked by first match; the final paired adoption must have a unique LoRA and QLoRA, paired measured labels on both sides, and a real NF4 state. Capacity adoption and speed adoption are different judgments, and a resource ranking cannot replace the speed benefit.
 
-### Step 5：QLoRA 配对 GPU 实验与低资源交付
+### Step 5: QLoRA paired GPU experiment and low-resource delivery
 
-#### 5.1 运行意图与配置
+#### 5.1 Run intent and configuration
 
-使用[后训练 Quickstart 的 Q-QLORA 环境](../topic_discussion/post_training_optimization/quickstart.md)，需要 NVIDIA GPU 和 bitsandbytes。先用 `prepare` 核对合同与来源，再以唯一标签运行 `measure`；完成后用 `close` 读取并登记。准备和登记阶段不加载模型、不占用GPU。
+Use the [Q-QLORA environment from the post-training Quickstart](../topic_discussion/post_training_optimization/quickstart.md), which requires an NVIDIA GPU and bitsandbytes. First use `prepare` to verify the contract and provenance, then run `measure` with a unique label; once done, use `close` to read and register. The preparation and registration stages do not load models or occupy the GPU.
 
-本实验读取 64 节已经准入的数据快照，按同一模型提交、数据切分、LoRA 配置、有效 batch、训练步数和随机种子，配对比较 BF16 LoRA 与 NF4 QLoRA。容量阶梯单独回答能否扩大 micro-batch，不能替代固定 workload 的质量比较。
+This experiment reads the data snapshot already admitted in section 64 and compares BF16 LoRA with NF4 QLoRA in pairs under the same model commit, data split, LoRA config, effective batch, training steps, and random seeds. The capacity ladder separately answers whether the micro-batch can be enlarged and cannot replace the fixed-workload quality comparison.
 
-| 实验要素 | LoRA baseline | QLoRA candidate |
+| Experiment element | LoRA baseline | QLoRA candidate |
 |---|---|---|
-| 模型、数据与适配器 | 固定提交与 64 节切分；同一 LoRA 配置 | 与 baseline 相同 |
-| 固定训练条件 | effective batch、seq_len、steps、seeds 固定 | 与 baseline 相同 |
-| 主要变化变量 | BF16 冻结底座 | NF4 + double quant 冻结底座 |
-| 配对证据 | 峰值显存、步时、监督词元/s、独立评测 loss | 与 baseline 对照 |
+| Model, data, and adapter | Fixed commit and section-64 split; same LoRA config | Same as the baseline |
+| Fixed training conditions | effective batch, seq_len, steps, seeds fixed | Same as the baseline |
+| Main changed variable | BF16 frozen base | NF4 + double quant frozen base |
+| Paired evidence | Peak memory, step time, supervised tokens/s, independent evaluation loss | Compared against the baseline |
 
-![QLoRA GPU 复测流程](../public/02_PyTorch_Algorithms/65_qlora_gpu_experiment_flow.svg)
+![QLoRA GPU re-measurement flow](../public/02_PyTorch_Algorithms/65_qlora_gpu_experiment_flow.svg)
 
-| 层级 | CPU 验证 | 真实实验补充 | 交付边界 |
+| Layer | CPU verification | Real-experiment supplement | Delivery boundary |
 |---|---|---|---|
-| 选型 | 身份、数值门槛、候选唯一性与证据状态 | 配对训练、独立评测、显存及容量阶梯 | 来源清单，不是 62 当前入口可直接读取的 SFT 基线 |
+| Selection | Identity, numeric gates, candidate uniqueness, and evidence state | Paired training, independent evaluation, memory and capacity ladder | Provenance manifest, not the SFT baseline that the current section-62 entry can read directly |
 
-Q-QLORA 环境与单卡硬件要求见[后训练 Quickstart](../topic_discussion/post_training_optimization/quickstart.md)。本页现有 dry_run / real_gpu 入口尚未拆为 prepare / collect / close；dry_run 仅适合预检，5.6 当前仍可能从已有证据写结果，不应视为全流程无副作用阶段。
+The Q-QLORA environment and single-GPU hardware requirements are described in the [post-training Quickstart](../topic_discussion/post_training_optimization/quickstart.md). The current dry_run / real_gpu entry of this page has not yet been split into prepare / collect / close; dry_run is only suitable for pre-checks, and 5.6 may currently still write results from existing evidence, so it should not be regarded as a side-effect-free stage of the whole flow.
 
 
 ```python
-RUN_LABEL = "replace_with_unique_label"  # 测量或登记前设置唯一标签。
-RUN_STAGE = "prepare"  # prepare：只读准备；measure：配对训练；close：读取并登记。
+RUN_LABEL = "replace_with_unique_label"  # Set a unique label before measuring or registering.
+RUN_STAGE = "prepare"  # prepare: read-only preparation; measure: paired training; close: read and register.
 
 ```
 
-#### 5.2 环境与数据预检
+#### 5.2 Environment and data pre-check
 
-从注册表加载[固定实验合同](../../benchmarks/contracts/qlora_selection_v2.json)，核对64节数据清单的SHA256、模型提交、切分成员与长度。只有测量阶段检查 `Q-QLORA` 的训练依赖和GPU；同名结果或适配器目录已存在时，改用新标签，已有完整原始记录则进入登记阶段。
+Load the [fixed experiment contract](../../benchmarks/contracts/qlora_selection_v2.json) from the registry and verify the SHA256 of the section-64 data manifest, the model commit, the split members, and the lengths. Only the measurement stage checks the training dependencies and GPU of `Q-QLORA`; when a result or adapter directory with the same name already exists, switch to a new label, and when a complete raw record already exists, move on to the registration stage.
 
 
 ```python
@@ -743,20 +743,20 @@ print({"stage": RUN_STAGE, "profile": CONTRACT["environment_profile"], "raw_resu
 
 ```
 
-#### 5.3 固定配对条件与指标
+#### 5.3 Fixed pairing conditions and metrics
 
-同一随机种子对应两条训练路径，配对顺序在种子间交替。两侧都关闭梯度检查点；QLoRA仍使用k-bit训练准备，包括部分非量化参数的精度处理，所以测量比较的是完整训练流程。容量阶梯扩大micro-batch时也改变有效batch，独立于固定负载的质量与速度比较。
+The same random seed corresponds to the two training paths, and the pairing order alternates across seeds. Both sides disable gradient checkpointing; QLoRA still uses k-bit training preparation, including precision handling for some non-quantized parameters, so the measurement compares the complete training flow. When the capacity ladder enlarges the micro-batch it also changes the effective batch, independent of the fixed-workload quality and speed comparison.
 
-监督词元吞吐使用实际训练批次中移位后、未被忽略的标签数，除以同步边界之间的训练总时长。计时包含Trainer训练启动和计数开销，排除独立评测和导出；峰值显存覆盖训练与评测。评测每批一条样本，先求每条回答的平均token loss，再对样本等权平均。
+Supervised-token throughput uses the number of shifted, non-ignored labels in the batches actually consumed for training, divided by the total training duration between synchronization boundaries. Timing includes Trainer training startup and counting overhead and excludes independent evaluation and export; peak memory covers training and evaluation. Evaluation uses one sample per batch, first averaging the token loss of each response, then averaging equally over samples.
 
-| 对象 | 固定条件 | 读取时检查 |
+| Object | Fixed condition | Check when reading |
 | --- | --- | --- |
-| 配对训练 | 模型、数据、LoRA配置、步数和种子 | 两侧成员齐全，预算匹配 |
-| 低比特路径 | NF4与double quant，梯度检查点关闭 | 4-bit实际激活 |
-| 实际吞吐 | Trainer消费批次的监督标签计数 | 计数、训练时长和吞吐相互一致 |
-| 独立评测 | 同一切分，每批一条 | 损失分母一致、指标有限 |
-| 容量阶梯 | 固定档位和短训步数 | 按序完成，或最后一档记录OOM |
-| 适配器 | 每个配对成员独立保存 | 路径、种子和目录哈希匹配 |
+| Paired training | Model, data, LoRA config, steps, and seeds | Members complete on both sides, budgets match |
+| Low-bit path | NF4 and double quant, gradient checkpointing disabled | 4-bit actually active |
+| Actual throughput | Supervised label count of the batches the Trainer consumes | Count, training duration, and throughput are mutually consistent |
+| Independent evaluation | Same split, one sample per batch | Consistent loss denominator, finite metrics |
+| Capacity ladder | Fixed rungs and short training steps | Completed in order, or OOM recorded at the last rung |
+| Adapter | Each pair member saved independently | Path, seed, and directory hash match |
 
 
 ```python
@@ -782,7 +782,7 @@ SAVE_ARTIFACTS = True
 LOCAL_FILES_ONLY = False
 CONTRACT_SHA256 = hashlib.sha256(project_runtime.json_record_bytes(CONTRACT)).hexdigest()
 
-# 5.2：只检查环境和依赖；不会下载模型或启动训练。
+# 5.2: check only the environment and dependencies; no model is downloaded and no training is started.
 def _package_version(name):
     try:
         return metadata.version(name)
@@ -809,14 +809,14 @@ def _environment_snapshot(torch):
     }
 
 
-# 5.3：从 64 节准入清单重建数据，并定义一组可复跑的训练。
+# 5.3: rebuild the data from the section-64 admission manifest and define one set of re-runnable training runs.
 def _record_sample_id(record):
     from tools.post_training_project_runtime import normalized_text, stable_text_hash
     return stable_text_hash((normalized_text(record.get('instruction')), normalized_text(record.get('input')), normalized_text(record.get('output'))))
 
 
 def load_admitted_workload():
-    """按 64 节登记的源索引与样本 ID 重建本项目的固定子 workload。"""
+    """Rebuild this project's fixed sub-workload from the source indices and sample IDs registered in section 64."""
     from datasets import load_dataset
     manifest = project_runtime.read_lora_data_manifest(REPO_ROOT, CONTRACT)
     if manifest.get('decision') != 'accept':
@@ -946,7 +946,7 @@ def summarize_variant(reports):
     }
 
 def _compare_reports(baseline, candidate, scale_probe):
-    # 校验读取到的事实；容量路线也不能绕过 NaN/Inf、缺失对照或重复候选。
+    # Validate the facts that were read; the capacity route also cannot bypass NaN/Inf, a missing comparison, or duplicate candidates.
     import math
     metric_keys = ('val_loss_median', 'peak_memory_mb_median', 'step_time_s_median', 'supervised_tokens_per_s_median')
     finite_metrics = all(type(report.get(key)) in (int, float) and math.isfinite(report[key]) and report[key] >= 0 for report in (baseline, candidate) for key in metric_keys)
@@ -1017,12 +1017,12 @@ print({"workload": WORKLOAD, "gates": CONTRACT["gates"], "preparation": CONTRACT
 
 ```
 
-#### 5.4 执行训练并保存 JSON
+#### 5.4 Run training and save the JSON
 
-每个 seed 依次运行 LoRA baseline 与 QLoRA candidate，保证数据、步数和随机性一一对应。完成三组配对后，再用一个固定 seed 跑容量阶梯；OOM 是容量证据，不会覆盖已完成的质量比较。
+For each seed, run the LoRA baseline and the QLoRA candidate in order, so that data, steps, and randomness correspond one to one. After the three pairs are complete, run the capacity ladder with one fixed seed; OOM is capacity evidence and does not overwrite the completed quality comparison.
 
 ```python
-# 5.4：按同一上游快照运行 3 个种子的 LoRA / QLoRA 配对重复。
+# 5.4: run LoRA / QLoRA paired repeats for 3 seeds on the same upstream snapshot.
 if RUN_STAGE == 'measure':
     collisions = [path for path in (RAW_RESULT_PATH, RESULT_PATH, ARTIFACT_MANIFEST_PATH) if path.exists()]
     if collisions:
@@ -1089,9 +1089,9 @@ else:
 
 ```
 
-#### 5.5 读取并核对配对记录
+#### 5.5 Read and verify the paired records
 
-重新读取原始记录，核对运行标签、合同、上游数据、两侧种子矩阵和逐成员指标，再由逐成员记录重算中位数。实际监督词元数、训练时长、吞吐与适配器目录哈希逐项核对；本阶段只读，不生成来源清单。
+Re-read the raw record, verify the run label, contract, upstream data, both seed matrices, and per-member metrics, then recompute the medians from the per-member records. The actual supervised token count, training duration, throughput, and adapter directory hashes are checked item by item; this stage is read-only and does not generate the provenance manifest.
 
 
 ```python
@@ -1105,29 +1105,29 @@ else:
 
 ```
 
-#### 5.6 解释结果与形成决策
+#### 5.6 Interpret the results and form a decision
 
-`close` 重新核对原始记录后，保存比较报告和登记回执；选型通过才生成训练来源清单。相同内容可重复登记，缺失文件可补齐，已有不同内容时停止。速度优先时要求控制步时回退；容量受限路径则要求质量通过、显存下降且容量扩大。
+After `close` re-checks the raw record, it saves the comparison report and the registration receipt; the training provenance manifest is generated only when the selection passes. Identical content can be registered repeatedly, missing files can be filled in, and the process stops when different content already exists. A speed-first path requires the step-time regression to be controlled; a capacity-limited path requires passing quality, lower memory, and expanded capacity.
 
-以下表格保留历史协议结果。新v2协议修正了实际监督词元计数、评测批大小和梯度检查点控制，尚未采集新的GPU结果，不能直接沿用历史通过结论。
+The table below keeps the historical protocol results. The new v2 protocol fixes the actual supervised token count, the evaluation batch size, and the gradient checkpointing control; no new GPU results have been collected yet, so the historical pass conclusion cannot be carried over directly.
 
-| 决策项 | `rtx5070ti_qlora_15b_capacity_v1` 实测证据 | 结果 | 使用条件 |
+| Decision item | Measured evidence for `rtx5070ti_qlora_15b_capacity_v1` | Result | Conditions of use |
 |:---|:---|:---|:---|
-| 配对与身份 | 三个共享随机种子；64 的 1.5B 数据清单、模型提交和 LoRA 配置一致 | 通过 | 不与 0.5B LoRA 选型混合比较 |
-| 显存与容量 | QLoRA 中位峰值分配显存 4,572.63 MiB，对照为 5,968.06 MiB（低 23.4%）；最大 micro-batch 4 → 8 | 通过 | 目标是扩大可行 batch 时可采用 |
-| 质量与速度 | 验证损失差 +0.0386，处于 0.1 容忍带内；中位步时 +65.2% | 质量通过，速度未通过 | 速度敏感负载继续使用 BF16 LoRA |
-| 项目决策 | NF4 状态、adapter 哈希、容量阶梯和三种子证据完整 | `accept` | 仅作为 1.5B、12 GB、容量受限训练路径 |
+| Pairing and identity | Three shared random seeds; the section-64 1.5B data manifest, model commit, and LoRA config are identical | pass | Do not mix with the 0.5B LoRA selection comparison |
+| Memory and capacity | QLoRA median peak allocated memory 4,572.63 MiB versus 5,968.06 MiB for the baseline (23.4% lower); maximum micro-batch 4 → 8 | pass | Adopt when the goal is to expand the feasible batch |
+| Quality and speed | Validation loss difference +0.0386, within the 0.1 tolerance band; median step time +65.2% | quality pass, speed fail | Speed-sensitive workloads keep using BF16 LoRA |
+| Project decision | NF4 state, adapter hashes, capacity ladder, and three-seed evidence complete | `accept` | Only as a 1.5B, 12 GB, capacity-limited training path |
 
-**当前登记结果**
+**Current registration result**
 
-| 字段 | 登记内容 |
+| Field | Registration content |
 | --- | --- |
-| 项目与标签 | 65 节 QLoRA 容量选型；`rtx5070ti_qlora_15b_capacity_v1` |
-| 运行条件 | RTX 5070 Ti Laptop GPU；Qwen2.5-1.5B；BF16 LoRA 与 NF4 QLoRA 三种子配对 |
-| 原始证据 | [选型结果](../../benchmarks/results/65_qlora_selection/qlora_selection_rtx5070ti_qlora_15b_capacity_v1.json) |
-| 正式证据 | 选型结果内保存质量、步时、显存、容量阶梯和 NF4 状态 |
-| 清单与交接 | [产物清单](../../benchmarks/results/65_qlora_selection/qlora_artifact_manifest_rtx5070ti_qlora_15b_capacity_v1.json)；本地 adapters 由清单记录 |
-| 结论 | `accept`：仅用于 1.5B、12 GB、容量受限路径；速度敏感负载保留 BF16 LoRA |
+| Project and label | Section 65 QLoRA capacity selection; `rtx5070ti_qlora_15b_capacity_v1` |
+| Run conditions | RTX 5070 Ti Laptop GPU; Qwen2.5-1.5B; BF16 LoRA and NF4 QLoRA three-seed pairing |
+| Raw evidence | [Selection result](../../benchmarks/results/65_qlora_selection/qlora_selection_rtx5070ti_qlora_15b_capacity_v1.json) |
+| Formal evidence | The selection result stores quality, step time, memory, capacity ladder, and NF4 state |
+| Manifest and handoff | [Artifact manifest](../../benchmarks/results/65_qlora_selection/qlora_artifact_manifest_rtx5070ti_qlora_15b_capacity_v1.json); local adapters are recorded by the manifest |
+| Conclusion | `accept`: only for the 1.5B, 12 GB, capacity-limited path; speed-sensitive workloads keep BF16 LoRA |
 
 ```python
 if RUN_STAGE == "close":
@@ -1141,11 +1141,11 @@ else:
 
 ```
 
-## 相关阅读
+## Related Reading
 
-以下资料按“低比特微调论文 → 开源实现 → 量化部署项目”排列，用于把预算、质量和低比特 kernel 约束连接到真实部署。
+The following materials are ordered as "low-bit fine-tuning papers → open-source implementations → quantized deployment projects", to connect budget, quality, and low-bit kernel constraints to real deployment.
 
-- [QLoRA 原论文：Efficient Finetuning of Quantized Language Models](https://arxiv.org/abs/2305.14314)
-- [bitsandbytes 官方仓库](https://github.com/bitsandbytes-foundation/bitsandbytes)
-- [67. Quantized Inference and Deployment | 量化推理与部署](./67_Quantized_Inference_and_Deployment.md)
-- [76. Activation Checkpoint Offload Benchmark | 显存策略与预算敏感性](./76_Activation_Checkpoint_Offload_Benchmark.md)
+- [QLoRA original paper: Efficient Finetuning of Quantized Language Models](https://arxiv.org/abs/2305.14314)
+- [bitsandbytes official repository](https://github.com/bitsandbytes-foundation/bitsandbytes)
+- [67. Quantized Inference and Deployment](./67_Quantized_Inference_and_Deployment.md)
+- [76. Activation Checkpoint Offload Benchmark](./76_Activation_Checkpoint_Offload_Benchmark.md)

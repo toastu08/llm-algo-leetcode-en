@@ -1,6 +1,6 @@
 # 69. Prefix Caching Benchmark | 前缀缓存基准
 
-**难度：** Hard | **环境：** [CPU 主线，GPU 可选](#runtime-environment) | **标签：** `推理优化`、`前缀缓存`、`基准对比` | **目标人群：** 理解缓存复用、需要比较服务方案的学习者
+**Difficulty:** Hard | **Environment:** [CPU mainline, GPU optional](#runtime-environment) | **Tags:** `inference optimization`, `prefix cache`, `benchmark comparison` | **Audience:** learners who understand cache reuse and need to compare serving options
 
 > 🚀 **云端运行环境**
 >
@@ -10,80 +10,80 @@
 > [![Open In Studio](https://img.shields.io/badge/Open%20In-ModelScope-blueviolet?logo=alibabacloud)](https://modelscope.cn/my/mynotebook) *(国内推荐：魔搭社区免费实例)*
 
 
-## 本节导读
+## Section Guide
 
-重复的系统提示可能省下大量预填充，也可能因为实际命中不足而没有收益。保留更多缓存还会占用容量，影响新请求。要判断是否开启缓存，需要把同一请求集合在关闭和开启缓存时的表现放在一起，而不是只看命中率。
+A repeated system prompt may save a large amount of prefill, or it may yield no benefit because actual hits are insufficient. Retaining more cache also consumes capacity and affects new requests. To decide whether to enable caching, you need to place the performance of the same request set with caching off and on side by side, rather than looking only at the hit rate.
 
-本项目从缓存身份、连续命中和容量记录出发，核对真实复用、请求完成、输出等价性与延迟收益，得到固定请求分布下的候选决策。
+This project starts from cache identity, continuous hits, and capacity records, checks real reuse, request completion, output equivalence, and latency benefit, and obtains a candidate decision under a fixed request distribution.
 
-**关键词：** 缓存身份、连续前缀、命中率、首词元延迟、输出等价性
+**Keywords:** cache identity, continuous prefix, hit rate, time to first token, output equivalence
 
 <a id="runtime-environment"></a>
 
-## 运行环境
+## Runtime Environment
 
-- **基础练习：** 使用 [BASE-CPU](../guide.md#base-cpu)，验证缓存身份、前缀键和采用规则。
-- **真实服务实验：** 使用 [INF-VLLM-011-CU128](../topic_discussion/inference_optimization/quickstart.md#inf-vllm-quickstart)，模型与请求集见 5.1。
+- **Basic exercises:** use [BASE-CPU](../guide.md#base-cpu) to verify cache identity, prefix keys, and adoption rules.
+- **Real serving experiments:** use [INF-VLLM-011-CU128](../topic_discussion/inference_optimization/quickstart.md#inf-vllm-quickstart); see 5.1 for the model and request set.
 
-## 前置阅读
+## Prerequisite Reading
 
-先区分可复用的逻辑前缀与实际占用的缓存块，再比较命中能否转成请求收益。
+First distinguish the logical prefix that can be reused from the cache blocks actually occupied, then compare whether hits can translate into request benefit.
 
-- [前缀匹配与复用](./24_Prefix_Cache_Matching_and_Reuse.md)：可命中范围与未命中后缀。
-- [分页注意力](./22_vLLM_PagedAttention.md)：块粒度、尾块余量与物理容量。
-- [推理性能对比](./66_Inference_Performance_Comparison.md)：请求配对、首词元延迟与吞吐口径。
+- [Prefix Matching and Reuse](./24_Prefix_Cache_Matching_and_Reuse.md): the hittable range and the unhit suffix.
+- [PagedAttention](./22_vLLM_PagedAttention.md): block granularity, tail-block slack, and physical capacity.
+- [Inference Performance Comparison](./66_Inference_Performance_Comparison.md): request pairing, time to first token, and throughput basis.
 
-## Step 1：从共享请求到缓存开关的配对比较
+## Step 1: From shared requests to a paired comparison of the cache switch
 
-前缀缓存复用的是已经计算出的 K/V，不是相同文本的任意片段。模型权重、分词结果、聊天模板、适配器、位置和注意力配置、缓存精度与访问权限共同限定可共享的状态，称为缓存命名空间。请求开头词元相同且计算条件一致，才有复用机会。
+Prefix caching reuses K/V that has already been computed, not any fragment of identical text. Model weights, tokenization results, chat templates, adapters, position and attention configuration, cache precision, and access permissions jointly define the shareable state, called the cache namespace. Only when the leading tokens of a request are the same and the computation conditions are consistent is there an opportunity for reuse.
 
-先固定共享前缀请求集，把关闭缓存作为基线、开启缓存作为候选，再核对后端记录与输出。首词元延迟（TTFT）表示从请求发出到首个内容词元到达的时间；跳过重复预填充可能缩短它，但排队、后缀计算和输出收尾仍需分别观察。
+First fix the shared-prefix request set, treat caching off as the baseline and caching on as the candidate, then check backend records and output. Time to first token (TTFT) denotes the time from when a request is issued to when the first content token arrives; skipping repeated prefill may shorten it, but queuing, suffix computation, and output finalization still need to be observed separately.
 
-| 项目环节 | 输入与操作 | 需要保留的证据 |
+| Project stage | Input and operation | Evidence to retain |
 | --- | --- | --- |
-| 定义比较条件 | 固定模型版本、输入、生成规则与测量顺序 | 同一请求和运行条件 |
-| 识别可复用状态 | 检查缓存身份和从开头连续命中的范围 | 实际开关、命中与容量观测 |
-| 真实执行 | 依次运行缓存关闭与开启服务 | 原始请求、日志、失败与指标 |
-| 形成候选决策 | 联合核对输出、延迟、吞吐与资源 | 采用、补测或拒绝及下一动作 |
+| Define comparison conditions | Fix model version, input, generation rules, and measurement order | The same request and run conditions |
+| Identify reusable state | Check cache identity and the range of continuous hits from the start | Actual switch, hits, and capacity observations |
+| Real execution | Run the cache-off and cache-on services in sequence | Raw requests, logs, failures, and metrics |
+| Form the candidate decision | Jointly check output, latency, throughput, and resources | Adoption, further measurement, or rejection and the next action |
 
-![前缀缓存从身份检查到真实复用](../public/02_PyTorch_Algorithms/69_prefix_cache_benchmark_scope.svg)
+![Prefix caching from identity checks to real reuse](../public/02_PyTorch_Algorithms/69_prefix_cache_benchmark_scope.svg)
 
-## Step 2：同一块内容还必须属于同一历史前缀
+## Step 2: The same block content must also belong to the same historical prefix
 
-完整块缓存把请求按固定词元数分块；本页模型只登记完整块，尾部残块继续计算。块的键必须包含之前的前缀，不能只用“块位置＋当前块内容”。例如先处理 `[1,2,3,4]`，再处理 `[9,9,5,6]`，新请求 `[1,2,5,6]` 只能复用开头 `[1,2]`；最后的 `[5,6]` 曾在另一上下文出现，并不是本次可用的 K/V。
+Full-block caching splits a request into blocks of a fixed token count; the model on this page registers only complete blocks, and the tail residual block continues to be computed. A block's key must include the preceding prefix, and cannot use only "block position + current block content". For example, after processing `[1,2,3,4]` and then `[9,9,5,6]`, the new request `[1,2,5,6]` can reuse only the leading `[1,2]`; the final `[5,6]` appeared in another context earlier and is not the K/V available for this request.
 
-固定请求集、请求顺序和预热过程，才能解释重复机会。首次建立前缀与后续热复用分别记录；保留缓存会占用物理容量，而逻辑命中长度不等于释放的显存。本页的最近最少使用（LRU）模型按最近访问顺序淘汰条目，真实系统还要保护活动引用与在途访问。
+Only by fixing the request set, request order, and warmup process can repeated opportunities be explained. Record the initial prefix establishment and subsequent hot reuse separately; retaining cache occupies physical capacity, and the logical hit length is not equal to the freed memory. The least recently used (LRU) model on this page evicts entries in order of least recent access, while a real system also has to protect active references and in-flight accesses.
 
-| 比较对象 | 保持一致 | 变化或观察 |
+| Comparison object | Keep consistent | Change or observation |
 | --- | --- | --- |
-| 缓存关闭与开启 | 模型、词元化输入、生成规则、并发和重复次数 | 只改变前缀缓存开关 |
-| 输入分布 | 共享比例、请求顺序、冷启动与预热条件 | 命中机会与首次建立成本 |
-| 逻辑缓存模型 | 同一批词元与命名空间 | 连续完整前缀键、容量与 LRU 驱逐 |
-| 真实服务记录 | 后端版本与相同测量口径 | 直接命中计数、容量、TTFT 与吞吐 |
+| Cache off and on | Model, tokenized input, generation rules, concurrency, and repeat count | Change only the prefix cache switch |
+| Input distribution | Shared ratio, request order, cold start, and warmup conditions | Hit opportunities and initial establishment cost |
+| Logical cache model | The same batch of tokens and namespace | Continuous full-prefix keys, capacity, and LRU eviction |
+| Real serving records | Backend version and the same measurement basis | Direct hit counts, capacity, TTFT, and throughput |
 
-## Step 3：请求完成、输出等价和性能收益分别判断
+## Step 3: Judge request completion, output equivalence, and performance benefit separately
 
-请求成功返回非空输出，只能确认完成情况；确定性路径还要核对同一请求的输出是否等价，以及同配置多次运行是否稳定。后端命中记录证明发生复用，不能由更低延迟反推命中率。请求级命中率按命中请求数计，词元复用比例按复用词元数计，两种分母不能混用。
+A request returning a non-empty output successfully only confirms completion; a deterministic path also needs to check whether the output for the same request is equivalent, and whether multiple runs with the same configuration are stable. A backend hit record proves that reuse occurred, and the hit rate cannot be inferred backward from lower latency. The request-level hit rate is counted by the number of hit requests, while the token reuse ratio is counted by the number of reused tokens; the two denominators cannot be mixed.
 
-候选只有在身份、请求、输出核对、稳定性与直接命中证据齐备后，才比较 TTFT 和输出吞吐；物理容量、驱逐与实际峰值要另看资源报告。当前 CPU 规则不包含显存上限预测，缓存容量字段存在也不等于已通过压力测试。
+Only after identity, requests, output checks, stability, and direct hit evidence are all present does the candidate compare TTFT and output throughput; physical capacity, eviction, and actual peak values must be looked at separately in the resource report. The current CPU rules do not include memory-limit prediction, and the presence of a cache capacity field does not mean a stress test has passed.
 
-| 观察到的状态 | 决策 | 下一步 |
+| Observed state | Decision | Next step |
 | --- | --- | --- |
-| 身份不一致、真实执行失败或请求不完整 | 拒绝（reject） | 修复匹配或运行问题，保留失败记录 |
-| 命中、指标、输出等价或稳定性证据缺少 | 补测（tune） | 不交接采用候选，补采缺少的证据 |
-| 请求完成，但输出等价性或重复稳定性未通过 | 调整（tune） | 保留性能信号，定位差异后重新配对 |
-| 命中成立，但延迟与吞吐改善不同时达标 | 调整（tune） | 复核负载与缓存维护成本 |
-| 输出核对、稳定性、命中和两个性能目标均通过 | 局部采用（accept） | 仅将当前请求分布的候选送入部署复测 |
+| Identity mismatch, real execution failure, or incomplete requests | Reject (reject) | Fix the matching or run problem and keep the failure record |
+| Missing hit, metric, output equivalence, or stability evidence | Further measurement (tune) | Do not hand off an adopted candidate; collect the missing evidence |
+| Requests complete, but output equivalence or repeat stability does not pass | Adjust (tune) | Keep the performance signal and re-pair after locating the difference |
+| Hits hold, but latency and throughput improvements do not meet the target at the same time | Adjust (tune) | Recheck the load and cache maintenance cost |
+| Output checks, stability, hits, and both performance goals all pass | Local adoption (accept) | Send only the candidate for the current request distribution to deployment retesting |
 
-## Step 4：实现缓存身份、配对证据与采用判断
+## Step 4: Implement cache identity, paired evidence, and the adoption decision
 
-题目提供分块、完整前缀键、LRU 与结果统计骨架。你将完成命名空间匹配、证据收集和采用规则；输入布尔事实是对真实报告中请求完成、输出等价和重复稳定性核对的摘要，不是任务语义质量分数。测试包括跨上下文同块、身份缺失、缺证和单项性能门槛未过。
+The exercise provides the skeleton for blocking, full prefix keys, LRU, and result statistics. You will complete namespace matching, evidence collection, and adoption rules; the input boolean facts are a summary of checks in a real report for request completion, output equivalence, and repeat stability, not a task semantic quality score. Tests include the same block across contexts, missing identity, missing evidence, and a single performance gate failing.
 
-| 任务与目的 | 已知条件 | 完成标准 | 测试验证 |
+| Task and purpose | Known conditions | Completion criteria | Test verification |
 | --- | --- | --- | --- |
-| TODO 1：核对缓存命名空间 | 权重、分词器、模板、适配器、位置、精度、注意力和权限 | 身份均有值且一致，开关形成关闭／开启对照 | 字段变化、两边同时缺身份与空身份 |
-| TODO 2：建立配对证据 | 基线、候选、命中与各项输出核对 | 失败、缺失指标和质量事实分别保留 | 缺少基线指标、缺命中、输出等价与稳定性未通过 |
-| TODO 3：形成采用状态 | 命中率、TTFT、吞吐与证据 | 质量事实通过且两项收益同时达标才采用 | 精确阈值、单项不足与缺证 |
+| TODO 1: Check the cache namespace | Weights, tokenizer, template, adapter, position, precision, attention, and permissions | All identities have values and are consistent, and the switch forms an off/on contrast | Field changes, missing identity on both sides, and empty identity |
+| TODO 2: Build paired evidence | Baseline, candidate, hits, and each output check | Failures, missing metrics, and quality facts are retained separately | Missing baseline metrics, missing hits, and output equivalence and stability not passing |
+| TODO 3: Form the adoption state | Hit rate, TTFT, throughput, and evidence | Adopt only when quality facts pass and both benefits meet the target at the same time | Exact thresholds, a single item falling short, and missing evidence |
 
 
 ```python
@@ -92,23 +92,23 @@ from typing import Dict, List
 
 
 ```python
-# 分块、驱逐和指标汇总构成机制底座；TODO 聚焦命名空间、后端证据和采用状态。
-# CPU 结果验证证据关系，不替代真实缓存后端测量。
+# Blocking, eviction, and metric aggregation form the mechanism foundation; the TODOs focus on the namespace, backend evidence, and adoption state.
+# CPU results verify evidence relationships and do not replace real cache backend measurements.
 def complete_token_blocks(tokens: List[int], block_size: int) -> List[tuple[int, ...]]:
-    """仅切出完整 token block；尾部不足一个 block 的 token 不参与缓存匹配。"""
+    """Extract only complete token blocks; tokens in a trailing partial block do not participate in cache matching."""
     return [tuple(tokens[start:start + block_size]) for start in range(0, len(tokens) - block_size + 1, block_size)]
 
 
 def _prefix_block_key(blocks, block_index):
-    """键包含从位置零到当前块的完整历史，避免跨上下文误复用。"""
+    """The key contains the full history from position zero to the current block, avoiding accidental reuse across contexts."""
     return (block_index, tuple(tuple(block) for block in blocks[:block_index + 1]))
 
 
 def count_continuous_prefix_hits(blocks, cache):
-    """返回从 block 位置 0 开始连续命中的数量。
+    """Return the number of continuous hits starting from block position 0.
 
-    blocks 是当前请求的完整 block 列表；cache 的 key 包含块位置及截至当前块的完整前缀。
-    返回首个 miss 前的命中数，后续偶然命中不计入。
+    blocks is the full block list of the current request; the cache key contains the block position and the full prefix through the current block.
+    Return the number of hits before the first miss; later accidental hits are not counted.
     """
     hit_blocks = 0
     for block_index, block in enumerate(blocks):
@@ -119,9 +119,9 @@ def count_continuous_prefix_hits(blocks, cache):
 
 
 def write_blocks_with_lru(cache, blocks, clock, capacity_blocks):
-    """写入当前请求的完整 block，并返回更新后的时钟与驱逐次数。
+    """Write the complete blocks of the current request and return the updated clock and eviction count.
 
-    已存在的 block 再次写入也要刷新访问时间；返回 (clock, eviction_count)。
+    Writing an existing block again must also refresh its access time; return (clock, eviction_count).
     """
     eviction_count = 0
     for block_index, block in enumerate(blocks):
@@ -135,7 +135,7 @@ def write_blocks_with_lru(cache, blocks, clock, capacity_blocks):
 
 
 def simulate_prefix_cache(token_sequences: List[List[int]], block_size: int = 4, capacity_blocks: int = 8) -> Dict[str, object]:
-    """模拟完整 token block 的前缀复用和 LRU 驱逐；不测真实 backend 延迟。"""
+    """Simulate prefix reuse and LRU eviction for complete token blocks; does not measure real backend latency."""
     if block_size <= 0 or capacity_blocks <= 0:
         raise ValueError('block_size 和 capacity_blocks 必须为正数')
     if not isinstance(token_sequences, list) or not all(isinstance(tokens, list) for tokens in token_sequences):
@@ -163,7 +163,7 @@ def simulate_prefix_cache(token_sequences: List[List[int]], block_size: int = 4,
 
 
 def summarize_prefix_cache(runs):
-    """汇总同一 workload 的缓存运行记录；仅保留可比较的证据。"""
+    """Aggregate cache run records for the same workload; keep only comparable evidence."""
     if not runs:
         return {'run_count': 0, 'best_hit_rate_run': None, 'avg_hit_rate': 0.0, 'avg_ttft_ms': 0.0}
     required = {'name', 'workload_id', 'hit_rate', 'ttft_ms'}
@@ -178,7 +178,7 @@ def summarize_prefix_cache(runs):
 
 
 def compare_prefix_cache_to_baseline(baseline, candidate):
-    """计算同一 workload 下 candidate 相对 baseline 的复用、TTFT 与开销变化。"""
+    """Compute the reuse, TTFT, and overhead changes of candidate relative to baseline under the same workload."""
     required = {'workload_id', 'hit_rate', 'ttft_ms', 'overhead'}
     if not required.issubset(baseline) or not required.issubset(candidate):
         raise KeyError(f'比较记录必须包含 {sorted(required)}')
@@ -190,17 +190,17 @@ def compare_prefix_cache_to_baseline(baseline, candidate):
 
 
 def prefix_cache_rank_key(candidate):
-    """返回一项证据合格缓存配置的升序排序 key。
+    """Return the ascending sort key for a cache configuration with qualified evidence.
 
-    更大的 hit_rate_gain、更小的 ttft_delta_ms 和 overhead_delta 应排在前面；
-    ttft_delta_ms 为负时表示 candidate 的 TTFT 更低。
+    A larger hit_rate_gain and smaller ttft_delta_ms and overhead_delta should rank first;
+    a negative ttft_delta_ms means the candidate has lower TTFT.
     """
     summary = candidate['comparison']
     return (-summary['hit_rate_gain'], summary['ttft_delta_ms'], summary['overhead_delta'])
 
 
 def select_prefix_cache_candidate(candidates):
-    """排除无命中证据、失败或质量不合格候选后排序。"""
+    """Rank after excluding candidates with no hit evidence, failures, or unqualified quality."""
     eligible = [item for item in candidates if item['evidence_ok'] and item['quality_ok']]
     eligible.sort(key=prefix_cache_rank_key)
     return {'candidate_count': len(candidates), 'eligible_count': len(eligible),
@@ -209,25 +209,25 @@ def select_prefix_cache_candidate(candidates):
 
 
 def validate_cache_namespace(baseline, candidate):
-    """核对影响 K/V 计算与共享权限的身份，缺失身份不能视为一致。"""
+    """Check the identities that affect K/V computation and sharing permissions; a missing identity cannot be treated as consistent."""
     namespace_fields = ('model_revision', 'tokenizer_id', 'chat_template', 'adapter_id',
                         'position_key', 'cache_dtype', 'attention_key', 'tenant_key')
     mismatches = [field for field in namespace_fields
                   if baseline.get(field) in (None, '') or candidate.get(field) in (None, '')
                   or baseline.get(field) != candidate.get(field)]
-    # TODO 1：命名空间有值且一致，策略开关形成关闭／开启对照。
+    # TODO 1: The namespace has values and is consistent, and the policy switch forms an off/on contrast.
     # ==========================================
-    # TODO 1：核对缓存身份与开关对照。
+    # TODO 1: Check cache identity and the switch contrast.
     # ==========================================
-    # namespace_ok = ???  # 全部身份有值且一致。
-    # change_ok = ???  # 基线关闭且候选开启缓存。
+    # namespace_ok = ???  # All identities have values and are consistent.
+    # change_ok = ???  # The baseline has caching off and the candidate has caching on.
     raise NotImplementedError("请完成 TODO 1：namespace_ok、change_ok")
     issues = list(mismatches) + ([] if change_ok else ['prefix_cache_enabled'])
     return {'contract_ok': namespace_ok and change_ok, 'issues': issues}
 
 
 def build_prefix_cache_pair_evidence(baseline, candidate):
-    """核对两组指标与输出事实；缺失指标保留为空而不是补成零。"""
+    """Check the metrics and output facts of both groups; keep missing metrics empty rather than filling them with zero."""
     contract = validate_cache_namespace(baseline, candidate)
     failures = [name for name, record in (('baseline', baseline), ('candidate', candidate)) if record.get('failure')]
     required_metrics = ('hit_rate', 'ttft_ms', 'throughput_tps', 'output_complete',
@@ -235,15 +235,15 @@ def build_prefix_cache_pair_evidence(baseline, candidate):
     missing = [f'{name}.{field}' for name, record in (('baseline', baseline), ('candidate', candidate))
                for field in required_metrics if record.get(field) is None]
     # ==========================================
-    # TODO 2：区分硬失败与缺失证据。
+    # TODO 2: Distinguish hard failures from missing evidence.
     # ==========================================
-    # hard_failures = ???  # 身份问题与运行失败的集合。
-    # missing_evidence = ???  # 两组缺少的观测字段。
+    # hard_failures = ???  # The set of identity problems and run failures.
+    # missing_evidence = ???  # Observed fields missing from either group.
     raise NotImplementedError("请完成 TODO 2：hard_failures、missing_evidence")
     if candidate.get('backend_cache_hit_observed') is not True:
         missing_evidence.append('backend_cache_hit')
     def difference(field, reverse=False):
-        """两侧指标齐备时计算候选改善量。"""
+        """Compute the candidate improvement when metrics from both sides are present."""
         left, right = baseline.get(field), candidate.get(field)
         return None if left is None or right is None else (left - right if reverse else right - left)
     return {'hard_failures': hard_failures, 'missing_evidence': missing_evidence,
@@ -257,7 +257,7 @@ def build_prefix_cache_pair_evidence(baseline, candidate):
 
 
 def decide_prefix_cache_candidate(evidence, min_hit_rate, min_ttft_gain_ms, min_throughput_gain):
-    """按请求、输出核对、命中和两项性能目标形成局部采用状态。"""
+    """Form the local adoption state according to requests, output checks, hits, and the two performance goals."""
     if evidence['hard_failures']:
         return {'decision': 'reject', 'next_action': 'repair_namespace_or_backend'}
     if evidence['missing_evidence']:
@@ -266,11 +266,11 @@ def decide_prefix_cache_candidate(evidence, min_hit_rate, min_ttft_gain_ms, min_
         return {'decision': 'reject', 'next_action': 'inspect_request_outputs'}
     if not evidence['output_equivalent'] or not evidence['repeat_stable']:
         return {'decision': 'tune', 'next_action': 'resolve_output_equivalence_and_stability'}
-    # TODO 3：命中、TTFT 与吞吐三个门槛必须同时满足。
+    # TODO 3: The three gates of hits, TTFT, and throughput must all be satisfied at the same time.
     # ==========================================
-    # TODO 3：合并命中率与两项性能门槛。
+    # TODO 3: Combine the hit rate with the two performance gates.
     # ==========================================
-    # reuse_ok = ???  # 三项下限均满足时为 True。
+    # reuse_ok = ???  # True when all three lower bounds are satisfied.
     raise NotImplementedError("请完成 TODO 3：reuse_ok")
     if reuse_ok:
         return {'decision': 'accept', 'next_action': 'promote_fixed_workload_result'}
@@ -278,30 +278,30 @@ def decide_prefix_cache_candidate(evidence, min_hit_rate, min_ttft_gain_ms, min_
 
 ```
 
-## 测试
+## Test
 
-分别检查前缀上下文、身份与开关、真实命中证据，以及输出核对和联合性能门槛。
+Check the prefix context, identity and switch, real hit evidence, and output checks and the joint performance gates separately.
 
 ```python
-# 本测试区验证缓存机制、候选配置排序和同 workload 的报告骨架。
+# This test section verifies the cache mechanism, candidate configuration ranking, and the report skeleton for the same workload.
 def _prefix_cache_sequences():
-    """构造共享前缀、部分命中与完全不相关的三条请求。"""
+    """Construct three requests: a shared prefix, a partial hit, and a completely unrelated one."""
     return [[1, 2, 3, 4, 5, 6, 7, 8], [1, 2, 3, 4, 5, 6, 9, 10], [20, 21, 22, 23, 24, 25, 26, 27]]
 
 def _cache_report(name, hit_rate, ttft_ms, overhead, evidence=True, quality=True):
-    """构造同一 workload 下可用于缓存配置排序的显式指标记录。"""
+    """Construct an explicit metric record usable for cache configuration ranking under the same workload."""
     return {'name': name, 'workload_id': 'shared-prefix-v1', 'hit_rate': hit_rate, 'ttft_ms': ttft_ms,
             'overhead': overhead, 'evidence_ok': evidence, 'quality_ok': quality}
 
 def test_continuous_block_hits():
-    """验证连续前缀命中不能跳过首个 miss。"""
+    """Verify that continuous prefix hits cannot skip the first miss."""
     cache = {_prefix_block_key([(1, 2), (3, 4)], 0): 1,
              _prefix_block_key([(1, 2), (3, 4)], 1): 2}
     assert count_continuous_prefix_hits([(1, 2), (3, 4), (5, 6)], cache) == 2
     assert count_continuous_prefix_hits([(9, 9), (3, 4)], cache) == 0
 
 def test_lru_write_and_eviction():
-    """验证容量上限、重新访问刷新时间和尾块不命中。"""
+    """Verify the capacity limit, access-time refresh on re-access, and tail-block miss."""
     cache = {_prefix_block_key([(1, 2)], 0): 1}
     _, evicted = write_blocks_with_lru(cache, [(3, 4), (5, 6)], 1, 2)
     assert len(cache) == 2 and evicted == 1
@@ -321,7 +321,7 @@ def test_lru_write_and_eviction():
             raise AssertionError('非法缓存参数应明确拒绝')
 
 def test_candidate_ranking_and_contract():
-    """验证证据和质量门槛先于缓存收益排序。"""
+    """Verify that evidence and quality gates precede ranking by cache benefit."""
     baseline = _cache_report('off', 0., 130, 0.)
     small = _cache_report('small', .5, 100, .03)
     large = _cache_report('large', .7, 95, .08)
@@ -340,7 +340,7 @@ def test_candidate_ranking_and_contract():
         raise AssertionError('不同 workload 不应直接比较缓存收益')
 
 def _cache_project_record(enabled, hit_rate, ttft_ms, throughput_tps, output_complete, cache_capacity_blocks):
-    """构造命名空间一致、仅缓存开关不同的项目记录。"""
+    """Construct project records with a consistent namespace and only the cache switch differing."""
     return {'model_revision': 'commit', 'tokenizer_id': 'tokenizer', 'chat_template': 'template-v1',
             'adapter_id': 'none', 'position_key': 'rope-v1', 'prefix_cache_enabled': enabled,
             'backend_cache_hit_observed': enabled, 'hit_rate': hit_rate, 'ttft_ms': ttft_ms,
@@ -351,7 +351,7 @@ def _cache_project_record(enabled, hit_rate, ttft_ms, throughput_tps, output_com
 
 
 def test_cache_project_contract_and_evidence():
-    """验证命名空间、直接命中、输出完整性和服务收益门禁。"""
+    """Verify the namespace, direct hits, output completeness, and serving benefit gates."""
     baseline = _cache_project_record(False, 0.0, 130.0, 80.0, True, 37000)
     candidate = _cache_project_record(True, 0.65, 95.0, 84.0, True, 37000)
     assert validate_cache_namespace(baseline, candidate)['contract_ok']
@@ -366,7 +366,7 @@ def test_cache_project_contract_and_evidence():
 
 
 def test_prefix_keys_do_not_mix_histories():
-    """同一位置的块内容相同，但历史不同仍不能复用。"""
+    """Block content at the same position is identical, but different history still cannot be reused."""
     sequences = [[1, 2, 3, 4], [9, 9, 5, 6], [1, 2, 5, 6]]
     result = simulate_prefix_cache(sequences, block_size=2, capacity_blocks=16)
     assert result['reused_tokens'] == 2
@@ -374,7 +374,7 @@ def test_prefix_keys_do_not_mix_histories():
 
 
 def test_missing_identity_and_quality_cannot_pass():
-    """都缺身份不是相同；质量事实不齐备时不能采用。"""
+    """Both missing identities is not the same; adoption is not allowed when quality facts are incomplete."""
     baseline = _cache_project_record(False, 0.0, 130., 80., True, 37000)
     candidate = _cache_project_record(True, 0.65, 95., 84., True, 37000)
     for key in ('model_revision', 'cache_dtype', 'tenant_key', 'attention_key'):
@@ -393,7 +393,7 @@ def test_missing_identity_and_quality_cannot_pass():
 
 
 def test_prefix_cache_benchmark_template():
-    """运行本节全部 CPU 缓存机制测试。"""
+    """Run all CPU cache mechanism tests in this section."""
     test_continuous_block_hits()
     test_lru_write_and_eviction()
     test_candidate_ranking_and_contract()
@@ -413,30 +413,30 @@ except NotImplementedError:
 
 🛑 **STOP HERE**
 
-先完成题目并运行测试，再展开参考代码。
+Complete the exercise and run the tests first, then expand the reference code.
 
 <br><br><br><br><br><br><br><br><br><br>
-## 参考代码与解析
+## Reference Code and Explanation
 
-### 代码
+### Code
 
 
 ```python
-# 分块、驱逐和指标汇总构成机制底座；TODO 聚焦命名空间、后端证据和采用状态。
-# CPU 结果验证证据关系，不替代真实缓存后端测量。
+# Blocking, eviction, and metric aggregation form the mechanism foundation; the TODOs focus on the namespace, backend evidence, and adoption state.
+# CPU results verify evidence relationships and do not replace real cache backend measurements.
 def complete_token_blocks(tokens: List[int], block_size: int) -> List[tuple[int, ...]]:
-    """仅切出完整 token block；尾部不足一个 block 的 token 不参与缓存匹配。"""
+    """Extract only complete token blocks; tokens in a trailing partial block do not participate in cache matching."""
     return [tuple(tokens[start:start + block_size]) for start in range(0, len(tokens) - block_size + 1, block_size)]
 
 
 def _prefix_block_key(blocks, block_index):
-    """键包含从位置零到当前块的完整历史，避免跨上下文误复用。"""
+    """The key contains the full history from position zero to the current block, avoiding accidental reuse across contexts."""
     return (block_index, tuple(tuple(block) for block in blocks[:block_index + 1]))
 
 
 def count_continuous_prefix_hits(blocks, cache):
-    """返回从 block 位置 0 开始连续命中的数量。"""
-    # 机制：位置和 token 内容共同构成 key，首个未命中后停止。
+    """Return the number of continuous hits starting from block position 0."""
+    # Mechanism: position and token content together form the key; stop after the first miss.
     hit_blocks = 0
     for block_index, block in enumerate(blocks):
         if _prefix_block_key(blocks, block_index) not in cache:
@@ -446,8 +446,8 @@ def count_continuous_prefix_hits(blocks, cache):
 
 
 def write_blocks_with_lru(cache, blocks, clock, capacity_blocks):
-    """写入当前请求的完整 block，并返回更新后的时钟与驱逐次数。"""
-    # 机制：访问刷新时钟，容量超限时驱逐最久未访问块。
+    """Write the complete blocks of the current request and return the updated clock and eviction count."""
+    # Mechanism: access refreshes the clock; when capacity is exceeded, evict the least recently accessed block.
     eviction_count = 0
     for block_index, block in enumerate(blocks):
         clock += 1
@@ -460,7 +460,7 @@ def write_blocks_with_lru(cache, blocks, clock, capacity_blocks):
 
 
 def simulate_prefix_cache(token_sequences: List[List[int]], block_size: int = 4, capacity_blocks: int = 8) -> Dict[str, object]:
-    """模拟完整 token block 的前缀复用和 LRU 驱逐；不测真实 backend 延迟。"""
+    """Simulate prefix reuse and LRU eviction for complete token blocks; does not measure real backend latency."""
     if block_size <= 0 or capacity_blocks <= 0:
         raise ValueError('block_size 和 capacity_blocks 必须为正数')
     if not isinstance(token_sequences, list) or not all(isinstance(tokens, list) for tokens in token_sequences):
@@ -488,7 +488,7 @@ def simulate_prefix_cache(token_sequences: List[List[int]], block_size: int = 4,
 
 
 def summarize_prefix_cache(runs):
-    """汇总同一 workload 的缓存运行记录；仅保留可比较的证据。"""
+    """Aggregate cache run records for the same workload; keep only comparable evidence."""
     if not runs:
         return {'run_count': 0, 'best_hit_rate_run': None, 'avg_hit_rate': 0.0, 'avg_ttft_ms': 0.0}
     required = {'name', 'workload_id', 'hit_rate', 'ttft_ms'}
@@ -503,7 +503,7 @@ def summarize_prefix_cache(runs):
 
 
 def compare_prefix_cache_to_baseline(baseline, candidate):
-    """计算同一 workload 下 candidate 相对 baseline 的复用、TTFT 与开销变化。"""
+    """Compute the reuse, TTFT, and overhead changes of candidate relative to baseline under the same workload."""
     required = {'workload_id', 'hit_rate', 'ttft_ms', 'overhead'}
     if not required.issubset(baseline) or not required.issubset(candidate):
         raise KeyError(f'比较记录必须包含 {sorted(required)}')
@@ -515,14 +515,14 @@ def compare_prefix_cache_to_baseline(baseline, candidate):
 
 
 def prefix_cache_rank_key(candidate):
-    """返回一项证据合格缓存配置的升序排序 key。"""
+    """Return the ascending sort key for a cache configuration with qualified evidence."""
     summary = candidate['comparison']
-    # 排序依据：更多复用、更低 TTFT 和更低维护开销优先。
+    # Ranking basis: more reuse, lower TTFT, and lower maintenance overhead rank first.
     return (-summary['hit_rate_gain'], summary['ttft_delta_ms'], summary['overhead_delta'])
 
 
 def select_prefix_cache_candidate(candidates):
-    """排除无命中证据、失败或质量不合格候选后排序。"""
+    """Rank after excluding candidates with no hit evidence, failures, or unqualified quality."""
     eligible = [item for item in candidates if item['evidence_ok'] and item['quality_ok']]
     eligible.sort(key=prefix_cache_rank_key)
     return {'candidate_count': len(candidates), 'eligible_count': len(eligible),
@@ -531,13 +531,13 @@ def select_prefix_cache_candidate(candidates):
 
 
 def validate_cache_namespace(baseline, candidate):
-    """核对影响 K/V 计算与共享权限的身份，缺失身份不能视为一致。"""
+    """Check the identities that affect K/V computation and sharing permissions; a missing identity cannot be treated as consistent."""
     namespace_fields = ('model_revision', 'tokenizer_id', 'chat_template', 'adapter_id',
                         'position_key', 'cache_dtype', 'attention_key', 'tenant_key')
     mismatches = [field for field in namespace_fields
                   if baseline.get(field) in (None, '') or candidate.get(field) in (None, '')
                   or baseline.get(field) != candidate.get(field)]
-    # TODO 1：命名空间有值且一致，策略开关形成关闭／开启对照。
+    # TODO 1: The namespace has values and is consistent, and the policy switch forms an off/on contrast.
     namespace_ok = not mismatches
     change_ok = baseline.get('prefix_cache_enabled') is False and candidate.get('prefix_cache_enabled') is True
     issues = list(mismatches) + ([] if change_ok else ['prefix_cache_enabled'])
@@ -545,7 +545,7 @@ def validate_cache_namespace(baseline, candidate):
 
 
 def build_prefix_cache_pair_evidence(baseline, candidate):
-    """核对两组指标与输出事实；缺失指标保留为空而不是补成零。"""
+    """Check the metrics and output facts of both groups; keep missing metrics empty rather than filling them with zero."""
     contract = validate_cache_namespace(baseline, candidate)
     failures = [name for name, record in (('baseline', baseline), ('candidate', candidate)) if record.get('failure')]
     required_metrics = ('hit_rate', 'ttft_ms', 'throughput_tps', 'output_complete',
@@ -557,7 +557,7 @@ def build_prefix_cache_pair_evidence(baseline, candidate):
     if candidate.get('backend_cache_hit_observed') is not True:
         missing_evidence.append('backend_cache_hit')
     def difference(field, reverse=False):
-        """两侧指标齐备时计算候选改善量。"""
+        """Compute the candidate improvement when metrics from both sides are present."""
         left, right = baseline.get(field), candidate.get(field)
         return None if left is None or right is None else (left - right if reverse else right - left)
     return {'hard_failures': hard_failures, 'missing_evidence': missing_evidence,
@@ -571,7 +571,7 @@ def build_prefix_cache_pair_evidence(baseline, candidate):
 
 
 def decide_prefix_cache_candidate(evidence, min_hit_rate, min_ttft_gain_ms, min_throughput_gain):
-    """按请求、输出核对、命中和两项性能目标形成局部采用状态。"""
+    """Form the local adoption state according to requests, output checks, hits, and the two performance goals."""
     if evidence['hard_failures']:
         return {'decision': 'reject', 'next_action': 'repair_namespace_or_backend'}
     if evidence['missing_evidence']:
@@ -580,7 +580,7 @@ def decide_prefix_cache_candidate(evidence, min_hit_rate, min_ttft_gain_ms, min_
         return {'decision': 'reject', 'next_action': 'inspect_request_outputs'}
     if not evidence['output_equivalent'] or not evidence['repeat_stable']:
         return {'decision': 'tune', 'next_action': 'resolve_output_equivalence_and_stability'}
-    # TODO 3：命中、TTFT 与吞吐三个门槛必须同时满足。
+    # TODO 3: The three gates of hits, TTFT, and throughput must all be satisfied at the same time.
     reuse_ok = (evidence['hit_rate'] >= min_hit_rate
                 and evidence['ttft_gain_ms'] >= min_ttft_gain_ms
                 and evidence['throughput_gain'] >= min_throughput_gain)
@@ -590,69 +590,69 @@ def decide_prefix_cache_candidate(evidence, min_hit_rate, min_ttft_gain_ms, min_
 
 ```
 
-### 解析
+### Explanation
 
-#### TODO 1：限定缓存身份
+#### TODO 1: Constrain cache identity
 
-- 同一文本在不同权重、位置或适配器下可能对应不同 K/V；身份缺失也不能解释为相同。关闭／开启开关是本次唯一策略变化。
-- 测试逐个改变身份字段，再同时删除两边字段，区分“都未知”与“已确认一致”。
+- The same text may correspond to different K/V under different weights, positions, or adapters; a missing identity also cannot be interpreted as the same. The off/on switch is the only policy change in this experiment.
+- The tests change identity fields one at a time, then remove fields from both sides at the same time, distinguishing "both unknown" from "confirmed consistent".
 
-#### TODO 2：保留失败与缺证的区别
+#### TODO 2: Preserve the distinction between failures and missing evidence
 
-- 命名空间错误和运行失败阻止比较；命中、基线指标和输出核对缺失时，应保留未取得的证据，而非用零值补齐。
-- 测试移除显式指标与命中记录，并分别设置输出等价、重复稳定性未通过，确认这些事实进入决策。
+- Namespace errors and run failures block comparison; when hits, baseline metrics, or output checks are missing, the evidence that was not obtained should be kept, rather than filled in with zero values.
+- The tests remove explicit metrics and hit records, and separately set output equivalence and repeat stability to fail, confirming that these facts enter the decision.
 
-#### TODO 3：同时满足正确复用与性能条件
+#### TODO 3: Satisfy both correct reuse and performance conditions
 
-- 请求完成不等于输出等价；输出核对与稳定性均通过后，命中率、TTFT 改善和吞吐改善三项条件采用合取判断。
-- 测试让一项性能改善、另一项未达标，确保不能只凭单个好数字采用；历史 v4 继续以真实证据记录中的 tune 为准。
+- Request completion does not equal output equivalence; after output checks and stability both pass, the three conditions of hit rate, TTFT improvement, and throughput improvement are judged with a conjunction.
+- The tests make one performance improvement meet the target while the other does not, ensuring that adoption cannot rely on a single good number; the historical v4 continues to follow the tune in the real evidence record.
 
-## Step 5（可选）：GPU 与 backend 实验——真实 prefix cache 对照
+## Step 5 (Optional): GPU and backend experiments — a real prefix cache comparison
 
-使用同一共享前缀请求分别运行 缓存关闭与开启两条路径；每次运行保存分组 JSON，再从 manifest 读取证据并形成项目决策。
+Run the cache-off and cache-on paths separately with the same shared-prefix requests; save the grouped JSON for each run, then read the evidence from the manifest and form the project decision.
 
-| CPU 已验证 | 真实环境补充 | 本页输出 |
+| CPU verified | Supplemented by the real environment | Output of this page |
 | --- | --- | --- |
-| 完整前缀身份、缓存账本、证据与采用规则 | 缓存关闭／开启的真实命中、请求输出、延迟、吞吐和资源记录 | 原始 JSON、配对清单与当前负载下的候选决策 |
+| Full prefix identity, cache ledger, evidence, and adoption rules | Real hits, request outputs, latency, throughput, and resource records with caching off/on | Raw JSON, pairing manifest, and candidate decision under the current load |
 
-### 5.1 环境与固定工作负载
+### 5.1 Environment and fixed workload
 
-使用 [INF-VLLM-011-CU128](../topic_discussion/inference_optimization/quickstart.md#inf-vllm-quickstart)；固定模型与请求配置按单卡实验登记，实际容量与执行能力由当前预检和真实运行确认。
+Use [INF-VLLM-011-CU128](../topic_discussion/inference_optimization/quickstart.md#inf-vllm-quickstart); the fixed model and request configuration are registered for the single-GPU experiment, and actual capacity and execution capability are confirmed by the current preflight and real run.
 
-本次实验回答一个具体问题：在同一组共享前缀请求上，开启 prefix cache 是否带来可观测收益。先记录实验契约，再让 G0 与 G1 只改变 cache policy；模型、backend、请求分布、生成长度、并发和测量流程保持一致。
+This experiment answers one specific question: on the same set of shared-prefix requests, does enabling prefix cache bring an observable benefit. First record the experiment contract, then let G0 and G1 change only the cache policy; the model, backend, request distribution, generation length, concurrency, and measurement process remain consistent.
 
-| 实验要素 | 本轮契约 | G0 / G1 如何保持一致 | 证据输出 |
+| Experiment element | Contract for this round | How G0 / G1 stay consistent | Evidence output |
 |:---|:---|:---|:---|
-| 实验对象 | G0 cache off；G1 prefix cache | 使用同一模型 revision、backend 和服务版本 | 两组可比较结果 |
-| 固定 workload | shared-prefix 请求文件、生成长度、batch / concurrency | 使用同一请求顺序和 token 化结果 | 统一 workload 记录 |
-| 测量流程 | warmup、重复次数、超时和输出长度 | 两组使用相同流程 | 可复查的 JSON 结果 |
-| 唯一变量 | cache policy | G0 关闭，G1 只开启 prefix cache | 命中、延迟、吞吐和资源对照 |
+| Experiment object | G0 cache off; G1 prefix cache | Use the same model revision, backend, and service version | Two comparable result sets |
+| Fixed workload | shared-prefix request file, generation length, batch / concurrency | Use the same request order and tokenization result | Unified workload record |
+| Measurement process | warmup, repeat count, timeout, and output length | Both groups use the same process | Reviewable JSON results |
+| Sole variable | cache policy | G0 off, G1 enables only prefix cache | Hit, latency, throughput, and resource comparison |
 
-![前缀缓存 GPU/backend 对照实验契约](../public/02_PyTorch_Algorithms/69_prefix_cache_gpu_contract.svg)
+![Prefix cache GPU/backend controlled experiment contract](../public/02_PyTorch_Algorithms/69_prefix_cache_gpu_contract.svg)
 
 
 ```python
-# 5.1：唯一可编辑配置。先改这一处，再运行 5.2–5.6。
-RUN_REAL_BACKEND = False  # 默认值 False：改为 True 才启动真实 G0/G1 服务对照。
-RUN_LABEL = 'replace_with_unique_label'  # 正式复测改为唯一标签；旧标签的 JSON 保留为历史证据。
+# 5.1: The only editable configuration. Change this place first, then run 5.2–5.6.
+RUN_REAL_BACKEND = False  # Default is False: change to True to start the real G0/G1 service comparison.
+RUN_LABEL = 'replace_with_unique_label'  # Change to a unique label for a formal retest; JSON from old labels is kept as historical evidence.
 SEMANTIC_ID = 'INF-PREFIX-CACHE'
 SCHEMA_VERSION = 'inference-benchmark/v1'
-MODEL_ID = 'Qwen/Qwen2.5-0.5B-Instruct'  # G0/G1 使用同一模型与 revision。
-WORKLOAD = 'benchmarks/workloads/prefix_reuse_long.jsonl'  # 长共享前缀；两组必须使用同一冻结请求集。
-EXECUTION_ORDER = 'baseline_then_candidate'  # 可选 baseline_then_candidate / candidate_then_baseline；反向复测需新标签。
-NUM_PROMPTS = 30  # 按固定顺序循环 workload，不改变唯一请求集合。
-CONCURRENCY = 1  # 先隔离 prefix cache；并发扫描属于 70，不在本页混入。
-REPEATS = 3  # 避免把单次服务波动当作缓存结论。
-WARMUP = 5  # 预热不计入正式统计；G1 的预热也会建立可复用条目。
-MAX_TOKENS = 64  # 两组保持相同的生成长度。
-BACKEND = 'vllm'  # 改变 backend 应形成新的专项对照。
-DTYPE = 'bfloat16'  # 记录 backend 实际选择的 dtype；两组必须一致。
+MODEL_ID = 'Qwen/Qwen2.5-0.5B-Instruct'  # G0/G1 use the same model and revision.
+WORKLOAD = 'benchmarks/workloads/prefix_reuse_long.jsonl'  # Long shared prefix; both groups must use the same frozen request set.
+EXECUTION_ORDER = 'baseline_then_candidate'  # Options: baseline_then_candidate / candidate_then_baseline; a reverse retest needs a new label.
+NUM_PROMPTS = 30  # Cycle the workload in a fixed order without changing the unique request set.
+CONCURRENCY = 1  # Isolate prefix cache first; concurrency sweeps belong to 70 and are not mixed into this page.
+REPEATS = 3  # Avoid treating a single serving fluctuation as a cache conclusion.
+WARMUP = 5  # Warmup is not included in formal statistics; G1's warmup also establishes reusable entries.
+MAX_TOKENS = 64  # Both groups keep the same generation length.
+BACKEND = 'vllm'  # Changing the backend should form a new dedicated comparison.
+DTYPE = 'bfloat16'  # Record the dtype actually selected by the backend; both groups must be consistent.
 
-MAX_MODEL_LEN = 2048  # G0/G1 固定相同 KV 容量上限。
+MAX_MODEL_LEN = 2048  # G0/G1 fix the same KV capacity limit.
 GPU_MEMORY_UTILIZATION = 0.80
 ENFORCE_EAGER = True
-RUN_ID = RUN_LABEL  # 派生内部标识；不单独修改。
-MANIFEST_PATH = f'benchmarks/results/69_manifest_{RUN_ID}.json'  # 对照清单。
+RUN_ID = RUN_LABEL  # Derived internal identifier; do not modify separately.
+MANIFEST_PATH = f'benchmarks/results/69_manifest_{RUN_ID}.json'  # Comparison manifest.
 CANONICAL_GROUPS = (
     {'name': 'g0_cache_off', 'role': 'baseline', 'cache_policy': 'off', 'enabled': False},
     {'name': 'g1_prefix_cache', 'role': 'candidate', 'cache_policy': 'prefix_cache', 'enabled': True},
@@ -660,26 +660,26 @@ CANONICAL_GROUPS = (
 GROUPS = CANONICAL_GROUPS if EXECUTION_ORDER == 'baseline_then_candidate' else tuple(reversed(CANONICAL_GROUPS))
 ```
 
-### 5.2 环境启动检查
+### 5.2 Environment startup check
 
-确认共享前缀 workload 可被读取，并记录 backend、GPU 与缓存开关。预检结果用于解释后续启动失败或缺少命中指标的原因。
+Confirm that the shared-prefix workload can be read, and record the backend, GPU, and cache switch. The preflight results are used to explain the cause of a subsequent startup failure or missing hit metrics.
 
-| 检查项 | 需要确认的内容 | 记录用途 |
+| Check item | What needs confirmation | Purpose of the record |
 |:---|:---|:---|
-| 模型与 backend | G0/G1 使用同一模型 revision 与服务版本 | 保持对照条件一致 |
-| GPU 与运行时 | GPU、驱动、CUDA、PyTorch、dtype | 环境变更后重新采集 |
-| workload 与开关 | 请求文件、端口、cache policy | 确认共享前缀请求和策略可加载 |
-| 命中证据 | backend metrics、日志或专用接口 | 不能由 TTFT 或吞吐反推命中率 |
+| Model and backend | G0/G1 use the same model revision and service version | Keep the comparison conditions consistent |
+| GPU and runtime | GPU, driver, CUDA, PyTorch, dtype | Re-collect after an environment change |
+| workload and switch | Request file, port, cache policy | Confirm that the shared-prefix requests and policy can be loaded |
+| Hit evidence | backend metrics, logs, or a dedicated interface | The hit rate cannot be inferred backward from TTFT or throughput |
 
 
 ```python
-# 5.2：只读取 5.1 配置并检查运行条件，不启动服务。
+# 5.2: Only read the 5.1 configuration and check run conditions; do not start a service.
 from pathlib import Path
 from tools.inference_project_runtime import locate_repo_root
 import importlib.util
 import torch
 
-REPO_ROOT = locate_repo_root()  # 运行基础设施：将 5.1 的仓库相对路径锚定到项目根目录。
+REPO_ROOT = locate_repo_root()  # Runtime infrastructure: anchor the repository-relative paths from 5.1 to the project root.
 WORKLOAD_FILE = REPO_ROOT / WORKLOAD
 MANIFEST_FILE = REPO_ROOT / MANIFEST_PATH
 preflight = {
@@ -690,9 +690,9 @@ preflight = {
 print('prefix cache preflight:', preflight)
 ```
 
-### 5.3 候选与比较契约检查
+### 5.3 Candidate and comparison contract check
 
-本单元只验证 5.1 声明的请求集、两组缓存策略和输出路径可比较；不再定义实验参数。
+This cell only verifies that the request set declared in 5.1, the two cache policies, and the output paths are comparable; it does not define experiment parameters again.
 
 
 ```python
@@ -722,18 +722,18 @@ project_config = {
 print(project_config)
 ```
 
-### 5.4 执行实验并保存原始 JSON
+### 5.4 Run the experiment and save raw JSON
 
-按 5.1 中声明的顺序运行 G0 与 G1。每一组完成 warmup 后再测量；单组报告和本次 manifest 只记录原始配置、请求结果、缓存观测与失败信息。结论由 5.6 单独生成，不能回写这些原始文件。
+Run G0 and G1 in the order declared in 5.1. Each group completes warmup before measurement; the per-group report and this manifest record only the raw configuration, request results, cache observations, and failure information. The conclusion is generated separately by 5.6 and cannot be written back into these raw files.
 
-| 分支 | 执行内容 | 原始产物 |
+| Branch | Execution content | Raw artifact |
 | --- | --- | --- |
-| G0 | cache off，固定共享前缀 workload | `69_g0_cache_off_...json` |
-| G1 | prefix cache，其他条件不变 | `69_g1_prefix_cache_...json` |
-| manifest | 汇总本次两组、结果路径与运行状态 | `69_manifest_...json` |
+| G0 | cache off, fixed shared-prefix workload | `69_g0_cache_off_...json` |
+| G1 | prefix cache, all other conditions unchanged | `69_g1_prefix_cache_...json` |
+| manifest | Summarize the two groups, result paths, and run status for this run | `69_manifest_...json` |
 
 ```python
-# 5.4：执行 G0/G1；在服务仍运行时登记 prefix-cache 观测，再保存分组 JSON。
+# 5.4: Run G0/G1; record prefix-cache observations while the service is still running, then save the grouped JSON.
 from pathlib import Path
 import json
 import re
@@ -743,7 +743,7 @@ from tools.project_runtime import save_json_record_once
 
 
 def observe_prefix_cache(base_url, log_handle):
-    """从当前 vLLM 的 /metrics 与服务日志记录缓存命中证据。"""
+    """Record cache hit evidence from the current vLLM's /metrics and service logs."""
     observation = {
         'hit_rate': None,
         'cache_queries': None,
@@ -852,18 +852,18 @@ else:
     print('实验未启动：确认 5.1 条件后，将 RUN_REAL_BACKEND 改为 True。')
 ```
 
-### 5.5 读取原始结果并规整证据
+### 5.5 Read raw results and normalize evidence
 
-逐条读取 manifest 引用的 G0/G1 JSON，确认两组共享模型、backend、dtype、workload、生成长度和并发。这里检查的是请求是否完整返回，不把“非空输出”表述为模型质量评测；语义质量需由独立评测集或任务判据提供。
+Read the G0/G1 JSON referenced by the manifest one by one, and confirm that both groups share the model, backend, dtype, workload, generation length, and concurrency. What is checked here is whether requests return completely; "non-empty output" is not described as a model quality evaluation; semantic quality must be provided by an independent evaluation set or task criteria.
 
-| 组别 | 唯一变化 | 缓存机制证据 | 请求完成与性能 | 证据用途 |
+| Group | Sole change | Cache mechanism evidence | Request completion and performance | Evidence purpose |
 | --- | --- | --- | --- | --- |
-| G0 | cache off | 实际开关为关闭 | TTFT / TPOT / 吞吐 / 显存；成功与失败请求 | 可比较的基线 |
-| G1 | prefix cache | 实际开关、hit rate、证据来源 | 与 G0 同口径；请求完成状态 | 判断复用是否带来净收益 |
-| 失败记录 | unsupported / OOM / failed | 已采集字段 | failure reason、retest path | 不与成功运行混合平均 |
+| G0 | cache off | Actual switch is off | TTFT / TPOT / throughput / memory; successful and failed requests | A comparable baseline |
+| G1 | prefix cache | Actual switch, hit rate, evidence source | Same basis as G0; request completion status | Determine whether reuse brings a net benefit |
+| Failure record | unsupported / OOM / failed | Collected fields | failure reason, retest path | Not averaged together with successful runs |
 
 ```python
-# 5.5 读取分组 JSON，核对共同配置并规整命中、质量与性能证据。
+# 5.5 Read the grouped JSON, check the shared configuration, and normalize hit, quality, and performance evidence.
 import json
 from pathlib import Path
 from tools.inference_project_runtime import locate_repo_root
@@ -873,7 +873,7 @@ RESULT_CONFIG_FIELDS = ('model', 'backend', 'dtype', 'workload', 'generated_toke
 
 
 def scalar_metric(metrics, name, statistic='p50'):
-    """读取标量指标或嵌套分位数。"""
+    """Read a scalar metric or a nested percentile."""
     value = metrics.get(name)
     if isinstance(value, dict):
         return value.get(statistic)
@@ -881,7 +881,7 @@ def scalar_metric(metrics, name, statistic='p50'):
 
 
 def read_prefix_result(result_path):
-    """读取单组报告，展平延迟分位数并保留可追溯的缓存观测来源。"""
+    """Read a single-group report, flatten latency percentiles, and retain traceable cache observation sources."""
     result_path = Path(result_path)
     if not result_path.is_absolute():
         result_path = REPO_ROOT / result_path
@@ -926,7 +926,7 @@ def read_prefix_result(result_path):
 
 
 def summarize_prefix_pair(records):
-    """汇总缓存候选相对基线的配对差值。"""
+    """Summarize the paired differences of the cache candidate relative to the baseline."""
     indexed = {item.get('group'): item for item in records}
     g0, g1 = indexed.get('g0_cache_off'), indexed.get('g1_prefix_cache')
     if not g0 or not g1:
@@ -945,7 +945,7 @@ def summarize_prefix_pair(records):
 
 
 def read_prefix_manifest(manifest_path):
-    """读取 manifest 及分组结果，并检查 G0/G1 是否具有可比性。"""
+    """Read the manifest and grouped results, and check whether G0/G1 are comparable."""
     manifest_path = Path(manifest_path)
     if not manifest_path.is_absolute():
         manifest_path = REPO_ROOT / manifest_path
@@ -975,31 +975,31 @@ prefix_evidence = read_prefix_manifest(globals().get('MANIFEST_PATH', 'benchmark
 print(json.dumps(prefix_evidence, ensure_ascii=False, indent=2))
 ```
 
-### 5.6 形成派生决策
+### 5.6 Form the derived decision
 
-先确认比较口径和直接命中证据，再查看请求完成状态、输出等价性、重复稳定性、TTFT、吞吐与容量观察。5.6 只读取已有证据并生成派生决策；不修改 G0/G1 原始 JSON 或 manifest。
+First confirm the comparison basis and direct hit evidence, then look at request completion status, output equivalence, repeat stability, TTFT, throughput, and capacity observations. 5.6 only reads existing evidence and generates a derived decision; it does not modify the G0/G1 raw JSON or manifest.
 
-| 观察到的结果 | 决策 | 下一步 |
+| Observed result | Decision | Next step |
 | --- | --- | --- |
-| 命中证据、请求、输出等价性和重复稳定性均通过，且性能改善、容量开销可接受 | `accept` | 扩展请求分布并做回归测试 |
-| 任一质量证据缺失或未通过、命中证据缺失，或性能信号不一致 | `tune` | 补充正确性证据或调整 block、容量、驱逐策略 |
-| unsupported、OOM、请求失败或端到端性能同时退化 | `reject` | 保留失败记录，回退 cache off 或更换候选 |
+| Hit evidence, requests, output equivalence, and repeat stability all pass, and the performance improvement and capacity overhead are acceptable | `accept` | Expand the request distribution and run regression tests |
+| Any quality evidence is missing or fails, hit evidence is missing, or performance signals are inconsistent | `tune` | Add correctness evidence or adjust block, capacity, and eviction policies |
+| unsupported, OOM, request failure, or end-to-end performance degrades at the same time | `reject` | Keep the failure record, roll back to cache off, or replace the candidate |
 
-**当前登记结果**
+**Current registered results**
 
-| 字段 | 登记内容 |
+| Field | Registered content |
 | --- | --- |
-| 项目与标签 | 69 节前缀缓存；`rtx5070ti_prefix_cache_v4` |
-| 运行条件 | RTX 5070 Ti Laptop GPU；cache-off 与 prefix-cache 配对请求 |
-| 原始证据 | [cache-off 日志](../../benchmarks/results/69_g0_cache_off_vllm_rtx5070ti_prefix_cache_v4.log)、[prefix-cache 日志](../../benchmarks/results/69_g1_prefix_cache_vllm_rtx5070ti_prefix_cache_v4.log) |
-| 正式证据 | [证据记录](../../benchmarks/results/69_evidence_record_rtx5070ti_prefix_cache_v4.json) |
-| 清单与交接 | [结果清单](../../benchmarks/results/69_manifest_rtx5070ti_prefix_cache_v4.json) 是原始运行清单，其决策字段是运行前占位；最终结论以 [证据记录](../../benchmarks/results/69_evidence_record_rtx5070ti_prefix_cache_v4.json) 为准，未生成 72 节采用交接 |
-| 结论 | `tune`：命中与延迟收益成立，但输出等价性和缓存开启后的重复稳定性未通过 |
+| Project and label | Section 69 prefix cache; `rtx5070ti_prefix_cache_v4` |
+| Run conditions | RTX 5070 Ti Laptop GPU; paired cache-off and prefix-cache requests |
+| Raw evidence | [cache-off log](../../benchmarks/results/69_g0_cache_off_vllm_rtx5070ti_prefix_cache_v4.log), [prefix-cache log](../../benchmarks/results/69_g1_prefix_cache_vllm_rtx5070ti_prefix_cache_v4.log) |
+| Formal evidence | [Evidence record](../../benchmarks/results/69_evidence_record_rtx5070ti_prefix_cache_v4.json) |
+| Manifest and handoff | [Result manifest](../../benchmarks/results/69_manifest_rtx5070ti_prefix_cache_v4.json) is the raw run manifest, and its decision field is a placeholder before the run; the final conclusion is based on the [evidence record](../../benchmarks/results/69_evidence_record_rtx5070ti_prefix_cache_v4.json), and no section 72 adoption handoff was generated |
+| Conclusion | `tune`: hits and latency benefit hold, but output equivalence and repeat stability after enabling cache did not pass |
 
 ```python
-# 5.6 只根据 5.5 的证据给出派生决策；不修改 5.4 写出的原始 JSON 或 manifest。
+# 5.6 Gives a derived decision based only on the 5.5 evidence; does not modify the raw JSON or manifest written by 5.4.
 def decide_prefix_cache_evidence(evidence, registered_quality=None):
-    """检查配对、质量与缓存命中证据，再判断当前 workload 的性能取舍。"""
+    """Check pairing, quality, and cache hit evidence, then judge the performance trade-off for the current workload."""
     if evidence.get('status') != 'ok':
         return {'decision': 'tune', 'reason': '尚未获得可读取的分组结果'}
     if evidence.get('failure'):
@@ -1050,12 +1050,14 @@ print({'decision': prefix_cache_decision, 'evidence_source': '5.5_and_registered
        'quality_record': str(quality_path), 'quality_record_found': quality_path.is_file()})
 ```
 
-## 相关阅读
+## Related Reading
 
-继续核对生命周期、索引实现与调度配合；真实命中统计来自后端指标或日志，而非延迟反推。
-- [缓存生命周期](./37_KV_Cache_Lifecycle_and_Capacity_Control.md)：活动引用、驱逐与回收。
-- [Radix 索引](./34_SGLang_RadixAttention.md)：共享路径与可复用对象边界。
-- [70. Serving Scheduler Benchmark | 推理服务调度基准](./70_Serving_Scheduler_Benchmark.md)
-- [Automatic Prefix Caching（vLLM 开源实现文档）](https://docs.vllm.ai/en/latest/design/prefix_caching/)
-- [Radix Cache（SGLang 开源实现）](https://github.com/sgl-project/sglang/blob/main/python/sglang/srt/mem_cache/radix_cache.py)
-- [Efficient Memory Management for Large Language Model Serving with PagedAttention（论文）](https://arxiv.org/abs/2309.06180)
+Continue checking the lifecycle, index implementation, and scheduling coordination; real hit statistics come from backend metrics or logs, not backward inference from latency.
+- [Cache Lifecycle](./37_KV_Cache_Lifecycle_and_Capacity_Control.md): active references, eviction, and reclamation.
+- [Radix Index](./34_SGLang_RadixAttention.md): shared paths and reusable object boundaries.
+- [70. Serving Scheduler Benchmark](./70_Serving_Scheduler_Benchmark.md)
+- [Automatic Prefix Caching (vLLM open-source implementation documentation)](https://docs.vllm.ai/en/latest/design/prefix_caching/)
+- [Radix Cache (SGLang open-source implementation)](https://github.com/sgl-project/sglang/blob/main/python/sglang/srt/mem_cache/radix_cache.py)
+- [Efficient Memory Management for Large Language Model Serving with PagedAttention (paper)](https://arxiv.org/abs/2309.06180)
+
+

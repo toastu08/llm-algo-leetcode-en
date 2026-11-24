@@ -1,6 +1,6 @@
 # 67. Quantized Inference and Deployment | 量化推理与部署
 
-**难度：** Hard | **环境：** [CPU 主线，GPU 可选](#runtime-environment) | **标签：** `量化压缩`、`部署` | **目标人群：** 掌握推理指标与量化基础的读者
+**Difficulty:** Hard | **Environment:** [CPU mainline, GPU optional](#runtime-environment) | **Tags:** `quantization compression`, `deployment` | **Audience:** readers who understand inference metrics and quantization fundamentals
 
 > 🚀 **云端运行环境**
 >
@@ -12,75 +12,75 @@
 
 ---
 
-## 本节导读
+## Section Guide
 
-一个量化产物通过文件、质量和加载门禁后，还不能直接进入服务配置。它需要与同一模型的浮点基线使用相同请求、后端和硬件完成配对运行，才能判断低精度路径是否在目标工作负载下成立。
+After a quantized artifact passes the file, quality, and loading gates, it still cannot go directly into the service configuration. It must complete a paired run with the floating-point baseline of the same model using the same requests, backend, and hardware before you can judge whether the low-precision path holds under the target workload.
 
-本节先用 CPU 记录练习配对契约、指标方向和部署状态，再使用 vLLM 依次运行浮点基线与量化候选。最终把配对结果和量化执行证据交给部署门禁；通过后，83再检验不同请求压力下能否达到服务目标。
+This section first practices the pairing contract, the metric directions, and the deployment state with CPU records, then uses vLLM to run the floating-point baseline and the quantized candidate in order. Finally, the pairing results and the quantized execution evidence are handed to the deployment gate; after it passes, 83 then checks whether the service target can be met under different request pressures.
 
-**关键词：** `量化产物`, `配对基准`, `执行路径`, `部署决策`
+**Keywords:** `quantized artifact`, `paired benchmark`, `execution path`, `deployment decision`
 
 ---
 
-## 运行环境
+## Runtime Environment
 
-- **CPU 练习：** [BASE-CPU](../topic_discussion/inference_optimization/quickstart.md)，验证配对身份、指标方向与部署判断。
-- **真实实验：** [INF-VLLM-011-CU128](../topic_discussion/inference_optimization/quickstart.md)，需要 NVIDIA GPU 和已准备好的量化产物；创建与检查命令见 Quickstart。
-- **结果入口：** Step 5 按 `prepare → measure → close` 运行；prepare／close只检查磁盘证据，不启动后端。
+- **CPU exercise:** [BASE-CPU](../topic_discussion/inference_optimization/quickstart.md), verifying the pairing identity, the metric directions, and the deployment judgment.
+- **Real experiment:** [INF-VLLM-011-CU128](../topic_discussion/inference_optimization/quickstart.md), requiring an NVIDIA GPU and a prepared quantized artifact; see the Quickstart for creation and check commands.
+- **Result entry:** Step 5 runs as `prepare → measure → close`; prepare/close only check on-disk evidence and do not start the backend.
 
-## 前置阅读
+## Prerequisite Reading
 
-- [82. 量化产物评估项目](./82_Quantization_Artifact_Evaluation_Project.md)：提供本节唯一必需的合格产物引用。
-- [66. 推理性能对比实验](./66_Inference_Performance_Comparison.md)：需要复用既有浮点结果时选读；本节也可以自行运行匹配的浮点基线。
+- [82. Quantization Artifact Evaluation Project](./82_Quantization_Artifact_Evaluation_Project.md): provides the only required qualified-artifact reference for this section.
+- [66. Inference Performance Comparison Experiment](./66_Inference_Performance_Comparison.md): read optionally when you need to reuse existing floating-point results; this section can also run a matching floating-point baseline itself.
 
-## Step 1：从合格产物进入配对部署
+## Step 1: Move from a qualified artifact into paired deployment
 
-部署比较从已经通过产物门禁的候选开始。浮点基线与量化候选依次运行，避免单卡同时驻留两个模型；两组固定模型版本、分词器、请求负载、后端和硬件，只改变加载的权重产物与量化启动路径。
+The deployment comparison starts from a candidate that has already passed the artifact gate. The floating-point baseline and the quantized candidate run one after the other, avoiding two models residing on a single GPU at the same time; both groups fix the model version, the tokenizer, the request workload, the backend, and the hardware, changing only the loaded weight artifact and the quantized startup path.
 
-| 阶段 | 输入 | 关键动作 | 阶段证据 |
+| Stage | Input | Key action | Stage evidence |
 |:---|:---|:---|:---|
-| 产物准入 | 82 的稳定引用 | 读取产物身份、质量与加载结论 | 合格候选及其血缘 |
-| 浮点基线 G0 | 原始模型版本 | 运行固定请求负载 | 浮点延迟、吞吐与失败记录 |
-| 量化候选 G1 | 同一模型的量化产物 | 使用目标量化路径运行相同请求 | 量化延迟、吞吐与执行路径 |
-| 部署判断 | G0/G1 配对结果 | 检查质量、兼容性与资源变化 | 部署 companion 与稳定引用 |
+| Artifact admission | The stable reference from 82 | Read the artifact identity, quality, and loading conclusion | The qualified candidate and its lineage |
+| Floating-point baseline G0 | The original model version | Run the fixed request workload | Floating-point latency, throughput, and failure records |
+| Quantized candidate G1 | The quantized artifact of the same model | Run the same requests using the target quantization path | Quantized latency, throughput, and execution path |
+| Deployment judgment | The G0/G1 pairing results | Check quality, compatibility, and resource changes | The deployment companion and the stable reference |
 
-![量化推理部署决策流程](../public/02_PyTorch_Algorithms/67_quantized_deployment_flow.svg)
+![Quantized inference deployment decision flow](../public/02_PyTorch_Algorithms/67_quantized_deployment_flow.svg)
 
-## Step 2：固定配对实验的可比条件
+## Step 2: Fix the comparable conditions of the paired experiment
 
-配对实验只有在模型语义、请求压力和运行环境一致时才能解释收益。浮点基线与量化候选固定模型和分词器版本、请求负载、执行后端、硬件与缓存策略，只改变权重产物和对应的低精度执行路径。
+A paired experiment can explain a gain only when the model semantics, the request pressure, and the runtime environment are consistent. The floating-point baseline and the quantized candidate fix the model and tokenizer versions, the request workload, the execution backend, the hardware, and the cache policy, changing only the weight artifact and the corresponding low-precision execution path.
 
-| 可比条件 | G0 浮点基线 | G1 量化候选 | 判断方式 |
+| Comparable condition | G0 floating-point baseline | G1 quantized candidate | How it is judged |
 |:---|:---|:---|:---|
-| 模型身份 | 基座模型与不可变版本 | 来自同一基座模型 | 模型版本与分词器版本一致 |
-| 文本处理 | 固定分词器版本 | 与 G0 相同 | 编码规则与特殊 Token 一致 |
-| 请求负载 | 固定提示、请求数、并发与生成上限 | 与 G0 相同 | 使用同一份已版本化的请求集 |
-| 运行环境 | 固定后端、GPU 与缓存策略 | 与 G0 相同 | 环境快照一致 |
-| 执行对象 | 浮点模型 | 82 已准入的量化产物 | 仅产物和量化启动路径改变 |
+| Model identity | The base model and an immutable version | Comes from the same base model | The model version and tokenizer version match |
+| Text processing | A fixed tokenizer version | The same as G0 | The encoding rules and special tokens match |
+| Request workload | Fixed prompts, request count, concurrency, and generation cap | The same as G0 | Use the same versioned request set |
+| Runtime environment | A fixed backend, GPU, and cache policy | The same as G0 | The environment snapshot matches |
+| Execution object | The floating-point model | The quantized artifact admitted by 82 | Only the artifact and the quantized startup path change |
 
-## Step 3：把执行证据转换为部署判断
+## Step 3: Convert execution evidence into a deployment judgment
 
-加载成功只说明产物能够进入后端。部署判断还需要候选评测质量证据、实际低精度执行路径，以及当前工作负载下的延迟、吞吐或容量变化。指标方向不同，不能用同一个“大于”或“小于”规则处理。
+A successful load only shows that the artifact can enter the backend. A deployment judgment also needs candidate evaluation quality evidence, the actual low-precision execution path, and the latency, throughput, or capacity changes under the current workload. Since the metric directions differ, they cannot be handled with the same "greater than" or "less than" rule.
 
-| 证据 | 比较方向 | 不能通过时的含义 |
+| Evidence | Comparison direction | Meaning when it does not pass |
 |:---|:---|:---|
-| 候选评测质量 | 候选退化比例不得超过上限 | `reject`：返回量化机制或重新生成产物 |
-| TPOT | 候选/基线比值不得超过上限 | `tune`：当前生成阶段没有达到目标 |
-| 输出吞吐 | 候选/基线比值不得低于下限 | `tune`：当前批量或后端配置不合适 |
-| 峰值显存 | 候选相对基线的降幅越大越好 | 作为容量收益；缺失时不得伪造为零 |
-| 执行路径 | 量化加载参数、后端日志和 fallback 必须可追溯 | `pending` 或 `tune`：不能仅凭格式名声明低精度执行 |
+| Candidate evaluation quality | The candidate degradation ratio must not exceed the upper limit | `reject`: return to the quantization mechanism or regenerate the artifact |
+| TPOT | The candidate/baseline ratio must not exceed the upper limit | `tune`: the current generation stage has not reached the target |
+| Output throughput | The candidate/baseline ratio must not fall below the lower limit | `tune`: the current batch or backend configuration is unsuitable |
+| Peak memory | The larger the reduction of the candidate relative to the baseline, the better | Treated as a capacity gain; when missing it must not be faked as zero |
+| Execution path | The quantized load parameters, backend logs, and fallback must be traceable | `pending` or `tune`: low-precision execution cannot be claimed from the format name alone |
 
-![量化部署证据链](../public/02_PyTorch_Algorithms/67_quantization_evidence_flow.svg)
+![Quantized deployment evidence chain](../public/02_PyTorch_Algorithms/67_quantization_evidence_flow.svg)
 
-## Step 4：实现配对契约、指标账本与部署状态机
+## Step 4: Implement the pairing contract, the metric ledger, and the deployment state machine
 
-题目区使用简化记录复现真实项目中的三个判断动作。配对契约决定两组结果能否比较，指标账本统一不同方向的量纲，部署状态机再区分证据待补、质量拒绝、配置调整和候选接受。
+The problem area uses simplified records to reproduce the three judgment actions of a real project. The pairing contract decides whether the two sets of results can be compared, the metric ledger unifies the dimensions of different directions, and the deployment state machine then distinguishes missing evidence, quality rejection, configuration tuning, and candidate acceptance.
 
-| 任务与目的 | 已知条件 | 完成标准 | 测试验证 |
+| Task and purpose | Known conditions | Completion standard | Test verification |
 |:---|:---|:---|:---|
-| TODO 1（项目机制）：组合配对契约 | 已提取的门禁、产物血缘和固定字段漂移 | 血缘门禁成立且固定字段无漂移 | 硬件漂移与模型 revision 漂移 |
-| TODO 2（项目机制）：汇总配对指标 | G0/G1 的 TPOT、吞吐、显存和质量 | 输出方向明确的比值与降幅，缺失显存保留为空 | 数值方向和缺失值 |
-| TODO 3（项目机制）：形成部署状态 | 已提取的执行路径、质量和三类资源目标 | 正确组合证据、质量与至少一项资源收益 | 四类状态路径 |
+| TODO 1 (project mechanism): combine the pairing contract | The extracted gate, artifact lineage, and fixed-field drift | The lineage gate holds and the fixed fields have no drift | Hardware drift and model revision drift |
+| TODO 2 (project mechanism): summarize the paired metrics | TPOT, throughput, memory, and quality of G0/G1 | Ratios and reductions with explicit directions, with missing memory kept empty | Numeric directions and missing values |
+| TODO 3 (project mechanism): form the deployment state | The extracted execution path, quality, and three resource targets | Correct combination of evidence, quality, and at least one resource gain | The four state paths |
 
 
 ```python
@@ -99,7 +99,7 @@ FIXED_PAIR_FIELDS = (
 
 
 def _positive_ratio(candidate_value: float, baseline_value: float) -> float:
-    """计算正数指标的候选/基线比值。"""
+    """Compute the candidate/baseline ratio of a positive metric."""
     if not _finite_number(baseline_value, positive=True) or not _finite_number(candidate_value) or candidate_value < 0:
         raise ValueError("指标必须满足 baseline > 0 且 candidate >= 0")
     return candidate_value / baseline_value
@@ -108,17 +108,17 @@ def _positive_ratio(candidate_value: float, baseline_value: float) -> float:
 def validate_deployment_pair(
     gate: Dict[str, Any], baseline: Dict[str, Any], candidate: Dict[str, Any]
 ) -> Dict[str, Any]:
-    """检查产物门禁与 G0/G1 是否构成可比较的部署配对。"""
-    # 给定实现：提取门禁、产物血缘和固定字段漂移等原子事实。
+    """Check whether the artifact gate and G0/G1 form a comparable deployment pairing."""
+    # Given implementation: extract atomic facts such as the gate, the artifact lineage, and fixed-field drift.
     gate_ready = gate.get("decision") == "accept"
     artifact_matches = _text(candidate.get("artifact_id")) and candidate.get("artifact_id") == gate.get("artifact_id")
     model_revision_matches = _text(candidate.get("model_revision")) and candidate.get("model_revision") == gate.get("model_revision")
     fixed_mismatches = [
         field for field in FIXED_PAIR_FIELDS if not _text(baseline.get(field)) or baseline.get(field) != candidate.get(field)
     ]
-    # TODO 1（项目机制：配对契约）：组合血缘门禁与固定条件。
-    # lineage_ready = ???  # 82 已接受，且产物 ID、模型 revision 与 G1 一致。
-    # fixed_fields_ready = ???  # G0/G1 的固定字段不能发生漂移。
+    # TODO 1 (project mechanism: pairing contract): combine the lineage gate and the fixed conditions.
+    # lineage_ready = ???  # 82 has accepted, and the artifact ID and model revision match G1.
+    # fixed_fields_ready = ???  # The fixed fields of G0/G1 must not drift.
     if not all(name in locals() for name in ("lineage_ready", "fixed_fields_ready")):
         raise NotImplementedError("TODO 1：请完成血缘门禁与固定条件判断")
     issues = []
@@ -139,12 +139,12 @@ def validate_deployment_pair(
 def summarize_deployment_pair(
     baseline: Dict[str, Any], candidate: Dict[str, Any]
 ) -> Dict[str, Any]:
-    """把延迟、吞吐、显存和质量转换成方向明确的配对指标。"""
-    # TODO 2（项目机制：指标账本）：比值小于 1 的 TPOT 更好，比值大于 1 的吞吐更好。
-    # tpot_ratio = ???  # candidate tpot / baseline tpot。
-    # throughput_ratio = ???  # candidate throughput / baseline throughput。
-    # memory_reduction_ratio = ???  # 显存缺失时保留 None。
-    # quality_ratio = ???  # candidate quality / baseline quality。
+    """Convert latency, throughput, memory, and quality into paired metrics with explicit directions."""
+    # TODO 2 (project mechanism: metric ledger): a TPOT ratio below 1 is better, and a throughput ratio above 1 is better.
+    # tpot_ratio = ???  # candidate tpot / baseline tpot.
+    # throughput_ratio = ???  # candidate throughput / baseline throughput.
+    # memory_reduction_ratio = ???  # Kept as None when memory is missing.
+    # quality_ratio = ???  # candidate quality / baseline quality.
     if not all(name in locals() for name in ("tpot_ratio", "throughput_ratio", "memory_reduction_ratio", "quality_ratio")):
         raise NotImplementedError("TODO 2：请完成四项配对指标")
     return {
@@ -160,23 +160,23 @@ def decide_quantized_deployment(
     *, max_tpot_ratio: float = 1.20, min_throughput_ratio: float = 0.90,
     min_memory_reduction_ratio: float = 0.20, max_quality_ratio: float = 1.10,
 ) -> Dict[str, str]:
-    """根据配对结果和真实执行证据形成阶段化部署决策。"""
+    """Form a staged deployment decision from the pairing results and the real execution evidence."""
     if not all(_finite_number(v) and v >= 0 for v in (max_tpot_ratio, min_throughput_ratio, min_memory_reduction_ratio, max_quality_ratio)):
         raise ValueError('部署门槛必须是有限非负数')
     if any(not _finite_number(comparison.get(k)) or comparison[k] < 0 for k in ('tpot_ratio', 'throughput_ratio', 'quality_ratio')):
         return {'decision': 'pending', 'reason': '部署比较缺少有效数值'}
     memory_gain = comparison.get("memory_reduction_ratio")
-    # 给定实现：从真实记录中提取执行路径与三类资源目标。
+    # Given implementation: extract the execution path and the three resource targets from the real records.
     backend_observed = evidence.get("real_backend") is True
     quantized_path_observed = evidence.get("quantized_path") is True
     no_fallback = evidence.get("fallback") is False
     latency_ready = comparison.get("tpot_ratio", float("inf")) <= max_tpot_ratio
     throughput_ready = comparison.get("throughput_ratio", 0.0) >= min_throughput_ratio
     memory_ready = memory_gain is not None and memory_gain >= min_memory_reduction_ratio
-    # TODO 3（项目机制：部署状态机）：组合执行、质量和资源门槛。
-    # evidence_ready = ???  # 后端、量化路径和无回退证据必须同时成立。
-    # quality_ready = ???  # 质量比值不能超过当前预算。
-    # resource_ready = ???  # 延迟、吞吐、显存三个目标至少达到一个。
+    # TODO 3 (project mechanism: deployment state machine): combine the execution, quality, and resource thresholds.
+    # evidence_ready = ???  # The backend, quantized path, and no-fallback evidence must all hold at the same time.
+    # quality_ready = ???  # The quality ratio must not exceed the current budget.
+    # resource_ready = ???  # At least one of the latency, throughput, and memory targets must be met.
     if not all(name in locals() for name in ("evidence_ready", "quality_ready", "resource_ready")):
         raise NotImplementedError("TODO 3：请完成三个部署状态判断")
     if not contract.get("ready"):
@@ -191,12 +191,12 @@ def decide_quantized_deployment(
 
 ```
 
-### 测试
+### Tests
 
 
 ```python
 def _pair_records():
-    """构造同模型、同负载和同环境的门禁、G0 与 G1 记录。"""
+    """Build gate, G0, and G1 records with the same model, workload, and environment."""
     gate = {
         "decision": "accept",
         "artifact_id": "qwen-awq-r1",
@@ -219,7 +219,7 @@ def _pair_records():
 
 
 def test_deployment_pair_contract():
-    """验证门禁、产物身份和固定字段漂移会被分别识别。"""
+    """Verify that the gate, the artifact identity, and fixed-field drift are identified separately."""
     gate, baseline, candidate = _pair_records()
     assert validate_deployment_pair(gate, baseline, candidate)["ready"]
     drifted = {**candidate, "hardware_id": "gpu-b"}
@@ -233,7 +233,7 @@ def test_deployment_pair_contract():
 
 
 def test_paired_metric_ledger():
-    """验证延迟、吞吐、显存和质量使用正确方向，缺失显存保持为空。"""
+    """Verify that latency, throughput, memory, and quality use the correct directions, and that missing memory stays empty."""
     _, baseline, candidate = _pair_records()
     summary = summarize_deployment_pair(baseline, candidate)
     assert summary == {
@@ -250,7 +250,7 @@ def test_paired_metric_ledger():
 
 
 def test_deployment_state_machine():
-    """验证缺证据、质量失败、待调优和接受四条项目路径。"""
+    """Verify the four project paths: missing evidence, quality failure, pending tuning, and acceptance."""
     gate, baseline, candidate = _pair_records()
     contract = validate_deployment_pair(gate, baseline, candidate)
     comparison = summarize_deployment_pair(baseline, candidate)
@@ -263,7 +263,7 @@ def test_deployment_state_machine():
 
 
 def run_quantized_deployment_tests():
-    """按项目执行顺序运行配对契约、指标账本与状态机测试。"""
+    """Run the pairing contract, metric ledger, and state machine tests in project execution order."""
     test_deployment_pair_contract()
     test_paired_metric_ledger()
     test_deployment_state_machine()
@@ -276,9 +276,9 @@ run_quantized_deployment_tests()
 
 ---
 
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 
 ```python
@@ -289,7 +289,7 @@ FIXED_PAIR_FIELDS = (
 
 
 def _positive_ratio(candidate_value: float, baseline_value: float) -> float:
-    """计算正数指标的候选/基线比值。"""
+    """Compute the candidate/baseline ratio of a positive metric."""
     if not _finite_number(baseline_value, positive=True) or not _finite_number(candidate_value) or candidate_value < 0:
         raise ValueError("指标必须满足 baseline > 0 且 candidate >= 0")
     return candidate_value / baseline_value
@@ -298,15 +298,15 @@ def _positive_ratio(candidate_value: float, baseline_value: float) -> float:
 def validate_deployment_pair(
     gate: Dict[str, Any], baseline: Dict[str, Any], candidate: Dict[str, Any]
 ) -> Dict[str, Any]:
-    """检查产物门禁与 G0/G1 是否构成可比较的部署配对。"""
-    # 给定实现：提取门禁、产物血缘和固定字段漂移等原子事实。
+    """Check whether the artifact gate and G0/G1 form a comparable deployment pairing."""
+    # Given implementation: extract atomic facts such as the gate, the artifact lineage, and fixed-field drift.
     gate_ready = gate.get("decision") == "accept"
     artifact_matches = _text(candidate.get("artifact_id")) and candidate.get("artifact_id") == gate.get("artifact_id")
     model_revision_matches = _text(candidate.get("model_revision")) and candidate.get("model_revision") == gate.get("model_revision")
     fixed_mismatches = [
         field for field in FIXED_PAIR_FIELDS if not _text(baseline.get(field)) or baseline.get(field) != candidate.get(field)
     ]
-    # TODO 1（项目机制：配对契约）：组合血缘门禁与固定条件。
+    # TODO 1 (project mechanism: pairing contract): combine the lineage gate and the fixed conditions.
     lineage_ready = gate_ready and artifact_matches and model_revision_matches
     fixed_fields_ready = not fixed_mismatches
     issues = []
@@ -327,8 +327,8 @@ def validate_deployment_pair(
 def summarize_deployment_pair(
     baseline: Dict[str, Any], candidate: Dict[str, Any]
 ) -> Dict[str, Any]:
-    """把延迟、吞吐、显存和质量转换成方向明确的配对指标。"""
-    # TODO 2（项目机制：指标账本）：比值小于 1 的 TPOT 更好，比值大于 1 的吞吐更好。
+    """Convert latency, throughput, memory, and quality into paired metrics with explicit directions."""
+    # TODO 2 (project mechanism: metric ledger): a TPOT ratio below 1 is better, and a throughput ratio above 1 is better.
     tpot_ratio = _positive_ratio(float(candidate["tpot_ms"]), float(baseline["tpot_ms"]))
     throughput_ratio = _positive_ratio(float(candidate["throughput_tps"]), float(baseline["throughput_tps"]))
     if baseline.get("peak_memory_mb") is None or candidate.get("peak_memory_mb") is None:
@@ -349,20 +349,20 @@ def decide_quantized_deployment(
     *, max_tpot_ratio: float = 1.20, min_throughput_ratio: float = 0.90,
     min_memory_reduction_ratio: float = 0.20, max_quality_ratio: float = 1.10,
 ) -> Dict[str, str]:
-    """根据配对结果和真实执行证据形成阶段化部署决策。"""
+    """Form a staged deployment decision from the pairing results and the real execution evidence."""
     if not all(_finite_number(v) and v >= 0 for v in (max_tpot_ratio, min_throughput_ratio, min_memory_reduction_ratio, max_quality_ratio)):
         raise ValueError('部署门槛必须是有限非负数')
     if any(not _finite_number(comparison.get(k)) or comparison[k] < 0 for k in ('tpot_ratio', 'throughput_ratio', 'quality_ratio')):
         return {'decision': 'pending', 'reason': '部署比较缺少有效数值'}
     memory_gain = comparison.get("memory_reduction_ratio")
-    # 给定实现：从真实记录中提取执行路径与三类资源目标。
+    # Given implementation: extract the execution path and the three resource targets from the real records.
     backend_observed = evidence.get("real_backend") is True
     quantized_path_observed = evidence.get("quantized_path") is True
     no_fallback = evidence.get("fallback") is False
     latency_ready = comparison.get("tpot_ratio", float("inf")) <= max_tpot_ratio
     throughput_ready = comparison.get("throughput_ratio", 0.0) >= min_throughput_ratio
     memory_ready = memory_gain is not None and memory_gain >= min_memory_reduction_ratio
-    # TODO 3（项目机制：部署状态机）：组合执行、质量和资源门槛。
+    # TODO 3 (project mechanism: deployment state machine): combine the execution, quality, and resource thresholds.
     evidence_ready = backend_observed and quantized_path_observed and no_fallback
     quality_ready = comparison.get("quality_ratio", float("inf")) <= max_quality_ratio
     resource_ready = latency_ready or throughput_ready or memory_ready
@@ -378,52 +378,52 @@ def decide_quantized_deployment(
 
 ```
 
-### 解析
+### Analysis
 
-配对条件决定指标是否可比，指标方向与执行证据共同决定部署状态。
+The pairing conditions decide whether the metrics are comparable; the metric directions and the execution evidence together decide the deployment state.
 
-#### TODO 1：检查部署配对契约
+#### TODO 1: Check the deployment pairing contract
 
-- 骨架先提取 82 的接受状态、产物 ID、模型 revision 和 G0/G1 固定字段漂移；TODO 只组合血缘门禁与固定条件。
-- `test_deployment_pair_contract` 分别注入硬件与模型 revision 漂移，验证环境变化或错误血缘不会被当成量化收益。
+- The skeleton first extracts the accept state of 82, the artifact ID, the model revision, and the G0/G1 fixed-field drift; the TODO only combines the lineage gate and the fixed conditions.
+- `test_deployment_pair_contract` injects hardware drift and model revision drift respectively, verifying that an environment change or wrong lineage is not treated as a quantization gain.
 
-#### TODO 2：建立方向明确的指标账本
+#### TODO 2: Build a metric ledger with explicit directions
 
-- TPOT 和质量使用候选/基线比值，越小越好；吞吐比值越大越好；显存使用相对降幅。
-- `test_paired_metric_ledger` 还检查缺失显存不会被错误写成零收益。
+- TPOT and quality use the candidate/baseline ratio, where smaller is better; the throughput ratio is larger-better; memory uses the relative reduction.
+- `test_paired_metric_ledger` also checks that missing memory is not incorrectly written as a zero gain.
 
-#### TODO 3：形成阶段化部署状态
+#### TODO 3: Form a staged deployment state
 
-- 后端、量化路径和无回退必须同时成立；延迟、吞吐和显存三个资源目标则至少满足一个。
-- `test_deployment_state_machine` 覆盖 `pending / reject / tune / accept` 四条路径。
+- The backend, the quantized path, and no fallback must all hold at the same time; of the three resource targets of latency, throughput, and memory, at least one must be met.
+- `test_deployment_state_machine` covers the four paths `pending / reject / tune / accept`.
 
-## Step 5：比较浮点与量化部署
+## Step 5: Compare floating-point and quantized deployment
 
-| 路径 | 验证对象 | 输出 |
+| Path | Object verified | Output |
 |---|---|---|
-| CPU | 固定身份、指标方向和准入状态 | 决策规则与边界测试 |
-| GPU／真实后端 | 同版本浮点与量化产物，交替顺序的三轮配对 | 原始请求结果、后端日志及运行身份 |
-| 登记与交接 | 重读来源、哈希、固定调用与完整性 | 报告、回执；仅accept生成83可消费引用 |
+| CPU | Fixed identity, metric directions, and admission state | Decision rules and boundary tests |
+| GPU / real backend | Same-version floating-point and quantized artifacts, three paired rounds in alternating order | Raw request results, backend logs, and run identity |
+| Registration and handoff | Re-read sources, hashes, fixed calls, and completeness | Report and receipt; only accept produces a reference consumable by 83 |
 
-量化启动参数和加载成功不是实际量化内核取证。默认适配器保存完整日志及配对请求结果，执行路径尚未核实时保持pending，不自动宣称加速或交接。
+The quantized startup parameters and a successful load are not forensic proof of an actual quantized kernel. The default adapter saves complete logs and paired request results; while the execution path has not been verified it stays pending and does not automatically claim a speedup or hand off.
 
-使用 **INF-VLLM-011-CU128**，环境创建与检查见[推理优化Quickstart](../topic_discussion/inference_optimization/quickstart.md)。默认prepare，模型、请求和门槛由5.2加载固定合同。
+Use **INF-VLLM-011-CU128**; for environment creation and checks see the [inference optimization Quickstart](../topic_discussion/inference_optimization/quickstart.md). The default is prepare; the model, requests, and thresholds are loaded from the fixed contract in 5.2.
 
-### 5.1 本次运行配置
+### 5.1 Run configuration for this session
 
-填写本次唯一标签、阶段和82的结果标签；固定模型版本必须已准备到本地缓存，预检不会下载模型。
+Fill in the unique label for this run, the stage, and the result label of 82; the fixed model version must already be prepared in the local cache, since the preflight does not download models.
 
 
 ```python
-RUN_LABEL = 'replace_with_unique_label'  # 本次唯一标签；不覆盖既有结果。
-RUN_STAGE = 'prepare'  # prepare / measure / close；默认只读预检。
-UPSTREAM_RUN_LABEL = 'replace_with_upstream_label'  # 82准入已接受结果的唯一标签。
+RUN_LABEL = 'replace_with_unique_label'  # Unique label for this run; existing results are not overwritten.
+RUN_STAGE = 'prepare'  # prepare / measure / close; the default is a read-only preflight.
+UPSTREAM_RUN_LABEL = 'replace_with_upstream_label'  # Unique label of the accepted 82 admission result.
 
 ```
 
-### 5.2 环境与唯一上游预检
+### 5.2 Environment and unique-upstream preflight
 
-从82准入引用读取来源，核对SHA256、接受状态、嵌入的候选清单、实际产物文件与固定请求集。只有首次measure会检查GPU环境；prepare、close和已有测量的读取不初始化GPU。
+Read the source from the 82 admission reference and check the SHA256, the accept state, the embedded candidate manifest, the actual artifact files, and the fixed request set. Only the first measure checks the GPU environment; prepare, close, and reading existing measurements do not initialize the GPU.
 
 
 ```python
@@ -441,9 +441,9 @@ print({'ready': prepared['ready'], 'issues': prepared['issues'],
 
 ```
 
-### 5.3 检查配对合同与门槛
+### 5.3 Check the pairing contract and thresholds
 
-固定分词与模型版本、后端、精度、请求、缓存和硬件；只改变浮点／量化产物。三轮顺序为G0→G1、G1→G0、G0→G1，比较配对比值的中位数。质量沿用上游候选选择评测，不是新的独立测试。
+Fix the tokenizer and model versions, the backend, the precision, the requests, the cache, and the hardware; change only the floating-point/quantized artifact. The three rounds run in the order G0→G1, G1→G0, G0→G1, and the median of the paired ratios is compared. Quality reuses the upstream candidate-selection evaluation and is not a new independent test.
 
 
 ```python
@@ -453,9 +453,9 @@ print({'fixed_contract': plan['contract'],
 
 ```
 
-### 5.4 真实执行并保存原始证据
+### 5.4 Execute for real and save the raw evidence
 
-measure按固定矩阵执行，逐项保存来源身份、原始请求结果、完整日志和失败。完整成员可在中断后复用；后端输出已存在但成员记录未完成时保留现场并使用新标签，避免覆盖。此处不生成稳定引用。
+measure executes according to the fixed matrix, saving for each item the source identity, the raw request results, the complete logs, and the failures. Complete members can be reused after an interruption; if backend output already exists but the member record is incomplete, keep the scene and use a new label to avoid overwriting. No stable reference is generated here.
 
 
 ```python
@@ -469,9 +469,9 @@ else:
 
 ```
 
-### 5.5 只读核对已保存证据
+### 5.5 Read-only check of the saved evidence
 
-重新定位本标签的记录，逐项检查来源、固定合同、成员数量、身份、实际请求数及文件哈希，再重算决策。已有报告、交接和回执必须与原始证据一致；读取不会启动后端或补写结果。
+Relocate the records of this label and check item by item the source, the fixed contract, the member count, the identity, the actual request count, and the file hashes, then recompute the decision. Existing reports, handoffs, and receipts must be consistent with the raw evidence; reading does not start the backend or fill in results.
 
 
 ```python
@@ -485,18 +485,18 @@ print({'status': checked['status'], 'decision': checked['decision'],
 
 ```
 
-### 5.6 形成决策、登记与交接
+### 5.6 Form the decision, registration, and handoff
 
-close只消费已保存证据，生成报告和SHA256回执；内容一致时复用，中断时补齐缺失资产，冲突时停止。仅accept生成67部署引用，交给83。
+close consumes only the saved evidence and generates the report and the SHA256 receipt; it reuses them when the content is consistent, fills in the missing assets after an interruption, and stops on a conflict. Only accept generates the 67 deployment reference, which is handed to 83.
 
-| 已核对证据 | 决策 | 下一动作 |
+| Checked evidence | Decision | Next action |
 |---|---|---|
-| 缺少测量、请求失败或量化执行未核实 | pending | 补齐证据；失败复测使用新标签 |
-| 配对身份不一致或候选质量退化超限 | reject | 保留报告，修复比较条件 |
-| 质量与执行有效但当前性能门槛未达 | tune | 调整后用新标签复测 |
-| 质量、实际执行与至少一项资源门槛通过 | accept | 生成引用，进入83压力实验 |
+| Missing measurement, failed requests, or unverified quantized execution | pending | Complete the evidence; re-measure failures with a new label |
+| Inconsistent pairing identity or candidate quality degradation over the limit | reject | Keep the report and fix the comparison conditions |
+| Valid quality and execution but the current performance thresholds are not met | tune | Re-measure with a new label after tuning |
+| Quality, actual execution, and at least one resource threshold pass | accept | Generate the reference and proceed to the 83 stress experiment |
 
-**当前登记结果**：尚无本页新协议的真实GPU结果；临时目录CPU测试不作为实测登记。进度见[实验资产表](../topic_discussion/quantization_compression/experiment_assets.md)。
+**Current registration result**: there are no real GPU results for the new protocol of this page yet; CPU tests in a temporary directory are not registered as measurements. For progress see the [experiment asset table](../topic_discussion/quantization_compression/experiment_assets.md).
 
 
 ```python
@@ -508,8 +508,8 @@ else:
 
 ```
 
-## 相关阅读
+## Related Reading
 
-- [vLLM Quantization](https://docs.vllm.ai/en/latest/features/quantization/)：确认量化格式、硬件和执行后端的支持情况。
-- [vLLM Benchmarking](https://docs.vllm.ai/en/latest/contributing/benchmarks.html)：核对服务请求与性能指标的测量入口。
-- [GPTQ](https://arxiv.org/abs/2210.17323) 与 [AWQ](https://arxiv.org/abs/2306.00978)：理解本节所消费产物的算法来源。
+- [vLLM Quantization](https://docs.vllm.ai/en/latest/features/quantization/): confirm the support for the quantization format, the hardware, and the execution backend.
+- [vLLM Benchmarking](https://docs.vllm.ai/en/latest/contributing/benchmarks.html): check the measurement entry points for service requests and performance metrics.
+- [GPTQ](https://arxiv.org/abs/2210.17323) and [AWQ](https://arxiv.org/abs/2306.00978): understand the algorithmic origin of the artifacts consumed in this section.

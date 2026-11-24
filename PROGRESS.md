@@ -1,8 +1,8 @@
 # PROGRESS.md — English Translation Progress
 
 > **Last updated:** 2026-11-24  
-> **Overall:** 141 / 472 source files translated (29.9%)  
-> **Current focus:** M3 Part 02 batch `02-5` (notebooks 49–62) is complete; next is batch `02-6` (notebooks 63–72)
+> **Overall:** 151 / 472 source files translated (32.0%)  
+> **Current focus:** M3 Part 02 batch `02-6` (notebooks 63–72) is complete; next is batch `02-7` (notebooks 73–86)
 
 This file is the single source of truth for translation status. Update it
 after every file and every batch. Do not delete completed rows.
@@ -25,7 +25,7 @@ after every file and every batch. Do not delete completed rows.
 | M0 | Bootstrap and dry run | 0 | 0 | 0 | 0 | 0 | ✅ |
 | M1 | Part 00 — Prerequisites | 26 | 26 | 0 | 0 | 0 | 100% |
 | M2 | Part 01 — Hardware, Math, and Systems | 41 | 41 | 0 | 0 | 0 | 100% |
-| M3 | Part 02 — PyTorch Algorithms | 136 | 74 | 0 | 0 | 62 | 54.4% |
+| M3 | Part 02 — PyTorch Algorithms | 136 | 84 | 0 | 0 | 52 | 61.8% |
 | M4 | Part 03 — Triton Kernels | 26 | 0 | 0 | 0 | 26 | 0% |
 | M5 | Part 04 — CUDA and System Optimization | 25 | 0 | 0 | 0 | 25 | 0% |
 | M6 | Part 05 — Integrated Projects and Decisions | 13 | 0 | 0 | 0 | 13 | 0% |
@@ -34,7 +34,7 @@ after every file and every batch. Do not delete completed rows.
 | M9 | Docs-only pages | 14 | 0 | 0 | 0 | 14 | 0% |
 | M10 | Ancillary development and environment docs (optional) | 5 | 0 | 0 | 0 | 5 | 0% |
 | M11 | Regeneration and final QA | 0 | 0 | 0 | 0 | 0 | — |
-| **Total** | | **472** | **141** | **0** | **0** | **331** | **29.9%** |
+| **Total** | | **472** | **151** | **0** | **0** | **321** | **32.0%** |
 
 Update the counts as you go. A file counts as “Translated” only when it
 meets the definition of done in `AGENTS.md` §13. “Reviewed” means a second
@@ -42,11 +42,11 @@ agent checked it and confirmed the same criteria.
 
 ## Current focus
 
-**M3 Part 02 batch `02-5` is complete.** Notebooks 49–62 are translated, mirrored, and checked.
+**M3 Part 02 batch `02-6` is complete.** Notebooks 63–72 are translated, mirrored, and checked.
 
 Next focus:
 
-- Proceed to batch `02-6` (notebooks 63–72).
+- Proceed to batch `02-7` (notebooks 73–86).
 - The group pages already point at those notebooks, so each notebook batch also completes the reading paths described by `2_1.md`–`2_10.md`.
 
 ### M0 dry-run notes
@@ -258,16 +258,16 @@ notes. Append `· reviewed`, `· blocked: reason`, or a short note as needed.
 
 #### 02-6 — Notebooks 63–72 (10 files, 41,526 CJK)
 
-- [ ] `02_PyTorch_Algorithms/63_LoRA_Variants_Benchmark.ipynb`
-- [ ] `02_PyTorch_Algorithms/64_SFT_Data_Quality_Project.ipynb`
-- [ ] `02_PyTorch_Algorithms/65_QLoRA_Selection_Project.ipynb`
-- [ ] `02_PyTorch_Algorithms/66_Inference_Performance_Comparison.ipynb`
-- [ ] `02_PyTorch_Algorithms/67_Quantized_Inference_and_Deployment.ipynb`
-- [ ] `02_PyTorch_Algorithms/68_Speculative_Decoding_Benchmark.ipynb`
-- [ ] `02_PyTorch_Algorithms/69_Prefix_Caching_Benchmark.ipynb`
-- [ ] `02_PyTorch_Algorithms/70_Serving_Scheduler_Benchmark.ipynb`
-- [ ] `02_PyTorch_Algorithms/71_MLA_KV_Cache_Architecture_Benchmark.ipynb`
-- [ ] `02_PyTorch_Algorithms/72_Multi_Model_Deployment_Comparison.ipynb`
+- [x] `02_PyTorch_Algorithms/63_LoRA_Variants_Benchmark.ipynb`
+- [x] `02_PyTorch_Algorithms/64_SFT_Data_Quality_Project.ipynb`
+- [x] `02_PyTorch_Algorithms/65_QLoRA_Selection_Project.ipynb`
+- [x] `02_PyTorch_Algorithms/66_Inference_Performance_Comparison.ipynb`
+- [x] `02_PyTorch_Algorithms/67_Quantized_Inference_and_Deployment.ipynb`
+- [x] `02_PyTorch_Algorithms/68_Speculative_Decoding_Benchmark.ipynb`
+- [x] `02_PyTorch_Algorithms/69_Prefix_Caching_Benchmark.ipynb`
+- [x] `02_PyTorch_Algorithms/70_Serving_Scheduler_Benchmark.ipynb`
+- [x] `02_PyTorch_Algorithms/71_MLA_KV_Cache_Architecture_Benchmark.ipynb`
+- [x] `02_PyTorch_Algorithms/72_Multi_Model_Deployment_Comparison.ipynb`
 
 #### 02-7 — Notebooks 73–86 (14 files, 41,537 CJK)
 
@@ -715,6 +715,7 @@ notes. Append `· reviewed`, `· blocked: reason`, or a short note as needed.
 | 2026-11-24 | OpenCode | M3 `02-3` (notebooks 26–36, 11 notebooks) | 11 | Structure diff, AST (docstrings normalized), cell metadata/outputs, comment/docstring CJK scan, `json.tool` + `nbformat.validate` on all 11, mirror check, chapter links | 0 CJK in markdown prose beyond the numbered H1 subtitles and 0 in code comments/docstrings; heading levels, table shapes, link/image targets, anchors, and fences match the baseline; remaining code CJK is `print`/`assert`/`raise`/dict-value literals plus stored outputs, left unchanged; no notebook outputs changed; mirrors regenerated for the 11 notebooks only; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by five parallel subagents plus one follow-up for notebook 29 (omitted from the first split) and independently re-validated |
 | 2026-11-24 | OpenCode | M3 `02-4` (notebooks 37–48, 12 notebooks) | 12 | Structure diff, AST (docstrings normalized), heading-token alignment, cell metadata/outputs, comment/docstring CJK scan, `json.tool` + `nbformat.validate` on all 12, mirror check, chapter links | 0 CJK in code comments/docstrings; markdown CJK is limited to the numbered H1 subtitles plus the preserved link anchors `#外部服务准备` in 37/38; heading level sequences and Step/5.x tokens match the baseline; a `---`→`------` separator drift in 40 was corrected and re-validated; remaining code CJK is `print`/`assert`/`raise`/dict-value literals plus stored outputs, left unchanged; no notebook outputs changed; mirrors regenerated for the 12 notebooks only; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by six parallel subagents and independently re-validated |
 | 2026-11-24 | OpenCode | M3 `02-5` (notebooks 49–62, 14 notebooks) | 14 | Structure/AST (docstrings normalized) per cell, heading-level and table-shape alignment, cell ids/metadata/tags/execution_count/outputs integrity, comment/docstring CJK scan, `json.tool` + `nbformat.validate` on all 14, notebook-level metadata and `<a id>` set comparison, mirror CJK/link scan, mirror check, chapter links | 0 CJK in code comments/docstrings; markdown CJK is limited to the numbered H1 subtitles (no inbound Chinese anchors target 49–62, so no compatibility anchors were added and the existing `<a id>` sets match baseline); heading sequences, table shapes, anchors, and fences match the baseline; trailing-newline-only deltas remain in 50/51/53/61/62 and are normalized away by the generator; remaining code CJK is `print`/`assert`/`raise`/dict-value literals, left unchanged; one incident: agent E briefly overwrote four code cells in 60, restored them byte-identically from `570d681`, and the restore was independently re-verified (cells 16/18/20/22 are byte-identical to baseline, AST/structure clean); mirrors regenerated for the 14 notebooks only with no out-of-scope rewrites; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; all 14 mirrors contain CJK only in the H1, the accepted cloud banner, and fenced code strings; translated by six parallel subagents and independently re-validated |
+| 2026-11-24 | OpenCode | M3 `02-6` (notebooks 63–72, 10 notebooks) | 10 | Structure/AST (docstrings normalized) per cell, heading-level and table-shape alignment, line/separator/fence/blank-line counts, cell ids/metadata/tags/execution_count/outputs integrity, comment/docstring CJK scan, `json.tool` + `nbformat.validate` on all 10, mirror CJK scan, mirror check, chapter links | 0 CJK in code comments/docstrings; markdown CJK is limited to the numbered H1 subtitles (no inbound Chinese anchors target 63–72, so no compatibility anchors were added); heading sequences, table shapes, link/image targets, anchors, fences, and blank lines match the baseline; the only extra line-count delta is 70 (`+3` lines from re-wrapped docstrings in cells 8/13, AST-clean); three Chinese curly-quote pairs in 65 cells 2/9/22 were normalized to ASCII quotes for consistency with earlier batches; remaining code CJK is `raise`/`print`/`assert`/`reason` string literals, left unchanged; no notebook outputs changed; mirrors regenerated for the 10 notebooks only with no out-of-scope rewrites; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by five parallel subagents and independently re-validated |
 
 ## Roadblocks and quirks
 
@@ -833,6 +834,17 @@ Add new terms discovered during translation. Later, merge them into
 | 量化基段 / 残留段 | quantized base segment / residual segment | `02_PyTorch_Algorithms/54_KV_Cache_Quantization_Strategies` | The low-precision body and the high-precision tail of the KV Cache |
 | 转存 | flush | `02_PyTorch_Algorithms/54_KV_Cache_Quantization_Strategies` | Moving the residual window into the quantized base segment |
 | 恢复尺度 | restoration scale | `02_PyTorch_Algorithms/54_KV_Cache_Quantization_Strategies` | Scale used to restore quantized values before attention |
+| 质量等价带 | quality-equivalence band | `02_PyTorch_Algorithms/63_LoRA_Variants_Benchmark` | Pre-specified loss-difference band inside which the cheaper configuration is preferred |
+| 配对重复 | paired repeat | `02_PyTorch_Algorithms/63`, `65` | Repeated measurement runs compared item by item across baseline and candidate |
+| 容量阶梯 | capacity ladder | `02_PyTorch_Algorithms/65_QLoRA_Selection_Project` | Micro-batch rungs measured until the first OOM |
+| 低比特激活状态 | low-bit activation state | `02_PyTorch_Algorithms/65_QLoRA_Selection_Project` | Evidence that the NF4 path was actually loaded rather than estimated |
+| 采用状态 | adoption status | `02_PyTorch_Algorithms/67`, `70`, `71` | `accept` / `tune` / `reject` outcome of a candidate comparison |
+| 证据闸门 | evidence gate | `02_PyTorch_Algorithms/65`, `71` | Gate that admits a candidate only when real, non-estimated evidence is complete |
+| 缓存身份 | cache identity | `02_PyTorch_Algorithms/69_Prefix_Caching_Benchmark` | Identities affecting K/V computation and sharing permission for prefix reuse |
+| 连续前缀命中 | continuous prefix hit | `02_PyTorch_Algorithms/69_Prefix_Caching_Benchmark` | Hits that start at block 0 and cannot skip an earlier miss |
+| 状态账本 | state ledger | `02_PyTorch_Algorithms/71_MLA_KV_Cache_Architecture_Benchmark` | Theoretical accounting of attention history stored per architecture |
+| 部署交接 | deployment handoff | `02_PyTorch_Algorithms/67`, `72` | Manifest handing a validated service configuration to the next stage |
+| 回滚基线 | rollback baseline | `02_PyTorch_Algorithms/72_Multi_Model_Deployment_Comparison` | Previous service configuration kept for rollback |
 
 ## Content issues
 
@@ -892,6 +904,16 @@ Translate it faithfully anyway; do not fix it.
 | `02_PyTorch_Algorithms/61_Model_Architecture_Exploration.ipynb` | H1 English half is “Model Architecture Exploration” while the Chinese half is 模型架构审计; §5.1/§5.2 describe a two-checkpoint audit but §5.4–5.6 use semantic IDs and companion records | H1 preserved; translated as written |
 | `02_PyTorch_Algorithms/62_Instruction_Fine_Tuning_Project.ipynb` | §5.2 cites a “historical v2” contract while linking `sft_delivery_v4.json`; v2/v4 and `measurement_version` are used inconsistently; Related Reading label “63 LoRA Variant Selection Project” targets `63_LoRA_Variants_Benchmark.ipynb` | Translated as written; target unchanged |
 | `02_PyTorch_Algorithms/55_Training_Update_Dynamics.ipynb`, `56_Continual_Pretraining_and_Retention.ipynb` | Related Reading labels the same topic page differently (numbered vs unnumbered); 56 §5.1 ends a results row with a bare 峰值 (“peak”) | Labels translated as written without inventing numbers |
+| `02_PyTorch_Algorithms/63_LoRA_Variants_Benchmark.ipynb` | §5.6 says the new v3 contract has no real collection record yet, while the registered evidence uses `lora_variant_selection_v2`; §5.1 mentions a 12 GB single GPU while the stored run references an external absolute data root; the source writes `Step4`/`Step5` without spaces | v2/v3 mismatch and paths preserved; step labels rendered as “Step 4” / “Step 5” |
+| `02_PyTorch_Algorithms/64_SFT_Data_Quality_Project.ipynb` | §5.6 says the v2 contract has no registered real collection, while the archived manifest is `alpaca_qwen25_15b_v1`; cell 10 calls test functions before later test functions are defined in the same cell | v1/v2 mismatch preserved; call order preserved |
+| `02_PyTorch_Algorithms/65_QLoRA_Selection_Project.ipynb` | §5.1 exposes `dry_run` / `real_gpu` while §5.2–5.6 describe `prepare` / `measure` / `close`; §5.6 keeps historical v1 results while stating the v2 protocol has no new GPU data; cell 20 refers to a “section-62 entry” although 62 lists 65 as optional | Translated as written; link targets unchanged |
+| `02_PyTorch_Algorithms/66_Inference_Performance_Comparison.ipynb` | H1 reads “Inference Measurement Baseline” while the mirror title derives “Inference Performance Comparison”; §5.4/§5.6 carry contradictory legacy `ttft_ms`/`tpot_ms` semantics and a `ready` vs `tune` conclusion | H1 and mirror preserved; contradiction translated as written |
+| `02_PyTorch_Algorithms/67_Quantized_Inference_and_Deployment.ipynb` | Source reads “通过后，83再检验” with a missing space before “83”; downstream notebook 83 is cited by bare number | Spacing and bare numbers preserved |
+| `02_PyTorch_Algorithms/68_Speculative_Decoding_Benchmark.ipynb` | `OPTIONAL_RETEST_PROFILE_ID = 'INF-VLLM-MTP'` comment mentions vLLM 0.31 while `UPGRADE_VLLM_VERSION` is `0.25.1+cu129`; Step 3 defines the historical TPOT field as first-token-to-request-end duration divided by output intervals, which is nonstandard | Translated as written; version and definition left unfixed |
+| `02_PyTorch_Algorithms/69_Prefix_Caching_Benchmark.ipynb` | The reference `write_blocks_with_lru` uses `while len(cache) > capacity_blocks` while the exercise version uses `if`, which differs if one write overshoots capacity by more than one block | Both versions preserved |
+| `02_PyTorch_Algorithms/70_Serving_Scheduler_Benchmark.ipynb` | The exercise-stub docstring of `recommend_serving_scheduler_run` is already English while the reference implementation uses a Chinese docstring; `test_serving_simulation_contract` repeats the same assertion block | Both docstrings translated; duplication preserved |
+| `02_PyTorch_Algorithms/71_MLA_KV_Cache_Architecture_Benchmark.ipynb` | The cross-model GQA/MLA benchmark is observational and still at `tune`; `decision_reason` values are Chinese string literals | Strings left per policy; status preserved |
+| `02_PyTorch_Algorithms/72_Multi_Model_Deployment_Comparison.ipynb` | H1 puts the Chinese half first; the `### 测试` heading sits at the same level as the Step headings rather than under Step 4 | H1 and heading level preserved |
 
 ## How to update this file
 

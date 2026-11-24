@@ -1,5 +1,5 @@
 # 70. Serving Scheduler Benchmark | 推理服务调度基准
-**难度：** Hard | **环境：** [CPU 主线，GPU 可选](#runtime-environment) | **标签：** `推理优化`, `推理服务`, `调度`, `基准对比` | **目标人群：** 理解请求调度与服务指标的读者
+**Difficulty:** Hard | **Environment:** [CPU mainline, GPU optional](#runtime-environment) | **Tags:** `inference optimization`, `inference serving`, `scheduling`, `benchmark comparison` | **Audience:** readers who understand request scheduling and serving metrics
 
 > 🚀 **云端运行环境**
 >
@@ -10,83 +10,83 @@
 
 
 ---
-## 本节导读
+## Section Guide
 
-短请求和长请求排在同一队列里时，先来先服务可能让短请求久等；提高业务优先级又可能把等待转移给其他请求。比较调度策略，需要同时看到谁先开始、谁先完成，以及整组请求的吞吐是否变化。
+When short and long requests sit in the same queue, first-come first-served can make short requests wait a long time; raising business priority can instead shift the wait onto other requests. Comparing scheduling policies requires seeing at the same time who starts first, who finishes first, and whether the throughput of the whole request group changes.
 
-从固定请求流出发，先用 CPU 队列模型解释排序与等待，再用同一后端配对比较先到先服务和业务优先级策略。把高优先级请求的收益与低优先级请求的长尾放在一起，才能判断这次排序变化是否值得采用。
+Starting from a fixed request stream, the section first uses a CPU queue model to explain ordering and waiting, then compares first-come first-served and business priority as a pair on the same backend. Only by placing the gains of high-priority requests next to the long tail of low-priority requests can you judge whether this ordering change is worth adopting.
 
-**关键词：** `serving scheduler`, `TTFT`, `TPOT`, `throughput`, `fairness`, `utilization`
+**Keywords:** `serving scheduler`, `TTFT`, `TPOT`, `throughput`, `fairness`, `utilization`
 
 ---
 <a id="runtime-environment"></a>
 
-## 运行环境
+## Runtime Environment
 
-- **基础练习：** 使用 [`BASE-CPU`](../guide.md#base-cpu)，运行队列模拟与候选判断。
-- **GPU 实测：** 使用 Step 5 声明的独立 vLLM 环境；模型、请求流与配置见 5.1。
+- **Basic exercise:** use [`BASE-CPU`](../guide.md#base-cpu) to run the queue simulation and the candidate judgment.
+- **GPU measurement:** use the isolated vLLM environment declared in Step 5; see 5.1 for the model, request stream, and configuration.
 
-## 前置阅读
+## Prerequisite Reading
 
-先了解请求排序、缓存容量与预填充／解码配额，区分“选择谁”“能否准入”和“一轮执行多少工作”。
+First understand request ordering, cache capacity, and the prefill/decode budget, and distinguish "whom to select", "whether admission is possible", and "how much work one round executes".
 
-- [36. Decode Scheduling | 解码调度](./36_Decode_Scheduling.md)
-- [37. KV Cache Lifecycle and Capacity Control | KV Cache 生命周期与容量控制](./37_KV_Cache_Lifecycle_and_Capacity_Control.md)
-- [38. Prefill/Decode Scheduling | Prefill/Decode 调度](./38_Prefill_Decode_Scheduling.md)
+- [36. Decode Scheduling](./36_Decode_Scheduling.md)
+- [37. KV Cache Lifecycle and Capacity Control](./37_KV_Cache_Lifecycle_and_Capacity_Control.md)
+- [38. Prefill/Decode Scheduling](./38_Prefill_Decode_Scheduling.md)
 
 ---
-## Step 1：把请求流、准入策略与执行后端分开记录
+## Step 1: Record the request stream, admission policy, and execution backend separately
 
-一个 Serving 调度器持续处理同一条状态链：请求到达后进入 pending，被选入 batch 后进入 active，完成后进入 completed。请求选择策略决定谁先获得执行资格；后端的连续批处理、抢占、块管理和执行内核决定这一批怎样运行。CPU 模型以整批结束作为释放边界：最慢请求决定批次窗口，批内请求在窗口结束时一起退出；真实后端的连续批处理则可在轮次边界补位。优先级策略在这里与后端实验都采用数值越小越优先的约定。
+A serving scheduler continuously processes the same state chain: a request enters pending after arrival, enters active after being selected into a batch, and enters completed when it finishes. The request selection policy decides who obtains execution eligibility first; the backend's continuous batching, preemption, block management, and execution kernels decide how this batch runs. The CPU model uses the end of the whole batch as the release boundary: the slowest request determines the batch window, and requests in the batch exit together when the window ends; continuous batching in a real backend can fill slots at round boundaries instead. Both the priority policy here and the backend experiment use the convention that a smaller value means higher priority.
 
-| 状态或动作 | 发生了什么 | 会影响什么 |
+| State or action | What happens | What it affects |
 |:---|:---|:---|
-| pending | 请求已到达、尚未获准执行 | queue wait、队列长度 |
-| 选择策略 | FIFO、shortest 或 priority 从 ready queue 选择请求 | 完成顺序与公平性 |
-| active batch | 至多 batch_size 个请求共享一次服务窗口 | 批次耗时、utilization、吞吐 |
-| completed | batch 结束后请求完成并从队列移除 | E2E、完成数与下一轮等待 |
-| 策略对照 | 对同一请求流比较 baseline 与 candidate | 是否接受、继续调优或拒绝 |
+| pending | The request has arrived and has not yet been admitted for execution | queue wait, queue length |
+| Selection policy | FIFO, shortest, or priority selects requests from the ready queue | Completion order and fairness |
+| active batch | At most batch_size requests share one service window | Batch duration, utilization, throughput |
+| completed | After the batch ends, the request completes and is removed from the queue | E2E, completion count, and waiting in the next round |
+| Policy comparison | Compare baseline and candidate on the same request stream | Whether to accept, keep tuning, or reject |
 
-![Serving 实例级调度：请求到达、排队、Batch 组织与策略决策](../public/02_PyTorch_Algorithms/70_serving_scheduler_scope.svg)
+![Instance-level serving scheduling: request arrival, queueing, batch organization, and policy decisions](../public/02_PyTorch_Algorithms/70_serving_scheduler_scope.svg)
 
-## Step 2：验证准入不变量与后端执行证据
+## Step 2: Verify admission invariants and backend execution evidence
 
-CPU 模型固定请求流与服务成本，检查请求到达后才执行、每个请求只完成一次、批次不超过容量。真实后端对照固定模型、请求流、并发、生成参数和硬件，只改变已声明的调度策略；配置记录与首 token 顺序共同用于判断策略是否生效。客户端记录了提交、首 token 与完成时间，并未直接测到服务器内部的准入时刻，因此不能把 TTFT 当作纯排队等待。
+The CPU model fixes the request stream and service costs, and checks that execution happens only after arrival, that each request completes exactly once, and that a batch never exceeds capacity. The real-backend comparison fixes the model, request stream, concurrency, generation parameters, and hardware, and changes only the declared scheduling policy; the configuration record and the first-token order are used together to judge whether the policy took effect. The client records submission, first-token, and completion times but does not directly observe the server's internal admission moment, so TTFT cannot be treated as pure queue waiting.
 
-| 对照对象 | 固定条件 | 唯一变化 | 必须保持的不变量 |
+| Comparison object | Fixed conditions | Only change | Invariant that must hold |
 |:---|:---|:---|:---|
-| FIFO baseline | 请求流、单 worker、服务成本 | FIFO，batch_size=1 | 每个请求只完成一次 |
-| 策略对照 | 同一请求流与 batch 上限 | FIFO / shortest / priority | 未到达请求不能被提前选择 |
-| 批次对照 | 同一请求流与选择策略 | batch_size 或 batch_speedup | batch 不超过上限；未选请求留在队列 |
-| 到达模式对照 | 同一服务成本与策略 | arrival_ms | 只有已到达请求可参与当前轮 |
+| FIFO baseline | Request stream, single worker, service cost | FIFO, batch_size=1 | Each request completes exactly once |
+| Policy comparison | Same request stream and batch limit | FIFO / shortest / priority | A request that has not arrived cannot be selected early |
+| Batch comparison | Same request stream and selection policy | batch_size or batch_speedup | The batch does not exceed the limit; unselected requests stay in the queue |
+| Arrival-pattern comparison | Same service cost and policy | arrival_ms | Only arrived requests can take part in the current round |
 
 
-## Step 3：分清排队等待与首 token 延迟
+## Step 3: Separate queue waiting from first-token latency
 
-请求到达、获准执行、收到首 token 和完成，是四个不同事件。排队等待止于获准执行；首 token 延迟（TTFT）还包含首 token 产生和传回的时间。CPU 模型只有整批服务窗口，没有首 token 事件，因此其等待值不能当作真实 TTFT；后端实验使用客户端实测 TTFT 与后续 token 平均耗时（TPOT）。
+Request arrival, admission for execution, receipt of the first token, and completion are four different events. Queue waiting ends at admission; time to first token (TTFT) also includes the time to produce and return the first token. The CPU model has only whole-batch service windows and no first-token event, so its waiting value cannot be treated as a real TTFT; the backend experiment uses the client-measured TTFT and the average time per output token (TPOT).
 
-吞吐变高仍可能让一部分请求等得更久。采用候选时，先确认同一请求流确实由不同策略执行，再检查完成情况、延迟门槛与吞吐。下表中的公平性只是根据等待差距构造的教学分数，不等于通用公平性定义；资源记录齐全也不代表已经满足显存上限。
+Higher throughput can still make some requests wait longer. Before adopting a candidate, first confirm that the same request stream was actually executed under different policies, then check completion, latency thresholds, and throughput. The fairness in the table below is only a teaching score constructed from the waiting spread and is not equivalent to a general fairness definition; complete resource records also do not mean the memory limit has been met.
 
-| 指标 | 单位 | 定义与比较条件 |
+| Metric | Unit | Definition and comparison condition |
 |:---|:---|:---|
-| `queue_wait_ms` | ms | CPU 中从到达到获准执行的等待；旧字段 `ttft_ms` 仅保留为同值兼容别名 |
-| `makespan_ms` | ms | 首个请求到达至最后一个请求完成的观察窗口，不是绝对完成时刻 |
-| `throughput_tps` | token/s | 总输出 token 数除以观察窗口，结合请求等待共同判断 |
-| `utilization` | 0–1 | 模拟 worker 忙碌时间占窗口的比例，不是 GPU SM 利用率 |
-| `fairness` | 0–1 | 等待极差除以不小于 1 ms 的平均等待，再用 1 减去该比值并截断到非负；仅用于本题 |
-| `completed_count` | 请求数 | 与输入请求数相等，并逐项核对完成编号是否重复或丢失 |
+| `queue_wait_ms` | ms | The wait from arrival to admission in the CPU model; the legacy field `ttft_ms` is kept only as a compatibility alias with the same value |
+| `makespan_ms` | ms | The observation window from the arrival of the first request to the completion of the last request, not an absolute completion instant |
+| `throughput_tps` | token/s | Total output tokens divided by the observation window, judged together with request waiting |
+| `utilization` | 0–1 | The share of the window during which the simulated worker is busy, not GPU SM utilization |
+| `fairness` | 0–1 | The waiting spread divided by the average wait of at least 1 ms, then 1 minus that ratio, clipped to non-negative; used only in this exercise |
+| `completed_count` | requests | Equal to the number of input requests, with every completed ID checked item by item for duplicates or loss |
 
-![调度候选：从请求证据到采用状态](../public/02_PyTorch_Algorithms/70_serving_metrics_decision.svg)
+![Scheduling candidate: from request evidence to adoption status](../public/02_PyTorch_Algorithms/70_serving_metrics_decision.svg)
 
-## Step 4：实现 CPU 调度机制与决策
+## Step 4: Implement the CPU scheduling mechanism and decision
 
-题目区先用队列推进模型解释状态变化，重点判断请求流是否可比、请求完成清单是否完整，以及调度候选能否同时满足延迟、完成率和公平性门槛。
+The problem area first uses the queue-advance model to explain state changes, focusing on whether the request streams are comparable, whether the request completion list is complete, and whether the scheduling candidate can satisfy the latency, completion-rate, and fairness thresholds at the same time.
 
-| 任务与目的 | 已知条件 | 完成标准 | 测试验证 |
+| Task and purpose | Given conditions | Completion criterion | Test verification |
 |:---|:---|:---|:---|
-| TODO 1：核对调度对照契约 | 请求流、模型、后端和唯一调度变化 | 固定条件一致且仅策略发生变化 | 请求集错配、多变量变化和后端差异 |
-| TODO 2：建立轨迹证据 | 请求与完成编号、运行状态和服务指标 | 两侧请求清单一致，每个请求只完成一次，关键指标齐全 | 重复完成、丢失请求和轨迹缺口 |
-| TODO 3：形成采用状态 | TTFT、TPOT、吞吐、完成率、公平性与资源记录 | 用户体验和服务能力同时达标才采用 | `accept`、`tune`、`reject` |
+| TODO 1: Verify the scheduling comparison contract | Request stream, model, backend, and the single scheduling change | The fixed conditions match and only the policy changes | Request-set mismatch, multi-variable change, and backend difference |
+| TODO 2: Build trace evidence | Request and completion IDs, run status, and service metrics | The request lists on both sides match, each request completes exactly once, and the key metrics are complete | Duplicate completions, lost requests, and trace gaps |
+| TODO 3: Form the adoption status | TTFT, TPOT, throughput, completion rate, fairness, and resource records | Adopt only when user experience and service capability both pass | `accept`, `tune`, `reject` |
 
 
 ```python
@@ -95,14 +95,15 @@ from typing import Dict, List
 
 
 ```python
-# 队列选择、状态推进和指标汇总构成机制底座；TODO 聚焦配对、轨迹和采用状态。
-# CPU 模型解释不变量，真实服务收益由 Step 5 的后端对照产生。
+# Queue selection, state advancement, and metric aggregation form the mechanism base; the TODOs focus on pairing, trace, and adoption status.
+# The CPU model explains the invariants; the real serving gains come from the backend comparison in Step 5.
 
 def select_next_batch(queue: List[Dict[str, float]], policy: str, batch_size: int) -> tuple[list[Dict[str, float]], list[Dict[str, float]]]:
-    """从已到达的 pending 队列中选择一个不超过上限的 active batch。
+    """Select an active batch that does not exceed the limit from the arrived pending queue.
 
-    ``shortest`` 按 ``service_ms`` 排序，``priority`` 优先选择较小 priority，
-    ``fifo`` 保持到达与输入顺序。返回值分别是本轮 active batch 与剩余 pending 队列。
+    ``shortest`` sorts by ``service_ms``, ``priority`` prefers a smaller priority,
+    and ``fifo`` keeps arrival and input order. The return values are this round's
+    active batch and the remaining pending queue, respectively.
     """
     if policy not in {'fifo', 'shortest', 'priority'}:
         raise ValueError('policy 只能是 fifo、shortest 或 priority')
@@ -116,13 +117,15 @@ def select_next_batch(queue: List[Dict[str, float]], policy: str, batch_size: in
         ordered = list(queue)
     return ordered[:batch_size], ordered[batch_size:]
 
-# 机制：推进请求状态、批处理和完成时间。
+# Mechanism: advance request states, batching, and completion times.
 def simulate_serving_scheduler(requests: List[Dict[str, float]], policy: str = 'fifo', batch_size: int = 1, batch_speedup: float = 1.0) -> Dict[str, object]:
-    """用单 worker CPU 模型推进 pending、active 与 completed 三种状态。
+    """Advance the pending, active, and completed states with a single-worker CPU model.
 
-    请求到达后才可被选择；每轮至多选择 ``batch_size`` 个请求。批内最慢请求决定
-    服务窗口，``batch_speedup`` 表示教学模型中的批处理收益；``queue_wait_ms`` 是
-    到达到获准执行的排队等待，``batch_trace`` 记录每个 active 窗口。
+    A request can be selected only after it arrives; each round selects at most
+    ``batch_size`` requests. The slowest request in the batch determines the service
+    window, and ``batch_speedup`` represents the batching benefit in the teaching
+    model; ``queue_wait_ms`` is the queue wait from arrival to admission, and
+    ``batch_trace`` records each active window.
     """
     if policy not in {'fifo', 'shortest', 'priority'}:
         raise ValueError('policy 只能是 fifo、shortest 或 priority')
@@ -165,7 +168,7 @@ def simulate_serving_scheduler(requests: List[Dict[str, float]], policy: str = '
                 'admitted_ms': start,
                 'finished_ms': now,
                 'queue_wait_ms': round(start - item['arrival_ms'], 4),
-                # 兼容旧示例的别名，不是首 token 实测值。
+                # Alias compatible with the old example; not a measured first-token value.
                 'ttft_ms': round(start - item['arrival_ms'], 4),
                 'e2e_ms': round(now - item['arrival_ms'], 4),
                 'output_tokens': item['output_tokens'],
@@ -186,9 +189,9 @@ def simulate_serving_scheduler(requests: List[Dict[str, float]], policy: str = '
         'fairness': round(fairness, 4), 'batch_trace': batch_trace, 'requests': completed,
     }
 
-# 辅助函数：汇总调度运行结果
+# Helper function: aggregate scheduling run results
 def summarize_serving_scheduler_runs(runs: List[Dict[str, float]]) -> Dict[str, object]:
-    """汇总同一请求流和 batch 配置下的调度运行结果。"""
+    """Aggregate scheduling run results under the same request stream and batch configuration."""
     if not isinstance(runs, list):
         raise TypeError('runs 必须是 list[dict]')
     required = {'name', 'ttft_ms', 'throughput_tps'}
@@ -200,9 +203,9 @@ def summarize_serving_scheduler_runs(runs: List[Dict[str, float]]) -> Dict[str, 
     best = min(runs, key=lambda item: item['ttft_ms']) if runs else None
     return {'run_count': run_count, 'best_latency_run': best.get('name', 'run') if best else None, 'avg_throughput_tps': avg_throughput_tps}
 
-# 辅助函数：比较 baseline 与 candidate
+# Helper function: compare baseline and candidate
 def compare_scheduler_to_baseline(baseline: Dict[str, float], candidate: Dict[str, float]) -> Dict[str, float]:
-    """计算 candidate 相对 baseline 的延迟、吞吐、公平性和利用率变化。"""
+    """Compute the latency, throughput, fairness, and utilization changes of candidate relative to baseline."""
     required = {'ttft_ms', 'tpot_ms', 'throughput_tps', 'fairness', 'utilization'}
     for name, item in (('baseline', baseline), ('candidate', candidate)):
         if not isinstance(item, dict) or not required.issubset(item):
@@ -221,34 +224,34 @@ def compare_scheduler_to_baseline(baseline: Dict[str, float], candidate: Dict[st
     return comparison
 
 def validate_scheduler_contract(baseline, candidate):
-    """核对请求流、模型、后端和测量过程是否一致。"""
+    """Check whether the request stream, model, backend, and measurement process are consistent."""
     fixed_fields = ('model_id', 'revision', 'backend', 'request_stream_id', 'measurement_key')
     mismatches = [field for field in fixed_fields
                   if baseline.get(field) in (None, '') or candidate.get(field) in (None, '')
                   or baseline.get(field) != candidate.get(field)]
-    # TODO 1：固定条件一致且调度策略确实变化，才允许解释策略收益。
-    # fixed_ok：固定字段没有差异。
-    # changed_once：两侧策略非空且不同。
+    # TODO 1: Only when the fixed conditions match and the scheduling policy actually changes may the policy gain be explained.
+    # fixed_ok: the fixed fields have no differences.
+    # changed_once: the policy on both sides is non-empty and different.
     raise NotImplementedError('TODO 1：请核对调度对照契约')
 
 
 def build_scheduler_trace_evidence(baseline, candidate):
-    """检查配对契约、请求完成不变量和关键服务指标。"""
+    """Check the pairing contract, the request-completion invariants, and the key service metrics."""
     contract = validate_scheduler_contract(baseline, candidate)
     request_ids = list(candidate.get('request_ids', []))
     completed_ids = list(candidate.get('completed_ids', []))
     required_metrics = ('ttft_p95_ms', 'tpot_p95_ms', 'throughput_tps', 'completion_rate', 'fairness', 'peak_memory_gb')
     missing = [field for field in required_metrics if candidate.get(field) is None]
-    # TODO 2：契约错配、重复或已知丢失为硬失败；未采集轨迹和指标为缺证。
-    # trace_complete：已采集非空请求与完成清单；分别检查两侧完成唯一性及同请求流。
+    # TODO 2: Contract mismatch, duplicates, or a known loss are hard failures; an uncollected trace and metrics are missing evidence.
+    # trace_complete: non-empty request and completion lists have been collected; check completion uniqueness on both sides and the shared request stream separately.
     raise NotImplementedError('TODO 2：请建立调度轨迹证据')
 
 
 def decide_scheduler_candidate(evidence, max_ttft_p95_ms, max_tpot_p95_ms, min_throughput_gain, min_completion_rate, min_fairness):
-    """按失败、缺证、用户体验和服务能力形成采用状态。"""
-    # TODO 3：硬失败 reject；缺证或部分门槛未过 tune；全部通过 accept。
-    # latency_ok：TTFT 与 TPOT 的 P95 均不越界。
-    # service_ok：吞吐增益、完成率和公平性均达标；先处理硬失败与缺证，再比较数值。
+    """Form the adoption status from failures, missing evidence, user experience, and service capability."""
+    # TODO 3: hard failure -> reject; missing evidence or some threshold not passed -> tune; all passed -> accept.
+    # latency_ok: both the TTFT and TPOT P95 are within bounds.
+    # service_ok: throughput gain, completion rate, and fairness all pass; handle hard failures and missing evidence first, then compare values.
     raise NotImplementedError('TODO 3：请形成调度候选状态')
 
 
@@ -269,7 +272,7 @@ def recommend_serving_scheduler_run(
     throughput_ok = comparison['throughput_gain_tps'] >= min_throughput_gain
     fairness_ok = candidate['fairness'] >= min_fairness
     latency_ok = comparison['ttft_delta_ms'] < 0 and comparison['tpot_delta_ms'] <= 0
-    # 决策：交互延迟、服务能力与公平性共同判断。
+    # Decision: interactive latency, service capability, and fairness are judged together.
     if latency_ok and throughput_ok and fairness_ok:
         return {'decision': 'accept', 'reason': '延迟、吞吐和公平性都达标，适合进入真实 serving 验证', 'next_action': 'promote_to_serving_rollout'}
     if comparison['throughput_gain_tps'] >= 0 and comparison['utilization_delta'] >= 0:
@@ -277,15 +280,15 @@ def recommend_serving_scheduler_run(
     return {'decision': 'reject', 'reason': 'candidate 没有形成可信的 serving 调度收益', 'next_action': 'fallback_to_scheduler_audit'}
 ```
 
-## 测试
+## Test
 
-先核对 CPU 状态与时间关系，再检查配对条件、完成清单和决策。
+First check the relationship between CPU states and time, then check the pairing conditions, the completion list, and the decision.
 
 
 ```python
-# 测试你的实现
-# 测试目标：分别验证队列状态转移、运行汇总、baseline 对照和 accept/tune/reject 决策。
-# 这些断言检查机制契约与指标方向，不把 CPU 教学耗时当作真实 GPU serving 性能。
+# Test your implementation
+# Test goal: separately verify queue state transitions, run aggregation, baseline comparison, and the accept/tune/reject decision.
+# These assertions check the mechanism contract and the metric direction, and do not treat CPU teaching times as real GPU serving performance.
 REQUESTS = [
     {'request_id': 'r1', 'arrival_ms': 0, 'service_ms': 10, 'output_tokens': 20, 'priority': 5},
     {'request_id': 'r2', 'arrival_ms': 0, 'service_ms': 2, 'output_tokens': 20, 'priority': 0},
@@ -312,7 +315,7 @@ CANDIDATE = {
 
 
 def _assert_value_error(callable_, message):
-    """断言调用会抛出 ValueError。"""
+    """Assert that the call raises ValueError."""
     try:
         callable_()
     except ValueError:
@@ -321,7 +324,7 @@ def _assert_value_error(callable_, message):
 
 
 def test_serving_simulation_contract():
-    """验证请求完成一次、等待时间和聚合指标之间的契约。"""
+    """Verify the contract among single completion, waiting time, and aggregate metrics."""
     simulation = simulate_serving_scheduler(REQUESTS, policy='fifo', batch_size=1)
     assert simulation['request_count'] == 3
     assert simulation['completed_count'] == 3
@@ -348,7 +351,7 @@ def test_serving_simulation_contract():
 
 
 def test_policy_batching_and_input_guards():
-    """验证 FIFO/shortest、batch 边界、空输入和非法配置。"""
+    """Verify FIFO/shortest, batch boundaries, empty input, and invalid configuration."""
     shortest = simulate_serving_scheduler(REQUESTS, policy='shortest', batch_size=1)
     assert shortest['requests'][0]['request_id'] == 'r2'
     assert shortest['requests'][-1]['request_id'] == 'r1'
@@ -367,7 +370,7 @@ def test_policy_batching_and_input_guards():
 
 
 def test_result_summary_contract():
-    """验证同一 workload 的运行汇总和最低 TTFT 选择。"""
+    """Verify run aggregation and the lowest-TTFT selection for the same workload."""
     summary = summarize_serving_scheduler_runs([BASELINE, CANDIDATE])
     assert summary['run_count'] == 2
     assert summary['best_latency_run'] == 'priority_scheduler'
@@ -380,7 +383,7 @@ def test_result_summary_contract():
 
 
 def test_baseline_comparison_contract():
-    """验证 candidate-baseline 的差值方向和指标解释。"""
+    """Verify the direction of the candidate-baseline deltas and the metric interpretation."""
     comparison = compare_scheduler_to_baseline(BASELINE, CANDIDATE)
     assert comparison['ttft_delta_ms'] == -40
     assert comparison['tpot_delta_ms'] == -6
@@ -392,7 +395,7 @@ def test_baseline_comparison_contract():
 
 
 def test_decision_policy_contract():
-    """验证同时达标、部分改善和无收益三种决策。"""
+    """Verify the three decisions: all thresholds met, partial improvement, and no gain."""
     decision = recommend_serving_scheduler_run(
         BASELINE,
         CANDIDATE,
@@ -436,7 +439,7 @@ def test_decision_policy_contract():
 
 
 def _scheduler_project_record(policy, throughput_tps, ttft_p95_ms, tpot_p95_ms, fairness):
-    """构造同请求流的调度项目记录。"""
+    """Construct a scheduling project record for the same request stream."""
     request_ids = ['r1', 'r2', 'r3']
     return {'model_id': 'target', 'revision': 'commit', 'backend': 'vllm',
             'request_stream_id': 'mixed-v1', 'measurement_key': 'warm2-repeat5',
@@ -447,7 +450,7 @@ def _scheduler_project_record(policy, throughput_tps, ttft_p95_ms, tpot_p95_ms, 
 
 
 def test_scheduler_project_contract_and_trace():
-    """验证调度契约、完成轨迹和采用门槛。"""
+    """Verify the scheduling contract, the completion trace, and the adoption thresholds."""
     baseline = _scheduler_project_record('fifo', 180.0, 220.0, 42.0, 0.78)
     candidate = _scheduler_project_record('priority', 205.0, 180.0, 36.0, 0.82)
     assert validate_scheduler_contract(baseline, candidate)['contract_ok']
@@ -469,7 +472,7 @@ def test_scheduler_project_contract_and_trace():
 
 
 def test_serving_scheduler_benchmark_template():
-    """运行本节全部 CPU 调度测试。"""
+    """Run all CPU scheduling tests in this section."""
     test_serving_simulation_contract()
     test_policy_batching_and_input_guards()
     test_result_summary_contract()
@@ -486,25 +489,26 @@ test_serving_scheduler_benchmark_template()
 
 🛑 **STOP HERE**
 
-请先完成题目并运行测试，再查看参考代码与解析。
+Please finish the exercises and run the tests before looking at the reference code and analysis.
 
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 ```python
 from typing import Dict, List
 def select_next_batch(queue: List[Dict[str, float]], policy: str, batch_size: int) -> tuple[list[Dict[str, float]], list[Dict[str, float]]]:
-    """从已到达的 pending 队列中选择一个不超过上限的 active batch。
+    """Select an active batch that does not exceed the limit from the arrived pending queue.
 
-    ``shortest`` 按 ``service_ms`` 排序，``priority`` 优先选择较小 priority，
-    ``fifo`` 保持到达与输入顺序。返回值分别是本轮 active batch 与剩余 pending 队列。
+    ``shortest`` sorts by ``service_ms``, ``priority`` prefers a smaller priority,
+    and ``fifo`` keeps arrival and input order. The return values are this round's
+    active batch and the remaining pending queue, respectively.
     """
     if policy not in {'fifo', 'shortest', 'priority'}:
         raise ValueError('policy 只能是 fifo、shortest 或 priority')
     if batch_size < 1:
         raise ValueError('batch_size 必须 >= 1')
-    # 机制：稳定排序后切分批次，剩余请求继续等待。
+    # Mechanism: split the batch after a stable sort; the remaining requests keep waiting.
     if policy == 'shortest':
         ordered = sorted(queue, key=lambda item: (item['service_ms'], item['_index']))
     elif policy == 'priority':
@@ -513,13 +517,15 @@ def select_next_batch(queue: List[Dict[str, float]], policy: str, batch_size: in
         ordered = list(queue)
     return ordered[:batch_size], ordered[batch_size:]
 
-# 机制：推进请求状态、批处理和完成时间。
+# Mechanism: advance request states, batching, and completion times.
 def simulate_serving_scheduler(requests: List[Dict[str, float]], policy: str = 'fifo', batch_size: int = 1, batch_speedup: float = 1.0) -> Dict[str, object]:
-    """用单 worker CPU 模型推进 pending、active 与 completed 三种状态。
+    """Advance the pending, active, and completed states with a single-worker CPU model.
 
-    请求到达后才可被选择；每轮至多选择 ``batch_size`` 个请求。批内最慢请求决定
-    服务窗口，``batch_speedup`` 表示教学模型中的批处理收益；``queue_wait_ms`` 是
-    到达到获准执行的排队等待，``batch_trace`` 记录每个 active 窗口。
+    A request can be selected only after it arrives; each round selects at most
+    ``batch_size`` requests. The slowest request in the batch determines the service
+    window, and ``batch_speedup`` represents the batching benefit in the teaching
+    model; ``queue_wait_ms`` is the queue wait from arrival to admission, and
+    ``batch_trace`` records each active window.
     """
     if policy not in {'fifo', 'shortest', 'priority'}:
         raise ValueError('policy 只能是 fifo、shortest 或 priority')
@@ -552,7 +558,7 @@ def simulate_serving_scheduler(requests: List[Dict[str, float]], policy: str = '
             queue.append(pending[cursor]); cursor += 1
         batch, queue = select_next_batch(queue, policy, batch_size)
         start = now
-        # 机制：同一活动批次的服务窗口由最慢请求决定。
+        # Mechanism: the service window of the same active batch is determined by the slowest request.
         duration = max(item['service_ms'] for item in batch) / batch_speedup
         batch_trace.append({'start_ms': round(start, 4), 'duration_ms': round(duration, 4), 'request_ids': [item.get('request_id', f"request-{item['_index']}") for item in batch]})
         now += duration; busy += duration
@@ -563,7 +569,7 @@ def simulate_serving_scheduler(requests: List[Dict[str, float]], policy: str = '
                 'admitted_ms': start,
                 'finished_ms': now,
                 'queue_wait_ms': round(start - item['arrival_ms'], 4),
-                # 兼容旧示例的别名，不是首 token 实测值。
+                # Alias compatible with the old example; not a measured first-token value.
                 'ttft_ms': round(start - item['arrival_ms'], 4),
                 'e2e_ms': round(now - item['arrival_ms'], 4),
                 'output_tokens': item['output_tokens'],
@@ -584,9 +590,9 @@ def simulate_serving_scheduler(requests: List[Dict[str, float]], policy: str = '
         'fairness': round(fairness, 4), 'batch_trace': batch_trace, 'requests': completed,
     }
 
-# 辅助函数：汇总调度运行结果
+# Helper function: aggregate scheduling run results
 def summarize_serving_scheduler_runs(runs: List[Dict[str, float]]) -> Dict[str, object]:
-    """汇总同一请求流和 batch 配置下的调度运行结果。"""
+    """Aggregate scheduling run results under the same request stream and batch configuration."""
     if not isinstance(runs, list):
         raise TypeError('runs 必须是 list[dict]')
     required = {'name', 'ttft_ms', 'throughput_tps'}
@@ -598,9 +604,9 @@ def summarize_serving_scheduler_runs(runs: List[Dict[str, float]]) -> Dict[str, 
     best = min(runs, key=lambda item: item['ttft_ms']) if runs else None
     return {'run_count': run_count, 'best_latency_run': best.get('name', 'run') if best else None, 'avg_throughput_tps': avg_throughput_tps}
 
-# 辅助函数：比较 baseline 与 candidate
+# Helper function: compare baseline and candidate
 def compare_scheduler_to_baseline(baseline: Dict[str, float], candidate: Dict[str, float]) -> Dict[str, float]:
-    """计算 candidate 相对 baseline 的延迟、吞吐、公平性和利用率变化。"""
+    """Compute the latency, throughput, fairness, and utilization changes of candidate relative to baseline."""
     required = {'ttft_ms', 'tpot_ms', 'throughput_tps', 'fairness', 'utilization'}
     for name, item in (('baseline', baseline), ('candidate', candidate)):
         if not isinstance(item, dict) or not required.issubset(item):
@@ -619,12 +625,12 @@ def compare_scheduler_to_baseline(baseline: Dict[str, float], candidate: Dict[st
     return comparison
 
 def validate_scheduler_contract(baseline, candidate):
-    """核对请求流、模型、后端和测量过程是否一致。"""
+    """Check whether the request stream, model, backend, and measurement process are consistent."""
     fixed_fields = ('model_id', 'revision', 'backend', 'request_stream_id', 'measurement_key')
     mismatches = [field for field in fixed_fields
                   if baseline.get(field) in (None, '') or candidate.get(field) in (None, '')
                   or baseline.get(field) != candidate.get(field)]
-    # TODO 1：固定条件一致，且唯一声明变化是调度策略。
+    # TODO 1: The fixed conditions match, and the only declared change is the scheduling policy.
     fixed_ok = not mismatches
     changed_once = (bool(baseline.get('scheduler_policy')) and bool(candidate.get('scheduler_policy'))
                     and baseline['scheduler_policy'] != candidate['scheduler_policy'])
@@ -633,14 +639,14 @@ def validate_scheduler_contract(baseline, candidate):
 
 
 def build_scheduler_trace_evidence(baseline, candidate):
-    """检查配对契约、请求完成不变量和关键服务指标。"""
+    """Check the pairing contract, the request-completion invariants, and the key service metrics."""
     contract = validate_scheduler_contract(baseline, candidate)
     request_ids = list(candidate.get('request_ids', []))
     completed_ids = list(candidate.get('completed_ids', []))
     required_metrics = ('ttft_p95_ms', 'tpot_p95_ms', 'throughput_tps', 'completion_rate', 'fairness', 'peak_memory_gb')
     missing = [f'{name}.{field}' for name, record in (('baseline', baseline), ('candidate', candidate))
                for field in required_metrics if record.get(field) is None]
-    # TODO 2：请求必须全部且只完成一次，轨迹缺口不能伪装成性能收益。
+    # TODO 2: Every request must complete exactly once; a trace gap cannot masquerade as a performance gain.
     trace_complete = bool(request_ids) and bool(completed_ids)
     hard_failures = list(contract['issues'])
     if baseline.get('failure'):
@@ -669,8 +675,8 @@ def build_scheduler_trace_evidence(baseline, candidate):
 
 
 def decide_scheduler_candidate(evidence, max_ttft_p95_ms, max_tpot_p95_ms, min_throughput_gain, min_completion_rate, min_fairness):
-    """按失败、缺证、用户体验和服务能力形成采用状态。"""
-    # TODO 3：交互延迟与服务能力必须同时达标。
+    """Form the adoption status from failures, missing evidence, user experience, and service capability."""
+    # TODO 3: Interactive latency and service capability must both pass.
     if evidence['hard_failures']:
         return {'decision': 'reject', 'next_action': 'repair_contract_or_backend'}
     if evidence['missing_evidence']:
@@ -687,7 +693,7 @@ def decide_scheduler_candidate(evidence, max_ttft_p95_ms, max_tpot_p95_ms, min_t
 def recommend_serving_scheduler_run(
     baseline: Dict[str, float], candidate: Dict[str, float], min_throughput_gain: float, min_fairness: float
 ) -> Dict[str, object]:
-    """按延迟、吞吐和公平性门槛给出教学决策。"""
+    """Give a teaching decision against the latency, throughput, and fairness thresholds."""
     if min_throughput_gain < 0:
         raise ValueError('min_throughput_gain 不能为负数')
     if not 0 <= min_fairness <= 1:
@@ -696,7 +702,7 @@ def recommend_serving_scheduler_run(
     throughput_ok = comparison['throughput_gain_tps'] >= min_throughput_gain
     fairness_ok = candidate['fairness'] >= min_fairness
     latency_ok = comparison['ttft_delta_ms'] < 0 and comparison['tpot_delta_ms'] <= 0
-    # 决策：交互延迟、吞吐增益和公平性同时满足才采用。
+    # Decision: adopt only when interactive latency, throughput gain, and fairness are satisfied at the same time.
     if latency_ok and throughput_ok and fairness_ok:
         return {'decision': 'accept', 'reason': '延迟、吞吐和公平性都达标，适合进入真实 serving 验证', 'next_action': 'promote_to_serving_rollout'}
     if comparison['throughput_gain_tps'] >= 0 and comparison['utilization_delta'] >= 0:
@@ -704,72 +710,72 @@ def recommend_serving_scheduler_run(
     return {'decision': 'reject', 'reason': 'candidate 没有形成可信的 serving 调度收益', 'next_action': 'fallback_to_scheduler_audit'}
 ```
 
-### 解析
+### Analysis
 
-#### TODO 1：核对调度对照契约
+#### TODO 1: Verify the scheduling comparison contract
 
-- 模型、后端、请求流和测量过程必须一致，唯一解释变量是调度策略。
-- 测试分别检查后端错配、策略未变化和两侧共同缺少模型身份，避免把缺失当成一致。
+- The model, backend, request stream, and measurement process must be consistent; the only explanatory variable is the scheduling policy.
+- The tests separately check backend mismatch, an unchanged policy, and a model identity missing on both sides, so that a missing value is not treated as consistency.
 
-#### TODO 2：建立请求轨迹证据
+#### TODO 2: Build request trace evidence
 
-- 完成集合必须与请求集合一致，每个请求只能完成一次；否则完成率和延迟分布都不可信。
-- 重复完成或已知请求丢失进入拒绝；未采集完成清单或缺少指标则补采证据。这里核对的是完成清单，真实执行先后仍需后端事件。
+- The completion set must match the request set, and each request may complete only once; otherwise the completion rate and the latency distribution are unreliable.
+- Duplicate completions or a known lost request lead to rejection; when the completion list has not been collected or metrics are missing, collect more evidence. What is checked here is the completion list; the real execution order still requires backend events.
 
-#### TODO 3：形成调度候选状态
+#### TODO 3: Form the scheduling candidate status
 
-- TTFT 与 TPOT 的 P95 共同约束用户体验；吞吐增益、完成率和公平性共同约束服务能力。
-- 先处理失败与缺证，再进行数值比较；缺失指标测试确保返回补采状态，而非触发空值比较错误。
+- The P95 of TTFT and the P95 of TPOT jointly constrain user experience; throughput gain, completion rate, and fairness jointly constrain service capability.
+- Handle failures and missing evidence first, then compare values; the missing-metric test ensures that a collect-more-evidence status is returned instead of triggering a null comparison error.
 
-## Step 5（可选）：单卡 GPU 调度策略对照
-| CPU 已验证 | 单卡 GPU 补充 | 本页输出 |
+## Step 5 (Optional): Single-GPU scheduling policy comparison
+| Verified on CPU | Single-GPU supplement | Output of this page |
 |:---|:---|:---|
-| 到达后准入、容量上限、完成唯一性与决策门槛 | 同一 vLLM 版本下配对比较 FCFS 与 priority | 两组原始 JSON、逐请求首 token/完成顺序和采用判断 |
-### 5.1 环境、请求流与固定条件
+| Admission after arrival, capacity limit, completion uniqueness, and decision thresholds | Paired comparison of FCFS and priority under the same vLLM version | Two sets of raw JSON, per-request first-token/completion order, and the adoption judgment |
+### 5.1 Environment, request stream, and fixed conditions
 
-使用 `INF-VLLM-011-CU128` Profile，硬件下限为单张 12 GB NVIDIA GPU。首次运行先按[推理优化 Quickstart](../topic_discussion/inference_optimization/quickstart.md#inf-vllm-quickstart)创建环境。配置集中在下一单元：G0 与 G1 固定模型、请求流、并发、生成长度、队列容量和重复次数，只改变 vLLM 的 `scheduling-policy`；G1 才把 workload 中的 priority 字段发送给服务。固定的小 `max_num_seqs` 用来形成可观测的等待队列。
+Use the `INF-VLLM-011-CU128` profile; the hardware minimum is a single 12 GB NVIDIA GPU. On the first run, first create the environment following the [inference optimization Quickstart](../topic_discussion/inference_optimization/quickstart.md#inf-vllm-quickstart). The configuration is collected in the next cell: G0 and G1 fix the model, request stream, concurrency, generation length, queue capacity, and repeat count, and change only vLLM's `scheduling-policy`; only G1 sends the priority field in the workload to the service. The small fixed `max_num_seqs` is used to form an observable waiting queue.
 
-| 组别 | 服务端策略 | 请求 priority | 回答的问题 |
+| Group | Server-side policy | Request priority | Question answered |
 |:---|:---|:---|:---|
-| G0 | FCFS | 不发送，但保留标签用于离线统计 | 默认完成顺序与服务指标是什么 |
-| G1 | priority | 发送；数值越小越早 | 交互请求是否更早完成，且没有不可接受的整体退化 |
+| G0 | FCFS | Not sent, but the label is kept for offline statistics | What are the default completion order and service metrics |
+| G1 | priority | Sent; a smaller value is earlier | Whether interactive requests finish earlier without unacceptable overall regression |
 
 ```python
-# 5.1：唯一可编辑配置。正式复测只修改本单元，并为 RUN_LABEL 使用新值。
-RUN_REAL_BACKEND = False  # 改为 True 后，5.4 会顺序启动 G0 与 G1；不要预先启动其他 vLLM 服务。
-RUN_LABEL = 'rtx5070ti_scheduler_priority_v4'  # 每次复测使用新标签，保留旧 JSON。
+# 5.1: The only editable configuration. For a formal re-measurement, modify only this cell and use a new value for RUN_LABEL.
+RUN_REAL_BACKEND = False  # After changing it to True, 5.4 starts G0 and G1 sequentially; do not start other vLLM services in advance.
+RUN_LABEL = 'rtx5070ti_scheduler_priority_v4'  # Use a new label for each re-measurement and keep the old JSON.
 SEMANTIC_ID = 'INF-SERVING-SCHEDULER'
 SCHEMA_VERSION = 'inference-benchmark/v1'
-PROFILE_ID = 'INF-VLLM-011-CU128'  # vLLM 0.11 + CUDA 12.8 隔离环境。
-MODEL_ID = 'Qwen/Qwen2.5-0.5B-Instruct'  # 两组使用同一模型资产。
-MODEL_SOURCE = 'auto'  # 优先复用 model_cache；缺失时由共享解析器处理。
+PROFILE_ID = 'INF-VLLM-011-CU128'  # vLLM 0.11 + CUDA 12.8 isolated environment.
+MODEL_ID = 'Qwen/Qwen2.5-0.5B-Instruct'  # Both groups use the same model asset.
+MODEL_SOURCE = 'auto'  # Prefer reusing model_cache; when it is missing, the shared resolver handles it.
 DTYPE = 'bfloat16'
-WORKLOAD = 'benchmarks/workloads/scheduler_priority.jsonl'  # 冻结的交互/批处理混合请求流。
-NUM_PROMPTS = 8  # 与 workload 行数一致，避免重复 request_id。
+WORKLOAD = 'benchmarks/workloads/scheduler_priority.jsonl'  # Frozen mixed interactive/batch request stream.
+NUM_PROMPTS = 8  # Matches the number of workload lines to avoid duplicate request_ids.
 MAX_TOKENS = 96
-CONCURRENCY = 8  # 同步提交全部请求，避免客户端提交抖动主导到达顺序。
-MAX_NUM_SEQS = 2  # 两组都限制同时运行序列数，确保其余请求进入等待队列。
+CONCURRENCY = 8  # Submit all requests synchronously so that client submission jitter does not dominate arrival order.
+MAX_NUM_SEQS = 2  # Both groups limit the number of concurrently running sequences so that the remaining requests enter the waiting queue.
 WARMUP = 2
 REPEATS = 5
 MAX_MODEL_LEN = 2048
 GPU_MEMORY_UTILIZATION = 0.80
-ENFORCE_EAGER = True  # 首轮减少 CUDA Graph 之外的环境变量；后续可单独比较 graph 模式。
-MIN_PRIORITY_ORDER_GAIN = 0.15  # G1 的高优先级首 token 顺序分数至少提高 0.15。
-MAX_THROUGHPUT_REGRESSION = 0.10  # 总输出吞吐最多回退 10%。
-MAX_TTFT_P95_REGRESSION = 0.25  # 全体 TTFT P95 最多回退 25%。
-MAX_LOW_PRIORITY_E2E_REGRESSION = 0.50  # 低优先级 E2E P95 最多回退 50%。
+ENFORCE_EAGER = True  # The first round reduces environment variables outside CUDA Graph; graph mode can be compared separately later.
+MIN_PRIORITY_ORDER_GAIN = 0.15  # The high-priority first-token order score of G1 improves by at least 0.15.
+MAX_THROUGHPUT_REGRESSION = 0.10  # Total output throughput regresses by at most 10%.
+MAX_TTFT_P95_REGRESSION = 0.25  # The overall TTFT P95 regresses by at most 25%.
+MAX_LOW_PRIORITY_E2E_REGRESSION = 0.50  # The low-priority E2E P95 regresses by at most 50%.
 GROUPS = (
     {'name': 'g0_fcfs', 'role': 'baseline', 'scheduler_policy': 'fcfs', 'send_priority': False},
     {'name': 'g1_priority', 'role': 'candidate', 'scheduler_policy': 'priority', 'send_priority': True},
 )
 ```
 
-### 5.2 环境与输入预检
+### 5.2 Environment and input preflight
 
-本单元只检查当前 Kernel、GPU、vLLM 命令、固定请求流和 Profile 身份，不下载模型、不启动服务。
+This cell only checks the current kernel, GPU, vLLM command, fixed request stream, and profile identity; it does not download the model or start the service.
 
 ```python
-# 5.2：只读预检；失败时先修复环境或输入，再进入候选检查。
+# 5.2: Read-only preflight; on failure, fix the environment or the input before proceeding to the candidate check.
 import json
 import shutil
 import sys
@@ -795,12 +801,12 @@ if RUN_REAL_BACKEND and (not preflight['cuda_available'] or not preflight['vllm_
 print(json.dumps(preflight, ensure_ascii=False, indent=2))
 ```
 
-### 5.3 候选与可比性检查
+### 5.3 Candidate and comparability check
 
-读取冻结请求流并检查 request_id、priority 和组别定义。该单元只派生结果路径，不启动后端。
+Read the frozen request stream and check request_id, priority, and the group definitions. This cell only derives the result paths; it does not start the backend.
 
 ```python
-# 5.3：检查同负载配对以及 priority 的可辨识性。
+# 5.3: Check same-workload pairing and the distinguishability of priority.
 records = [json.loads(line) for line in WORKLOAD_PATH.read_text(encoding='utf-8').splitlines() if line.strip()]
 request_ids = [item.get('request_id') for item in records]
 priorities = [item.get('priority') for item in records]
@@ -831,17 +837,17 @@ print({'request_ids': request_ids, 'priority_levels': sorted(set(priorities)),
        'groups': GROUPS, 'result_paths': {k: str(v) for k, v in RESULT_PATHS.items()}})
 ```
 
-### 5.4 顺序执行两组真实服务
+### 5.4 Run the two real services sequentially
 
-每组都单独启动 vLLM、完成预热与重复测量、保存逐请求结果，再释放显存。成功和失败都写入对应 JSON；本单元不形成采用结论。
+Each group starts vLLM separately, completes warmup and repeated measurements, saves per-request results, and then releases GPU memory. Both success and failure are written to the corresponding JSON; this cell does not form an adoption conclusion.
 
 ```python
-# 5.4：顺序运行 FCFS 与 priority；不要并行启动两组服务。
+# 5.4: Run FCFS and priority sequentially; do not start the two services in parallel.
 import importlib
 from tools import backend_runtime
 from tools import inference_project_runtime as inference_runtime
-backend_runtime = importlib.reload(backend_runtime)  # 先刷新底层 vLLM 启动封装。
-inference_runtime = importlib.reload(inference_runtime)  # 再刷新项目运行时，避免 Kernel 使用旧签名。
+backend_runtime = importlib.reload(backend_runtime)  # First refresh the underlying vLLM launch wrapper.
+inference_runtime = importlib.reload(inference_runtime)  # Then refresh the project runtime so that the kernel does not use an old signature.
 start_optional_vllm = inference_runtime.start_optional_vllm
 stop_optional_vllm = inference_runtime.stop_optional_vllm
 run_backend_benchmark = inference_runtime.run_backend_benchmark
@@ -901,14 +907,14 @@ else:
     print('实验未启动：确认 5.1 后将 RUN_REAL_BACKEND 改为 True。')
 ```
 
-### 5.5 读取配对证据
+### 5.5 Read the paired evidence
 
-只读两组 JSON，核对策略身份、请求完成率、输出非空、各轮首 token 顺序及服务指标。完成顺序只作为诊断字段，缺失字段保持缺失。
+Read only the two JSON files and check the policy identity, request completion rate, non-empty output, first-token order of each round, and service metrics. Completion order is kept only as a diagnostic field, and missing fields stay missing.
 
 ```python
-# 5.5：读取原始结果并形成统一视图；不启动服务、不改写 JSON。
+# 5.5: Read the raw results and form a unified view; do not start the service or rewrite JSON.
 def percentile(values, q):
-    """返回小样本线性插值分位数；空序列返回 None。"""
+    """Return the linearly interpolated percentile of a small sample; return None for an empty sequence."""
     if not values:
         return None
     ordered = sorted(values)
@@ -957,25 +963,25 @@ for name, record in loaded.items():
 print(json.dumps(scheduler_rows, ensure_ascii=False, indent=2))
 ```
 
-### 5.6 形成调度采用判断
+### 5.6 Form the scheduling adoption judgment
 
-先拒绝后端失败或不可比结果，再检查完成率和输出；最后用首 token 顺序判断高优先级请求是否更早获得服务，并检查吞吐、全体 TTFT 和低优先级长尾是否仍在门槛内。完成顺序只保留为诊断指标，避免生成长度混入调度采用门槛。priority 改善局部请求但造成明显饥饿时只能继续调优。
+First reject backend failures or incomparable results, then check the completion rate and output; finally use the first-token order to judge whether high-priority requests obtain service earlier, and check whether throughput, overall TTFT, and the low-priority long tail remain within the thresholds. Completion order is kept only as a diagnostic metric, so that generation length does not leak into the scheduling adoption threshold. If priority improves some requests but causes obvious starvation, the candidate can only continue to be tuned.
 
-将配对结果、采用判断和复测边界写入独立证据文件；原始 G0/G1 JSON 保持不变。
+Write the paired results, the adoption judgment, and the re-measurement boundary into a separate evidence file; the raw G0/G1 JSON stays unchanged.
 
-**当前登记结果**
+**Current registered results**
 
-| 字段 | 登记内容 |
+| Field | Registered content |
 | --- | --- |
-| 项目与标签 | 70 节优先级调度；`rtx5070ti_scheduler_priority_v4` |
-| 运行条件 | RTX 5070 Ti Laptop GPU；FCFS 与 priority 配对请求流 |
-| 原始证据 | [FCFS 日志](../../benchmarks/results/70_serving_scheduler/g0_fcfs_rtx5070ti_scheduler_priority_v4.log)、[priority 日志](../../benchmarks/results/70_serving_scheduler/g1_priority_rtx5070ti_scheduler_priority_v4.log) |
-| 正式证据 | [G0](../../benchmarks/results/70_serving_scheduler/g0_fcfs_rtx5070ti_scheduler_priority_v4.json)、[G1](../../benchmarks/results/70_serving_scheduler/g1_priority_rtx5070ti_scheduler_priority_v4.json)、[证据记录](../../benchmarks/results/70_serving_scheduler/70_evidence_record_rtx5070ti_scheduler_priority_v4.json) |
-| 清单与交接 | 证据记录供 72 与 81 节引用 |
-| 结论 | `accept`（限当前优先级混合 workload）：高优先级首 token 顺序改善；吞吐和 TTFT 门槛通过，低优先级 E2E P95 增加约 6.9%，仍在设定上限内 |
+| Project and label | Section 70 priority scheduling; `rtx5070ti_scheduler_priority_v4` |
+| Run conditions | RTX 5070 Ti Laptop GPU; paired request stream for FCFS and priority |
+| Raw evidence | [FCFS log](../../benchmarks/results/70_serving_scheduler/g0_fcfs_rtx5070ti_scheduler_priority_v4.log), [priority log](../../benchmarks/results/70_serving_scheduler/g1_priority_rtx5070ti_scheduler_priority_v4.log) |
+| Formal evidence | [G0](../../benchmarks/results/70_serving_scheduler/g0_fcfs_rtx5070ti_scheduler_priority_v4.json), [G1](../../benchmarks/results/70_serving_scheduler/g1_priority_rtx5070ti_scheduler_priority_v4.json), [evidence record](../../benchmarks/results/70_serving_scheduler/70_evidence_record_rtx5070ti_scheduler_priority_v4.json) |
+| Manifest and handoff | The evidence record is referenced by sections 72 and 81 |
+| Conclusion | `accept` (limited to the current priority-mixed workload): the first-token order of high-priority requests improves; the throughput and TTFT thresholds pass, and the low-priority E2E P95 increases by about 6.9%, still within the configured limit |
 
 ```python
-# 5.6：基于 5.5 的只读视图形成 accept / tune / reject。
+# 5.6: Form accept / tune / reject from the read-only view in 5.5.
 baseline = scheduler_rows.get('g0_fcfs', {})
 candidate = scheduler_rows.get('g1_priority', {})
 if baseline.get('status') != 'ok' or candidate.get('status') != 'ok':
@@ -1031,7 +1037,7 @@ print(json.dumps(scheduler_decision, ensure_ascii=False, indent=2))
 
 
 ```python
-# 5.7：只在 G0/G1 结果存在时登记独立证据，不覆盖原始测量。
+# 5.7: Register independent evidence only when the G0/G1 results exist; do not overwrite the raw measurements.
 from tools.project_runtime import save_json_record_once
 EVIDENCE_PATH = RESULT_DIR / f'70_evidence_record_{RUN_LABEL}.json'
 baseline_record = loaded.get('g0_fcfs') or {}
@@ -1094,10 +1100,10 @@ save_json_record_once(EVIDENCE_PATH, evidence_record)
 print(f'调度证据已保存: {EVIDENCE_PATH.relative_to(REPO_ROOT)}')
 ```
 
-## 相关阅读
+## Related Reading
 
-完成 serving 调度 benchmark 后，可继续观察调度器实现、负载扫描和分布式资源组织。下面的项目链接用于连接到后续并行实验，开源实现和开发文档用于对照真实 serving 系统中的调度与 batching 行为。
-- [79. Distributed Parallel Benchmark | 分布式并行基准项目](./79_Distributed_Parallel_Benchmark.md)
-- [vLLM Scheduler 开源实现](https://github.com/vllm-project/vllm/blob/main/vllm/v1/core/sched/scheduler.py)
-- [SGLang Benchmark and Profiling 开发文档](https://github.com/sgl-project/sglang/blob/main/docs_new/docs/developer_guide/benchmark_and_profiling.mdx)
-- [SGLang Server Arguments：调度与 batching 配置](https://github.com/sgl-project/sglang/blob/main/docs/advanced_features/server_arguments.md)
+After completing the serving scheduler benchmark, you can continue by observing scheduler implementations, load sweeps, and distributed resource organization. The project link below connects to the following parallel experiment, and the open-source implementation and developer documentation are used to compare scheduling and batching behavior in a real serving system.
+- [79. Distributed Parallel Benchmark](./79_Distributed_Parallel_Benchmark.md)
+- [vLLM Scheduler open-source implementation](https://github.com/vllm-project/vllm/blob/main/vllm/v1/core/sched/scheduler.py)
+- [SGLang Benchmark and Profiling developer documentation](https://github.com/sgl-project/sglang/blob/main/docs_new/docs/developer_guide/benchmark_and_profiling.mdx)
+- [SGLang Server Arguments: scheduling and batching configuration](https://github.com/sgl-project/sglang/blob/main/docs/advanced_features/server_arguments.md)
