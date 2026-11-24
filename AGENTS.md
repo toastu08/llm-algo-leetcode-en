@@ -16,7 +16,8 @@ Before touching any file, read these documents **in order**:
 
 Do not start translating from memory. The terminology table is the source of
 truth for technical terms, and `SPEC.md` is the source of truth for what is in
-scope.
+scope. Subagents are bound by the same reading list; the coordinator must
+include it in every subagent prompt (§14.2).
 
 ## 2. Mission
 
@@ -304,32 +305,55 @@ If the H1 is bilingual, keep the English half and drop the Chinese half.
 
 Work on `translation/en`; confirm with `git branch --show-current` (§15.1).
 
+If you are translating a file directly:
+
 1. Confirm the file is in scope and in your assigned batch (`SPEC.md`).
 2. Read the whole file before editing.
 3. Translate all in-scope prose.
 4. Apply the code-cell policy.
 5. Check for unintended Chinese prose left behind (see §12).
 6. Validate notebook JSON/schema or Markdown structure.
-7. Mark the file `[x]` in `PROGRESS.md` and add a short note if needed.
+7. Leave `PROGRESS.md` to the coordinator: after validation it marks the file
+   `[x]` and records any note.
 8. Do not regenerate docs until the batch is complete.
+
+Subagents follow the same checklist and report the results described in §14.2.
+They do not edit `PROGRESS.md` or regenerate mirrors.
 
 ## 11. Batch and milestone workflow
 
+Use parallel subagents for every batch with more than one file (§14). The
+coordinator keeps validation, `PROGRESS.md`, mirrors, and the commit.
+
 1. Read the milestone/batch entry in `SPEC.md` and the current state in
    `PROGRESS.md`.
-2. Translate every file in the batch.
-3. Run the batch checks (§12).
-4. Regenerate the affected mirrors:
-   - For Parts 00–04 prose/notebooks:
+2. Confirm you are on `translation/en` and inspect `git status` so the batch
+   starts from a clean, known tree.
+3. Split the batch into disjoint groups (§14.1) and write one prompt per group
+   using the checklist in §14.2.
+4. Launch the subagent groups in parallel. Each subagent translates its files,
+   runs the per-file checks, and reports residual-CJK counts plus validation
+   results.
+5. Independently validate every file with §12. Do not rely on subagent
+   self-reports. Spot-check translation quality in each notebook or page.
+6. Regenerate the affected mirrors:
+   - For partial notebook batches, pass one `--file` per translated notebook:
+     `python tools/convert_notebook.py --file <notebook> ...` so untranslated
+     mirrors are not rewritten.
+   - At a part close-out, the full form is
      `python tools/convert_notebook.py --dir <part>` and
      `python tools/sync_docs_navigation.py --part <part>`.
    - For `topic_discussion`: `python tools/sync_docs_navigation.py --topic <topic> --prune`.
    - For `team_study`: `python tools/sync_docs_navigation.py --part team_study`.
    - For `docs/05` sub-pages: final QA only (see `SPEC.md` §6).
-5. Run link/mirror checks.
-6. Update the dashboard, session log, and notes in `PROGRESS.md`.
-7. Commit the batch on `translation/en` (one commit per batch recommended).
+7. Run link/mirror checks.
+8. Update the dashboard, session log, glossary, and content issues in
+   `PROGRESS.md`.
+9. Commit the batch on `translation/en` (one commit per batch recommended).
    Committing locally is allowed and expected; **pushing is not** (see §15).
+10. If the coordinator's context fills before the batch is complete, follow
+    §14.4: validate and commit the finished subset, mark the rest `[~]`, and
+    leave a clear next-files note.
 
 Do **not** run `tools/sync_docs_index.py`; it overwrites `docs/index.md` from
 the excluded `README.md`.
@@ -360,6 +384,10 @@ git show "$(git merge-base main translation/en)":path/to/notebook.ipynb
 `main` mirrors newer upstream content, so it is no longer a valid
 pre-translation baseline. After an upstream sync, use the upstream commit the
 batch was merged onto and record it in `PROGRESS.md`.
+
+If a file has not been translated before on the current branch, `git show
+HEAD:<file>` is the correct pre-translation baseline. Use the recorded upstream
+commit for files that were already translated, or after an upstream sync.
 
 Parse both with `ast` per code cell. A safe translation changes only comments,
 docstrings, or whitespace. If the AST differs elsewhere, revert and redo the
@@ -416,30 +444,92 @@ A file is done only when:
 - [ ] No unintended Chinese prose remains.
 - [ ] Notebook JSON/schema is valid; cell structure and metadata are unchanged.
 - [ ] Code-cell AST comparison shows no logic change.
-- [ ] The file is marked `[x]` in `PROGRESS.md`.
+- [ ] The coordinator marks the file `[x]` in `PROGRESS.md`.
 
 A batch is done only when:
 
 - [ ] Every file in the batch meets the file-level definition.
+- [ ] The coordinator has independently re-validated every file after any
+      subagent translation.
 - [ ] Residual-CJK scan has been reviewed.
 - [ ] Generated mirrors for the affected part have been rebuilt.
 - [ ] Link/mirror checks have been run and results recorded.
-- [ ] The dashboard and session log in `PROGRESS.md` are updated.
+- [ ] The dashboard, session log, glossary, and content issues in `PROGRESS.md`
+      are updated, including which subagent groups were used.
 
 ## 14. Subagent rules
 
-When delegating a batch to a subagent:
+### 14.1 Default workflow
 
-- Give it the milestone ID, batch ID, and exact file list.
-- Tell it to read `AGENTS.md`, `SPEC.md`, `PROGRESS.md`, and
-  `docs/terminology.md` first.
-- Tell it to work on `translation/en`: no commits on `main`, and **no pushes**
-  (§15). It may commit locally and must report the commit SHAs.
+For every batch with more than one file (including every notebook batch), split
+the work across parallel subagents instead of translating sequentially. A
+single short prose file may be translated directly by the coordinator.
+
+- Use 3–6 subagents and give each 2–5 files.
+- Balance groups by file size and CJK volume (roughly 80–150 KB of notebook
+  JSON per agent) so no agent becomes the long pole.
 - Assign disjoint files. Never let two agents edit the same file.
-- Require it to update `PROGRESS.md` and report residual-CJK counts.
-- Forbid edits to tools, tests, configs, images, `README.md`, and
-  `docs/index.md`.
-- Ask it to report any content issue instead of fixing it.
+- Launch the groups in parallel; keep the coordinator free to validate.
+
+### 14.2 Required subagent prompt
+
+Every subagent prompt must contain:
+
+1. **Context:** the repository path, the requirement to confirm
+   `translation/en`, and the exact list of assigned files.
+2. **Required reading:** tell the subagent to read, before editing:
+   - `AGENTS.md`;
+   - the relevant milestone/batch section of `SPEC.md`;
+   - `PROGRESS.md` (dashboard, checklist, session log, glossary, content
+     issues);
+   - `docs/terminology.md`.
+3. **Translation rules:** point to §6–§9 and state the essentials — initialize
+   the `python-notebook` MCP with the absolute repository path, use
+   `edit_cell` for whole-cell replacements, translate all Markdown prose, apply
+   the code-cell comments+docstrings-only policy, preserve numbered H1s and
+   display metadata correctly, and keep structure, tables, links, anchors, and
+   image paths intact.
+4. **Validation:** require JSON + `nbformat.validate`, a per-code-cell AST
+   comparison against the pre-translation baseline, a cell structure/metadata/
+   output comparison, and a residual-CJK classification using §12.
+5. **Prohibitions:** touch only the assigned files; no `git add`, `commit`,
+   `checkout`, `reset`, or `push`; no edits to `PROGRESS.md`, `SPEC.md`,
+   mirrors, tools, tests, configs, images, `README.md`, or `docs/index.md`; no
+   notebook execution; no adding, deleting, reordering, splitting, merging, or
+   retyping cells.
+6. **Reporting:** files completed; exact residual-CJK counts and locations;
+   confirmation of zero CJK in code comments/docstrings; AST, JSON/nbformat,
+   and integrity results; markdown structure comparison; content issues
+   (translated faithfully, not fixed); and an explicit statement of what was
+   and was not touched.
+
+### 14.3 Coordinator responsibilities
+
+- Keep the assigned file lists disjoint across all subagents.
+- Do **not** trust subagent self-reports. Independently validate every file
+  with §12 in the working tree, and spot-check translation quality in each
+  notebook or page.
+- If a subagent reports a tooling problem, damaged cell structure, or an
+  uncertain edit, restore that file from its pre-translation baseline and redo
+  it. Never patch a damaged notebook blindly.
+- Own `PROGRESS.md`: mark checkboxes, update the dashboard, session log,
+  glossary, and content issues after validation. Subagents must not edit it
+  concurrently.
+- Own the mirrors and the commit. Regenerate only after validation, then make
+  one commit per batch (§15).
+- Record in the session log that parallel subagents were used and which
+  independent checks were run.
+
+### 14.4 Context budget
+
+If the coordinator's context fills before the batch is complete:
+
+- Finish and validate the files already assigned, commit the validated subset,
+  and mark the remaining files `[~]` in `PROGRESS.md`.
+- Do not start a new subagent group whose output cannot be validated in the
+  same session.
+- Leave a clear “next files” note in `PROGRESS.md` so the next session can
+  continue without re-reading finished work.
 
 ## 15. Branch and commit hygiene
 
