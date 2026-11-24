@@ -1,5 +1,5 @@
 # 34. SGLang RadixAttention | SGLang 基数注意力
-**难度：** Hard | **环境：** [CPU 主线](#runtime-environment) | **标签：** `推理优化`, `KV Cache`, `RadixAttention` | **目标人群：** 理解注意力与 KV 缓存的学习者
+**Difficulty:** Hard | **Environment:** [CPU mainline](#runtime-environment) | **Tags:** `inference optimization`, `KV Cache`, `RadixAttention` | **Audience:** learners who understand attention and KV Cache
 
 > 🚀 **云端运行环境**
 >
@@ -11,82 +11,82 @@
 
 ---
 
-## 本节导读
+## Section Guide
 
-真实推理服务里，请求往往不是彼此独立的：多轮对话会反复带上历史上下文，智能体和工具调用也会共享很长的系统提示词。如果每个请求都重新计算这些公共前缀，KV Cache 会被重复占用，首词元延迟也会升高。
+In real inference services, requests are often not independent of one another: multi-turn conversations repeatedly carry historical context, and agents and tool calls also share very long system prompts. If every request recomputes these common prefixes, the KV Cache is occupied repeatedly and the time to first token also rises.
 
-基数树（Radix Tree）把连续无分叉的词元路径压缩成一条边。RadixAttention 用这样的索引组织可复用的前缀状态；树结构负责查找，缓存管理还需保证状态驻留与安全引用。新请求到来时，系统先寻找当前可复用的最长前缀：命中的部分复用已有状态，未命中的后缀再进入预填充。
+A radix tree compresses a contiguous, non-branching token path into a single edge. RadixAttention uses such an index to organize reusable prefix state; the tree structure handles lookup, and cache management must also guarantee state residency and safe references. When a new request arrives, the system first looks for the longest prefix that can currently be reused: the part that hits reuses the existing state, and the missed suffix enters prefill.
 
-**关键词：** `RadixAttention`, `前缀树`, `多轮请求`
+**Keywords:** `RadixAttention`, `prefix tree`, `multi-turn requests`
 
 ---
 <a id="runtime-environment"></a>
 
-## 运行环境
+## Runtime Environment
 
-- **基础练习：** 使用 [BASE-CPU](../guide.md#base-cpu)，运行本页题目与测试。
+- **Basic exercises:** Use [BASE-CPU](../guide.md#base-cpu) to run the problems and tests on this page.
 
-## 前置阅读
+## Prerequisite Reading
 
-先理解 KV Cache 的存储与最长前缀命中，再观察 RadixAttention 如何把大量共享前缀组织成可检索路径。
-- [Part 02 · 22. vLLM PagedAttention | vLLM 分页注意力](./22_vLLM_PagedAttention.md)
-- [Part 02 · 24. Prefix Cache Matching and Reuse | Prefix Cache 匹配与复用](./24_Prefix_Cache_Matching_and_Reuse.md)
+First understand how the KV Cache is stored and how the longest prefix hit works, then observe how RadixAttention organizes a large number of shared prefixes into a searchable path.
+- [Part 02 · 22. vLLM PagedAttention](./22_vLLM_PagedAttention.md)
+- [Part 02 · 24. Prefix Cache Matching and Reuse](./24_Prefix_Cache_Matching_and_Reuse.md)
 
 ---
 
-## Step 1：RadixAttention 如何组织公共前缀复用
+## Step 1: How RadixAttention organizes common-prefix reuse
 
-重复出现的系统提示词或历史上下文会让请求反复执行相同的预填充。RadixAttention 接收已登记的词元前缀和新请求，沿基数树查找最长路径，结合已登记缓存边界返回可复用范围和需要继续计算的未命中后缀。
+System prompts or historical context that appear repeatedly cause requests to execute the same prefill over and over. RadixAttention receives registered token prefixes and a new request, searches for the longest path along the radix tree, and, together with the registered cache boundaries, returns the reusable range and the missed suffix that still needs to be computed.
 
-| 概念 | 它记录什么 | 对请求执行的作用 |
+| Concept | What it records | Effect on request execution |
 |---|---|---|
-| 公共前缀 | 多个请求开头相同的词元序列 | 作为可复用的候选缓存范围 |
-| 基数树 | 按词元路径组织共享边，并支持最长前缀匹配 | 快速找到当前请求可以复用的范围 |
-| 未命中后缀 | 从首个不一致词元开始的剩余序列 | 继续执行预填充，并登记为新分支 |
-| PagedAttention 对照 | 按物理块管理 KV Cache；RadixAttention 按词元前缀组织共享路径 | 两者是不同机制层次，并非互斥的引擎能力；分页系统也可支持前缀索引 |
+| Common prefix | The token sequence that is identical at the start of multiple requests | Serves as a candidate cache range for reuse |
+| Radix tree | Organizes shared edges by token path and supports longest prefix matching | Quickly finds the range that the current request can reuse |
+| Missed suffix | The remaining sequence starting from the first mismatching token | Continues prefill and is registered as a new branch |
+| PagedAttention contrast | Manages the KV Cache by physical block; RadixAttention organizes shared paths by token prefix | The two are different mechanism layers, not mutually exclusive engine capabilities; a paged system can also support prefix indexing |
 
-![RadixAttention 前缀树图](../public/02_PyTorch_Algorithms/34_radix_attention_tree.svg)
+![RadixAttention prefix tree diagram](../public/02_PyTorch_Algorithms/34_radix_attention_tree.svg)
 
-## Step 2：基数树的插入、分裂与匹配
+## Step 2: Insertion, splitting, and matching in the radix tree
 
-压缩边保存一段连续词元，而不是一个字符。插入 `[1,2,3]` 和 `[1,2,4]` 时，原边拆成共享段 `[1,2]` 与后续分支；旧路径的结束标记和缓存引用必须随对应后缀保留。若再登记 `[1,2]`，共享节点本身也成为一个完整缓存对象的结束位置。
+A compressed edge stores a contiguous run of tokens rather than a single character. When inserting `[1,2,3]` and `[1,2,4]`, the original edge is split into the shared segment `[1,2]` and the subsequent branches; the end marker and the cache reference of the old path must be retained together with the corresponding suffix. If `[1,2]` is registered again, the shared node itself also becomes the end position of a complete cache object.
 
-| 操作 | 输入 | 树的变化 | 要观察的结果 |
+| Operation | Input | Change to the tree | Result to observe |
 |---|---|---|---|
-| 插入 | 新词元路径 | 新建边，或在首个不一致位置分裂已有边 | 公共前缀只保留一条共享路径 |
-| 匹配 | 新请求输入 | 沿边逐段比较词元 | 返回最长命中长度 |
-| 拆分 | 命中长度与请求输入 | 切出命中前缀和未命中后缀 | 未命中后缀进入后续预填充 |
+| Insert | New token path | Create a new edge, or split an existing edge at the first mismatching position | The common prefix keeps only one shared path |
+| Match | New request input | Compare tokens segment by segment along the edges | Return the longest hit length |
+| Split | Hit length and request input | Cut out the hit prefix and the missed suffix | The missed suffix enters the subsequent prefill |
 
 
-## Step 3：公共路径与可复用对象边界如何对应
+## Step 3: How a shared path corresponds to a reusable object boundary
 
-最长公共前缀长度（LCP）只描述词元是否相同，不能单独证明对应状态已经保存。本页索引将完整登记路径的结束节点标为终止节点；设这些对象组成集合 $C$，请求词元序列为 $P$，可返回的命中长度为：
+The longest common prefix (LCP) length only describes whether tokens are identical; it cannot by itself prove that the corresponding state has been saved. The index on this page marks the end node of a fully registered path as a terminal node; let these objects form a set $C$, and let the request token sequence be $P$. The returnable hit length is:
 
 $$
 H=\max\left(\{0\}\cup\{|c|:c\in C,\ c=P[:|c|]\}\right).
 $$
 
-其中 $|c|$ 是对象词元数，$P[:|c|]$ 表示请求开头相同长度的片段。例如只有 `[1,2,3]` 和 `[1,2,4]` 两个对象时，`[1,2,9]` 经过共享边却不能命中完整对象；登记 `[1,2]` 后才命中两个。真实缓存可以按别的有效边界拆分对象，但都要确认相应状态可读；K/V 指针不是本页索引练习的实际张量。
+Here $|c|$ is the number of tokens in the object, and $P[:|c|]$ denotes the segment at the beginning of the request with the same length. For example, when there are only the two objects `[1,2,3]` and `[1,2,4]`, `[1,2,9]` passes through the shared edge but cannot hit a complete object; only after registering `[1,2]` does it hit two. A real cache can split objects at other valid boundaries, but each must confirm that the corresponding state is readable; the K/V pointer is not an actual tensor in the index exercise on this page.
 
-| 观察对象 | 意义 | 后续动作 |
+| Object of observation | Meaning | Follow-up action |
 | --- | --- | --- |
-| 公共路径 | 从开头相同的词元段 | 继续检索，不能直接当驻留证明 |
-| 完整对象边界 | 已登记状态在该节点结束 | 更新当前最长有效命中 |
-| 命中前缀 | 有可复用对象覆盖的请求开头 | 执行器确认驻留与引用后读取 |
-| 未命中后缀 | 命中边界之后的剩余输入 | 继续预填充，完成后登记新对象 |
+| Shared path | The token segment that is identical from the beginning | Continue searching; it cannot directly serve as proof of residency |
+| Complete object boundary | The registered state ends at this node | Update the current longest valid hit |
+| Hit prefix | The request beginning covered by a reusable object | The executor reads it after confirming residency and references |
+| Missed suffix | The remaining input after the hit boundary | Continue prefill and register a new object when done |
 
-![索引命中与真实状态检查共同决定复用](../public/02_PyTorch_Algorithms/34_radix_match_flow.svg)
+![Index hits and real-state checks jointly determine reuse](../public/02_PyTorch_Algorithms/34_radix_match_flow.svg)
 
-## Step 4：实现并验证前缀缓存索引
+## Step 4: Implement and verify the prefix cache index
 
-本题用压缩边和完整路径终止标记复现逻辑索引，缓存指针保留为接口占位。你需要完成边分裂、最长公共前缀判断、完整路径命中和请求拆分，并通过测试检查共享路径与输入词元是否保持一致。
+This problem reproduces the logical index with compressed edges and complete-path terminal markers, and keeps the cache pointer as an interface placeholder. You need to complete edge splitting, longest common prefix judgment, complete path hits, and request splitting, and check through tests whether the shared path and the input tokens stay consistent.
 
-| TODO / 函数 | 学习者完成的机制 | 必须满足的约束 | 测试证据 |
+| TODO / Function | Mechanism the learner completes | Constraint that must be satisfied | Test evidence |
 |---|---|---|---|
-| TODO 1：分裂部分重叠边<br>`insert` | 把部分重叠边拆成共享前缀和旧后缀 | 保留旧边的子节点、终止状态和缓存引用 | 共享边与边分裂测试 |
-| TODO 2：计算最长公共前缀<br>`_lcp_len` | 判断当前位置词元是否继续匹配 | 首个不一致位置立即停止 | 最长公共前缀边界测试 |
-| TODO 3：记录完整路径命中<br>`match_prefix` | 只在完整缓存路径结束处更新命中长度 | 不完整边和非终止节点不能复用 | 最长命中与未命中测试 |
-| TODO 4：拆分请求输入<br>`split_prompt` | 按命中长度拆分前缀与后缀 | 空输入和零命中安全回退 | 前缀/后缀契约测试 |
+| TODO 1: Split a partially overlapping edge<br>`insert` | Split a partially overlapping edge into a shared prefix and the old suffix | Retain the old edge's child nodes, terminal state, and cache reference | Shared-edge and edge-splitting test |
+| TODO 2: Compute the longest common prefix<br>`_lcp_len` | Judge whether the token at the current position still matches | Stop immediately at the first mismatching position | Longest common prefix boundary test |
+| TODO 3: Record complete path hits<br>`match_prefix` | Update the hit length only at the end of a complete cache path | Incomplete edges and non-terminal nodes cannot be reused | Longest hit and miss test |
+| TODO 4: Split the request input<br>`split_prompt` | Split prefix and suffix according to the hit length | Safe fallback for empty input and zero hits | Prefix/suffix contract test |
 
 
 
@@ -97,25 +97,25 @@ import torch
 
 ```python
 class TreeNode:
-    """表示一条压缩边及其子路径；`terminal` 表示完整路径在此结束。"""
+    """Represents a compressed edge and its sub-paths; `terminal` indicates that a complete path ends here."""
     def __init__(self, key_tokens, terminal=False):
-        self.key_tokens = list(key_tokens)  # 这条边上的 Token 序列
-        self.children = []            # 子节点列表
-        self.kv_cache_ptr = None      # 模拟指向物理 KV Cache 的指针
-        self.terminal = terminal      # 是否有完整请求在此结束
+        self.key_tokens = list(key_tokens)  # Token sequence on this edge
+        self.children = []            # List of child nodes
+        self.kv_cache_ptr = None      # Simulated pointer to the physical KV Cache
+        self.terminal = terminal      # Whether a complete request ends here
 
 class SimpleRadixCache:
-    """用压缩 Radix Tree 模拟公共 token 前缀的登记与匹配。"""
+    """Use a compressed Radix Tree to simulate registration and matching of common token prefixes."""
     def __init__(self):
-        # 根节点是空的
+        # The root node is empty
         self.root = TreeNode([])
 
     def _find_child(self, node, token):
-        """返回首 token 匹配的子边；同一节点下不应出现重复首 token。"""
+        """Return the child edge whose first token matches; no duplicate first token should appear under the same node."""
         return next((child for child in node.children if child.key_tokens and child.key_tokens[0] == token), None)
-
+        
     def insert(self, tokens):
-        """插入路径；遇到部分重叠边时分裂旧边。"""
+        """Insert a path; split the old edge when a partially overlapping edge is encountered."""
         tokens = list(tokens)
         if not tokens:
             raise ValueError('tokens 不能为空')
@@ -123,8 +123,8 @@ class SimpleRadixCache:
         offset = 0
         while offset < len(tokens):
             child = self._find_child(node, tokens[offset])
-            # 若没有同首 token 的 child，新增叶节点时要标记 terminal=True，
-            # 因为这条完整 token 路径已经登记，可以作为后续复用候选。
+            # If there is no child with the same first token, mark the new leaf node with terminal=True,
+            # because this complete token path is already registered and can serve as a reuse candidate later.
             if child is None:
                 node.children.append(TreeNode(tokens[offset:], terminal=True))
                 return
@@ -132,7 +132,7 @@ class SimpleRadixCache:
             if common == len(child.key_tokens):
                 node, offset = child, offset + common
                 continue
-            # TODO 1（边分裂）：切出共享前缀和旧边剩余后缀。
+            # TODO 1 (edge split): cut out the shared prefix and the remaining suffix of the old edge.
             # shared_tokens = ???
             # old_suffix_tokens = ???
             raise NotImplementedError('TODO 1：请拆分部分重叠的压缩边')
@@ -148,23 +148,23 @@ class SimpleRadixCache:
                 shared.children.append(TreeNode(tokens[offset + common:], terminal=True))
             return
         node.terminal = True
-
+        
     def _lcp_len(self, cached_tokens, prompt_tokens):
-        """计算两段 token 序列的最长公共前缀长度。"""
+        """Compute the longest common prefix length of two token sequences."""
         match_len = 0
         for cached_token, prompt_token in zip(cached_tokens, prompt_tokens):
-            # TODO 2（公共前缀）：判断当前位置是否仍然匹配。
+            # TODO 2 (common prefix): judge whether the current position still matches.
             # tokens_match = ???
             raise NotImplementedError('TODO 2：请判断当前位置 token 是否匹配')
             if not tokens_match:
                 break
             match_len += 1
         return match_len
-
+        
     def match_prefix(self, prompt_tokens):
         """
-        在现有树中，为新的 prompt_tokens 寻找最长的匹配前缀。
-        只返回已登记完整对象的终止位置；本函数不检查真实 K/V 驻留。
+        In the existing tree, find the longest matching prefix for the new prompt_tokens.
+        Only returns the terminal position of a registered complete object; this function does not check real K/V residency.
         """
         best_match_len = 0
         node = self.root
@@ -176,17 +176,17 @@ class SimpleRadixCache:
                 break
             offset += common
             node = child
-            # TODO 3（完整路径）：只有终止节点才更新可复用长度。
+            # TODO 3 (complete path): only a terminal node updates the reusable length.
             if node.terminal:
                 # best_match_len = ???
                 raise NotImplementedError('TODO 3：请更新完整路径的命中长度')
         return best_match_len
 
     def split_prompt(self, prompt_tokens):
-        """把 prompt 拆成可复用前缀和需要重算的后缀。
+        """Split the prompt into a reusable prefix and a suffix that needs to be recomputed.
 
-        `hit_prefix` 必须来自 prompt 的开头，`miss_suffix` 从首个未命中 token 开始。"""
-        # TODO 4（执行拆分）：根据命中长度拆出可复用前缀与待计算后缀。
+        `hit_prefix` must come from the beginning of the prompt, and `miss_suffix` starts from the first missed token."""
+        # TODO 4 (perform the split): split out the reusable prefix and the suffix to be computed according to the hit length.
         # hit_len = ???
         # hit_prefix = ???
         # miss_suffix = ???
@@ -194,11 +194,11 @@ class SimpleRadixCache:
         return hit_prefix, miss_suffix, hit_len
 ```
 
-## 测试
+## Test
 
 
 ```python
-# 按机制拆分测试，失败时可以直接定位到 LCP、分裂、匹配或 prompt 拆分。
+# Split the tests by mechanism so that a failure can be located directly in LCP, splitting, matching, or prompt splitting.
 def _build_radix_cache():
     cache = SimpleRadixCache()
     cache.insert([0, 1, 2, 3])
@@ -207,13 +207,13 @@ def _build_radix_cache():
     return cache
 
 def test_lcp_contract():
-    """验证最长公共前缀的停止条件。"""
+    """Verify the stopping condition of the longest common prefix."""
     cache = SimpleRadixCache()
     assert cache._lcp_len([1, 2, 3], [1, 2, 4]) == 2
     assert cache._lcp_len([7, 8], [7, 8, 9, 10]) == 2
 
 def test_insert_and_split():
-    """验证公共边共享和部分重叠边分裂。"""
+    """Verify sharing of common edges and splitting of partially overlapping edges."""
     cache = _build_radix_cache()
     assert len(cache.root.children) == 2, "公共前缀没有被合并为共享边"
     shared = next(child for child in cache.root.children if child.key_tokens[0] == 0)
@@ -228,7 +228,7 @@ def test_insert_and_split():
     assert reverse_cache.match_prefix([4, 5, 8]) == 2
 
 def test_register_existing_internal_prefix():
-    """显式登记共享内部路径后，它才成为可复用对象。"""
+    """A shared internal path becomes a reusable object only after it is explicitly registered."""
     cache = SimpleRadixCache()
     cache.insert([1, 2, 3])
     marker = object()
@@ -244,21 +244,21 @@ def test_register_existing_internal_prefix():
 
 
 def test_match_prefix_contract():
-    """验证完整 terminal 路径才能计入命中长度。"""
+    """Verify that only a complete terminal path counts toward the hit length."""
     cache = _build_radix_cache()
     assert cache.match_prefix([0, 1, 2, 3, 4, 5]) == 5
     assert cache.match_prefix([9, 9, 9]) == 3
     assert cache.match_prefix([7, 6, 5]) == 0
 
 def test_split_prompt_contract():
-    """验证命中前缀与待计算后缀的拆分契约。"""
+    """Verify the split contract between the hit prefix and the suffix to be computed."""
     cache = _build_radix_cache()
     assert cache.split_prompt([0, 1, 2, 3, 4, 5]) == ([0, 1, 2, 3, 4], [5], 5)
     assert cache.split_prompt([0, 1, 2, 3, 4]) == ([0, 1, 2, 3, 4], [], 5)
     assert cache.split_prompt([7, 6, 5]) == ([], [7, 6, 5], 0)
 
 def test_empty_prompt_and_path():
-    """验证空 prompt、空路径和零命中回退。"""
+    """Verify empty prompt, empty path, and zero-hit fallback."""
     cache = _build_radix_cache()
     assert cache.match_prefix([]) == 0
     assert cache.split_prompt([]) == ([], [], 0)
@@ -270,7 +270,7 @@ def test_empty_prompt_and_path():
         raise AssertionError("空 token 路径不能登记")
 
 def test_radix_attention():
-    """汇总运行公共前缀、边分裂、完整命中和 prompt 拆分测试。"""
+    """Run the common prefix, edge splitting, complete hit, and prompt splitting tests together."""
     try:
         test_lcp_contract()
         test_insert_and_split()
@@ -295,16 +295,16 @@ test_radix_attention()
 
 🛑 **STOP HERE**
 
-先完成题目并运行测试，再展开参考代码。
+First complete the problem and run the tests, then expand the reference code.
 
 <br><br><br><br><br><br><br><br><br><br>
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 ```python
 class TreeNode:
-    """表示一条压缩边及其子路径；`terminal` 表示完整路径在此结束。"""
+    """Represents a compressed edge and its sub-paths; `terminal` indicates that a complete path ends here."""
     def __init__(self, key_tokens, terminal=False):
         self.key_tokens = list(key_tokens)
         self.children = []
@@ -312,16 +312,16 @@ class TreeNode:
         self.terminal = terminal
 
 class SimpleRadixCache:
-    """用压缩 Radix Tree 模拟公共 token 前缀的登记与匹配。"""
+    """Use a compressed Radix Tree to simulate registration and matching of common token prefixes."""
     def __init__(self):
         self.root = TreeNode([])
-
+        
     def _find_child(self, node, token):
-        """返回首 token 匹配的子边；同一节点下不应出现重复首 token。"""
+        """Return the child edge whose first token matches; no duplicate first token should appear under the same node."""
         return next((child for child in node.children if child.key_tokens and child.key_tokens[0] == token), None)
 
     def insert(self, tokens):
-        """插入路径；部分重叠时分裂边，公共边由多个请求共享。"""
+        """Insert a path; split the edge on partial overlap, and the common edge is shared by multiple requests."""
         tokens = list(tokens)
         if not tokens:
             raise ValueError('tokens 不能为空')
@@ -335,7 +335,7 @@ class SimpleRadixCache:
             if common == len(child.key_tokens):
                 node, offset = child, offset + common
                 continue
-            # TODO 1（边分裂）：切出共享前缀和旧边剩余后缀。
+            # TODO 1 (edge split): cut out the shared prefix and the remaining suffix of the old edge.
             shared_tokens = child.key_tokens[:common]
             old_suffix_tokens = child.key_tokens[common:]
             shared = TreeNode(shared_tokens)
@@ -351,21 +351,21 @@ class SimpleRadixCache:
                 shared.children.append(TreeNode(tokens[offset + common:], terminal=True))
             return
         node.terminal = True
-
+        
     def _lcp_len(self, cached_tokens, prompt_tokens):
-        """逐位置比较词元，返回首个分歧之前的公共长度。"""
+        """Compare tokens position by position and return the common length before the first divergence."""
         match_len = 0
         for cached_token, prompt_token in zip(cached_tokens, prompt_tokens):
-            # TODO 2（公共前缀）：判断当前位置是否仍然匹配。
+            # TODO 2 (common prefix): judge whether the current position still matches.
             tokens_match = cached_token == prompt_token
             if not tokens_match:
                 break
             match_len += 1
         return match_len
-
+        
     def match_prefix(self, prompt_tokens):
         """
-        在现有树中，为新的 prompt_tokens 寻找最长的匹配前缀。
+        In the existing tree, find the longest matching prefix for the new prompt_tokens.
         """
         prompt_tokens = list(prompt_tokens)
         node, offset, best_match_len = self.root, 0, 0
@@ -378,48 +378,48 @@ class SimpleRadixCache:
                 break
             offset += common
             node = child
-            # TODO 3（完整路径）：只有终止节点才更新可复用长度。
+            # TODO 3 (complete path): only a terminal node updates the reusable length.
             if node.terminal:
                 best_match_len = offset
         return best_match_len
 
     def split_prompt(self, prompt_tokens):
-        """把 prompt 拆成可复用前缀和需要重算的后缀。"""
-        # TODO 4（执行拆分）：根据命中长度拆出可复用前缀与待计算后缀。
+        """Split the prompt into a reusable prefix and a suffix that needs to be recomputed."""
+        # TODO 4 (perform the split): split out the reusable prefix and the suffix to be computed according to the hit length.
         hit_len = self.match_prefix(prompt_tokens)
         hit_prefix = prompt_tokens[:hit_len]
         miss_suffix = prompt_tokens[hit_len:]
         return hit_prefix, miss_suffix, hit_len
 ```
 
-### 解析
+### Analysis
 
-#### TODO 1：分裂部分重叠边
+#### TODO 1: Split a partially overlapping edge
 
-- 把公共前缀提升为共享父边，再将旧后缀和新后缀放到两个分支。旧边的子节点、终止状态和缓存引用必须随旧后缀保留。
-- 共享边、反向插入和边分裂测试检查两条路径都能继续命中。
+- Promote the common prefix to a shared parent edge, then put the old suffix and the new suffix on two branches. The old edge's child nodes, terminal state, and cache reference must be retained together with the old suffix.
+- The shared-edge, reverse-insertion, and edge-splitting tests check that both paths can continue to hit.
 
-#### TODO 2：计算最长公共前缀
+#### TODO 2: Compute the longest common prefix
 
-- 逐 token 比较两条路径，在首个不一致位置停止。返回长度不能超过任一输入序列，完全一致时等于较短序列长度。
-- LCP 测试覆盖首 token 不同、中途分叉和长度不同。
+- Compare the two paths token by token and stop at the first mismatching position. The returned length cannot exceed either input sequence, and for a complete match it equals the length of the shorter sequence.
+- The LCP test covers different first tokens, mid-way divergence, and different lengths.
 
-#### TODO 3：记录完整路径命中
+#### TODO 3: Record complete path hits
 
-- 只有完整走过已登记路径并到达终止节点，才更新可复用长度。不完整边和非终止节点不能被当作可复用缓存对象。
-- 完整命中、部分路径和未命中测试检查命中边界。
+- Update the reusable length only after completely traversing a registered path and reaching a terminal node. Incomplete edges and non-terminal nodes cannot be treated as reusable cache objects.
+- The complete hit, partial path, and miss tests check the hit boundary.
 
-#### TODO 4：拆分命中前缀与未命中后缀
+#### TODO 4: Split the hit prefix and the missed suffix
 
-- 按命中长度切分可复用前缀和仍需计算的后缀。两段重新拼接后必须等于原始 prompt。
-- 完整命中、部分命中、零命中和空 prompt 测试检查拆分结果。
+- Split the reusable prefix and the suffix that still needs computation according to the hit length. Rejoining the two segments must equal the original prompt.
+- The complete hit, partial hit, zero hit, and empty prompt tests check the split result.
 
-## 相关阅读
+## Related Reading
 
-继续核对索引之外的引用保护，再把命中范围与真实服务延迟对应起来。
+Continue by checking reference protection beyond the index, then relate the hit range to real service latency.
 
-- [SGLang 原论文：Efficient Execution of Structured Language Model Programs](https://arxiv.org/abs/2312.07104)
-- [SGLang 官方仓库](https://github.com/sgl-project/sglang)
-- [SGLang 官方文档](https://docs.sglang.ai/)
-- [37. KV Cache Lifecycle and Capacity Control | KV Cache 生命周期与容量控制](./37_KV_Cache_Lifecycle_and_Capacity_Control.md)
-- [69. Prefix Caching Benchmark | 前缀缓存基准项目](./69_Prefix_Caching_Benchmark.md)
+- [SGLang original paper: Efficient Execution of Structured Language Model Programs](https://arxiv.org/abs/2312.07104)
+- [SGLang official repository](https://github.com/sgl-project/sglang)
+- [SGLang official documentation](https://docs.sglang.ai/)
+- [37. KV Cache Lifecycle and Capacity Control](./37_KV_Cache_Lifecycle_and_Capacity_Control.md)
+- [69. Prefix Caching Benchmark](./69_Prefix_Caching_Benchmark.md)

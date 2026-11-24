@@ -1,6 +1,6 @@
 # 27. ZeRO Optimizer Sim | ZeRO 优化器模拟
 
-**难度：** Hard | **环境：** CPU-first | **标签：** `并行通信`, `ZeRO`, `参数切分` | **目标人群：** 并行通信学习者
+**Difficulty:** Hard | **Environment:** CPU-first | **Tags:** `parallel communication`, `ZeRO`, `parameter sharding` | **Audience:** parallel communication learners
 
 > 🚀 **云端运行环境**
 >
@@ -12,71 +12,71 @@
 
 ---
 
-## 本节导读
+## Section Guide
 
-数据并行能把 batch 分到多张卡上计算，但它有一个明显浪费：每张卡都保存完整参数、完整梯度和完整优化器状态。模型一大，真正压垮显存的往往不是前向本身，而是这些训练状态在每张卡上的重复存储。
+Data parallelism can split a batch across multiple GPUs for computation, but it has an obvious waste: every GPU stores the complete parameters, complete gradients, and complete optimizer states. As the model grows large, what actually overwhelms memory is often not the forward pass itself, but the duplicate storage of these training states on every GPU.
 
-ZeRO 将重复训练状态分给不同 GPU 维护，并按阶段逐步切分优化器状态、梯度和参数。它可以与 Pipeline、Tensor 或 Expert Parallelism 组合使用。本节先用同一组参数编号比较 Data Parallel、ZeRO-1、ZeRO-2 与 ZeRO-3 的状态归属，再沿一次 ZeRO-1 更新追踪局部状态如何参与参数更新。完成后，你应能解释每个阶段省下了什么，以及额外需要什么通信。
+ZeRO distributes the duplicated training states across different GPUs to maintain, and shards optimizer states, gradients, and parameters progressively by stage. It can be combined with Pipeline, Tensor, or Expert Parallelism. This section first compares the state ownership of Data Parallel, ZeRO-1, ZeRO-2, and ZeRO-3 using the same set of parameter IDs, and then tracks how local states participate in the parameter update along one ZeRO-1 update. After completing it, you should be able to explain what each stage saves and what additional communication is required.
 
-**关键词：** `ZeRO`, `optimizer state`, `gradient synchronization`
-
----
-
-## 前置阅读
-
-**导语：** 进入本节前，先能区分参数、梯度和优化器状态，并能从显存账本中看出它们为什么会在每张 GPU 上重复保存。
-
-- [P0: 11. PyTorch Optimizers and Loss | PyTorch 优化器与损失函数](../00_Prerequisites/11_PyTorch_Optimizers_and_Loss.md)
-- [P0: 18. Memory Profiling and Optimization | 显存分析与优化](../00_Prerequisites/18_Memory_Profiling_and_Optimization.md)
-- [P1: 20. NCCL and AllReduce Basics | NCCL 与 AllReduce 基础](../01_Hardware_Math_and_Systems/20_NCCL_and_AllReduce_Basics.md)
-
+**Keywords:** `ZeRO`, `optimizer state`, `gradient synchronization`
 
 ---
-### Step 1：从重复训练状态理解 ZeRO 分阶段
 
-Data Parallel 中，每张卡都保存完整参数、梯度和优化器状态；梯度同步后，每张卡仍重复维护同一份训练状态。ZeRO 把这些重复副本逐步改为分片：ZeRO-1 先切优化器状态，ZeRO-2 再切梯度，ZeRO-3 最后连参数也切分。
+## Prerequisite Reading
 
-同一个参数在不同阶段的“谁保存、谁更新、何时临时聚合”会改变。下面的主图先给出状态从复制到分片的全景；Step 2 再沿一次更新解释这些状态如何流动。
+**Introduction:** Before entering this section, first be able to distinguish parameters, gradients, and optimizer states, and to see from the memory ledger why they are stored repeatedly on every GPU.
 
-![ZeRO：把训练状态从每卡复制改成分片](../public/02_PyTorch_Algorithms/27_zero_sharding.svg)
+- [P0: 11. PyTorch Optimizers and Loss](../00_Prerequisites/11_PyTorch_Optimizers_and_Loss.md)
+- [P0: 18. Memory Profiling and Optimization](../00_Prerequisites/18_Memory_Profiling_and_Optimization.md)
+- [P1: 20. NCCL and AllReduce Basics](../01_Hardware_Math_and_Systems/20_NCCL_and_AllReduce_Basics.md)
 
-### Step 2：沿一次更新追踪状态与通信
 
-一次训练更新包含前向、反向、梯度同步和参数更新。三种 ZeRO 阶段的差异不在数学上的梯度公式，而在每一步中哪些张量保留副本、哪些张量由 owner rank 保存。
+---
+### Step 1: Understand ZeRO stages from duplicated training states
 
-- **ZeRO-1**：每张卡仍可见完整参数和梯度；优化器状态只在 owner rank 保存并更新。
-- **ZeRO-2**：梯度也只保留在 owner rank，通常通过 Reduce-Scatter 将同步后的梯度直接送到对应 owner。
-- **ZeRO-3**：参数同样按 owner 切分；某一层参与计算前，才临时收集这一层需要的参数。
+In Data Parallel, every GPU stores the complete parameters, gradients, and optimizer states; after gradient synchronization, every GPU still maintains the same training state in duplicate. ZeRO gradually turns these duplicate copies into shards: ZeRO-1 first shards the optimizer states, ZeRO-2 then shards the gradients, and ZeRO-3 finally shards the parameters as well.
 
-因此，切分越深入，单卡状态越少，但参数收集与释放越频繁；这也是 ZeRO-3 对链路和调度更敏感的原因。
+For the same parameter, "who stores it, who updates it, and when it is temporarily aggregated" changes across stages. The main figure below first gives the overall picture of states going from replication to sharding; Step 2 then explains how these states flow along one update.
 
-![ZeRO 一次更新中的状态生命周期](../public/02_PyTorch_Algorithms/27_zero_stages.svg)
+![ZeRO: changing training states from per-GPU replication to sharding](../public/02_PyTorch_Algorithms/27_zero_sharding.svg)
 
-### Step 3：用显存账本选择 ZeRO 阶段
+### Step 2: Trace states and communication along one update
 
-下面用同一份 FP16 + Adam 账本比较四种状态布局。选择不只看“节省多少显存”：当参数本身放不下时才需要 ZeRO-3；若只是不想复制 Adam 状态，ZeRO-1 往往拥有更低的通信复杂度。
+One training update consists of the forward pass, the backward pass, gradient synchronization, and the parameter update. The difference among the three ZeRO stages is not in the mathematical gradient formula, but in which tensors keep a copy and which tensors are stored by the owner rank at each step.
 
-以模型参数量 $\Phi$ 为单位，参数占 $2\Phi$ bytes、梯度占 $2\Phi$ bytes、Adam 优化器状态占 $12\Phi$ bytes。当 $N=8$ 时，ZeRO-1 只把优化器状态部分降为 $1/8$；ZeRO-3 的单卡状态最低，但更依赖高速互联和稳定的按层参数聚合。Step 4 会把这张账本落到可检查的参数 owner 布局。
+- **ZeRO-1**: Every GPU can still see the complete parameters and gradients; optimizer states are stored and updated only on the owner rank.
+- **ZeRO-2**: Gradients are also kept only on the owner rank, usually by using Reduce-Scatter to send the synchronized gradients directly to the corresponding owner.
+- **ZeRO-3**: Parameters are likewise sharded by owner; the parameters needed by a layer are collected temporarily only before that layer participates in computation.
 
-| 策略 | 分片对象 | 单卡状态（近似） | 主要通信 | 适用信号 |
+Therefore, the deeper the sharding, the less state there is per GPU, but the more frequent the parameter collection and release; this is also why ZeRO-3 is more sensitive to the interconnect and scheduling.
+
+![State lifecycle in one ZeRO update](../public/02_PyTorch_Algorithms/27_zero_stages.svg)
+
+### Step 3: Choose a ZeRO stage with the memory ledger
+
+The following uses the same FP16 + Adam ledger to compare four state layouts. The choice does not depend only on "how much memory is saved": ZeRO-3 is needed only when the parameters themselves do not fit; if the only goal is to avoid replicating the Adam state, ZeRO-1 often has lower communication complexity.
+
+Taking the model parameter count $\Phi$ as the unit, parameters occupy $2\Phi$ bytes, gradients occupy $2\Phi$ bytes, and Adam optimizer states occupy $12\Phi$ bytes. When $N=8$, ZeRO-1 reduces only the optimizer-state part to $1/8$; ZeRO-3 has the lowest per-GPU state but relies more on a high-speed interconnect and stable per-layer parameter aggregation. Step 4 turns this ledger into an inspectable parameter-owner layout.
+
+| Strategy | Sharding target | Per-GPU state (approximate) | Main communication | Applicable signal |
 |---|---|---:|---|---|
-| Data Parallel | 无分片 | $16\Phi$ | All-Reduce 梯度 | 模型和训练状态都能放下 |
-| ZeRO-1 | 优化器状态 | $2\Phi + 2\Phi + 12\Phi/N$ | 局部梯度分发与参数同步 | 优化器状态主导显存 |
-| ZeRO-2 | 优化器状态 + 梯度 | $2\Phi + 14\Phi/N$ | 梯度 Reduce-Scatter | 梯度也成为压力 |
-| ZeRO-3 | 优化器状态 + 梯度 + 参数 | $16\Phi/N$ | 按层 All-Gather，通信更频繁 | 参数本身已经放不下 |
+| Data Parallel | None | $16\Phi$ | All-Reduce gradients | Both the model and the training states fit |
+| ZeRO-1 | Optimizer states | $2\Phi + 2\Phi + 12\Phi/N$ | Local gradient distribution and parameter synchronization | Optimizer states dominate memory |
+| ZeRO-2 | Optimizer states + gradients | $2\Phi + 14\Phi/N$ | Gradient Reduce-Scatter | Gradients also become pressure |
+| ZeRO-3 | Optimizer states + gradients + parameters | $16\Phi/N$ | Per-layer All-Gather, with more frequent communication | The parameters themselves no longer fit |
 
-### Step 4：CPU 实现——比较 ZeRO 分片布局与局部更新
+### Step 4: CPU implementation — compare ZeRO sharding layouts and local updates
 
-本题先用参数编号建立 DP、ZeRO-1、ZeRO-2、ZeRO-3 的 owner 布局，再用两个逻辑 rank 观察 ZeRO-1 如何只保留局部优化器状态。骨架已提供参数、分片和梯度输入；你将补全状态归属、owner 初始化和局部更新。
+This problem first builds the owner layouts of DP, ZeRO-1, ZeRO-2, and ZeRO-3 with parameter IDs, then uses two logical ranks to observe how ZeRO-1 keeps only local optimizer states. The skeleton already provides the parameters, shards, and gradient inputs; you will complete the state ownership, owner initialization, and local update.
 
-测试区分别检查分片是否完整覆盖、优化器状态是否只属于 owner，以及同步后的局部梯度是否只更新对应参数。
+The test area respectively checks whether the shards cover the parameters completely, whether optimizer states belong only to the owner, and whether the synchronized local gradients update only the corresponding parameters.
 
-| 任务与目的 | 已知条件 | 完成标准 | 测试验证 |
+| Task and purpose | Known conditions | Completion criteria | Test verification |
 | --- | --- | --- | --- |
-| TODO 1：建立阶段 owner。看清 ZeRO 每一阶段多切分了哪类训练状态。 | `num_params`、`num_ranks`、`stage`、`replicated / sharded` 布局 | 参数、梯度、优化器状态按 DP / ZeRO-1 / 2 / 3 规则归属；分片完整且不重叠 | 各阶段三类 owner 的长度与覆盖范围 |
-| TODO 2：分配参数 owner。让每个逻辑 rank 只负责一段参数。 | `model_params`、`num_gpus`、`params_per_rank` | 每个参数恰好属于一个 `gpu_partitions[rank]` | 参数分片覆盖与重复归属检查 |
-| TODO 3：初始化局部优化器状态。体现 ZeRO-1 节省的是优化器状态副本。 | `gpu_partitions`、参数对象 `id`、零初始化状态 | 每个 rank 只为本地参数建立状态 | 每张逻辑卡的状态字典大小 |
-| TODO 4：执行局部更新。把同步后的局部梯度写回对应 owner。 | `gradients_from_all_gpus`、`states`、`lr` | 只更新 owner 参数及其状态；梯度数量必须匹配局部参数 | 更新幅度、状态值与梯度数量边界 |
+| TODO 1: Establish the stage owners. See clearly which kind of training state each ZeRO stage shards additionally. | `num_params`, `num_ranks`, `stage`, and the `replicated / sharded` layouts | Parameters, gradients, and optimizer states are owned according to the DP / ZeRO-1 / 2 / 3 rules; the shards are complete and non-overlapping | Length and coverage of the three owner kinds at each stage |
+| TODO 2: Assign parameter owners. Let each logical rank be responsible for only one segment of parameters. | `model_params`, `num_gpus`, `params_per_rank` | Each parameter belongs to exactly one `gpu_partitions[rank]` | Checks for parameter shard coverage and duplicate ownership |
+| TODO 3: Initialize local optimizer states. Show that what ZeRO-1 saves is the optimizer state copies. | `gpu_partitions`, the parameter object `id`, and zero-initialized states | Each rank creates states only for its local parameters | Size of the state dictionary on each logical GPU |
+| TODO 4: Perform the local update. Write the synchronized local gradients back to the corresponding owner. | `gradients_from_all_gpus`, `states`, `lr` | Update only the owner parameters and their states; the number of gradients must match the local parameters | Update magnitude, state values, and gradient-count boundaries |
 
 
 ```python
@@ -89,7 +89,7 @@ import torch.nn as nn
 class SimpleModel(nn.Module):
     def __init__(self, dim):
         super().__init__()
-        # 为了演示切分，我们用一个包含偶数个参数的线性层
+        # To demonstrate sharding, we use a linear layer with an even number of parameters
         self.fc1 = nn.Linear(dim, dim, bias=False)
         self.fc2 = nn.Linear(dim, dim, bias=False)
         
@@ -98,10 +98,10 @@ class SimpleModel(nn.Module):
 
 def build_zero_stage_layout(num_params, num_ranks, stage):
     """
-    返回不同 ZeRO 阶段中参数、梯度和优化器状态的逻辑 owner。
+    Return the logical owner of parameters, gradients, and optimizer states in different ZeRO stages.
 
-    stage 可取 'dp'、'zero1'、'zero2' 或 'zero3'。每个 owner 列表保存
-    参数编号；它描述状态归属，不模拟真实 GPU 张量或 collective。
+    stage can be 'dp', 'zero1', 'zero2', or 'zero3'. Each owner list stores
+    parameter IDs; it describes state ownership and does not simulate real GPU tensors or collectives.
     """
     if num_params <= 0 or num_ranks <= 0 or num_params % num_ranks != 0:
         raise ValueError('参数数量与 rank 数必须为正，且参数数量能被 rank 数整除')
@@ -117,10 +117,10 @@ def build_zero_stage_layout(num_params, num_ranks, stage):
     }
 
     # ==========================================
-    # TODO 1（阶段状态归属）：决定三类状态在当前 ZeRO 阶段复制还是分片。
-    # parameter_owner = ???  # 当前阶段的参数 owner 布局。
-    # gradient_owner = ???  # 当前阶段的梯度 owner 布局。
-    # optimizer_owner = ???  # 当前阶段的优化器状态 owner 布局。
+    # TODO 1 (stage state ownership): Decide whether the three kinds of state are replicated or sharded in the current ZeRO stage.
+    # parameter_owner = ???  # Parameter owner layout of the current stage.
+    # gradient_owner = ???  # Gradient owner layout of the current stage.
+    # optimizer_owner = ???  # Optimizer state owner layout of the current stage.
     # ==========================================
     raise NotImplementedError
     return {
@@ -131,15 +131,15 @@ def build_zero_stage_layout(num_params, num_ranks, stage):
 
 class ZeRO1_Optimizer_Sim:
     """
-    模拟多个逻辑 rank 上的 ZeRO-1 优化器状态分片。
+    Simulate ZeRO-1 optimizer state sharding across multiple logical ranks.
 
-    每个参数对象只归属于一个 rank；本类接收的局部梯度已经完成同步。
+    Each parameter object belongs to only one rank; the local gradients this class receives have already been synchronized.
     """
     def __init__(self, model_params, lr=0.1, num_gpus=2):
         self.lr = lr
         self.num_gpus = num_gpus
         
-        # 保留参数对象引用；这个 CPU 模拟不复制真实 GPU 张量。
+        # Keep references to the parameter objects; this CPU simulation does not copy real GPU tensors.
         self.params = list(model_params)
         
         if self.num_gpus <= 0 or len(self.params) % self.num_gpus != 0:
@@ -150,8 +150,8 @@ class ZeRO1_Optimizer_Sim:
         self.gpu_partitions = {}
         for rank in range(self.num_gpus):
             # ==========================================
-            # TODO 2（参数 owner）：取出当前 rank 连续负责的参数切片。
-            # local_params = ???  # 长度为 params_per_rank，且各 rank 之间不重叠。
+            # TODO 2 (parameter owner): Take the contiguous parameter slice that the current rank is responsible for.
+            # local_params = ???  # Length is params_per_rank, and the slices do not overlap across ranks.
             # ==========================================
             raise NotImplementedError
             self.gpu_partitions[rank] = local_params
@@ -160,8 +160,8 @@ class ZeRO1_Optimizer_Sim:
         self.optimizer_states = {}
         for rank, local_params in self.gpu_partitions.items():
             # ==========================================
-            # TODO 3（局部状态）：只为当前 rank 的 owner 参数创建零状态。
-            # local_states = ???  # 键为参数对象 id，值与对应参数形状一致。
+            # TODO 3 (local state): Create zero states only for the current rank's owner parameters.
+            # local_states = ???  # Keys are parameter object ids, and values have the same shape as the corresponding parameters.
             # ==========================================
             raise NotImplementedError
             self.optimizer_states[rank] = local_states
@@ -169,8 +169,8 @@ class ZeRO1_Optimizer_Sim:
         
     def step(self, gradients_from_all_gpus: dict):
         """
-        local_gradients_by_rank 是同步后的局部梯度。
-        结构：{rank: [该 rank 负责参数的梯度]}。
+        local_gradients_by_rank is the synchronized local gradients.
+        Structure: {rank: [gradients of the parameters this rank is responsible for]}.
         """
         # ==========================================
         for rank in range(self.num_gpus):
@@ -182,9 +182,9 @@ class ZeRO1_Optimizer_Sim:
             for param, grad in zip(params, grads):
                 state = states[id(param)]
                 # ==========================================
-                # TODO 4（局部更新）：更新 owner 状态与对应参数。
-                # updated_state = ???  # 合并当前状态与同步后的局部梯度。
-                # updated_parameter = ???  # 使用 lr 和新状态得到更新后参数。
+                # TODO 4 (local update): Update the owner state and the corresponding parameter.
+                # updated_state = ???  # Merge the current state with the synchronized local gradient.
+                # updated_parameter = ???  # Obtain the updated parameter using lr and the new state.
                 # ==========================================
                 raise NotImplementedError
                 states[id(param)] = updated_state
@@ -199,9 +199,9 @@ class ZeRO1_Optimizer_Sim:
 
 
 ```python
-# 测试你的实现
+# Test your implementation
 def test_zero_stage_state_ownership():
-    """不同 ZeRO 阶段只切分规定的训练状态。"""
+    """Each ZeRO stage shards only the specified training states."""
     dp = build_zero_stage_layout(num_params=8, num_ranks=2, stage='dp')
     zero1 = build_zero_stage_layout(num_params=8, num_ranks=2, stage='zero1')
     zero2 = build_zero_stage_layout(num_params=8, num_ranks=2, stage='zero2')
@@ -215,7 +215,7 @@ def test_zero_stage_state_ownership():
     assert all(len(items) == 4 for items in zero3['parameters'].values())
 
 def test_zero_stage_shards_cover_each_state_once():
-    """被分片的状态必须完整覆盖，且任一编号不能重复归属。"""
+    """A sharded state must be covered completely, and no ID may be owned twice."""
     for stage, field in [('zero1', 'optimizer_states'), ('zero2', 'gradients'), ('zero3', 'parameters')]:
         layout = build_zero_stage_layout(num_params=8, num_ranks=2, stage=stage)
         owned = [item for items in layout[field].values() for item in items]
@@ -223,13 +223,13 @@ def test_zero_stage_shards_cover_each_state_once():
         assert len(owned) == len(set(owned))
 
 def test_zero1_partition_state():
-    """每个 rank 只持有自己负责参数的优化器状态。"""
+    """Each rank holds optimizer states only for the parameters it is responsible for."""
     model = SimpleModel(dim=4)
     optimizer = ZeRO1_Optimizer_Sim(model.parameters(), num_gpus=2)
     assert all(len(states) == 1 for states in optimizer.optimizer_states.values())
 
 def test_zero1_local_update_value():
-    """局部梯度只改变所属 rank 的参数，并写回局部状态。"""
+    """Local gradients change only the parameters of the owning rank and are written back to the local states."""
     model = SimpleModel(dim=4)
     optimizer = ZeRO1_Optimizer_Sim(model.parameters(), lr=0.1, num_gpus=2)
     before = [p.detach().clone() for p in model.parameters()]
@@ -240,14 +240,14 @@ def test_zero1_local_update_value():
     assert all(torch.allclose(state, torch.ones_like(state)) for states in optimizer.optimizer_states.values() for state in states.values())
 
 def test_zero1_parameter_visibility():
-    """参数分片必须完整覆盖，且任一参数不能同时属于两个 rank。"""
+    """Parameter shards must cover the parameters completely, and no parameter may belong to two ranks at the same time."""
     model = SimpleModel(dim=4)
     optimizer = ZeRO1_Optimizer_Sim(model.parameters(), num_gpus=2)
     owned = [id(param) for params in optimizer.gpu_partitions.values() for param in params]
     assert len(owned) == len(set(owned)) == len(list(model.parameters()))
 
 def test_zero1_gradient_count_contract():
-    """局部梯度数量必须与当前 rank 的 owner 参数数量一致。"""
+    """The number of local gradients must match the number of owner parameters of the current rank."""
     model = SimpleModel(dim=4)
     optimizer = ZeRO1_Optimizer_Sim(model.parameters(), num_gpus=2)
     invalid_grads = {0: [], 1: [torch.ones_like(model.fc2.weight)]}
@@ -271,14 +271,14 @@ test_zero1_gradient_count_contract()
 
 🛑 **STOP HERE** 🛑
 <br><br><br><br><br><br><br><br><br><br>
-> 请先尝试自己完成代码并跑通测试。<br>
-> 如果你正在 Colab 中运行，并且遇到困难没有思路，可以向下滚动查看参考答案。
+> Try to complete the code yourself and get the tests passing first.<br>
+> If you are running in Colab and run into difficulties without any idea, you can scroll down to view the reference answer.
 <br><br><br><br><br><br><br><br><br><br>
 
 ---
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 ```python
 class SimpleModel(nn.Module):
@@ -291,7 +291,7 @@ class SimpleModel(nn.Module):
         return self.fc2(torch.relu(self.fc1(x)))
 
 def build_zero_stage_layout(num_params, num_ranks, stage):
-    """返回 DP、ZeRO-1、ZeRO-2、ZeRO-3 的逻辑训练状态 owner。"""
+    """Return the logical training state owner for DP, ZeRO-1, ZeRO-2, and ZeRO-3."""
     if num_params <= 0 or num_ranks <= 0 or num_params % num_ranks != 0:
         raise ValueError('参数数量与 rank 数必须为正，且参数数量能被 rank 数整除')
     if stage not in {'dp', 'zero1', 'zero2', 'zero3'}:
@@ -305,7 +305,7 @@ def build_zero_stage_layout(num_params, num_ranks, stage):
         for rank in range(num_ranks)
     }
 
-    # TODO 1（阶段状态归属）：ZeRO 每增加一个阶段，就多切分一类训练状态。
+    # TODO 1 (stage state ownership): Each additional ZeRO stage shards one more kind of training state.
     parameter_owner = sharded if stage == 'zero3' else replicated
     gradient_owner = sharded if stage in {'zero2', 'zero3'} else replicated
     optimizer_owner = sharded if stage in {'zero1', 'zero2', 'zero3'} else replicated
@@ -317,13 +317,13 @@ def build_zero_stage_layout(num_params, num_ranks, stage):
 
 class ZeRO1_Optimizer_Sim:
     """
-    模拟多个逻辑 rank 上的 ZeRO-1 优化器状态分片。
+    Simulate ZeRO-1 optimizer state sharding across multiple logical ranks.
     """
     def __init__(self, model_params, lr=0.1, num_gpus=2):
         self.lr = lr
         self.num_gpus = num_gpus
         
-        # 保留参数对象引用；这个 CPU 模拟不复制真实 GPU 张量。
+        # Keep references to the parameter objects; this CPU simulation does not copy real GPU tensors.
         self.params = list(model_params)
         
         if self.num_gpus <= 0 or len(self.params) % self.num_gpus != 0:
@@ -334,19 +334,19 @@ class ZeRO1_Optimizer_Sim:
         for rank in range(self.num_gpus):
             start = rank * params_per_rank
             end = start + params_per_rank
-            # TODO 2（参数 owner）：取出当前 rank 连续负责的参数切片。
+            # TODO 2 (parameter owner): Take the contiguous parameter slice that the current rank is responsible for.
             local_params = self.params[start:end]
             self.gpu_partitions[rank] = local_params
         
         self.optimizer_states = {}
         for rank, local_params in self.gpu_partitions.items():
-            # TODO 3（局部状态）：只为 owner 参数初始化优化器状态。
+            # TODO 3 (local state): Initialize optimizer states only for the owner parameters.
             local_states = {id(param): torch.zeros_like(param.data) for param in local_params}
             self.optimizer_states[rank] = local_states
         
     def step(self, gradients_from_all_gpus: dict):
         """
-        gradients_from_all_gpus 是同步后的局部梯度。
+        gradients_from_all_gpus is the synchronized local gradients.
         """
         for rank in range(self.num_gpus):
             params = self.gpu_partitions[rank]
@@ -357,8 +357,8 @@ class ZeRO1_Optimizer_Sim:
             
             for param, grad in zip(params, grads):
                 state = states[id(param)]
-                # TODO 4（局部更新）：每个 rank 只更新自己负责的状态与参数。
-                updated_state = state + grad  # 教学用累积状态，不等同于 Adam。
+                # TODO 4 (local update): Each rank updates only the states and parameters it is responsible for.
+                updated_state = state + grad  # Accumulated state for teaching purposes; not equivalent to Adam.
                 updated_parameter = param.data - self.lr * updated_state
                 states[id(param)] = updated_state
                 param.data = updated_parameter
@@ -370,65 +370,67 @@ class ZeRO1_Optimizer_Sim:
 
 ```
 
-### 解析
+### Analysis
 
-**TODO 1：比较分阶段状态 owner**
-- Data Parallel 不切分三类状态；ZeRO-1 只切优化器状态；ZeRO-2 再切梯度；ZeRO-3 再切参数。
-- `replicated` 与 `sharded` 是逻辑所有权账本：它们不执行 collective，但能验证每个阶段实际减少了哪一类副本。
+**TODO 1: Compare the staged state owners**
+- Data Parallel does not shard any of the three kinds of state; ZeRO-1 shards only optimizer states; ZeRO-2 shards gradients as well; ZeRO-3 shards parameters as well.
+- `replicated` and `sharded` are logical ownership ledgers: they do not execute collectives, but they can verify which kind of copy each stage actually reduces.
 
-**TODO 2、TODO 3：建立 ZeRO-1 的参数 owner 与局部状态**
-- `params_per_rank` 把参数对象均匀分给逻辑 rank；每个对象必须恰好出现一次。
-- 每个 rank 只为自己负责的参数创建状态张量；参数对象的 id 只用于把状态映射回参数对象。
+**TODO 2 and TODO 3: Establish ZeRO-1 parameter owners and local states**
+- `params_per_rank` distributes the parameter objects evenly across logical ranks; each object must appear exactly once.
+- Each rank creates state tensors only for the parameters it is responsible for; the id of a parameter object is used only to map the state back to that parameter object.
 
-**TODO 4：局部状态更新**
-- `gradients_from_all_gpus` 被视为同步后交给每个 rank 的局部梯度。
-- 每个 rank 更新自己的参数和教学用累积状态；共享 Python 引用只让测试读取完整参数。
+**TODO 4: Local state update**
+- `gradients_from_all_gpus` is regarded as the synchronized local gradients handed to each rank.
+- Each rank updates its own parameters and the accumulated state used for teaching; the shared Python references only let the tests read the complete parameters.
 
-### Step 5（可选）：GPU ZeRO 分片复测
+### Step 5 (optional): GPU ZeRO sharding re-measurement
 
-先用 CPU 实验理解训练状态如何分片，再在同一 workload 下观察不同 ZeRO 阶段的实际显存与时间代价。
+First use the CPU experiment to understand how training states are sharded, then observe the actual memory and time cost of different ZeRO stages under the same workload.
 
-| 学习问题 | CPU 已确认 | GPU 要确认与后续使用 |
+| Learning question | Confirmed on CPU | To confirm on GPU and use later |
 | --- | --- | --- |
-| ZeRO 各阶段如何减少训练状态副本 | 参数、梯度、优化器状态的 owner、分片覆盖和局部更新 | 记录 DDP 与 ZeRO 各阶段的峰值显存和最慢 rank step time，用于固定 workload 下的策略判断 |
+| How each ZeRO stage reduces training state copies | Owner, shard coverage, and local updates of parameters, gradients, and optimizer states | Record the peak memory and slowest rank step time of DDP and each ZeRO stage, for strategy decisions under a fixed workload |
 
-#### 5.1 环境与固定 workload
+#### 5.1 Environment and fixed workload
 
-安装与双卡预检见通信专题 Quickstart。以下配置使 DDP 与各 ZeRO 阶段使用同一训练口径。
+For installation and the dual-GPU pre-check, see the communication topic Quickstart. The following configuration makes DDP and each ZeRO stage use the same training convention.
 
-| 类别 | 固定并记录的字段 | 用途 |
+| Category | Fixed and recorded fields | Purpose |
 | --- | --- | --- |
-| 运行环境 | GPU 数、DeepSpeed、PyTorch / CUDA、NCCL | 确认多卡分片路径可运行 |
-| workload | 合成模型、dtype、global / micro batch、序列长度、warmup、repeats | 保持各阶段输入一致 |
-| 对照 | DDP baseline、ZeRO-1 / 2 / 3 | 只比较状态分片策略 |
-| 输出 | `RESULT_DIR`、每 stage 的 JSON、默认关闭开关 | 保留复测与 failure |
+| Runtime environment | Number of GPUs, DeepSpeed, PyTorch / CUDA, NCCL | Confirm that the multi-GPU sharding path runs |
+| workload | Synthetic model, dtype, global / micro batch, sequence length, warmup, repeats | Keep the inputs identical across stages |
+| Control | DDP baseline, ZeRO-1 / 2 / 3 | Compare only the state sharding strategies |
+| Output | `RESULT_DIR`, one JSON per stage, switch disabled by default | Preserve re-measurement and failure |
+
 
 ```python
-RUN_MODE = 'dry_run'  # 默认 dry_run；双卡 Profile 预检通过后改为 real_gpu。
-RUN_LABEL = 'default'  # 默认 default；正式复测改为唯一标签并保留历史 JSON。
-ENVIRONMENT_PROFILE = 'PAR-CUDA-MECHANISM'  # DeepSpeed 与 NCCL 使用的独立多卡环境。
-WORLD_SIZE = 2  # DDP 与 ZeRO 候选使用相同 rank 数。
-MODEL_KIND = 'synthetic_transformer_mlp'  # 固定 Transformer-shaped 合成模型，隔离状态分片变量。
-MODEL_WIDTH = 1024  # 隐藏维度；增大会同时提高状态和计算成本。
-MODEL_LAYERS = 4  # 层数；所有候选保持一致。
-DTYPE = 'bf16'  # 参数与计算数据类型。
-GLOBAL_BATCH_SIZE = 4  # 所有 rank 合计的有效 batch。
-MICRO_BATCH_SIZE = 1  # 每 rank 单次前向 batch。
-SEQ_LEN = 512  # 每个样本的 Token 长度。
-WARMUP = 2  # 预热步数，不进入统计。
-REPEATS = 5  # 正式训练步数，用于比较峰值和最慢 rank 时间。
-RESULT_DIR = f'benchmarks/results/27_zero/{RUN_LABEL}'  # 运行标签隔离历史结果。
+RUN_MODE = 'dry_run'  # Default dry_run; change to real_gpu after the dual-GPU Profile pre-check passes.
+RUN_LABEL = 'default'  # Default default; use a unique label for formal re-measurement and keep the historical JSON.
+ENVIRONMENT_PROFILE = 'PAR-CUDA-MECHANISM'  # Isolated multi-GPU environment used by DeepSpeed and NCCL.
+WORLD_SIZE = 2  # DDP and the ZeRO candidates use the same number of ranks.
+MODEL_KIND = 'synthetic_transformer_mlp'  # Fixed Transformer-shaped synthetic model that isolates the state sharding variable.
+MODEL_WIDTH = 1024  # Hidden dimension; increasing it raises both state and compute cost.
+MODEL_LAYERS = 4  # Number of layers; all candidates keep it identical.
+DTYPE = 'bf16'  # Data type of parameters and computation.
+GLOBAL_BATCH_SIZE = 4  # Effective batch summed over all ranks.
+MICRO_BATCH_SIZE = 1  # Per-rank batch for a single forward pass.
+SEQ_LEN = 512  # Token length of each sample.
+WARMUP = 2  # Number of warmup steps, excluded from statistics.
+REPEATS = 5  # Number of formal training steps, used to compare peak memory and slowest rank time.
+RESULT_DIR = f'benchmarks/results/27_zero/{RUN_LABEL}'  # The run label isolates historical results.
 STRATEGIES = ['ddp', 'zero1', 'zero2', 'zero3']
 print({'run_mode': RUN_MODE, 'profile': ENVIRONMENT_PROFILE, 'strategies': STRATEGIES, 'world_size': WORLD_SIZE, 'model': MODEL_KIND, 'dtype': DTYPE, 'result_dir': RESULT_DIR})
 
 ```
 
-#### 5.2 执行并保存 JSON
+#### 5.2 Execute and save JSON
 
-使用 DeepSpeed 在同一个合成 Transformer-shaped workload 上分别运行 DDP、ZeRO-1、ZeRO-2 与 ZeRO-3，并为每种策略保存一份 JSON。结果将把状态分片带来的每 rank 显存、最慢 rank 时间和运行状态放在同一份证据中。
+Use DeepSpeed to run DDP, ZeRO-1, ZeRO-2, and ZeRO-3 separately on the same synthetic Transformer-shaped workload, and save one JSON per strategy. The results place the per-rank memory, slowest rank time, and run status brought by state sharding in the same piece of evidence.
+
 
 ```python
-# 5.2：依次运行真实 DeepSpeed stage；默认关闭。
+# 5.2: Run the real DeepSpeed stages in turn; disabled by default.
 if RUN_MODE == 'real_gpu':
     import subprocess
     from pathlib import Path
@@ -442,18 +444,19 @@ if RUN_MODE == 'real_gpu':
             '--micro-batch', str(MICRO_BATCH_SIZE), '--seq-len', str(SEQ_LEN),
             '--warmup', str(WARMUP), '--repeats', str(REPEATS), '--dtype', DTYPE,
         ]
-        subprocess.run(command, check=False)  # stage failure 会写入各自 JSON。
+        subprocess.run(command, check=False)  # A stage failure is written into its own JSON.
 else:
     print('dry_run：完成配置检查后，将 RUN_MODE 改为 real_gpu 再执行 5.2。')
 
 ```
 
-#### 5.3 读取结果
+#### 5.3 Read the results
 
-读取四个 stage 的真实 JSON，检查 workload、hardware、metrics、evidence_level、failure 和 decision 是否齐全。字段解释和策略选择集中放在 5.4。
+Read the real JSON of the four stages and check whether workload, hardware, metrics, evidence_level, failure, and decision are complete. Field interpretation and strategy selection are concentrated in 5.4.
+
 
 ```python
-# 5.3：汇总各 stage 的真实结果；没有 JSON 时不输出性能结论。
+# 5.3: Aggregate the real results of each stage; do not output performance conclusions when there is no JSON.
 import json
 from pathlib import Path
 results = {}
@@ -471,22 +474,23 @@ print(results if results else f'尚无真实 ZeRO 结果：{RESULT_DIR}')
 
 ```
 
-#### 5.4 解释证据并形成决策
+#### 5.4 Interpret the evidence and form a decision
 
-ZeRO 阶段越高，常驻状态通常越少，但参数收集、梯度归约和临时 buffer 可能增加。先排除失败和不可比结果，再同时检查显存收益与最慢 rank step time；不能只按理论状态除法选择阶段。
+The higher the ZeRO stage, the less resident state there usually is, but parameter collection, gradient reduction, and temporary buffers may increase. First exclude failures and incomparable results, then check the memory gain and the slowest rank step time together; do not choose a stage based only on theoretical state division.
 
-| 观察项 | 读取字段 | 当前结果 | 解释与动作 |
+| Observation | Fields read | Current result | Interpretation and action |
 | --- | --- | --- | --- |
-| 运行与可比性 | `failure`、`workload`、`hardware` | 运行后填写 | 不可比时重新运行，不比较指标 |
-| 状态与峰值 | 每 rank 状态字节、峰值显存 | 运行后填写 | 确认分片是否转化为实际容量收益 |
-| 时间代价 | 最慢 rank step time、吞吐代理 | 运行后填写 | 判断通信与临时聚合是否吞掉收益 |
-| 策略结论 | `evidence_level`、`decision` | 运行后填写 | 在满足容量目标的候选中选择时间代价最低者 |
-## 相关阅读
+| Run and comparability | `failure`, `workload`, `hardware` | Fill in after the run | Rerun when incomparable; do not compare the metrics |
+| State and peak | Per-rank state bytes, peak memory | Fill in after the run | Confirm whether sharding translates into an actual capacity gain |
+| Time cost | Slowest rank step time, throughput proxy | Fill in after the run | Determine whether communication and temporary aggregation swallow the gain |
+| Strategy conclusion | `evidence_level`, `decision` | Fill in after the run | Among the candidates that meet the capacity target, choose the one with the lowest time cost |
 
-ZeRO 的核心是训练状态分片；读完本节后，可以再用论文、DeepSpeed 实现和并行策略页面核对通信与显存取舍。
+## Related Reading
 
-- [ZeRO 原论文：Memory Optimizations Toward Training Trillion Parameter Models](https://arxiv.org/abs/1910.02054)
-- [DeepSpeed ZeRO 官方文档](https://www.deepspeed.ai/tutorials/zero/)
-- [28. Pipeline 并行微批次](../02_PyTorch_Algorithms/28_Pipeline_Parallelism_MicroBatch.md)
-- [29. Tensor 并行模拟](../02_PyTorch_Algorithms/29_Tensor_Parallelism_Sim.md)
-- [P1: 并行策略决策框架](../01_Hardware_Math_and_Systems/26_Parallel_Strategy_Decision_Framework.md)
+The core of ZeRO is training state sharding; after reading this section, you can use the paper, the DeepSpeed implementation, and the parallel strategy pages to check the communication and memory trade-offs.
+
+- [ZeRO original paper: Memory Optimizations Toward Training Trillion Parameter Models](https://arxiv.org/abs/1910.02054)
+- [DeepSpeed ZeRO official documentation](https://www.deepspeed.ai/tutorials/zero/)
+- [28. Pipeline Parallelism with Micro-Batches](../02_PyTorch_Algorithms/28_Pipeline_Parallelism_MicroBatch.md)
+- [29. Tensor Parallelism Simulation](../02_PyTorch_Algorithms/29_Tensor_Parallelism_Sim.md)
+- [P1: Parallel Strategy Decision Framework](../01_Hardware_Math_and_Systems/26_Parallel_Strategy_Decision_Framework.md)

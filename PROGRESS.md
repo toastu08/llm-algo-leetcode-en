@@ -1,8 +1,8 @@
 # PROGRESS.md — English Translation Progress
 
 > **Last updated:** 2026-11-24  
-> **Overall:** 104 / 472 source files translated (22.0%)  
-> **Current focus:** M3 Part 02 batch `02-2` (notebooks 15–25) is complete; next is batch `02-3` (notebooks 26–36)
+> **Overall:** 115 / 472 source files translated (24.4%)  
+> **Current focus:** M3 Part 02 batch `02-3` (notebooks 26–36) is complete; next is batch `02-4` (notebooks 37–48)
 
 This file is the single source of truth for translation status. Update it
 after every file and every batch. Do not delete completed rows.
@@ -25,7 +25,7 @@ after every file and every batch. Do not delete completed rows.
 | M0 | Bootstrap and dry run | 0 | 0 | 0 | 0 | 0 | ✅ |
 | M1 | Part 00 — Prerequisites | 26 | 26 | 0 | 0 | 0 | 100% |
 | M2 | Part 01 — Hardware, Math, and Systems | 41 | 41 | 0 | 0 | 0 | 100% |
-| M3 | Part 02 — PyTorch Algorithms | 136 | 37 | 0 | 0 | 99 | 27.2% |
+| M3 | Part 02 — PyTorch Algorithms | 136 | 48 | 0 | 0 | 88 | 35.3% |
 | M4 | Part 03 — Triton Kernels | 26 | 0 | 0 | 0 | 26 | 0% |
 | M5 | Part 04 — CUDA and System Optimization | 25 | 0 | 0 | 0 | 25 | 0% |
 | M6 | Part 05 — Integrated Projects and Decisions | 13 | 0 | 0 | 0 | 13 | 0% |
@@ -34,7 +34,7 @@ after every file and every batch. Do not delete completed rows.
 | M9 | Docs-only pages | 14 | 0 | 0 | 0 | 14 | 0% |
 | M10 | Ancillary development and environment docs (optional) | 5 | 0 | 0 | 0 | 5 | 0% |
 | M11 | Regeneration and final QA | 0 | 0 | 0 | 0 | 0 | — |
-| **Total** | | **472** | **104** | **0** | **0** | **368** | **22.0%** |
+| **Total** | | **472** | **115** | **0** | **0** | **357** | **24.4%** |
 
 Update the counts as you go. A file counts as “Translated” only when it
 meets the definition of done in `AGENTS.md` §13. “Reviewed” means a second
@@ -42,11 +42,11 @@ agent checked it and confirmed the same criteria.
 
 ## Current focus
 
-**M3 Part 02 batch `02-2` is complete.** Notebooks 15–25 are translated, mirrored, and checked.
+**M3 Part 02 batch `02-3` is complete.** Notebooks 26–36 are translated, mirrored, and checked.
 
 Next focus:
 
-- Proceed to batch `02-3` (notebooks 26–36).
+- Proceed to batch `02-4` (notebooks 37–48).
 - The group pages already point at those notebooks, so each notebook batch also completes the reading paths described by `2_1.md`–`2_10.md`.
 
 ### M0 dry-run notes
@@ -212,17 +212,17 @@ notes. Append `· reviewed`, `· blocked: reason`, or a short note as needed.
 
 #### 02-3 — Notebooks 26–36 (11 files, 39,405 CJK)
 
-- [ ] `02_PyTorch_Algorithms/26_QLoRA_and_4bit_Quantization.ipynb`
-- [ ] `02_PyTorch_Algorithms/27_ZeRO_Optimizer_Sim.ipynb`
-- [ ] `02_PyTorch_Algorithms/28_Pipeline_Parallelism_MicroBatch.ipynb`
-- [ ] `02_PyTorch_Algorithms/29_Tensor_Parallelism_Sim.ipynb`
-- [ ] `02_PyTorch_Algorithms/30_Long_Context_Fine_Tuning.ipynb`
-- [ ] `02_PyTorch_Algorithms/31_LoRA_Variants_Theory.ipynb`
-- [ ] `02_PyTorch_Algorithms/32_Data_Engineering_for_SFT.ipynb`
-- [ ] `02_PyTorch_Algorithms/33_Fine_Tuning_Readiness.ipynb`
-- [ ] `02_PyTorch_Algorithms/34_SGLang_RadixAttention.ipynb`
-- [ ] `02_PyTorch_Algorithms/35_Multi_Token_Decoding.ipynb`
-- [ ] `02_PyTorch_Algorithms/36_Decode_Scheduling.ipynb`
+- [x] `02_PyTorch_Algorithms/26_QLoRA_and_4bit_Quantization.ipynb`
+- [x] `02_PyTorch_Algorithms/27_ZeRO_Optimizer_Sim.ipynb`
+- [x] `02_PyTorch_Algorithms/28_Pipeline_Parallelism_MicroBatch.ipynb`
+- [x] `02_PyTorch_Algorithms/29_Tensor_Parallelism_Sim.ipynb`
+- [x] `02_PyTorch_Algorithms/30_Long_Context_Fine_Tuning.ipynb`
+- [x] `02_PyTorch_Algorithms/31_LoRA_Variants_Theory.ipynb`
+- [x] `02_PyTorch_Algorithms/32_Data_Engineering_for_SFT.ipynb`
+- [x] `02_PyTorch_Algorithms/33_Fine_Tuning_Readiness.ipynb`
+- [x] `02_PyTorch_Algorithms/34_SGLang_RadixAttention.ipynb`
+- [x] `02_PyTorch_Algorithms/35_Multi_Token_Decoding.ipynb`
+- [x] `02_PyTorch_Algorithms/36_Decode_Scheduling.ipynb`
 
 #### 02-4 — Notebooks 37–48 (12 files, 40,835 CJK)
 
@@ -713,6 +713,8 @@ notes. Append `· reviewed`, `· blocked: reason`, or a short note as needed.
 | 2026-11-24 | OpenCode | M3 `02-1` (notebooks 00–14, 15 notebooks) | 15 | Structure diff, AST (docstrings normalized), cell metadata/outputs, comment/docstring CJK scan, `json.tool` + `nbformat.validate` on all 15, mirror check, chapter links | 0 CJK in markdown prose beyond the numbered H1 subtitles and 0 in code comments/docstrings; heading levels, table shapes, list structure, link/image targets, and line counts match the baseline; remaining code CJK is `print`/`assert`/`raise` string literals plus dict values, left unchanged; no notebook outputs changed; mirrors regenerated for the 15 notebooks only; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; batch translated by four parallel subagents and independently re-validated |
 | 2026-11-24 | OpenCode | M3 `02-2` (notebooks 15–25, 11 notebooks) | 11 | Structure diff, AST (docstrings normalized), cell metadata/outputs, comment/docstring CJK scan, `json.tool` + `nbformat.validate` on all 11, mirror check, chapter links | 0 CJK in markdown prose beyond the numbered H1 subtitles and 0 in code comments/docstrings; the only extra markdown CJK is a preserved Chinese anchor in `20` (`#机制实验注册表`); table shapes, list structure, and link/image targets match the baseline (line-count deltas are trailing-newline only); remaining code CJK is `print`/`assert`/`raise`/dict-value literals plus stored outputs, left unchanged; mirrors regenerated for the 11 notebooks only; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by five parallel subagents and independently re-validated |
 
+| 2026-11-24 | OpenCode | M3 `02-3` (notebooks 26–36, 11 notebooks) | 11 | Structure diff, AST (docstrings normalized), cell metadata/outputs, comment/docstring CJK scan, `json.tool` + `nbformat.validate` on all 11, mirror check, chapter links | 0 CJK in markdown prose beyond the numbered H1 subtitles and 0 in code comments/docstrings; heading levels, table shapes, link/image targets, anchors, and fences match the baseline; remaining code CJK is `print`/`assert`/`raise`/dict-value literals plus stored outputs, left unchanged; no notebook outputs changed; mirrors regenerated for the 11 notebooks only; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by five parallel subagents plus one follow-up for notebook 29 (omitted from the first split) and independently re-validated |
+
 ## Roadblocks and quirks
 
 Pre-filled known items; add new ones as they appear.
@@ -781,6 +783,22 @@ Add new terms discovered during translation. Later, merge them into
 | 组内优势 | intra-group advantage | `02_PyTorch_Algorithms/18_GRPO_Loss_Tutorial` | Reward advantage normalized within a candidate group |
 | 代理比率 | proxy ratio | `02_PyTorch_Algorithms/18_GRPO_Loss_Tutorial` | Response-level ratio used to approximate the per-token policy ratio |
 | 词元 | token | `02_PyTorch_Algorithms/15`, `17`, `18` | Text unit; identifiers such as `Token` in code stay unchanged |
+| 码点 | code point | `02_PyTorch_Algorithms/26_QLoRA_and_4bit_Quantization` | NF4 lookup-table representative values |
+| 反量化 | dequantization | `02_PyTorch_Algorithms/26_QLoRA_and_4bit_Quantization` | Restoring approximate weights from codes and scales |
+| 驻留显存 | resident memory | `02_PyTorch_Algorithms/26_QLoRA_and_4bit_Quantization` | Memory held across the step, as opposed to peak memory |
+| 长度账本 | length ledger | `02_PyTorch_Algorithms/30_Long_Context_Fine_Tuning` | Per-length-bucket record of sample counts and tokens |
+| 受控截断 | controlled truncation | `02_PyTorch_Algorithms/30_Long_Context_Fine_Tuning` | Truncating overflow samples under an explicit policy |
+| 边界隔离序列拼接 | boundary-isolated sequence packing | `02_PyTorch_Algorithms/30_Long_Context_Fine_Tuning` | Packing samples without crossing sample boundaries |
+| 基数树 | radix tree | `02_PyTorch_Algorithms/34_SGLang_RadixAttention` | Prefix tree with compressed edges |
+| 连续接受长度 | consecutive acceptance length | `02_PyTorch_Algorithms/35_Multi_Token_Decoding` | Number of consecutive MTP candidates accepted |
+| 有序候选块 | ordered candidate block | `02_PyTorch_Algorithms/35_Multi_Token_Decoding` | Candidates ordered by prediction depth |
+| 预测深度 | prediction depth | `02_PyTorch_Algorithms/35_Multi_Token_Decoding` | Future-position offset produced by an MTP module |
+| 等待老化 | wait aging | `02_PyTorch_Algorithms/36_Decode_Scheduling` | Priority gained by a request the longer it waits |
+| 准入 | admission | `02_PyTorch_Algorithms/32`, `33`, `36` | Deciding whether data, a stage, or a request may proceed |
+| 失败切片 | failure slice | `02_PyTorch_Algorithms/33_Fine_Tuning_Readiness` | Failure subgroup used for stage admission |
+| 布局连续性 | layout continuity | `02_PyTorch_Algorithms/29_Tensor_Parallelism_Sim` | Intermediate activation stays sharded between paired TP layers |
+| 分片连续性 | shard continuity | `02_PyTorch_Algorithms/29_Tensor_Parallelism_Sim` | Same shard range is consumed without restoring the full tensor |
+| 阶段 owner / 参数 owner | stage owner / parameter owner | `02_PyTorch_Algorithms/27_ZeRO_Optimizer_Sim` | Which rank holds a pipeline stage or the authoritative parameter |
 
 ## Content issues
 
@@ -807,6 +825,16 @@ Translate it faithfully anyway; do not fix it.
 | `02_PyTorch_Algorithms/23_Speculative_Decoding.ipynb` | §5.4 keeps a BF16 ULP divergence claim and a forward reference to “68”; both are unverified in this file | Translated as written |
 | `02_PyTorch_Algorithms/25_Quantization_W8A16.ipynb` | §5.1 retains the original mention of “ROS” contamination checks | Translated as written |
 | `02_PyTorch_Algorithms/2_8.md`, `2_9.md`, `2_10.md` | Links target files that do not exist: `75_Memory_Budget_Compression_Project.ipynb`, `87_Model_Internal_Parallel_Benchmark.ipynb`, `41_FP8_and_KV_Cache_Quantization.ipynb`, and `../topic_discussion/operator_optimization/05_cost_model_and_profiling.md` | Link targets left unchanged; broken-link list recorded here |
+
+| `02_PyTorch_Algorithms/26_QLoRA_and_4bit_Quantization.ipynb` | Cell 18 uses `PART02_ROOT` in `TrainingArguments(output_dir=...)` but only `REPO_ROOT` is defined; `RUN_LABEL = "default2"` while the prose discusses `default1`; §5.4 cites measured percentages that the notebook cannot verify | Translated as written |
+| `02_PyTorch_Algorithms/28_Pipeline_Parallelism_MicroBatch.ipynb` | Related-reading links use a redundant `../02_PyTorch_Algorithms/` hop; the skeleton coerces `int(p), int(m)` while the reference answer rejects directly | Targets and both versions preserved |
+| `02_PyTorch_Algorithms/29_Tensor_Parallelism_Sim.ipynb` | Cell 14 renders the redundant `默认 default` as “Default default”; Step 5/§5.4 reference notebooks “79” and “46” by bare number | Translated as written |
+| `02_PyTorch_Algorithms/30_Long_Context_Fine_Tuning.ipynb` | §5.4 claims an RTX 5070 Ti run (`rtx5070ti_length_packing_v4`) passed checks, but no GPU outputs are stored; “P50和P95” lacks a space in the source | Translated as written |
+| `02_PyTorch_Algorithms/31_LoRA_Variants_Theory.ipynb` | §5.4 cites recorded-run results (`rtx5070ti_lora_variants_v3`, DoRA merge cosine 0.99839 < 0.999) not reproducible from this notebook; H1 puts the Chinese half first | Translated as written; H1 preserved |
+| `02_PyTorch_Algorithms/32_Data_Engineering_for_SFT.ipynb` | Step 4 refers to a handoff target as “Section 13” while Related Reading links 30/62/64; the `import datasets` fallback keeps Chinese `reason` strings | Translated as written; strings left per policy |
+| `02_PyTorch_Algorithms/33_Fine_Tuning_Readiness.ipynb` | H1 reads “Post-Training Admission and Stage Selection” while the file name is `Fine_Tuning_Readiness`; a `print("✅ …")` fires before the last three tests | H1 and code preserved |
+| `02_PyTorch_Algorithms/34_SGLang_RadixAttention.ipynb` | Cell 4 wording “登记 `[1,2]` 后才命中两个” can mean either hit length two or two objects | Translated with the hit-length reading |
+| `02_PyTorch_Algorithms/35_Multi_Token_Decoding.ipynb` | §5.4 documents a failed real-backend attempt (Triton `device kernel image is invalid`) with no baseline/candidate metrics; H1 uses a fullwidth `｜` separator | Preserved as written |
 
 ## How to update this file
 

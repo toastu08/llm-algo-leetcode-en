@@ -1,5 +1,5 @@
 # 30. Long Context Fine Tuning | Long-Context Fine-Tuning Mechanics
-**难度：** Medium | **环境：** [CPU 主线，GPU 可选](#runtime-environment) | **标签：** `后训练`, `长上下文`, `数据组织` | **目标人群：** 训练机制学习者
+**Difficulty:** Medium | **Environment:** [CPU mainline, GPU optional](#runtime-environment) | **Tags:** `post-training`, `long context`, `data organization` | **Audience:** learners of training mechanics
 
 > 🚀 **云端运行环境**
 >
@@ -11,42 +11,42 @@
 
 ---
 
-## 本节导读
+## Section Guide
 
-同一条样本经过对话模板和分词器后，实际词元（Token）长度可能超过模型窗口，即一次序列允许容纳的词元上限；直接截断可能删除回答监督，大量填充又会浪费计算。长上下文微调首先要判断样本能否完整进入目标窗口、溢出时会损失多少监督，再决定如何组织通过检查的样本。本节从真实词元长度出发，建立窗口容量、监督保留和训练资源之间的关系。
+After the same sample passes through the chat template and the tokenizer, its actual token length may exceed the model window, that is, the token limit that one sequence can hold; direct truncation may delete answer supervision, while heavy padding wastes computation. Long-context fine-tuning must first judge whether a sample can fully enter the target window and how much supervision is lost when it overflows, and then decide how to organize the samples that pass the check. This section starts from real token lengths and establishes the relationship among window capacity, supervision retention, and training resources.
 
-**关键词：** `length distribution`, `packing`, `context budget`, `length curriculum`
+**Keywords:** `length distribution`, `packing`, `context budget`, `length curriculum`
 
 ---
 <a id="runtime-environment"></a>
 
-## 运行环境
+## Runtime Environment
 
-- **基础练习：** 默认使用 [`BASE-CPU`](../guide.md#base-cpu)，运行 [Step 4 的题目与测试](#mechanism-practice)。
-- **框架核对：** 如需核对 TRL 的 Packing 数据路径，使用 [`PT-CPU`](../topic_discussion/post_training_optimization/quickstart.md#pt-cpu-quickstart)；该环境已包含基础练习依赖，可在完成 Step 4 后直接运行 [框架一致性核对](#framework-check)。
-- **GPU 实测：** 如需验证序列长度、Packing 与训练资源关系，阅读 [Step 5](#gpu-experiment)；实验环境与固定工作负载见其中 5.1。
-
----
-## 前置阅读
-
-**导语：** 进入本节前，先理解 SFT 的监督边界和最小训练基线，再比较样本长度分布与目标窗口是否匹配。
-
-- [13. SFT Supervision and Loss | SFT 监督边界与损失](./13_SFT_Training_Loop.md)
-- [15. SFT Training Lifecycle | SFT 有效更新与训练闭环](./15_End_to_End_Fine_Tuning_Experiment.md)
+- **Basic exercises:** By default, use [`BASE-CPU`](../guide.md#base-cpu) to run [the problems and tests in Step 4](#mechanism-practice).
+- **Framework check:** If you need to check TRL's Packing data path, use [`PT-CPU`](../topic_discussion/post_training_optimization/quickstart.md#pt-cpu-quickstart); that environment already contains the basic exercise dependencies, and you can run the [framework conformance check](#framework-check) directly after finishing Step 4.
+- **GPU measurement:** If you need to verify the relationship among sequence length, Packing, and training resources, read [Step 5](#gpu-experiment); the experimental environment and fixed workload are given in 5.1 there.
 
 ---
+## Prerequisite Reading
 
-## Step 1：用真实 Token 长度判断样本能否进入目标窗口
+**Introduction:** Before entering this section, first understand the supervision boundary of SFT and the minimal training baseline, then compare whether the sample length distribution matches the target window.
 
-长度统计需要回答两个问题：一条样本实际占用多少 Token，以及数据集中有多少样本超过目标窗口。前者决定单条样本能否完整保留，后者描述当前窗口对数据主体和长尾的覆盖程度。长度必须从“固定分词器 + 固定对话模板”渲染出的完整序列中测量：先统一分词，再根据对齐后的 Token 区间统计模板、提示和监督部分，不能把几段文本分别分词后直接相加。
+- [13. SFT Supervision and Loss](./13_SFT_Training_Loop.md)
+- [15. SFT Training Lifecycle](./15_End_to_End_Fine_Tuning_Experiment.md)
 
-对样本 $i$，回答与参与监督的结束标记共同构成监督长度：
+---
+
+## Step 1: Use real token lengths to judge whether a sample can enter the target window
+
+Length statistics need to answer two questions: how many tokens a sample actually occupies, and how many samples in the dataset exceed the target window. The former determines whether a single sample can be fully retained, and the latter describes how well the current window covers the data body and the long tail. Lengths must be measured on the complete sequence rendered from a “fixed tokenizer + fixed chat template”: unify tokenization first, then count the template, prompt, and supervision parts according to the aligned token spans; you cannot tokenize several text segments separately and then add them up directly.
+
+For sample $i$, the answer together with the end marker participating in supervision forms the supervision length:
 
 $$
 L_{\text{sup},i}=L_{\text{response},i}+L_{\text{EOS},i}.
 $$
 
-完整序列长度及数据集溢出比例为：
+The complete sequence length and the dataset overflow ratio are:
 
 $$
 L_{\text{total},i}
@@ -56,52 +56,52 @@ r_{\text{overflow}}
 =\frac{\left|\left\{i\in\{1,\ldots,N\}:L_{\text{total},i}>C\right\}\right|}{N}.
 $$
 
-其中，$i$ 是样本编号，$N$ 是参与统计的有效样本数，$|\{\cdot\}|$ 表示满足条件的样本数量，$C$ 是目标上下文窗口；$L_{\text{template},i}$、$L_{\text{prompt},i}$ 和 $L_{\text{sup},i}$ 分别表示模板 Token、非监督输入 Token 和监督 Token。若 EOS 被标签掩码排除，则 $L_{\text{EOS},i}=0$。P50和P95分别描述至少50%与95%的样本不长于哪个长度，用来观察数据主体与长尾；本例按排序后的最近秩分位数计算。
+Here, $i$ is the sample index, $N$ is the number of valid samples participating in the statistics, $|\{\cdot\}|$ denotes the number of samples satisfying the condition, and $C$ is the target context window; $L_{\text{template},i}$, $L_{\text{prompt},i}$, and $L_{\text{sup},i}$ denote template tokens, non-supervised input tokens, and supervised tokens, respectively. If EOS is excluded by the label mask, then $L_{\text{EOS},i}=0$. P50 and P95 describe the length below which at least 50% and 95% of the samples fall, respectively, and are used to observe the data body and the long tail; this example computes them as nearest-rank quantiles after sorting.
 
-| 观察项 | 如何计算或比较 | 对训练设计的影响 |
+| Observation item | How to compute or compare | Impact on training design |
 |:---|:---|:---|
-| 分词器与模板版本 | 固定模型快照、对话模板和特殊 Token 规则 | 保证不同实验的长度结果可以直接比较 |
-| 完整样本长度 | 在完整渲染序列上按对齐区间计算 $L_{\text{total},i}$ | 判断单条样本能否完整进入窗口 |
-| P50 / P95 / 最大值 | 对全部 $L_{\text{total},i}$ 汇总分位数和极值 | 识别数据主体、长尾和异常长样本 |
-| 溢出比例 | 计算 $r_{\text{overflow}}$ | 估计需要截断、拒绝或更长窗口的样本规模 |
-| 监督 Token 分布 | 统计 $L_{\text{sup},i}=L_{\text{response},i}+L_{\text{EOS},i}$ | 判断截断可能损失多少训练目标 |
-| 长度分桶 | 按 $L_{\text{total},i}$ 统计各长度区间的样本数 | 设计 Packing 和分阶段采样比例 |
+| Tokenizer and template version | Fix the model snapshot, chat template, and special token rules | Ensure length results from different experiments are directly comparable |
+| Complete sample length | Compute $L_{\text{total},i}$ over the aligned spans of the full rendered sequence | Judge whether a single sample can fully enter the window |
+| P50 / P95 / maximum | Aggregate quantiles and extremes over all $L_{\text{total},i}$ | Identify the data body, the long tail, and abnormally long samples |
+| Overflow ratio | Compute $r_{\text{overflow}}$ | Estimate the scale of samples that need truncation, rejection, or a longer window |
+| Supervised token distribution | Count $L_{\text{sup},i}=L_{\text{response},i}+L_{\text{EOS},i}$ | Judge how much training objective truncation may lose |
+| Length bucketing | Count samples in each length interval by $L_{\text{total},i}$ | Design Packing and staged sampling ratios |
 
-![长上下文微调机制链](../public/02_PyTorch_Algorithms/30_long_context_flow.svg)
-## Step 2：如何处理溢出样本并安全拼接合格样本
+![Long-context fine-tuning mechanism chain](../public/02_PyTorch_Algorithms/30_long_context_flow.svg)
+## Step 2: How to handle overflow samples and safely concatenate qualified samples
 
-记录每条样本的模板、提示和回答长度后，先逐条检查能否完整放入窗口。若 `模板 + 提示 + 监督` 超过目标窗口，固定保留模板和提示，只在监督尾部执行既定截断；无论是否截断，保留监督量和监督损失比例都必须同时通过门槛，否则拒绝该样本。序列拼接（packing）把多条短样本放入同一窗口，以减少填充（padding）。它只接收通过窗口策略的样本，并同时保留监督与注意力边界。例如两条样本各占3个词元，拼成长度6后，第二条的第一个词元仍没有本样本的前驱输出可用，其标签必须屏蔽；位置索引重置或隔离注意力，都不能代替这项监督处理。
+After recording the template, prompt, and answer length of each sample, first check item by item whether it can fully fit into the window. If `template + prompt + supervision` exceeds the target window, keep the template and prompt fixed and perform the specified truncation only at the tail of the supervision; whether or not truncation occurs, both the amount of retained supervision and the supervision loss ratio must pass their thresholds, otherwise the sample is rejected. Sequence packing places several short samples into the same window to reduce padding. It accepts only samples that pass the window policy and preserves supervision and attention boundaries at the same time. For example, two samples of three tokens each are packed into length 6, and the first token of the second sample still has no preceding output from its own sample available, so its label must be masked; neither resetting the position index nor isolating attention can replace this supervision handling.
 
-| 处理环节 | 必须保持的不变量 | 违反后的结果 |
+| Processing step | Invariant that must be maintained | Result when violated |
 |:---|:---|:---|
-| 长度账本 | 分别记录模板、提示、原始监督和保留监督 Token | 无法解释样本为什么被保留、截断或拒绝 |
-| 受控截断 | 模板和提示保持不变；监督保留量与损失比例同时通过 | 残余监督不足或输入语义被破坏 |
-| Packing 容量 | 只拼接已准入样本，容器总 Token 不超过目标窗口 | 训练序列越界或混入已拒绝样本 |
-| 样本边界 | 标签对齐且样本起点屏蔽，位置语义正确，跨样本注意力隔离 | 上下文泄漏或监督污染 |
+| Length ledger | Record template, prompt, original supervision, and retained supervision tokens separately | Cannot explain why a sample was retained, truncated, or rejected |
+| Controlled truncation | Template and prompt stay unchanged; retained supervision and loss ratio pass at the same time | Insufficient residual supervision or corrupted input semantics |
+| Packing capacity | Concatenate only admitted samples, and the container's total tokens do not exceed the target window | Training sequence out of bounds or rejected samples mixed in |
+| Sample boundary | Labels aligned and sample start masked, position semantics correct, cross-sample attention isolated | Context leakage or supervision contamination |
 
-![长上下文微调预算](../public/02_PyTorch_Algorithms/30_long_context_budget.svg)
-## Step 3：何时扩大长样本比例和目标窗口
+![Long-context fine-tuning budget](../public/02_PyTorch_Algorithms/30_long_context_budget.svg)
+## Step 3: When to expand the long-sample ratio and the target window
 
-逐阶段提高中长样本比例或目标窗口，称为序列长度课程。比较新阶段与短窗口基线时，保持模型、优化器、评测集和每次参数更新的有效监督词元数相同。只有长上下文得分的提升达到下限、短任务回退未超限，且损失与梯度有限、失败次数和资源占用未超预算，才进入新阶段。
+Raising the ratio of medium and long samples or the target window stage by stage is called a sequence length curriculum. When comparing a new stage with the short-window baseline, keep the model, optimizer, evaluation set, and the number of effective supervised tokens per parameter update the same. A new stage is entered only when the improvement in the long-context score reaches the lower bound, the short-task regression does not exceed the limit, the loss and gradients are finite, and the failure count and resource usage do not exceed the budget.
 
-| 晋级门槛 | 比较口径 | 停止晋级的条件 |
+| Advancement threshold | Comparison basis | Condition for stopping advancement |
 |:---|:---|:---|
-| Token 预算一致 | 基线与候选的每优化器步有效监督 Token | 监督 Token 预算不同，质量与成本不可直接比较 |
-| 长上下文收益 | 候选得分减基线得分 | 增量低于最低收益门槛 |
-| 短上下文保持 | 基线得分减候选得分 | 回退超过允许上限 |
-| 数值稳定 | Loss 与梯度是否均为有限值 | 任一出现非有限值 |
-| 运行稳定 | 失败运行次数 | 超过允许次数 |
-| 资源预算 | 峰值显存与每监督 Token 成本 | 任一超过预算 |
+| Consistent token budget | Effective supervised tokens per optimizer step of the baseline and the candidate | Supervision token budgets differ, so quality and cost are not directly comparable |
+| Long-context gain | Candidate score minus baseline score | Increment below the minimum gain threshold |
+| Short-context retention | Baseline score minus candidate score | Regression exceeds the allowed upper limit |
+| Numerical stability | Whether loss and gradients are both finite | Either one becomes non-finite |
+| Run stability | Number of failed runs | Exceeds the allowed count |
+| Resource budget | Peak memory and cost per supervised token | Either one exceeds the budget |
 <a id="mechanism-practice"></a>
 
-## Step 4：实现窗口策略与边界隔离序列拼接
+## Step 4: Implement the window policy and boundary-isolated sequence packing
 
-代码接收已经完成分词与区间对齐的长度账本：`supervised_tokens` 包含回答和受监督 EOS。它先根据监督保留量执行窗口策略，再构造边界隔离的序列拼接。骨架屏蔽各样本起点标签，避免下一词元损失跨越边界。序列长度课程的阶段门槛作为完整比较契约提供，用于验证两项机制产生的数据能否进入更长窗口训练。
+The code receives a length ledger for which tokenization and span alignment are already complete: `supervised_tokens` includes the answer and the supervised EOS. It first applies the window policy according to the amount of retained supervision, then constructs boundary-isolated sequence packing. The skeleton masks the start label of each sample so that the next-token loss does not cross the boundary. The stage thresholds of the sequence length curriculum are provided as a complete comparison contract, used to verify whether the data produced by the two mechanisms can enter longer-window training.
 
-| TODO / 函数 | 学习者完成的机制 | 必须满足的约束 | 测试证据 |
+| TODO / Function | Mechanism the learner completes | Constraint that must be satisfied | Test evidence |
 |:---|:---|:---|:---|
-| TODO 1：执行窗口策略<br>`audit_context_fit` | 计算保留监督量，并区分完整保留、受控截断和拒绝 | 截断必须同时通过最少监督量与最大损失比例 | 检查窗口边界、合法截断、严格拒绝、零监督和非法阈值 |
-| TODO 2：隔离样本边界<br>`build_boundary_isolated_packing` | 重置每条样本的位置索引，并构造样本内因果注意力掩码 | 标签与 Token 对齐，后一条样本不能看到前一条样本，也不借用其输出预测本样本起点 | 检查标签与位置保留、样本内因果可见、跨样本隔离、起点监督屏蔽和错位输入 |
+| TODO 1: Apply the window policy<br>`audit_context_fit` | Compute the retained supervision and distinguish full retention, controlled truncation, and rejection | Truncation must satisfy both the minimum supervision amount and the maximum loss ratio | Check the window boundary, valid truncation, strict rejection, zero supervision, and invalid thresholds |
+| TODO 2: Isolate sample boundaries<br>`build_boundary_isolated_packing` | Reset the position index of each sample and build an intra-sample causal attention mask | Labels aligned with tokens, the later sample cannot see the earlier sample and cannot borrow its output to predict this sample's start | Check label and position retention, intra-sample causal visibility, cross-sample isolation, start supervision masking, and misaligned input |
 
 ```python
 import math
@@ -114,7 +114,7 @@ from typing import Dict, List
 def summarize_length_distribution(
     lengths: List[int], short_threshold: int, long_threshold: int
 ) -> Dict[str, object]:
-    """统计长度分桶、P50 与 P95。"""
+    """Count length buckets, P50, and P95."""
     if any(type(value) is not int or value < 0 for value in [short_threshold, long_threshold, *lengths]) or long_threshold < short_threshold:
         raise ValueError("长度必须非负，且 short_threshold <= long_threshold")
     ordered = sorted(lengths)
@@ -131,7 +131,7 @@ def audit_context_fit(
     min_kept_supervised_tokens: int = 1,
     max_supervision_loss_ratio: float = 0.0,
 ) -> Dict[str, object]:
-    """按监督保留量区分完整保留、受控截断和拒绝。"""
+    """Distinguish full retention, controlled truncation, and rejection by the amount of retained supervision."""
     if any(type(value) is not int for value in (target_context_len, template_tokens, min_kept_supervised_tokens)) or target_context_len <= 0 or template_tokens < 0 or min_kept_supervised_tokens <= 0:
         raise ValueError("窗口和最少监督量必须为正，模板长度必须非负")
     if not 0.0 <= max_supervision_loss_ratio <= 1.0:
@@ -145,11 +145,11 @@ def audit_context_fit(
         prompt_and_template_tokens = template_tokens + prompt_tokens
         available_supervision_slots = max(0, target_context_len - prompt_and_template_tokens)
         # ==========================================
-        # TODO 1：计算监督保留量并执行窗口门槛
+        # TODO 1: Compute the retained supervision and apply the window thresholds
         # ==========================================
-        # kept_supervised_tokens = ???  # 整数；窗口内保留的监督词元数，包含受监督结束标记。
-        # loss_ratio = ???  # [0, 1]；被截断的监督量占原始监督量的比例。
-        # admitted = ???  # bool；保留量和损失比例同时通过各自门槛。
+        # kept_supervised_tokens = ???  # int; number of supervised tokens retained in the window, including the supervised end marker.
+        # loss_ratio = ???  # [0, 1]; proportion of the truncated supervision amount in the original supervision amount.
+        # admitted = ???  # bool; the retained amount and the loss ratio both pass their respective thresholds.
         raise NotImplementedError("TODO 1：执行窗口策略")
         total_tokens = prompt_and_template_tokens + supervised_tokens
         decision = "overflow" if not admitted else ("fit" if kept_supervised_tokens == supervised_tokens else "truncate")
@@ -161,7 +161,7 @@ def audit_context_fit(
 
 
 def pack_sample_lengths(lengths: List[int], max_tokens_per_bin: int) -> Dict[str, object]:
-    """使用 first-fit decreasing 构造 Packing 容器。"""
+    """Use first-fit decreasing to construct Packing bins."""
     if type(max_tokens_per_bin) is not int or max_tokens_per_bin <= 0 or any(type(length) is not int or length <= 0 or length > max_tokens_per_bin for length in lengths):
         raise ValueError("每个长度必须位于 (0, max_tokens_per_bin] 区间")
     bins: List[List[int]] = []
@@ -176,7 +176,7 @@ def pack_sample_lengths(lengths: List[int], max_tokens_per_bin: int) -> Dict[str
 
 
 def build_boundary_isolated_packing(samples: List[Dict[str, List[int]]]) -> Dict[str, object]:
-    """拼接已准入样本，同时保留标签并隔离样本边界。"""
+    """Concatenate admitted samples while preserving labels and isolating sample boundaries."""
     if not samples:
         raise ValueError("至少需要一条样本")
     input_ids: List[int] = []
@@ -188,16 +188,16 @@ def build_boundary_isolated_packing(samples: List[Dict[str, List[int]]]) -> Dict
         sample_labels = list(sample["labels"])
         if not sample_input_ids or len(sample_input_ids) != len(sample_labels):
             raise ValueError("每条样本必须非空，且 input_ids 与 labels 等长")
-        # 起点没有本样本的前驱预测；屏蔽它，避免移位损失借用前一条样本的输出。
+        # The start point has no preceding prediction from this sample; mask it so the shifted loss does not borrow the previous sample's output.
         sample_labels[0] = -100
         input_ids.extend(sample_input_ids)
         labels.extend(sample_labels)
         segment_ids.extend([segment_id] * len(sample_input_ids))
         position_ids.extend(range(len(sample_input_ids)))
     # ==========================================
-    # TODO 2：构造边界隔离的因果注意力掩码
+    # TODO 2: Construct the boundary-isolated causal attention mask
     # ==========================================
-    # attention_allowed = ???  # [总 Token 数, 总 Token 数]；仅允许关注同一样本内的当前与历史位置。
+    # attention_allowed = ???  # [total token count, total token count]; only allows attending to the current and historical positions within the same sample.
     raise NotImplementedError("TODO 2：构造边界隔离的因果注意力掩码")
     return {"input_ids": input_ids, "labels": labels, "segment_ids": segment_ids, "position_ids": position_ids, "attention_allowed": attention_allowed}
 
@@ -205,7 +205,7 @@ def build_boundary_isolated_packing(samples: List[Dict[str, List[int]]]) -> Dict
 def evaluate_length_curriculum_stage(
     baseline: Dict[str, object], candidate: Dict[str, object], limits: Dict[str, float]
 ) -> Dict[str, object]:
-    """用得分变化、有限性、失败次数与资源上限判断是否进入下一阶段。"""
+    """Judge whether to enter the next stage by score change, finiteness, failure count, and resource limits."""
     baseline_required = {"long_context_score", "short_context_score", "supervised_tokens_per_optimizer_step"}
     candidate_required = baseline_required | {"loss_finite", "gradients_finite", "failed_runs", "peak_memory_gb", "cost_per_supervised_token"}
     limit_required = {"min_long_context_gain", "max_short_context_regression", "max_failed_runs", "max_peak_memory_gb", "max_cost_per_supervised_token"}
@@ -247,14 +247,14 @@ def evaluate_length_curriculum_stage(
     return {"decision": "advance" if not failed_gates else "hold", "failed_gates": failed_gates, "evidence": evidence}
 ```
 
-## 测试
+## Test
 
-运行下方 CPU 机制测试，检查长度分布、窗口预算、序列拼接容量、样本边界隔离与长度阶段晋级门槛。
+Run the CPU mechanism tests below to check the length distribution, the window budget, the sequence packing capacity, sample boundary isolation, and the length-stage advancement thresholds.
 
 
 ```python
 def _assert_raises_value_error(callback) -> None:
-    """确认非法长度、窗口或容量被显式拒绝。"""
+    """Confirm that invalid lengths, windows, or capacities are explicitly rejected."""
     try:
         callback()
     except ValueError:
@@ -263,7 +263,7 @@ def _assert_raises_value_error(callback) -> None:
 
 
 def test_context_fit_preserves_supervision() -> None:
-    """长度统计与窗口准入必须保留真实回答监督。"""
+    """Length statistics and window admission must preserve real answer supervision."""
     summary = summarize_length_distribution([64, 128, 300, 900], 128, 512)
     assert summary["buckets"] == {"short": 2, "medium": 1, "long": 1}
     assert summary["p50_tokens"] == 128
@@ -282,7 +282,7 @@ def test_context_fit_preserves_supervision() -> None:
 
 
 def test_controlled_truncation() -> None:
-    """只有监督保留量和损失比例同时通过时才允许截断。"""
+    """Truncation is allowed only when the retained supervision and the loss ratio pass at the same time."""
     samples = [{"name": "long-supervision", "prompt_tokens": 80, "supervised_tokens": 40}]
     accepted = audit_context_fit(samples, 112, 8, min_kept_supervised_tokens=20, max_supervision_loss_ratio=0.4)
     rejected = audit_context_fit(samples, 112, 8, min_kept_supervised_tokens=20, max_supervision_loss_ratio=0.1)
@@ -292,7 +292,7 @@ def test_controlled_truncation() -> None:
 
 
 def test_packing_preserves_capacity_and_samples() -> None:
-    """Packing 不得超出 bin 容量，也不能丢失样本。"""
+    """Packing must not exceed the bin capacity, nor lose samples."""
     report = pack_sample_lengths([7, 6, 4, 3], 10)
     assert report["bins"] == [[7, 3], [6, 4]]
     assert all(sum(bin_lengths) <= 10 for bin_lengths in report["bins"])
@@ -301,7 +301,7 @@ def test_packing_preserves_capacity_and_samples() -> None:
 
 
 def test_boundary_isolated_packing() -> None:
-    """拼接后必须保留标签、重置位置，并禁止跨样本注意力。"""
+    """After packing, labels must be preserved, positions reset, and cross-sample attention forbidden."""
     packed = build_boundary_isolated_packing([
         {"input_ids": [11, 12, 13], "labels": [-100, 12, 13]},
         {"input_ids": [21, 22], "labels": [-100, 22]},
@@ -317,7 +317,7 @@ def test_boundary_isolated_packing() -> None:
 
 
 def test_length_curriculum_stage_decision() -> None:
-    """长度阶段必须同时通过得分、有限性、失败次数与资源上限。"""
+    """A length stage must pass the score, finiteness, failure count, and resource limits at the same time."""
     baseline = {"long_context_score": 0.56, "short_context_score": 0.82, "supervised_tokens_per_optimizer_step": 8192}
     limits = {"min_long_context_gain": 0.04, "max_short_context_regression": 0.02, "max_failed_runs": 0, "max_peak_memory_gb": 10.5, "max_cost_per_supervised_token": 1.4}
     accepted = evaluate_length_curriculum_stage(baseline, {"long_context_score": 0.63, "short_context_score": 0.81, "supervised_tokens_per_optimizer_step": 8192, "loss_finite": True, "gradients_finite": True, "failed_runs": 0, "peak_memory_gb": 9.8, "cost_per_supervised_token": 1.25}, limits)
@@ -331,7 +331,7 @@ def test_length_curriculum_stage_decision() -> None:
 
 
 def test_invalid_length_inputs() -> None:
-    """负长度、空监督、超长样本和错位标签必须被拒绝。"""
+    """Negative lengths, empty supervision, over-long samples, and misaligned labels must be rejected."""
     _assert_raises_value_error(lambda: summarize_length_distribution([-1, 8], 16, 32))
     _assert_raises_value_error(lambda: audit_context_fit([{"name": "bad", "prompt_tokens": 64, "supervised_tokens": 0}], 128, 8))
     _assert_raises_value_error(lambda: audit_context_fit([], 128, 8, max_supervision_loss_ratio=1.1))
@@ -342,7 +342,7 @@ def test_invalid_length_inputs() -> None:
 
 
 def test_full_fit_still_requires_supervision_minimum():
-    """完整进入窗口不代表达到最低监督量，拒绝时不得标为fit。"""
+    """Fitting fully into the window does not mean reaching the minimum supervision amount; a rejection must not be labeled fit."""
     report = audit_context_fit(
         [{"name": "too-short", "prompt_tokens": 2, "supervised_tokens": 1}],
         16, 1, min_kept_supervised_tokens=2,
@@ -353,7 +353,7 @@ def test_full_fit_still_requires_supervision_minimum():
 
 
 def test_packing_masks_cross_sample_prediction():
-    """屏蔽每条样本起点，因果移位后只留下样本内部的目标。"""
+    """Mask the start of each sample so that after the causal shift only targets inside the sample remain."""
     samples = [
         {"input_ids": [11, 12], "labels": [11, 12]},
         {"input_ids": [21, 22, 23], "labels": [21, 22, 23]},
@@ -366,7 +366,7 @@ def test_packing_masks_cross_sample_prediction():
 
 
 def test_invalid_discrete_lengths_and_nonfinite_evidence():
-    """离散长度不能静默截断，非有限指标不能绕过阶段门槛。"""
+    """Discrete lengths must not be silently truncated, and non-finite metrics must not bypass the stage thresholds."""
     _assert_raises_value_error(lambda: summarize_length_distribution([1.5], 2, 4))
     _assert_raises_value_error(lambda: pack_sample_lengths([2], True))
     _assert_raises_value_error(lambda: audit_context_fit([{"name": "bad", "prompt_tokens": 2, "supervised_tokens": 1.5}], 16, 1))
@@ -395,22 +395,22 @@ print("PASSED: 窗口准入、监督起点、注意力隔离与阶段门槛核�
 
 🛑 **STOP HERE** 🛑
 <br><br><br><br><br><br><br><br><br><br>
-> 请先尝试自己完成代码并跑通测试。<br>
-> 如果遇到困难没有思路，可以向下滚动查看参考答案。
+> Please first try to complete the code yourself and get the tests to pass.<br>
+> If you get stuck without any idea how to proceed, you can scroll down to view the reference answer.
 <br><br><br><br><br><br><br><br><br><br>
 
 ---
 
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 
 ```python
 def summarize_length_distribution(
     lengths: List[int], short_threshold: int, long_threshold: int
 ) -> Dict[str, object]:
-    """统计长度分桶、P50 与 P95。"""
+    """Count length buckets, P50, and P95."""
     if any(type(value) is not int or value < 0 for value in [short_threshold, long_threshold, *lengths]) or long_threshold < short_threshold:
         raise ValueError("长度必须非负，且 short_threshold <= long_threshold")
     ordered = sorted(lengths)
@@ -427,7 +427,7 @@ def audit_context_fit(
     min_kept_supervised_tokens: int = 1,
     max_supervision_loss_ratio: float = 0.0,
 ) -> Dict[str, object]:
-    """按监督保留量区分完整保留、受控截断和拒绝。"""
+    """Distinguish full retention, controlled truncation, and rejection by the amount of retained supervision."""
     if any(type(value) is not int for value in (target_context_len, template_tokens, min_kept_supervised_tokens)) or target_context_len <= 0 or template_tokens < 0 or min_kept_supervised_tokens <= 0:
         raise ValueError("窗口和最少监督量必须为正，模板长度必须非负")
     if not 0.0 <= max_supervision_loss_ratio <= 1.0:
@@ -440,7 +440,7 @@ def audit_context_fit(
             raise ValueError("提示长度必须非负，监督长度必须为正")
         prompt_and_template_tokens = template_tokens + prompt_tokens
         available_supervision_slots = max(0, target_context_len - prompt_and_template_tokens)
-        # TODO 1：计算监督保留量并执行窗口门槛
+        # TODO 1: Compute the retained supervision and apply the window thresholds
         kept_supervised_tokens = min(supervised_tokens, available_supervision_slots)
         loss_ratio = (supervised_tokens - kept_supervised_tokens) / supervised_tokens
         admitted = kept_supervised_tokens >= min_kept_supervised_tokens and loss_ratio <= max_supervision_loss_ratio
@@ -454,7 +454,7 @@ def audit_context_fit(
 
 
 def pack_sample_lengths(lengths: List[int], max_tokens_per_bin: int) -> Dict[str, object]:
-    """使用 first-fit decreasing 构造 Packing 容器。"""
+    """Use first-fit decreasing to construct Packing bins."""
     if type(max_tokens_per_bin) is not int or max_tokens_per_bin <= 0 or any(type(length) is not int or length <= 0 or length > max_tokens_per_bin for length in lengths):
         raise ValueError("每个长度必须位于 (0, max_tokens_per_bin] 区间")
     bins: List[List[int]] = []
@@ -469,7 +469,7 @@ def pack_sample_lengths(lengths: List[int], max_tokens_per_bin: int) -> Dict[str
 
 
 def build_boundary_isolated_packing(samples: List[Dict[str, List[int]]]) -> Dict[str, object]:
-    """拼接已准入样本，同时保留标签并隔离样本边界。"""
+    """Concatenate admitted samples while preserving labels and isolating sample boundaries."""
     if not samples:
         raise ValueError("至少需要一条样本")
     input_ids: List[int] = []
@@ -481,13 +481,13 @@ def build_boundary_isolated_packing(samples: List[Dict[str, List[int]]]) -> Dict
         sample_labels = list(sample["labels"])
         if not sample_input_ids or len(sample_input_ids) != len(sample_labels):
             raise ValueError("每条样本必须非空，且 input_ids 与 labels 等长")
-        # 起点没有本样本的前驱预测；屏蔽它，避免移位损失借用前一条样本的输出。
+        # The start point has no preceding prediction from this sample; mask it so the shifted loss does not borrow the previous sample's output.
         sample_labels[0] = -100
         input_ids.extend(sample_input_ids)
         labels.extend(sample_labels)
         segment_ids.extend([segment_id] * len(sample_input_ids))
         position_ids.extend(range(len(sample_input_ids)))
-    # TODO 2：构造边界隔离的因果注意力掩码
+    # TODO 2: Construct the boundary-isolated causal attention mask
     attention_allowed = [
         [query_segment == key_segment and key_position <= query_position for key_segment, key_position in zip(segment_ids, position_ids)]
         for query_segment, query_position in zip(segment_ids, position_ids)
@@ -498,7 +498,7 @@ def build_boundary_isolated_packing(samples: List[Dict[str, List[int]]]) -> Dict
 def evaluate_length_curriculum_stage(
     baseline: Dict[str, object], candidate: Dict[str, object], limits: Dict[str, float]
 ) -> Dict[str, object]:
-    """用得分变化、有限性、失败次数与资源上限判断是否进入下一阶段。"""
+    """Judge whether to enter the next stage by score change, finiteness, failure count, and resource limits."""
     baseline_required = {"long_context_score", "short_context_score", "supervised_tokens_per_optimizer_step"}
     candidate_required = baseline_required | {"loss_finite", "gradients_finite", "failed_runs", "peak_memory_gb", "cost_per_supervised_token"}
     limit_required = {"min_long_context_gain", "max_short_context_regression", "max_failed_runs", "max_peak_memory_gb", "max_cost_per_supervised_token"}
@@ -540,29 +540,29 @@ def evaluate_length_curriculum_stage(
     return {"decision": "advance" if not failed_gates else "hold", "failed_gates": failed_gates, "evidence": evidence}
 ```
 
-### 解析
+### Analysis
 
-#### TODO 1：执行窗口策略
+#### TODO 1: Apply the window policy
 
-- 监督长度包含回答及受监督的结束标记。剩余窗口决定最多保留多少目标，再同时检查最低保留量与最大截断比例；即使样本完整放入窗口，监督量不足仍要拒绝。
-- 答案计算保留量、损失比例与准入条件。受控截断测试核对两个门槛，完整保留反例验证不能跳过最低监督量；被拒记录沿用窗口审计的 `overflow` 状态。
+- The supervision length includes the answer and the supervised end marker. The remaining window determines how much of the target can be retained at most, and then the minimum retained amount and the maximum truncation ratio are checked at the same time; even if a sample fully fits into the window, it is still rejected when the supervision amount is insufficient.
+- The answer computes the retained amount, the loss ratio, and the admission condition. The controlled truncation test checks both thresholds, the full-retention counterexample verifies that the minimum supervision amount cannot be skipped, and rejected records keep the `overflow` state from the window audit.
 
-#### TODO 2：隔离样本边界
+#### TODO 2: Isolate sample boundaries
 
-- 因果注意力同时满足“属于同一样本”和“键位置不晚于查询位置”。位置重置描述位置语义，注意力掩码控制可见范围，两者各有职责。
-- 答案构造两项条件的合取；骨架另外屏蔽每个样本的起点标签。掩码矩阵测试核对可见范围，移位监督反例核对每一对预测与目标都属于同一样本，并确认源标签未被修改。
+- Causal attention satisfies both “belongs to the same sample” and “the key position is not later than the query position”. Position reset describes position semantics, and the attention mask controls the visible range; each has its own responsibility.
+- The answer constructs the conjunction of the two conditions; the skeleton additionally masks the start label of each sample. The mask matrix test checks the visible range, and the shifted supervision counterexample checks that every prediction-target pair belongs to the same sample and confirms that the source labels are not modified.
 <a id="framework-check"></a>
 
-## 框架一致性核对（可选）
+## Framework Conformance Check (Optional)
 
-使用相同的样本和窗口上限，比较 Step 4 教学实现与 TRL `bfd` Packing、padding-free 批处理器产生的 Token、标签和边界元数据。CPU 核对不替代真实训练内核的跨样本 Attention 隔离验证。
+Using the same samples and window limit, compare the Step 4 teaching implementation with the tokens, labels, and boundary metadata produced by TRL `bfd` Packing and the padding-free batch processor. The CPU check does not replace verification of cross-sample attention isolation in a real training kernel.
 
-| 核对对象 | Step 4 教学实现 | 成熟框架 CPU 路径 | 共同输入与通过条件 |
+| Object of the check | Step 4 teaching implementation | Mature framework CPU path | Common input and passing condition |
 | --- | --- | --- | --- |
-| Packing 容量 | 核对拼接后的容量与样本守恒 | TRL `pack_dataset(strategy="bfd")` | 使用相同样本和窗口上限；每行不超长，每个样本恰好出现一次 |
-| Token 与标签 | 按样本拼接 Token 与标签 | TRL `pack_dataset` 输出 | 使用相同样本；逐样本词元顺序与内部标签保持，起点标签按监督边界屏蔽 |
-| 样本边界 | 由各样本长度计算边界并生成位置索引 | TRL padding-free 批处理器 | 使用相同 Packed Row；长度和、位置重置与起点标签屏蔽一致 |
-| 内核元数据 | 由样本片段推导累计边界与编号 | TRL padding-free 批处理字段 | 使用相同 `seq_lengths`；累计边界和样本编号一致，不生成普通 Attention Mask |
+| Packing capacity | Check the capacity and sample conservation after concatenation | TRL `pack_dataset(strategy="bfd")` | Use the same samples and window limit; every row is not over-long, and each sample appears exactly once |
+| Tokens and labels | Concatenate tokens and labels sample by sample | TRL `pack_dataset` output | Use the same samples; the per-sample token order and internal labels are preserved, and start labels are masked according to the supervision boundary |
+| Sample boundaries | Compute boundaries from each sample length and generate position indices | TRL padding-free batch processor | Use the same Packed Row; the length sum, position reset, and start-label masking are consistent |
+| Kernel metadata | Derive cumulative boundaries and indices from the sample segments | TRL padding-free batch fields | Use the same `seq_lengths`; the cumulative boundaries and sample indices are consistent, and no ordinary Attention Mask is generated |
 
 ```python
 from collections import Counter
@@ -580,7 +580,7 @@ except ImportError:
     }
 else:
     def check_long_context_framework_conformance():
-        """核对 TRL Packing 布局与本节边界隔离契约。"""
+        """Check the TRL Packing layout against the boundary isolation contract of this section."""
         max_length = 6
         source_examples = [
             {"input_ids": [11, 12, 13, 14], "labels": [-100, -100, 13, 14]},
@@ -594,7 +594,7 @@ else:
         )
         packed_rows = [packed_dataset[index] for index in range(len(packed_dataset))]
 
-        # `bfd` 会重排并拼接样本；按 `seq_lengths` 还原片段后才能核对样本守恒。
+        # `bfd` reorders and concatenates samples; only after restoring the segments according to `seq_lengths` can sample conservation be checked.
         reconstructed_samples = []
         for row in packed_rows:
             offset = 0
@@ -606,15 +606,15 @@ else:
                 })
                 offset = end
 
-        # Packed Row 的顺序不是契约，使用多重集合只比较每个样本是否完整保留。
+        # The order of Packed Rows is not part of the contract; a multiset is used to compare only whether each sample is fully preserved.
         def sample_counter(samples):
-            """忽略拼接顺序，比较样本内容及其出现次数。"""
+            """Ignore the concatenation order and compare sample contents and their occurrence counts."""
             return Counter(
                 (tuple(sample["input_ids"]), tuple(sample["labels"]))
                 for sample in samples
             )
 
-        # padding-free 批处理把边界编码到位置、累计长度和样本编号，而不是普通 Attention Mask。
+        # padding-free batching encodes the boundaries into positions, cumulative lengths, and sample indices rather than an ordinary Attention Mask.
         collator = DataCollatorForLanguageModeling(
             pad_token_id=0,
             padding_free=True,
@@ -679,51 +679,51 @@ framework_check
 
 <a id="gpu-experiment"></a>
 
-## Step 5：可选 GPU 实验——序列长度与训练资源曲线
+## Step 5: Optional GPU experiment — sequence length and training resource curves
 
-CPU 题目确认长度分布、窗口预算与 Packing 决策；GPU 实验先固定真实模型、batch 和输入语义扫描序列长度，再固定原始样本与有效监督 Token 比较 padding 和边界隔离 Packing。
+The CPU problems confirm the length distribution, the window budget, and the Packing decisions; the GPU experiment first fixes the real model, the batch, and the input semantics to sweep sequence lengths, then fixes the original samples and the effective supervised tokens to compare padding and boundary-isolated Packing.
 
-| 学习问题 | CPU 已确认 | GPU 要确认与后续使用 |
+| Learning question | Confirmed on CPU | To confirm on GPU and use later |
 | --- | --- | --- |
-| 序列变长如何改变训练资源 | 窗口、覆盖率与阶段比较条件 | 真实模型反向传播的时间、每 Token 时间和显存曲线 |
-| Packing 是否在保持样本边界后减少无效计算 | Padding 与 Packing 的 Token 账本 | 固定原始样本和有效监督 Token，比较处理 Token、吞吐、显存及边界隔离 |
+| How a longer sequence changes training resources | Window, coverage, and stage comparison conditions | Time of real-model backward, time per token, and the memory curve |
+| Whether Packing reduces wasted computation after preserving sample boundaries | Token ledger of padding and Packing | Fix the original samples and effective supervised tokens, and compare processed tokens, throughput, memory, and boundary isolation |
 
-### 5.1 环境与固定工作负载
+### 5.1 Environment and fixed workload
 
-本实验使用 [`PT-SFT-CUDA`](../gpu_environment_assets.md#pt-sft-cuda)。首次运行先完成[后训练实验 Quickstart](../topic_discussion/post_training_optimization/quickstart.md#pt-sft-cuda-quickstart)；已有环境只需通过 Profile 预检，并从同一解释器启动 JupyterLab。页面、工作负载和结果状态见[后训练优化实验资产表](../topic_discussion/post_training_optimization/experiment_assets.md)。
+This experiment uses [`PT-SFT-CUDA`](../gpu_environment_assets.md#pt-sft-cuda). For the first run, complete the [post-training experiment Quickstart](../topic_discussion/post_training_optimization/quickstart.md#pt-sft-cuda-quickstart) first; if the environment already exists, you only need to pass the Profile pre-check and launch JupyterLab from the same interpreter. For the page, workload, and result status, see the [post-training optimization experiment asset table](../topic_discussion/post_training_optimization/experiment_assets.md).
 
-| 配置层 | 本节固定条件 | 修改规则 |
+| Configuration layer | Fixed conditions in this section | Modification rule |
 | --- | --- | --- |
-| 运行环境 | `PT-SFT-CUDA`；单张 NVIDIA GPU；参考显存 8 GiB | 预检失败时停止实验 |
-| 模型 / 数据来源 | `Qwen/Qwen2.5-0.5B`；内置固定文本 | 自动固定模型 commit；本实验不下载数据集 |
-| 工作负载 | 长度曲线：batch 1、长度 128 / 256 / 512；Packing：4 条固定样本 | 改变长度矩阵、样本长度或次数后递增 workload version |
-| 配对变量 | 长度曲线只改变序列长度；Packing 对照只改变 padding / 边界隔离组织方式 | 模型、dtype、SDPA backend、原始样本、随机种子和硬件保持一致 |
-| 测量方法 | loss 与梯度有限性、有效监督 Token、处理 Token、前向 / 反向时间、吞吐和峰值显存 | Packing 必须先通过标签边界与跨样本 Attention 隔离检查 |
-| 结果资产 | `benchmarks/results/pt_long_context/pt-long-context_<run_label>.json` | 正式复测使用唯一标签并保留旧结果 |
+| Runtime environment | `PT-SFT-CUDA`; a single NVIDIA GPU; reference memory 8 GiB | Stop the experiment when the pre-check fails |
+| Model / data source | `Qwen/Qwen2.5-0.5B`; built-in fixed text | Automatically fix the model commit; this experiment does not download a dataset |
+| Workload | Length curve: batch 1, lengths 128 / 256 / 512; Packing: 4 fixed samples | Increment the workload version after changing the length matrix, the sample lengths, or the repeat counts |
+| Paired variable | The length curve changes only the sequence length; the Packing comparison changes only the padding / boundary-isolated organization | Keep the model, dtype, SDPA backend, original samples, random seed, and hardware consistent |
+| Measurement method | Loss and gradient finiteness, effective supervised tokens, processed tokens, forward / backward time, throughput, and peak memory | Packing must first pass the label boundary and cross-sample attention isolation checks |
+| Result asset | `benchmarks/results/pt_long_context/pt-long-context_<run_label>.json` | Formal re-measurement uses a unique label and keeps the old results |
 
 ```python
-RUN_MODE = "dry_run"  # 默认值 dry_run：只登记计划；改为 real_gpu 执行长度曲线与 Packing 对照。
-RUN_LABEL = "default"  # 默认值 default；正式复测改为唯一标签，避免覆盖旧结果。
-ENVIRONMENT_PROFILE = "PT-SFT-CUDA"  # 默认值 PT-SFT-CUDA；运行前必须通过同名 Profile 预检。
-MODEL_ID = "Qwen/Qwen2.5-0.5B"  # 默认基础模型；更换后不得与旧结果直接合并。
-MODEL_REVISION = "main"  # 默认 main；5.2 自动解析并记录实际模型 commit。
-WORKLOAD_ID = "pt-long-context"  # 固定工作负载身份。
-WORKLOAD_VERSION = "v4"  # v4 为显存趋势检查增加分配器波动容差。
-SEQUENCE_LENGTHS = [128, 256, 512]  # 默认三个 Token 长度点；增加长度会提高耗时与显存。
-PACKING_SAMPLE_LENGTHS = [48, 96, 32, 64]  # 四条固定样本的 Token 长度；padding 与 Packing 复用同一组 Token。
-BATCH_SIZE = 1  # 默认值 1；改变后同时改变 Token 工作量与峰值显存。
-WARMUP_STEPS = 2  # 默认值 2 次；不进入计时统计。
-REPEAT_STEPS = 10  # 默认值 10 次；用于降低单次 GPU 抖动对中位数和 P95 的影响。
-MEMORY_TREND_TOLERANCE = 0.005  # 默认值 0.005；允许相邻长度点出现 0.5% 以内的分配器波动。
-ATTENTION_BACKEND = "sdpa"  # 默认值 sdpa；改变 backend 后结果不可与本工作负载直接合并。
-SEED = 42  # 默认值 42；固定模型和输入构造。
-LOCAL_FILES_ONLY = False  # 默认值 False；已缓存相同 commit 且离线运行时改为 True。
-OUTPUT_RELATIVE_PATH = f"benchmarks/results/pt_long_context/{WORKLOAD_ID}_{RUN_LABEL}.json"  # 由运行标签派生的仓库相对路径。
+RUN_MODE = "dry_run"  # Default dry_run: only register the plan; change to real_gpu to run the length curve and the Packing comparison.
+RUN_LABEL = "default"  # Default default; formal re-measurement uses a unique label to avoid overwriting old results.
+ENVIRONMENT_PROFILE = "PT-SFT-CUDA"  # Default PT-SFT-CUDA; a Profile pre-check with the same name must pass before running.
+MODEL_ID = "Qwen/Qwen2.5-0.5B"  # Default base model; after changing it, results must not be merged directly with old ones.
+MODEL_REVISION = "main"  # Default main; 5.2 resolves and records the actual model commit.
+WORKLOAD_ID = "pt-long-context"  # Fixed workload identity.
+WORKLOAD_VERSION = "v4"  # v4 adds allocator fluctuation tolerance to the memory trend check.
+SEQUENCE_LENGTHS = [128, 256, 512]  # Default three token length points; adding lengths increases runtime and memory.
+PACKING_SAMPLE_LENGTHS = [48, 96, 32, 64]  # Token lengths of the four fixed samples; padding and Packing reuse the same set of tokens.
+BATCH_SIZE = 1  # Default 1; changing it changes both the token workload and the peak memory.
+WARMUP_STEPS = 2  # Default 2 times; excluded from timing statistics.
+REPEAT_STEPS = 10  # Default 10 times; used to reduce the effect of single-run GPU jitter on the median and P95.
+MEMORY_TREND_TOLERANCE = 0.005  # Default 0.005; allows allocator fluctuation within 0.5% between adjacent length points.
+ATTENTION_BACKEND = "sdpa"  # Default sdpa; after changing the backend, results cannot be merged directly with this workload.
+SEED = 42  # Default 42; fixes the model and input construction.
+LOCAL_FILES_ONLY = False  # Default False; change to True when the same commit is already cached and you are running offline.
+OUTPUT_RELATIVE_PATH = f"benchmarks/results/pt_long_context/{WORKLOAD_ID}_{RUN_LABEL}.json"  # Repository-relative path derived from the run label.
 ```
 
-### 5.2 执行并保存 JSON
+### 5.2 Execute and save JSON
 
-5.2 先从同一模型快照构造三个长度点，再用同一组原始样本构造 padding 与边界隔离 Packing。两组实验分别计时；每次测量前清空梯度并重置峰值显存统计。
+5.2 first constructs three length points from the same model snapshot, then constructs padding and boundary-isolated Packing from the same set of original samples. The two groups of experiments are timed separately; before each measurement, gradients are cleared and the peak memory statistics are reset.
 
 ```python
 import gc
@@ -891,9 +891,9 @@ print(OUTPUT_PATH)
 print(result["decision"], result["failure"])
 ```
 
-### 5.3 读取长度曲线与 Packing 对照
+### 5.3 Read the length curve and the Packing comparison
 
-先检查失败阶段和模型 commit，再读取长度曲线以及 padding / 边界隔离 Packing 的有效监督 Token、处理 Token、边界检查、吞吐和峰值显存。
+First check the failure stage and the model commit, then read the length curve and the effective supervised tokens, processed tokens, boundary checks, throughput, and peak memory of padding / boundary-isolated Packing.
 
 ```python
 import json
@@ -910,23 +910,23 @@ else:
         print({key: item.get(key) for key in ("candidate", "processed_tokens", "effective_supervised_tokens", "padding_ratio", "median_step_ms", "p95_step_ms", "effective_tokens_per_second", "peak_allocated_bytes")})
 ```
 
-### 5.4 解释长度、Packing 与资源证据
+### 5.4 Interpret length, Packing, and resource evidence
 
-先检查 `failure`、模型 commit 和两组实验的固定条件。长度曲线用于判断资源随长度的变化；Packing 只有在有效监督 Token 一致、样本起点标签被屏蔽、位置编号重置且跨样本 Attention 被阻断后，才能解释吞吐和显存差异。RTX 5070 Ti 的 `rtx5070ti_length_packing_v4` 实测已通过长度趋势与四项 Packing 边界检查。
+First check `failure`, the model commit, and the fixed conditions of the two experiment groups. The length curve is used to judge how resources change with length; Packing can explain differences in throughput and memory only after the effective supervised tokens are identical, sample start labels are masked, position indices are reset, and cross-sample attention is blocked. The `rtx5070ti_length_packing_v4` measurement on an RTX 5070 Ti has passed the length trend and all four Packing boundary checks.
 
-| 观察项 | 读取字段 | 当前结果 | 解释与动作 |
+| Observation item | Field to read | Current result | Interpretation and action |
 | --- | --- | --- | --- |
-| 运行与可比性 | `failure`、model commit、sequence lengths、packing sample lengths | 无失败；长度 128 / 256 / 512，固定四条 Packing 样本 | 当前矩阵可复查 |
-| 长度机制 | `tokens_per_step`、`gradient_norms`、`length_checks` | 三个长度点均有有限梯度；0.5% 容差下显存趋势通过 | 256→512 的微小分配波动不再误判为机制失败 |
-| Packing 正确性 | `packing_checks`、`effective_supervised_tokens` | 四项检查全部通过；两候选均为 236 个有效监督 Token | 性能差异来自样本组织，不是监督量变化 |
-| 资源与性能 | 处理 Token、`median_step_ms`、有效 Token/s、峰值显存 | 384→240 Token；63.4→48.8 ms；3724→4835 Token/s；最高峰值分配约 2.90 GiB | 边界隔离 Packing 减少 37.5% 处理量，中位时间下降约 23%，有效吞吐提升约 30% |
-| 证据与决策 | `evidence_level`、`decision` | `accept_mechanism` | 接受当前 Packing 机制证据，不把重复文本 loss 当作任务质量 |
-## 相关阅读
+| Run and comparability | `failure`, model commit, sequence lengths, packing sample lengths | No failure; lengths 128 / 256 / 512, four fixed Packing samples | The current matrix can be reviewed |
+| Length mechanism | `tokens_per_step`, `gradient_norms`, `length_checks` | All three length points have finite gradients; the memory trend passes under the 0.5% tolerance | The small allocation fluctuation from 256→512 is no longer misjudged as a mechanism failure |
+| Packing correctness | `packing_checks`, `effective_supervised_tokens` | All four checks pass; both candidates have 236 effective supervised tokens | The performance difference comes from sample organization, not from a change in supervision amount |
+| Resources and performance | Processed tokens, `median_step_ms`, effective Token/s, peak memory | 384→240 tokens; 63.4→48.8 ms; 3724→4835 Token/s; highest peak allocation about 2.90 GiB | Boundary-isolated Packing reduces the processed volume by 37.5%, the median time by about 23%, and improves effective throughput by about 30% |
+| Evidence and decision | `evidence_level`, `decision` | `accept_mechanism` | Accept the current Packing mechanism evidence; do not treat the loss on repeated text as task quality |
+## Related Reading
 
-完成长度分布、上下文预算和 CPU 观察后，可以继续阅读长上下文方法、显存动作与真实微调项目。
+After completing the length distribution, the context budget, and the CPU observations, you can continue reading about long-context methods, memory actions, and real fine-tuning projects.
 
-- [LongLoRA 原论文：Efficient Fine-tuning of Long-Context Large Language Models](https://arxiv.org/abs/2309.12307)
-- [Hugging Face Transformers：长文本生成文档](https://huggingface.co/docs/transformers/main/en/llm_tutorial)
-- [32. SFT Dataset Contract and Leakage Audit | SFT 数据契约与泄漏审计](./32_Data_Engineering_for_SFT.md)
-- [42. Activation Offload | 激活卸载](./42_Activation_Offload.md)
-- [62. Instruction Fine-Tuning Project | 指令微调项目](./62_Instruction_Fine_Tuning_Project.md)
+- [LongLoRA original paper: Efficient Fine-tuning of Long-Context Large Language Models](https://arxiv.org/abs/2309.12307)
+- [Hugging Face Transformers: long-text generation documentation](https://huggingface.co/docs/transformers/main/en/llm_tutorial)
+- [32. SFT Dataset Contract and Leakage Audit](./32_Data_Engineering_for_SFT.md)
+- [42. Activation Offload](./42_Activation_Offload.md)
+- [62. Instruction Fine-Tuning Project](./62_Instruction_Fine_Tuning_Project.md)

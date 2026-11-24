@@ -1,5 +1,5 @@
 # 32. Data Engineering for SFT | SFT 数据契约与泄漏审计
-**难度：** Medium | **环境：** [CPU 主线](#runtime-environment) | **标签：** `后训练`, `SFT`, `数据治理` | **目标人群：** 后训练学习者
+**Difficulty:** Medium | **Environment:** [CPU mainline](#runtime-environment) | **Tags:** `post-training`, `SFT`, `data governance` | **Audience:** post-training learners
 
 > 🚀 **云端运行环境**
 >
@@ -11,94 +11,94 @@
 
 ---
 
-## 本节导读
+## Section Guide
 
-确定要用示范回答进行SFT后，还要检查这些示范从哪里来、是否重复、是否包含原本用于评测的任务。来源不清时，无法确认模型用了哪批数据；重复样本会改变各类任务在训练中的比重；评测任务进入训练或候选调整过程，则构成评测泄漏，使成绩无法说明模型对未见任务的表现。
+After deciding to use demonstration answers for SFT, you still need to check where these demonstrations come from, whether they are duplicated, and whether they contain tasks that were originally used for evaluation. When the source is unclear, it is impossible to confirm which batch of data the model used; duplicate samples change the proportion of each kind of task in training; and evaluation tasks entering training or candidate adjustment constitute evaluation leakage, which makes the score unable to show how the model performs on unseen tasks.
 
-本节先检查来源、用途、指令和回答是否齐全，再分别比较任务输入与完整样本：前者发现训练与评测的任务重合，后者发现训练集中的重复示范。检查通过后，保存实际采用的记录及来源；被拒绝的记录保留全部原因。随后用通过的具体内容构造提示、回答和监督标签。
+This section first checks whether the source, purpose, instruction, and answer are complete, then compares task inputs and complete samples separately: the former finds the task overlap between training and evaluation, and the latter finds duplicate demonstrations in the training set. After the checks pass, it saves the records actually used and their sources; rejected records keep all the reasons. Then it uses the passing content to build prompts, answers, and supervision labels.
 
-**关键词：** `data contract`, `deduplication`, `split isolation`, `decontamination`
+**Keywords:** `data contract`, `deduplication`, `split isolation`, `decontamination`
 
 ---
 <a id="runtime-environment"></a>
 
-## 运行环境
+## Runtime Environment
 
-- **基础练习：** 默认使用 [`BASE-CPU`](../guide.md#base-cpu)，运行 [Step 4 的题目与测试](#mechanism-practice)。
-- **框架核对：** 如需检查准入记录能否无损进入 Hugging Face Datasets，使用 [`PT-CPU`](../topic_discussion/post_training_optimization/quickstart.md#pt-cpu-quickstart)；完成 Step 4 后运行[框架一致性核对](#framework-check)。
-
----
-## 前置阅读
-
-**导语：** 33 节先确定是否需要 SFT 并生成数据需求单；本节再用结构化样本与稳定身份检查候选示范能否进入训练。
-- [33. Post-Training Admission and Stage Selection | 后训练准入与阶段选择](./33_Fine_Tuning_Readiness.md)
-- [04. Python Config and Data Entry | Python 配置与数据组织](../00_Prerequisites/04_Python_Config_and_Data_Entry.md)
+- **Basic exercises:** Uses [`BASE-CPU`](../guide.md#base-cpu) by default, and runs [the Step 4 questions and tests](#mechanism-practice).
+- **Framework check:** To check whether the admission records can enter Hugging Face Datasets losslessly, use [`PT-CPU`](../topic_discussion/post_training_optimization/quickstart.md#pt-cpu-quickstart); after completing Step 4, run the [framework consistency check](#framework-check).
 
 ---
+## Prerequisite Reading
 
-## Step 1：一条 SFT 样本如何从来源进入监督数据
+**Introduction:** Section 33 first determines whether SFT is needed and produces the data request; this section then uses structured samples and stable identities to check whether the candidate demonstrations can enter training.
+- [33. Post-Training Admission and Stage Selection](./33_Fine_Tuning_Readiness.md)
+- [04. Python Config and Data Entry](../00_Prerequisites/04_Python_Config_and_Data_Entry.md)
 
-候选示范需要同时说明来源、所属切分、任务条件与期望回答。数据契约（data contract）就是对这些内容的共同约定：身份用于回查，训练／验证／测试切分决定用途，指令和上下文描述任务，回答提供监督目标。字段完整后，还要检查重复与评测重合，才能形成可训练记录。
+---
 
-例如退款任务的一条示范有明确来源和回答；另一条更换了标识，却复制了同一任务与回答；第三条任务已经用于独立评测。这些记录都可能具有完整字段，却不能因此一起进入训练。审计结果需要携带通过的具体内容，而不是仅凭一个可能被复用的标识回查原始候选池。
+## Step 1: How an SFT sample goes from its source into supervision data
 
-| 契约维度 | 接受条件 | 不满足时说明什么 |
+A candidate demonstration must state its source, its split, the task condition, and the expected answer at the same time. The data contract is the shared agreement on this content: the identity is used for traceability, the training/validation/test split determines the purpose, the instruction and context describe the task, and the answer provides the supervision target. After the fields are complete, duplicates and evaluation overlap must still be checked before a trainable record can be formed.
+
+For example, one demonstration of the refund task has a clear source and answer; another one changes the identifier but copies the same task and answer; and a third task has already been used for the independent evaluation. These records may all have complete fields, yet they cannot enter training together for that reason. The audit result needs to carry the specific content that passed, rather than looking up the original candidate pool only by an identifier that may be reused.
+
+| Contract dimension | Acceptance condition | What it means when not satisfied |
 |:---|:---|:---|
-| 可追溯身份 | 样本标识和来源非空，生成数据还保留生成与验证记录 | 无法回查数据来源与失败样本 |
-| 切分角色 | 明确属于训练、验证或测试 | 无法确定该记录的用途 |
-| 任务输入 | 指令非空，可选上下文与指令共同定义任务 | 模型缺少任务条件 |
-| 监督目标 | 回答非空，并与任务输入分离 | 缺少有效目标或无法限定监督范围 |
+| Traceable identity | The sample identifier and source are non-empty, and generated data also keeps the generation and verification records | The data source and the failure samples cannot be traced back |
+| Split role | Explicitly belongs to training, validation, or test | The purpose of the record cannot be determined |
+| Task input | The instruction is non-empty, and the optional context together with the instruction defines the task | The model lacks the task condition |
+| Supervision target | The answer is non-empty and separated from the task input | There is no effective target, or the supervision scope cannot be delimited |
 
-![SFT 数据准入链](../public/02_PyTorch_Algorithms/32_sft_data_admission_flow.svg)
-## Step 2：如何识别训练集重复与评测数据泄漏
+![SFT data admission chain](../public/02_PyTorch_Algorithms/32_sft_data_admission_flow.svg)
+## Step 2: How to identify training-set duplicates and evaluation data leakage
 
-身份重复只能发现同一样本身份被重复使用，无法发现更换身份后的同一内容。冻结评测集是预先固定成员与用途的验证或测试集合，其任务不进入训练池。验证集可用于候选选择，最终测试集用于方案确定后的独立检验。训练集去重需要比较完整样本，训练与评测之间的泄漏检查只比较任务输入；如果泄漏检查混入回答，同一任务换一个回答就可能逃过检查。指纹（fingerprint）在这里是用于相等比较的内容键，不是语义相似度分数。本例去掉首尾空白并统一大小写，保留正文内部空白；比较范围不同，规范化规则则保持一致。
+Duplicate identity can only reveal that the same sample identity is reused, and cannot find the same content after the identity is changed. The frozen evaluation set is a validation or test set whose members and purposes are fixed in advance, and its tasks do not enter the training pool. The validation set can be used for candidate selection, and the final test set is used for the independent inspection after the scheme is fixed. Training-set deduplication needs to compare complete samples, while the leakage check between training and evaluation compares only the task inputs; if the leakage check mixes in the answer, the same task with a different answer may escape the check. A fingerprint here is a content key used for equality comparison, not a semantic similarity score. This example strips leading and trailing whitespace and unifies letter case, keeping the whitespace inside the body; the comparison scope differs, but the normalization rule stays the same.
 
-设规范化后的指令、上下文和回答分别为 $i(x)$、$c(x)$、$r(x)$，则两类比较键为
+Let the normalized instruction, context, and answer be $i(x)$, $c(x)$, and $r(x)$ respectively, then the two comparison keys are
 
 $$
 f_{\mathrm{task}}(x)=\big(i(x),c(x)\big),\qquad
 f_{\mathrm{example}}(x)=\big(i(x),c(x),r(x)\big).
 $$
 
-任务输入指纹刻画“模型要回答什么”，完整样本指纹还包含“希望模型怎样回答”。这样的精确比较可以发现换标识或换回答的重复任务；改写后的近重复还需要相似度筛查与复核。大小写本身影响含义的代码等数据，应调整规范化规则并重新审计。
+The task-input fingerprint characterizes "what the model has to answer", and the complete-sample fingerprint also includes "how the model is expected to answer". Such exact comparison can find duplicate tasks with a changed identifier or a changed answer; near-duplicates after rewriting still need similarity screening and review. For data such as code, where letter case itself affects the meaning, the normalization rule should be adjusted and the audit re-run.
 
-| 比较键 | 组成 | 比较范围 | 发现的问题 |
+| Comparison key | Composition | Comparison scope | Problem found |
 |:---|:---|:---|:---|
-| 样本身份 | 数据来源声明的稳定标识 | 训练集内部 | 同一身份被重复使用 |
-| 任务输入指纹 | 规范化后的完整任务条件，不包含目标回答 | 训练集与独立评测集 | 训练任务泄漏到评测集 |
-| 完整样本指纹 | 规范化后的任务条件与目标回答 | 训练集内部 | 不同身份指向相同监督样本 |
+| Sample identity | The stable identifier declared by the data source | Inside the training set | The same identity is reused |
+| Task-input fingerprint | The complete normalized task condition, excluding the target answer | Training set and independent evaluation set | A training task leaks into the evaluation set |
+| Complete-sample fingerprint | The normalized task condition and target answer | Inside the training set | Different identities point to the same supervision sample |
 
-![SFT 数据风险矩阵](./../public/02_PyTorch_Algorithms/32_sft_data_risk_matrix.svg)
-## Step 3：准入结果如何保留风险并限定训练内容
+![SFT data risk matrix](./../public/02_PyTorch_Algorithms/32_sft_data_risk_matrix.svg)
+## Step 3: How the admission result preserves risk and limits the training content
 
-字段缺失、身份重复、内容重复和评测泄漏可能同时发生。例如回答为空的记录仍可能命中评测任务；若在字段检查失败后立即停止，就丢失了已经能识别的污染原因。可比较的风险应分别记录；字段不完整的记录则不能占用后续合法样本的去重位置。
+Missing fields, duplicate identity, duplicate content, and evaluation leakage may occur at the same time. For example, a record with an empty answer may still hit an evaluation task; if the check stops immediately after a field check fails, the contamination reason that is already identifiable is lost. Comparable risks should be recorded separately; a record with incomplete fields must not occupy the deduplication position of a later legitimate sample.
 
-把命中的拒绝原因记为集合 $R(x)$，样本 $x$ 的准入决定为 $A(x)$：
+Let the hit rejection reasons be a set $R(x)$; the admission decision for sample $x$ is $A(x)$:
 
 $$
 R(x)=R_{\mathrm{contract}}(x)\cup R_{\mathrm{id}}(x)\cup R_{\mathrm{duplicate}}(x)\cup R_{\mathrm{leak}}(x),\qquad
 A(x)=\mathbf{1}[R(x)=\varnothing].
 $$
 
-四个子集分别对应契约、身份重复、完整样本重复与评测泄漏；$\mathbf{1}$ 在条件成立时取1，否则取0。记录快照是审计通过时内容的独立副本，包含任务、回答、来源和已有验证记录。通过审计后，保留这份快照及来源证据，再用这份内容构造提示与回答；仅保存准入标识再回查候选池，可能把同标识的被拒行重新带回训练。
+The four subsets correspond to the contract, duplicate identity, duplicate complete sample, and evaluation leakage; $\mathbf{1}$ takes 1 when the condition holds and 0 otherwise. A record snapshot is an independent copy of the content at the time the audit passes, containing the task, answer, source, and existing verification records. After the audit passes, keep this snapshot and the source evidence, then use this content to build the prompt and answer; saving only the admission identifier and looking up the candidate pool again may bring a rejected row with the same identifier back into training.
 
-| 风险或结果 | 判断依据 | 后续动作 |
+| Risk or result | Basis for the judgment | Follow-up action |
 |:---|:---|:---|
-| 契约失败 | 来源、切分、指令或回答缺失，或切分值非法 | 保留具体缺项，补齐后重新审计 |
-| 身份重复 | 已见训练记录使用相同标识 | 核对来源和数据版本 |
-| 完整样本重复 | 任务输入与回答均已出现 | 去重并保留来源 |
-| 评测任务泄漏 | 任务输入命中冻结的验证或测试集合 | 移除污染训练记录，保留独立评测 |
-| 记录准入 | 所有可判定风险均未命中 | 用已审计内容构造监督数据，继续保留来源与验证证据 |
+| Contract failure | The source, split, instruction, or answer is missing, or the split value is invalid | Keep the specific missing item, and re-audit after it is completed |
+| Duplicate identity | An already seen training record uses the same identifier | Check the source and the data version |
+| Duplicate complete sample | Both the task input and the answer have already appeared | Deduplicate and keep the source |
+| Evaluation task leakage | The task input hits the frozen validation or test set | Remove the contaminated training record and keep the independent evaluation |
+| Record admission | None of the determinable risks is hit | Build supervision data from the audited content, and keep the source and verification evidence |
 <a id="mechanism-practice"></a>
-## Step 4：实现 SFT 数据契约与泄漏审计
+## Step 4: Implement the SFT data contract and leakage audit
 
-题目给出候选记录、训练／评测用途和来源信息。骨架提供记录结构并保存通过检查时的内容副本；你将构造任务输入与完整样本的比较键，分别判断重复和评测任务重合。测试检查更换回答、重复编号、空回答和来源信息保留，也检查被拒绝的记录是否会因复用编号重新进入训练。
+The problem provides candidate records, the training/evaluation purpose, and source information. The skeleton provides the record structure and saves a copy of the content when the checks pass; you will build the comparison keys of task inputs and complete samples, and judge duplicates and evaluation task overlap separately. The tests check a changed answer, a duplicated number, an empty answer, and preservation of the source information, and also check whether a rejected record re-enters training because its number is reused.
 
-| TODO / 函数 | 学习者完成的机制 | 必须满足的约束 | 测试证据 |
+| TODO / Function | Mechanism the learner implements | Constraints that must be met | Test evidence |
 |:---|:---|:---|:---|
-| TODO 1：构造两类指纹<br>`build_sft_fingerprints` | 分离任务输入与完整监督样本的比较键 | 回答变化只能改变完整样本指纹 | 修改回答后，任务输入指纹保持不变，完整样本指纹随之改变 |
-| TODO 2：审计重复与泄漏<br>`audit_sft_dataset` | 分别判断完整样本重复和任务输入泄漏 | 风险独立记录，同一样本可同时命中；交接使用具体准入记录而非标识回查 | 重复身份、重复样本、评测泄漏和缺失监督被分别记录；同标识被拒行和评测行不会重新进入训练；内容与生成验证证据保持不变 |
+| TODO 1: Build the two kinds of fingerprints<br>`build_sft_fingerprints` | Separate the comparison keys of the task input and the complete supervision sample | A changed answer may only change the complete-sample fingerprint | After the answer is modified, the task-input fingerprint stays unchanged and the complete-sample fingerprint changes accordingly |
+| TODO 2: Audit duplicates and leakage<br>`audit_sft_dataset` | Judge complete-sample duplication and task-input leakage separately | Risks are recorded independently, and the same sample may hit several at once; the handoff uses the specific admission records rather than an identifier lookup | Duplicate identity, duplicate sample, evaluation leakage, and missing supervision are recorded separately; rejected rows and evaluation rows with the same identifier do not re-enter training; the content and the generation verification evidence stay unchanged |
 
 ```python
 from copy import deepcopy
@@ -109,7 +109,7 @@ from typing import Dict, List
 
 ```python
 def normalize_sft_record(record: Dict[str, object]) -> Dict[str, object]:
-    """规范化文本字段，并保留合成数据的生成与验证证据。"""
+    """Normalize the text fields, and keep the generation and verification evidence of synthetic data."""
     normalized = {}
     for field in ("sample_id", "source_id", "split", "instruction", "input", "response"):
         value = record.get(field)
@@ -124,7 +124,7 @@ def normalize_sft_record(record: Dict[str, object]) -> Dict[str, object]:
 
 
 def assess_sft_contract(record: Dict[str, object]) -> Dict[str, object]:
-    """判定身份与监督契约，并保留可解释的缺失字段。"""
+    """Decide the identity and supervision contract, and keep the explainable missing fields."""
     required_identity_fields = ("sample_id", "source_id", "split")
     missing_identity_fields = [name for name in required_identity_fields if not record[name]]
     split_allowed = record["split"] in {"train", "validation", "test"}
@@ -141,21 +141,21 @@ def assess_sft_contract(record: Dict[str, object]) -> Dict[str, object]:
 
 
 def build_sft_fingerprints(record: Dict[str, str]) -> Dict[str, tuple]:
-    """分别构造任务输入与完整监督样本的比较键。"""
+    """Build the comparison keys of the task input and the complete supervision sample separately."""
     instruction = record["instruction"].casefold()
     input_text = record["input"].casefold()
     response = record["response"].casefold()
     # ==========================================
-    # TODO 1：分离任务输入指纹与完整样本指纹。
+    # TODO 1: Separate the task-input fingerprint from the complete-sample fingerprint.
     # ==========================================
-    # task_fingerprint = ???  # 二元组；标识任务条件，不随回答变化。
-    # example_fingerprint = ???  # 三元组；标识完整监督样本。
+    # task_fingerprint = ???  # 2-tuple; identifies the task condition and does not change with the answer.
+    # example_fingerprint = ???  # 3-tuple; identifies the complete supervision sample.
     raise NotImplementedError("TODO 1：构造两类指纹")
     return {"task": task_fingerprint, "example": example_fingerprint}
 
 
 def audit_sft_dataset(records: List[Dict[str, object]], evaluation_task_fingerprints: set[tuple[str, str]]) -> Dict[str, object]:
-    """输出训练重复、跨切分泄漏和准入原因清单。"""
+    """Output the training duplicates, the cross-split leakage, and the list of admission reasons."""
     seen_sample_ids = set()
     seen_training_examples = set()
     rows = []
@@ -168,10 +168,10 @@ def audit_sft_dataset(records: List[Dict[str, object]], evaluation_task_fingerpr
         fingerprints = build_sft_fingerprints(record)
         is_duplicate_identity = bool(record["sample_id"]) and record["sample_id"] in seen_sample_ids
         # ==========================================
-        # TODO 2：分别判断完整样本重复和任务输入泄漏。
+        # TODO 2: Judge complete-sample duplication and task-input leakage separately.
         # ==========================================
-        # is_duplicate_example = ???  # bool；有完整监督内容，且与已见训练样本重复。
-        # is_evaluation_leak = ???  # bool；任务输入已命中冻结评测，独立于回答是否完整。
+        # is_duplicate_example = ???  # bool; has complete supervision content and duplicates an already seen training sample.
+        # is_evaluation_leak = ???  # bool; the task input has already hit the frozen evaluation, independent of whether the answer is complete.
         raise NotImplementedError("TODO 2：审计重复与泄漏")
         reasons = []
         reasons.extend(contract["contract_issues"])
@@ -193,7 +193,7 @@ def audit_sft_dataset(records: List[Dict[str, object]], evaluation_task_fingerpr
 
 
 def build_sft_training_examples(audit_report: Dict[str, object], template_prefix: str) -> List[Dict[str, object]]:
-    """从审计时保存的准入记录构造训练示例，而非按ID回查候选池。"""
+    """Build training examples from the admission records saved during the audit, rather than looking up the candidate pool by ID."""
     examples = []
     for record in audit_report["admitted_records"]:
         prompt = template_prefix + record["instruction"]
@@ -208,14 +208,14 @@ def build_sft_training_examples(audit_report: Dict[str, object], template_prefix
 
 ```
 
-## 测试
+## Test
 
-运行下方 CPU 机制测试，检查样本字段、重复与泄漏风险、最终准入清单，以及交给 13 节的训练记录合同。
+Run the CPU mechanism test below to check the sample fields, the duplication and leakage risks, the final admission list, and the training record contract handed to Section 13.
 
 
 ```python
 def _sample_sft_records():
-    """返回包含身份重复、内容重复、评测污染、空监督与干净样本的样例。"""
+    """Return samples containing duplicate identity, duplicate content, evaluation contamination, empty supervision, and clean samples."""
     raw = [
         {"sample_id": "train-1", "source_id": "source-a", "split": "train", "instruction": " 按三步处理退款请求 ", "input": "订单已签收", "response": " 申请、核验、确认。 "},
         {"sample_id": "train-2", "source_id": "source-b", "split": "train", "instruction": "按三步处理退款请求", "input": "订单已签收", "response": "申请、核验、确认。"},
@@ -227,7 +227,7 @@ def _sample_sft_records():
 
 
 def _assert_raises(error_type, fn) -> None:
-    """断言调用抛出指定异常。"""
+    """Assert that the call raises the specified exception."""
     try:
         fn()
     except error_type:
@@ -236,7 +236,7 @@ def _assert_raises(error_type, fn) -> None:
 
 
 def test_contract_assessment():
-    """身份与监督必须分别判定，且同时满足才准入。"""
+    """Identity and supervision must be judged separately, and both must be satisfied for admission."""
     valid, duplicate, empty = _sample_sft_records()[:3]
     assert assess_sft_contract(valid) == {"missing_identity_fields": [], "supervision_complete": True, "contract_issues": [], "admitted": True}
     assert assess_sft_contract(empty) == {"missing_identity_fields": [], "supervision_complete": False, "contract_issues": ["missing_response"], "admitted": False}
@@ -247,7 +247,7 @@ def test_contract_assessment():
 
 
 def test_fingerprint_semantics():
-    """回答变化只改变完整样本指纹，不改变任务输入指纹。"""
+    """A changed answer only changes the complete-sample fingerprint, not the task-input fingerprint."""
     first = normalize_sft_record({"instruction": "解释 LoRA", "input": "", "response": "答案 A"})
     second = normalize_sft_record({"instruction": "解释 LoRA", "input": "", "response": "答案 B"})
     first_keys = build_sft_fingerprints(first)
@@ -257,7 +257,7 @@ def test_fingerprint_semantics():
 
 
 def test_dataset_audit():
-    """完整重复和评测任务泄漏必须独立记录。"""
+    """Complete duplication and evaluation task leakage must be recorded independently."""
     records = _sample_sft_records()
     evaluation_tasks = {build_sft_fingerprints(records[0])["task"]}
     report = audit_sft_dataset(records, evaluation_tasks)
@@ -269,7 +269,7 @@ def test_dataset_audit():
 
 
 def test_admission_handoff():
-    """只有准入清单通过的样本才能进入模板化。"""
+    """Only samples that pass the admission list can enter templating."""
     records = _sample_sft_records()
     evaluation_tasks = {build_sft_fingerprints(records[0])["task"]}
     report = audit_sft_dataset(records, evaluation_tasks)
@@ -278,7 +278,7 @@ def test_admission_handoff():
 
 
 def test_training_interface_contract():
-    """交给 13 节的记录必须同时保留监督内容和审计身份。"""
+    """The records handed to Section 13 must keep both the supervision content and the audit identity."""
     records = _sample_sft_records()
     evaluation_tasks = {build_sft_fingerprints(records[0])["task"]}
     report = audit_sft_dataset(records, evaluation_tasks)
@@ -291,7 +291,7 @@ def test_training_interface_contract():
 
 
 def test_rejected_record_does_not_poison_seen_state():
-    """字段不完整的记录不能让后续合法样本被误判为重复身份。"""
+    """A record with incomplete fields must not make a later legitimate sample be mistaken for a duplicate identity."""
     records = [
         normalize_sft_record({"sample_id": "same", "source_id": "", "split": "train", "instruction": "解释 SFT", "response": "坏记录"}),
         normalize_sft_record({"sample_id": "same", "source_id": "source-ok", "split": "train", "instruction": "解释 SFT", "response": "监督微调"}),
@@ -303,7 +303,7 @@ def test_rejected_record_does_not_poison_seen_state():
 
 
 def test_reused_identity_cannot_reenter_handoff():
-    """同一ID的被拒行与评测行不能通过ID回查重新进入训练。"""
+    """Rejected rows and evaluation rows with the same ID cannot re-enter training through an ID lookup."""
     records = _sample_sft_records()
     records.append({**records[0], "split": "validation"})
     report = audit_sft_dataset(records, set())
@@ -316,7 +316,7 @@ def test_reused_identity_cannot_reenter_handoff():
 
 
 def test_incomplete_supervision_still_reports_leak():
-    """空回答不能掩盖已经可识别的评测任务泄漏。"""
+    """An empty answer must not hide an already identifiable evaluation task leakage."""
     record = normalize_sft_record({
         "sample_id": "empty", "source_id": "source", "split": "train",
         "instruction": "评测任务", "response": None,
@@ -327,7 +327,7 @@ def test_incomplete_supervision_still_reports_leak():
 
 
 def test_provenance_survives_handoff():
-    """验证器证据在规范化、准入与模板化后保持内容且不共享可变对象。"""
+    """The verifier evidence keeps its content after normalization, admission, and templating, and does not share mutable objects."""
     raw = {
         "sample_id": "generated", "source_id": "teacher-v1", "split": "train",
         "instruction": "解释 SFT", "response": "监督微调",
@@ -359,20 +359,20 @@ test_provenance_survives_handoff()
 
 🛑 **STOP HERE** 🛑
 <br><br><br><br><br><br><br><br><br><br>
-> 请先尝试自己完成代码并跑通测试。<br>
-> 如果遇到困难没有思路，可以向下滚动查看参考答案。
+> Try to complete the code yourself and get the tests passing first.<br>
+> If you run into difficulties, scroll down to view the reference code and analysis.
 <br><br><br><br><br><br><br><br><br><br>
 
 ---
 
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 
 ```python
 def normalize_sft_record(record: Dict[str, object]) -> Dict[str, object]:
-    """规范化文本字段，并保留合成数据的生成与验证证据。"""
+    """Normalize the text fields, and keep the generation and verification evidence of synthetic data."""
     normalized = {}
     for field in ("sample_id", "source_id", "split", "instruction", "input", "response"):
         value = record.get(field)
@@ -387,7 +387,7 @@ def normalize_sft_record(record: Dict[str, object]) -> Dict[str, object]:
 
 
 def assess_sft_contract(record: Dict[str, object]) -> Dict[str, object]:
-    """判定身份与监督契约，并保留可解释的缺失字段。"""
+    """Decide the identity and supervision contract, and keep the explainable missing fields."""
     required_identity_fields = ("sample_id", "source_id", "split")
     missing_identity_fields = [name for name in required_identity_fields if not record[name]]
     split_allowed = record["split"] in {"train", "validation", "test"}
@@ -404,18 +404,18 @@ def assess_sft_contract(record: Dict[str, object]) -> Dict[str, object]:
 
 
 def build_sft_fingerprints(record: Dict[str, str]) -> Dict[str, tuple]:
-    """分别构造任务输入与完整监督样本的比较键。"""
+    """Build the comparison keys of the task input and the complete supervision sample separately."""
     instruction = record["instruction"].casefold()
     input_text = record["input"].casefold()
     response = record["response"].casefold()
-    # TODO 1：分离任务输入指纹与完整样本指纹。
+    # TODO 1: Separate the task-input fingerprint from the complete-sample fingerprint.
     task_fingerprint = (instruction, input_text)
     example_fingerprint = (instruction, input_text, response)
     return {"task": task_fingerprint, "example": example_fingerprint}
 
 
 def audit_sft_dataset(records: List[Dict[str, object]], evaluation_task_fingerprints: set[tuple[str, str]]) -> Dict[str, object]:
-    """输出训练重复、跨切分泄漏和准入原因清单。"""
+    """Output the training duplicates, the cross-split leakage, and the list of admission reasons."""
     seen_sample_ids = set()
     seen_training_examples = set()
     rows = []
@@ -427,7 +427,7 @@ def audit_sft_dataset(records: List[Dict[str, object]], evaluation_task_fingerpr
         contract = assess_sft_contract(record)
         fingerprints = build_sft_fingerprints(record)
         is_duplicate_identity = bool(record["sample_id"]) and record["sample_id"] in seen_sample_ids
-        # TODO 2：分别判断完整样本重复和任务输入泄漏。
+        # TODO 2: Judge complete-sample duplication and task-input leakage separately.
         is_duplicate_example = bool(record["instruction"] and record["response"]) and fingerprints["example"] in seen_training_examples
         is_evaluation_leak = bool(record["instruction"]) and fingerprints["task"] in evaluation_task_fingerprints
         reasons = []
@@ -450,7 +450,7 @@ def audit_sft_dataset(records: List[Dict[str, object]], evaluation_task_fingerpr
 
 
 def build_sft_training_examples(audit_report: Dict[str, object], template_prefix: str) -> List[Dict[str, object]]:
-    """从审计时保存的准入记录构造训练示例，而非按ID回查候选池。"""
+    """Build training examples from the admission records saved during the audit, rather than looking up the candidate pool by ID."""
     examples = []
     for record in audit_report["admitted_records"]:
         prompt = template_prefix + record["instruction"]
@@ -465,29 +465,29 @@ def build_sft_training_examples(audit_report: Dict[str, object], template_prefix
 
 ```
 
-### 解析
+### Analysis
 
-#### TODO 1：构造两类指纹
+#### TODO 1: Build the two kinds of fingerprints
 
-- 同一任务换回答时仍可能污染评测，因此任务输入键只描述指令与上下文；训练去重则同时比较回答。
-- 答案分别构造二元组与三元组。`test_fingerprint_semantics` 改变回答后检查两类键的不同变化，防止把目标答案混入任务身份。
+- The same task with a changed answer can still contaminate the evaluation, so the task-input key describes only the instruction and the context; training deduplication then compares the answer as well.
+- The answer builds a 2-tuple and a 3-tuple respectively. `test_fingerprint_semantics` changes the answer and then checks how the two kinds of key change differently, which prevents the target answer from being mixed into the task identity.
 
-#### TODO 2：审计重复与泄漏
+#### TODO 2: Audit duplicates and leakage
 
-- 多项风险独立判断：回答缺失不会让已知的评测任务重合消失。`test_incomplete_supervision_still_reports_leak` 检查缺失监督与污染原因同时保留，字段不完整记录也不会占用已见集合。
-- 骨架保存通过记录的独立副本，而不凭编号回查原始列表。`test_reused_identity_cannot_reenter_handoff` 放入同编号的被拒记录和评测记录，再修改原始内容，确认训练仍只使用先前通过的副本；来源与验证信息也随副本保留。
+- Multiple risks are judged independently: a missing answer does not make a known evaluation task overlap disappear. `test_incomplete_supervision_still_reports_leak` checks that the missing supervision and the contamination reason are kept at the same time, and that a record with incomplete fields does not occupy the seen set.
+- The skeleton saves an independent copy of the passing records instead of looking up the original list by number. `test_reused_identity_cannot_reenter_handoff` inserts a rejected record and an evaluation record with the same number, then modifies the original content, confirming that training still uses only the previously passed copies; the source and verification information are also kept with the copies.
 <a id="framework-check"></a>
 
-## 框架一致性核对（可选）
+## Framework Consistency Check (Optional)
 
-使用相同的原始记录与冻结评测指纹，比较 Step 4 审计结果和 Hugging Face Datasets 中的字段结构、准入集合与样本血缘。
+Using the same raw records and frozen evaluation fingerprints, compare the Step 4 audit result with the field structure, the admission set, and the sample lineage in Hugging Face Datasets.
 
-| 核对对象 | Step 4 教学实现 | 成熟框架 CPU 路径 | 共同输入与通过条件 |
+| Item checked | Step 4 teaching implementation | Mature framework CPU path | Shared input and passing condition |
 | --- | --- | --- | --- |
-| 字段结构 | `build_sft_training_examples` 生成训练记录 | `Features` 与 `Dataset.from_list` | 使用相同准入样本；身份、切分、提示和回答字段完整且类型一致 |
-| 准入集合 | `audit_sft_dataset` 排除合同错误、重复和泄漏样本 | `Dataset.to_list` 读取准入行 | 使用相同原始记录与评测指纹；准入 ID 集合一致，被拒记录不进入 Dataset，核对完整行及顺序 |
-| 样本血缘 | 保留 `sample_id`、`source_id`、`split` | Dataset 行与特征定义 | 使用相同准入样本；转换后身份及嵌套生成验证字段值保持不变 |
-| 下游监督字段 | 输出 `prompt` 与 `response` | Dataset 字符串列 | 使用相同准入样本；两列非空且可供 SFT 批处理器读取 |
+| Field structure | `build_sft_training_examples` generates the training records | `Features` and `Dataset.from_list` | Use the same admitted samples; the identity, split, prompt, and answer fields are complete and have consistent types |
+| Admission set | `audit_sft_dataset` excludes contract-error, duplicate, and leaked samples | `Dataset.to_list` reads the admitted rows | Use the same raw records and evaluation fingerprints; the admission ID set is the same, rejected records do not enter the Dataset, and the complete rows and their order are checked |
+| Sample lineage | Keeps `sample_id`, `source_id`, `split` | Dataset rows and the feature definition | Use the same admitted samples; after conversion the identity and the nested generation verification field values stay unchanged |
+| Downstream supervision fields | Outputs `prompt` and `response` | Dataset string columns | Use the same admitted samples; both columns are non-empty and can be read by the SFT batch processor |
 
 ```python
 from importlib.metadata import version
@@ -501,7 +501,7 @@ except ImportError:
     }
 else:
     def check_sft_data_interface():
-        """核对准入后的 SFT 记录能否无损进入 Hugging Face Dataset。"""
+        """Check whether the admitted SFT records can enter a Hugging Face Dataset losslessly."""
         raw_records = [
             {"sample_id": "train-1", "source_id": "source-a", "split": "train", "instruction": "按三步处理退款请求", "input": "订单已签收", "response": "申请、核验、确认。"},
             {"sample_id": "train-2", "source_id": "source-b", "split": "train", "instruction": "说明修改地址步骤", "input": "订单尚未发货", "response": "核对订单、更新地址、确认结果。"},
@@ -555,11 +555,11 @@ else:
 framework_check
 ```
 
-## 相关阅读
+## Related Reading
 
-完成样本身份、重复和训练—评测泄漏审计后，可以继续检查长度处理与真实训练交付。
+After completing the audit of sample identity, duplication, and training–evaluation leakage, you can continue with length handling and real training delivery.
 
-- [Hugging Face Datasets 官方文档](https://huggingface.co/docs/datasets)
-- [30. Long-Context Fine-Tuning Mechanics | 长上下文微调机制](./30_Long_Context_Fine_Tuning.md)
-- [62. Instruction Fine-Tuning Project | 指令微调项目](./62_Instruction_Fine_Tuning_Project.md)
-- [64. SFT Data Quality Project | SFT 数据质量项目](./64_SFT_Data_Quality_Project.md)
+- [Hugging Face Datasets official documentation](https://huggingface.co/docs/datasets)
+- [30. Long-Context Fine-Tuning Mechanics](./30_Long_Context_Fine_Tuning.md)
+- [62. Instruction Fine-Tuning Project](./62_Instruction_Fine_Tuning_Project.md)
+- [64. SFT Data Quality Project](./64_SFT_Data_Quality_Project.md)

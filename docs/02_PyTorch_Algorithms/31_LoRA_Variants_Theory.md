@@ -1,5 +1,5 @@
 # 31. LoRA Variants Theory | LoRA Variant Scaling and Budget
-**难度：** Medium | **环境：** [CPU 主线，GPU 可选](#runtime-environment) | **标签：** `训练微调`, `LoRA`, `低秩适配` | **目标人群：** 训练机制学习者
+**Difficulty:** Medium | **Environment:** [CPU mainline, GPU optional](#runtime-environment) | **Tags:** `training fine-tuning`, `LoRA`, `low-rank adaptation` | **Audience:** learners of training mechanisms
 
 > 🚀 **云端运行环境**
 >
@@ -11,55 +11,55 @@
 
 ---
 
-## 本节导读
+## Section Guide
 
-同样把秩设为8，LoRA与rsLoRA会使用不同的增量缩放，DoRA还增加一组幅值参数。若直接比较训练结果，看到的差异可能来自更新尺度，也可能来自新增参数，而不只是方案名称。
+With the rank set to 8 as well, LoRA and rsLoRA use different incremental scaling, and DoRA adds another set of magnitude parameters. If you compare the training results directly, the difference you see may come from the update scale or from the added parameters, not just from the name of the scheme.
 
-本节先区分秩、缩放和幅值，再比较相同秩与相同参数上限两种条件。你将能够算出每个方案实际训练多少参数、预算允许多大的秩，并解释为什么参数量接近也不保证显存和速度接近。
+This section first distinguishes rank, scaling, and magnitude, then compares two conditions: the same rank and the same parameter cap. You will be able to compute how many parameters each scheme actually trains, what rank the budget allows, and explain why a similar parameter count does not guarantee similar memory usage and speed.
 
-**关键词：** `LoRA`, `rsLoRA`, `DoRA`, `parameter budget`
+**Keywords:** `LoRA`, `rsLoRA`, `DoRA`, `parameter budget`
 
 ---
 
 <a id="runtime-environment"></a>
 
-## 运行环境
+## Runtime Environment
 
-- **基础练习：** 默认使用 [`BASE-CPU`](../guide.md#base-cpu)，运行 [Step 4 的题目与测试](#mechanism-practice)。
-- **框架核对：** 如需核对 PEFT 的 rsLoRA、DoRA 配置、缩放与可训练参数量，使用 [`PT-CPU`](../topic_discussion/post_training_optimization/quickstart.md#pt-cpu-quickstart)，并运行 [框架一致性核对](#framework-check)。
-- **GPU 实测：** 如需验证真实模型上的变体路径、参数预算与资源差异，阅读 [Step 5](#gpu-experiment)；实验环境与固定工作负载见其中 5.1。
-
----
-## 前置阅读
-
-**导语：** 进入本节前，先能说明 LoRA 旁路、缩放与合并如何工作。
-- [14. LoRA Tutorial | LoRA 教程](./14_LoRA_Tutorial.md)
+- **Basic exercises:** Uses [`BASE-CPU`](../guide.md#base-cpu) by default and runs the [Step 4 questions and tests](#mechanism-practice).
+- **Framework check:** To check PEFT's rsLoRA and DoRA configuration, scaling, and trainable parameter count, use [`PT-CPU`](../topic_discussion/post_training_optimization/quickstart.md#pt-cpu-quickstart) and run the [framework consistency check](#framework-check).
+- **GPU measurement:** To verify the variant path, parameter budget, and resource differences on a real model, read [Step 5](#gpu-experiment); the experiment environment and fixed workload are described in 5.1 there.
 
 ---
+## Prerequisite Reading
 
-## Step 1：LoRA变体分别改变什么
+**Introduction:** Before starting this section, first be able to explain how the LoRA bypass, scaling, and merging work.
+- [14. LoRA Tutorial](./14_LoRA_Tutorial.md)
 
-低秩适配同时涉及三个不同对象：秩决定低秩空间宽度，缩放决定增量乘以多大的系数，挂载范围决定哪些线性变换可以适配。增大秩不仅增加参数，还可能改变更新尺度，因此比较变体时需要把这些变化分开。
+---
 
-秩稳定LoRA（rank-stabilized LoRA，rsLoRA）改变随秩变化的缩放规则；权重分解适配（Weight-Decomposed Low-Rank Adaptation，DoRA）把每个输出通道的权重看作一个向量，进一步将其方向与幅值分开：幅值是向量的长度，方向描述各分量的相对比例；将向量除以自身长度以得到单位方向，称为归一化。它用低秩增量调整方向，并为输出通道增加可训练幅值。它们都可用于选定投影，但相同秩并不意味着相同参数量或相同输出变化。
+## Step 1: What the LoRA variants each change
 
-| 方案 | 保留的结构 | 主要变化 | 比较时需同时观察 |
+Low-rank adaptation involves three distinct objects at the same time: the rank determines the width of the low-rank space, the scaling determines the factor by which the increment is multiplied, and the target scope determines which linear transforms can be adapted. Increasing the rank not only adds parameters but may also change the update scale, so when comparing variants these changes need to be separated.
+
+Rank-stabilized LoRA (rsLoRA) changes the scaling rule that varies with rank; Weight-Decomposed Low-Rank Adaptation (DoRA) treats the weight of each output channel as a vector and further separates its direction from its magnitude: the magnitude is the length of the vector, and the direction describes the relative proportions of the components; dividing the vector by its own length to obtain the unit direction is called normalization. It uses a low-rank increment to adjust the direction and adds a trainable magnitude for each output channel. Both can be used for the selected projections, but the same rank does not mean the same parameter count or the same change in output.
+
+| Scheme | Structure retained | Main change | What to observe together when comparing |
 |:---|:---|:---|:---|
-| LoRA | 冻结基座与低秩旁路 | 作为标准缩放基线 | 秩、目标范围与增量幅度 |
-| rsLoRA | 相同形状的低秩矩阵 | 缩放随秩变化的速度不同 | 参数量相同，但更新尺度不同 |
-| DoRA | 低秩方向增量与冻结基座 | 增加逐输出通道的幅值参数 | 参数预算与额外计算 |
+| LoRA | Frozen base and low-rank bypass | Serves as the standard scaling baseline | Rank, target scope, and increment magnitude |
+| rsLoRA | Low-rank matrices of the same shape | The scaling varies with rank at a different rate | Same parameter count, but a different update scale |
+| DoRA | Low-rank directional increment and frozen base | Adds a per-output-channel magnitude parameter | Parameter budget and extra computation |
 
-![LoRA变体比较机制链](../public/02_PyTorch_Algorithms/31_lora_variants_map.svg)
-## Step 2：目标范围与幅值参数怎样占用预算
+![LoRA variant comparison mechanism chain](../public/02_PyTorch_Algorithms/31_lora_variants_map.svg)
+## Step 2: How the target scope and magnitude parameters consume the budget
 
-一个线性层的输入、输出维度分别为 $d_{\mathrm{in}}$、$d_{\mathrm{out}}$。秩为 $r$ 时，两组低秩矩阵共含 $r(d_{\mathrm{in}}+d_{\mathrm{out}})$ 个参数；DoRA另外为每个输出通道保存一个幅值参数。对目标模块集合 $T$，总参数量为
+A linear layer has input and output dimensions $d_{\mathrm{in}}$ and $d_{\mathrm{out}}$. At rank $r$, the two sets of low-rank matrices contain $r(d_{\mathrm{in}}+d_{\mathrm{out}})$ parameters in total; DoRA additionally stores one magnitude parameter for each output channel. For a set of target modules $T$, the total parameter count is
 
 $$
 N_{\mathrm{LoRA}}(T,r)=r\sum_{\ell\in T}(d_{\mathrm{in},\ell}+d_{\mathrm{out},\ell}),\qquad
 N_{\mathrm{DoRA}}(T,r)=N_{\mathrm{LoRA}}(T,r)+\sum_{\ell\in T}d_{\mathrm{out},\ell}.
 $$
 
-其中 $\ell$ 是目标模块编号，$N$ 表示可训练参数总数。若参数上限为 $P$，以 $\delta_{\mathrm{DoRA}}\in\{0,1\}$ 表示是否启用DoRA，先扣除幅值参数，再计算还能容纳多少阶低秩参数：
+where $\ell$ is the target module index and $N$ denotes the total number of trainable parameters. If the parameter cap is $P$, with $\delta_{\mathrm{DoRA}}\in\{0,1\}$ indicating whether DoRA is enabled, first subtract the magnitude parameters, then compute how many ranks of low-rank parameters still fit:
 
 $$
 r_{\max}=\left\lfloor
@@ -68,44 +68,44 @@ r_{\max}=\left\lfloor
 \right\rfloor.
 $$
 
-$\lfloor\cdot\rfloor$ 表示向下取整；若结果小于1，预算连秩1都无法容纳。例如两个目标层的输入／输出维度分别为16／16和16／8，每增加一阶需要56个参数，DoRA另需24个幅值参数。上限248时两者都可取秩4；上限224时，LoRA可取4，DoRA只能取3。DoRA是否降低可用秩，取决于剩余预算而非方案名称。
+$\lfloor\cdot\rfloor$ denotes rounding down; if the result is less than 1, the budget cannot even fit rank 1. For example, two target layers have input/output dimensions of 16/16 and 16/8; each additional rank requires 56 parameters, and DoRA requires another 24 magnitude parameters. With a cap of 248, both can take rank 4; with a cap of 224, LoRA can take 4 while DoRA can only take 3. Whether DoRA lowers the usable rank depends on the remaining budget, not on the name of the scheme.
 
-| 目标范围 | 主要改变 | 预算变化 |
+| Target scope | Main change | Budget change |
 |:---|:---|:---|
-| 查询与值投影 | 查询和内容读取路径 | 在这三组范围中参数最少 |
-| 全部注意力投影 | 查询、键、值与输出共同适配 | 增加低秩矩阵及可能的幅值参数 |
-| 注意力与前馈投影 | 信息交互和通道变换共同适配 | 目标维度总和增大，须重新反推可用秩 |
+| Query and value projections | Query and content-reading paths | Fewest parameters among these three scopes |
+| All attention projections | Query, key, value, and output adapted together | Adds low-rank matrices and possibly magnitude parameters |
+| Attention and feed-forward projections | Information interaction and channel transform adapted together | The sum of target dimensions grows, so the usable rank must be recomputed |
 
-![LoRA目标模块范围与参数容量](../public/02_PyTorch_Algorithms/31_lora_target_scope.svg)
-## Step 3：相同秩与相同预算分别能比较什么
+![LoRA target module scope and parameter capacity](../public/02_PyTorch_Algorithms/31_lora_target_scope.svg)
+## Step 3: What the same rank and the same budget can each compare
 
-固定秩时，LoRA与rsLoRA的低秩矩阵形状相同，但缩放不同。记缩放超参数为 $\alpha>0$，增量系数为 $s$，则 $s_{\mathrm{LoRA}}=\alpha/r$，$s_{\mathrm{rsLoRA}}=\alpha/\sqrt r$。例如 $r=4$、$\alpha=8$ 时，两者分别为2与4；即使使用相同低秩矩阵，增量幅度也不同。
+With the rank fixed, the low-rank matrices of LoRA and rsLoRA have the same shape but different scaling. Let the scaling hyperparameter be $\alpha>0$ and the increment coefficient be $s$; then $s_{\mathrm{LoRA}}=\alpha/r$ and $s_{\mathrm{rsLoRA}}=\alpha/\sqrt r$. For example, with $r=4$ and $\alpha=8$, the two are 2 and 4 respectively; even with the same low-rank matrices, the increment magnitude differs.
 
-DoRA还改变有效权重的构造。记冻结基座为 $W$、低秩矩阵为 $A,B$、逐输出通道幅值为 $m$。向量二范数是各分量平方和的平方根，在这里用来计算每行权重的长度。例如权重行 $(3,4)$ 的长度为5，归一化方向为 $(0.6,0.8)$；幅值改为10时，权重变成 $(6,8)$，方向保持不变。其有效权重为
+DoRA also changes how the effective weight is constructed. Let the frozen base be $W$, the low-rank matrices be $A,B$, and the per-output-channel magnitude be $m$. The vector 2-norm is the square root of the sum of the squares of the components, used here to compute the length of each weight row. For example, the weight row $(3,4)$ has length 5 and a normalized direction of $(0.6,0.8)$; when the magnitude is changed to 10, the weight becomes $(6,8)$ and the direction stays the same. Its effective weight is
 
 $$
 W'=m\odot\frac{W+sBA}{\lVert W+sBA\rVert_{2,\mathrm{row}}}.
 $$
 
-分母按权重行计算二范数，$\odot$ 表示逐输出通道缩放；本页DoRA采用标准LoRA缩放。方向归一化与幅值学习增加了计算和状态，因此相同参数上限只能控制参数预算，不能直接控制峰值显存或更新时间。固定基座、目标范围、监督输入与更新次数后，两种比较分别回答不同问题。
+The denominator computes the 2-norm along each weight row, and $\odot$ denotes per-output-channel scaling; the DoRA on this page uses the standard LoRA scaling. Direction normalization and magnitude learning add computation and state, so the same parameter cap only controls the parameter budget and cannot directly control peak memory or update time. With the base, target scope, supervision input, and number of updates fixed, the two comparisons answer different questions.
 
-| 比较条件 | 控制了什么 | 能解释什么 | 仍需观察 |
+| Comparison condition | What is controlled | What can be explained | What still needs observation |
 |:---|:---|:---|:---|
-| 相同秩 | 低秩空间宽度一致 | 缩放或幅值参数化带来的差异 | DoRA附加参数与归一化代价 |
-| 相同参数上限 | 总可训练参数不超过同一上限 | 各方案在有限容量内的选择 | 实际秩、预算余量、显存与时间 |
-| 初始化与合并核对 | 同一基座和确定性输入 | 起点及部署前后的数值差异 | 精度、随机失活及合并误差 |
-| 任务质量比较 | 冻结评测集与训练预算 | 哪种方案更适合当前任务 | 独立指标和不同随机种子的波动 |
+| Same rank | The width of the low-rank space is identical | Differences introduced by scaling or magnitude parameterization | The extra parameters and normalization cost of DoRA |
+| Same parameter cap | The total trainable parameters do not exceed the same cap | How each scheme chooses within limited capacity | Actual rank, budget headroom, memory, and time |
+| Initialization and merge check | The same base and deterministic inputs | Differences at the starting point and before/after deployment | Precision, dropout, and merge error |
+| Task-quality comparison | A frozen evaluation set and training budget | Which scheme is more suitable for the current task | Independent metrics and variation across random seeds |
 <a id="mechanism-practice"></a>
 
-## Step 4：实现参数预算、变体规格与 rank 对齐
+## Step 4: Implement the parameter budget, variant specification, and rank alignment
 
-题目给出目标层形状与参数上限，比较相同秩和相同参数上限两种条件。骨架提供候选配置与结果结构；你将计算各层及全部目标层的适配器参数量、各变体的缩放系数，并反推预算允许的最大秩。测试检查三种变体的计算，以及未知模块、非法配置和预算不足时的处理。
+The exercises give the target layer shapes and the parameter cap, and compare the same-rank and same-parameter-cap conditions. The skeleton provides the candidate configuration and result structure; you will compute the adapter parameter count of each layer and of all target layers, the scaling coefficient of each variant, and derive the maximum rank the budget allows. The tests check the computation of the three variants and the handling of unknown modules, invalid configurations, and insufficient budgets.
 
-| TODO / 函数 | 学习者完成的机制 | 必须满足的约束 | 测试证据 |
+| TODO / function | Mechanism the learner completes | Constraint that must be satisfied | Test evidence |
 |:---|:---|:---|:---|
-| TODO 1：计算模块适配器参数<br>`count_adapter_parameters` | 按模块形状累计 LoRA / DoRA 可训练参数 | 只统计目标模块，DoRA 额外计入幅值状态 | 参数量符合公式；未知、重复或非法模块被拒绝 |
-| TODO 2：建立变体规格<br>`build_lora_variant_spec` | 计算 LoRA / rsLoRA 缩放与参数量 | rank、alpha、变体和目标模块必须有效 | 三种变体使用正确缩放并生成完整参数账本 |
-| TODO 3：反推预算允许的 rank<br>`max_rank_for_budget` | 从目标模块形状与参数上限求最大 rank | DoRA 先扣除幅值参数，结果不得超过预算 | 最大 rank 不越过预算；无法容纳 rank 1 时拒绝 |
+| TODO 1: Compute module adapter parameters<br>`count_adapter_parameters` | Accumulate the LoRA / DoRA trainable parameters by module shape | Count only target modules; DoRA additionally includes the magnitude state | The parameter count matches the formula; unknown, duplicate, or invalid modules are rejected |
+| TODO 2: Build the variant specification<br>`build_lora_variant_spec` | Compute the LoRA / rsLoRA scaling and parameter count | rank, alpha, variant, and target modules must be valid | The three variants use the correct scaling and produce a complete parameter ledger |
+| TODO 3: Derive the rank the budget allows<br>`max_rank_for_budget` | Find the maximum rank from the target module shapes and the parameter cap | DoRA subtracts the magnitude parameters first; the result must not exceed the budget | The maximum rank does not exceed the budget; reject when rank 1 cannot fit |
 
 ```python
 import math
@@ -121,7 +121,7 @@ def count_adapter_parameters(
     rank: int,
     use_dora: bool,
 ) -> int:
-    """计算目标模块上的 LoRA / DoRA 可训练参数。"""
+    """Compute the LoRA / DoRA trainable parameters on the target modules."""
     if type(rank) is not int or rank <= 0:
         raise ValueError("rank 必须为正数")
     if not target_modules:
@@ -136,9 +136,9 @@ def count_adapter_parameters(
         if any(type(dimension) is not int or dimension <= 0 for dimension in (in_features, out_features)):
             raise ValueError("模块输入和输出维度必须为正数")
         # ==========================================
-        # TODO 1：计算模块适配器参数
+        # TODO 1: Compute module adapter parameters
         # ==========================================
-        # module_params = ???  # 当前模块的整数参数量；DoRA 还包含每个输出通道的幅值状态。
+        # module_params = ???  # Integer parameter count of the current module; DoRA also includes the magnitude state of each output channel.
         raise NotImplementedError("TODO 1：计算模块适配器参数")
         adapter_params += module_params
     return adapter_params
@@ -147,7 +147,7 @@ def count_adapter_parameters(
 def build_lora_variant_spec(
     variant: Dict[str, object], module_shapes: Dict[str, tuple[int, int]]
 ) -> Dict[str, object]:
-    """生成包含缩放与参数量的统一变体规格。"""
+    """Generate a unified variant specification containing the scaling and parameter count."""
     rank = variant["rank"]
     alpha = float(variant["alpha"])
     variant_type = str(variant.get("variant", "lora")).lower()
@@ -157,10 +157,10 @@ def build_lora_variant_spec(
     if type(rank) is not int or rank <= 0 or not math.isfinite(alpha) or alpha <= 0 or not target_modules:
         raise ValueError("rank、alpha 必须为正数且 target_modules 不能为空")
     # ==========================================
-    # TODO 2：建立变体规格
+    # TODO 2: Build the variant specification
     # ==========================================
-    # scaling = ???  # 正标量；按变体定义保持 rank 缩放语义。
-    # trainable_params = ???  # 所有目标模块的适配器参数总量。
+    # scaling = ???  # Positive scalar; preserve the rank-scaling semantics as defined by the variant.
+    # trainable_params = ???  # Total adapter parameter count of all target modules.
     raise NotImplementedError("TODO 2：建立变体规格")
     return {**variant, "rank": rank, "alpha": alpha, "variant": variant_type, "target_modules": target_modules, "scaling": scaling, "trainable_params": trainable_params}
 
@@ -171,7 +171,7 @@ def max_rank_for_budget(
     max_trainable_params: int,
     use_dora: bool,
 ) -> Dict[str, object]:
-    """在固定参数上限内求目标模块可使用的最大 rank。"""
+    """Find the maximum rank usable by the target modules within a fixed parameter cap."""
     if type(max_trainable_params) is not int or max_trainable_params <= 0 or not target_modules:
         raise ValueError("参数上限必须为正数且 target_modules 不能为空")
     if len(set(target_modules)) != len(target_modules):
@@ -184,9 +184,9 @@ def max_rank_for_budget(
     rank_unit = sum(sum(module_shapes[name]) for name in target_modules)
     fixed_params = sum(module_shapes[name][1] for name in target_modules) if use_dora else 0
     # ==========================================
-    # TODO 3：反推预算允许的 rank
+    # TODO 3: Derive the rank the budget allows
     # ==========================================
-    # max_rank = ???  # 整数；先扣除固定状态，再按每阶增量容量取整。
+    # max_rank = ???  # Integer; subtract the fixed state first, then round down by the per-rank increment capacity.
     raise NotImplementedError("TODO 3：反推预算允许的 rank")
     if max_rank < 1:
         return {"max_rank": 0, "trainable_params": 0, "decision": "reject"}
@@ -194,14 +194,14 @@ def max_rank_for_budget(
     return {"max_rank": max_rank, "trainable_params": trainable_params, "decision": "accept"}
 ```
 
-## 测试
+## Test
 
-运行下方 CPU 机制测试，检查参数账本、变体缩放和固定预算下的 rank 对齐。
+Run the CPU mechanism tests below to check the parameter ledger, variant scaling, and rank alignment under a fixed budget.
 
 
 ```python
 def test_parameter_budget_and_scaling() -> None:
-    """模块形状、DoRA magnitude 与缩放规则应显式进入规格。"""
+    """Module shapes, DoRA magnitude, and scaling rules should explicitly enter the specification."""
     shapes = {"q_proj": (16, 16), "v_proj": (16, 8)}
     assert count_adapter_parameters(shapes, ["q_proj", "v_proj"], 4, False) == 224
     assert count_adapter_parameters(shapes, ["q_proj", "v_proj"], 4, True) == 248
@@ -212,7 +212,7 @@ def test_parameter_budget_and_scaling() -> None:
 
 
 def test_budget_aligned_rank() -> None:
-    """DoRA 固定幅值状态会占用预算；预算余量不足时最大 rank 才会下降。"""
+    """DoRA's fixed magnitude state consumes budget; the maximum rank only drops when the budget headroom is insufficient."""
     shapes = {"q_proj": (16, 16), "v_proj": (16, 8)}
     lora = max_rank_for_budget(shapes, ["q_proj", "v_proj"], 248, use_dora=False)
     dora = max_rank_for_budget(shapes, ["q_proj", "v_proj"], 248, use_dora=True)
@@ -225,7 +225,7 @@ def test_budget_aligned_rank() -> None:
 
 
 def _assert_raises(error_type, fn) -> None:
-    """断言调用抛出指定异常。"""
+    """Assert that the call raises the specified exception."""
     try:
         fn()
     except error_type:
@@ -234,7 +234,7 @@ def _assert_raises(error_type, fn) -> None:
 
 
 def test_invalid_variant_inputs() -> None:
-    """非法 rank、目标模块和变体名必须被拒绝。"""
+    """Invalid rank, target modules, and variant names must be rejected."""
     shapes = {"q_proj": (16, 16)}
     _assert_raises(ValueError, lambda: count_adapter_parameters(shapes, ["q_proj"], 0, False))
     _assert_raises(KeyError, lambda: count_adapter_parameters(shapes, ["k_proj"], 4, False))
@@ -247,7 +247,7 @@ def test_invalid_variant_inputs() -> None:
 
 
 def test_insufficient_budget() -> None:
-    """连 rank=1 都无法容纳时，应返回可解释的拒绝结果。"""
+    """When even rank=1 cannot fit, an explainable rejection result should be returned."""
     shapes = {"q_proj": (16, 16)}
     result = max_rank_for_budget(shapes, ["q_proj"], 31, use_dora=False)
     assert result == {"max_rank": 0, "trainable_params": 0, "decision": "reject"}
@@ -255,7 +255,7 @@ def test_insufficient_budget() -> None:
 
 
 def test_integer_and_finite_configuration():
-    """拒绝小数或布尔秩、非整数预算、非有限缩放和非法形状。"""
+    """Reject fractional or boolean ranks, non-integer budgets, non-finite scaling, and invalid shapes."""
     shapes = {"q_proj": (16, 16)}
     base = {"variant": "lora", "rank": 4, "alpha": 8, "target_modules": ["q_proj"]}
     for rank in (1.5, True, "4"):
@@ -270,7 +270,7 @@ def test_integer_and_finite_configuration():
 
 
 def test_budget_maximality():
-    """返回秩能装入预算，而再增加一阶必定越界。"""
+    """The returned rank fits the budget, while one more rank must exceed it."""
     shapes = {"q_proj": (16, 16), "v_proj": (16, 8)}
     for budget in (1, 55, 56, 79, 80, 224, 248, 1000):
         for use_dora in (False, True):
@@ -297,15 +297,15 @@ print("PASSED: LoRA变体缩放、参数预算及最大可用秩核对通过。"
 
 🛑 **STOP HERE** 🛑
 <br><br><br><br><br><br><br><br><br><br>
-> 请先尝试自己完成代码并跑通测试。<br>
-> 如果遇到困难没有思路，可以向下滚动查看参考答案。
+> Try to complete the code yourself and get the tests passing first.<br>
+> If you encounter difficulties and have no idea, you can scroll down to view the reference answer.
 <br><br><br><br><br><br><br><br><br><br>
 
 ---
 
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 
 ```python
@@ -315,7 +315,7 @@ def count_adapter_parameters(
     rank: int,
     use_dora: bool,
 ) -> int:
-    """计算目标模块上的 LoRA / DoRA 可训练参数。"""
+    """Compute the LoRA / DoRA trainable parameters on the target modules."""
     if type(rank) is not int or rank <= 0:
         raise ValueError("rank 必须为正数")
     if not target_modules:
@@ -329,7 +329,7 @@ def count_adapter_parameters(
         in_features, out_features = module_shapes[name]
         if any(type(dimension) is not int or dimension <= 0 for dimension in (in_features, out_features)):
             raise ValueError("模块输入和输出维度必须为正数")
-        # TODO 1：计算模块适配器参数
+        # TODO 1: Compute module adapter parameters
         module_params = rank * (in_features + out_features) + (out_features if use_dora else 0)
         adapter_params += module_params
     return adapter_params
@@ -338,7 +338,7 @@ def count_adapter_parameters(
 def build_lora_variant_spec(
     variant: Dict[str, object], module_shapes: Dict[str, tuple[int, int]]
 ) -> Dict[str, object]:
-    """生成包含缩放与参数量的统一变体规格。"""
+    """Generate a unified variant specification containing the scaling and parameter count."""
     rank = variant["rank"]
     alpha = float(variant["alpha"])
     variant_type = str(variant.get("variant", "lora")).lower()
@@ -347,7 +347,7 @@ def build_lora_variant_spec(
         raise ValueError(f"未知 LoRA 变体：{variant_type}")
     if type(rank) is not int or rank <= 0 or not math.isfinite(alpha) or alpha <= 0 or not target_modules:
         raise ValueError("rank、alpha 必须为正数且 target_modules 不能为空")
-    # TODO 2：建立变体规格
+    # TODO 2: Build the variant specification
     scaling = alpha / math.sqrt(rank) if variant_type == "rslora" else alpha / rank
     trainable_params = count_adapter_parameters(module_shapes, target_modules, rank, use_dora=variant_type == "dora")
     return {**variant, "rank": rank, "alpha": alpha, "variant": variant_type, "target_modules": target_modules, "scaling": scaling, "trainable_params": trainable_params}
@@ -359,7 +359,7 @@ def max_rank_for_budget(
     max_trainable_params: int,
     use_dora: bool,
 ) -> Dict[str, object]:
-    """在固定参数上限内求目标模块可使用的最大 rank。"""
+    """Find the maximum rank usable by the target modules within a fixed parameter cap."""
     if type(max_trainable_params) is not int or max_trainable_params <= 0 or not target_modules:
         raise ValueError("参数上限必须为正数且 target_modules 不能为空")
     if len(set(target_modules)) != len(target_modules):
@@ -371,7 +371,7 @@ def max_rank_for_budget(
             raise ValueError("模块输入和输出维度必须为正数")
     rank_unit = sum(sum(module_shapes[name]) for name in target_modules)
     fixed_params = sum(module_shapes[name][1] for name in target_modules) if use_dora else 0
-    # TODO 3：反推预算允许的rank
+    # TODO 3: Derive the rank the budget allows
     max_rank = (max_trainable_params - fixed_params) // rank_unit
     if max_rank < 1:
         return {"max_rank": 0, "trainable_params": 0, "decision": "reject"}
@@ -379,34 +379,34 @@ def max_rank_for_budget(
     return {"max_rank": max_rank, "trainable_params": trainable_params, "decision": "accept"}
 ```
 
-### 解析
+### Analysis
 
-#### TODO 1：计算模块适配器参数
+#### TODO 1: Compute module adapter parameters
 
-- 每个目标层有两组低秩矩阵；DoRA另有逐输出通道的幅值参数。重复目标会重复计账，因此先由骨架检查模块身份与维度。
-- 答案按层求出参数量再累计。参数测试比较LoRA与DoRA，非法配置测试覆盖未知、重复、空目标和非整数形状。
+- Each target layer has two sets of low-rank matrices; DoRA also has a per-output-channel magnitude parameter. Duplicate targets would be counted twice, so the skeleton first checks module identity and dimensions.
+- The answer computes the parameter count per layer and then accumulates it. The parameter test compares LoRA and DoRA, and the invalid-configuration tests cover unknown, duplicate, and empty targets as well as non-integer shapes.
 
-#### TODO 2：建立变体规格
+#### TODO 2: Build the variant specification
 
-- rsLoRA改变的是缩放随秩变化的规则，矩阵参数量与相同秩的LoRA一致；DoRA使用标准缩放，但须计入幅值参数。
-- 答案分别计算缩放和目标模块总参数量。规格测试核对数值；新增输入测试拒绝小数秩和非有限缩放，避免静默截断后返回自相矛盾的规格。
+- What rsLoRA changes is the rule by which scaling varies with rank; its matrix parameter count is the same as that of LoRA at the same rank; DoRA uses the standard scaling but must include the magnitude parameters.
+- The answer computes the scaling and the total parameter count of the target modules separately. The specification test checks the values; the added-input tests reject fractional ranks and non-finite scaling, avoiding a self-contradictory specification returned after silent truncation.
 
-#### TODO 3：反推预算允许的秩
+#### TODO 3: Derive the rank the budget allows
 
-- 可训练预算先扣除固定幅值参数，再除以每增加一阶所需的参数量并向下取整。余量不足以容纳一阶时拒绝。
-- 答案求最大整数秩。`test_budget_maximality` 同时验证当前秩不超预算、再加一阶必定超限；边界测试说明DoRA的幅值参数既可能降低可用秩，也可能被预算余量容纳。
+- The trainable budget first subtracts the fixed magnitude parameters, then divides by the parameter count required for each additional rank and rounds down. Reject when the headroom is insufficient to fit one rank.
+- The answer finds the maximum integer rank. `test_budget_maximality` simultaneously verifies that the current rank does not exceed the budget and that one more rank necessarily exceeds it; the boundary test shows that DoRA's magnitude parameters may either lower the usable rank or be absorbed by the budget headroom.
 <a id="framework-check"></a>
 
-## 框架一致性核对（可选）
+## Framework Consistency Check (Optional)
 
-使用相同的微型 Llama 配置、目标模块、秩和缩放参数，比较 Step 4 理论计算与 PEFT 的 LoRA、rsLoRA、DoRA 状态。
+Using the same miniature Llama configuration, target modules, rank, and scaling parameters, compare the Step 4 theoretical computation with PEFT's LoRA, rsLoRA, and DoRA state.
 
-| 核对对象 | Step 4 教学实现 | 成熟框架 CPU 路径 | 共同输入与通过条件 |
+| Check object | Step 4 teaching implementation | Mature framework CPU path | Shared input and pass condition |
 | --- | --- | --- | --- |
-| LoRA 缩放 | $\alpha/r$ | `LoraConfig(r, lora_alpha)` | 目标投影的缩放值等于理论值 |
-| rsLoRA 缩放 | $\alpha/\sqrt r$ | `use_rslora=True` | 目标投影的缩放值等于理论值 |
-| DoRA 状态 | 每个目标模块增加 $d_{out}$ 个幅值参数 | `use_dora=True` | 幅值参数存在，且可训练参数量符合预算 |
-| 参数量 | 仅统计目标模块的可训练适配器参数 | `requires_grad=True` 参数总量 | 理论规格与实际可训练数相同；预算反推秩的DoRA注入后也不超上限 |
+| LoRA scaling | $\alpha/r$ | `LoraConfig(r, lora_alpha)` | The scaling value of the target projection equals the theoretical value |
+| rsLoRA scaling | $\alpha/\sqrt r$ | `use_rslora=True` | The scaling value of the target projection equals the theoretical value |
+| DoRA state | Each target module adds $d_{out}$ magnitude parameters | `use_dora=True` | The magnitude parameters exist, and the trainable parameter count matches the budget |
+| Parameter count | Counts only the trainable adapter parameters of the target modules | Total parameters with `requires_grad=True` | The theoretical specification equals the actual trainable count; the DoRA injected with the budget-derived rank also stays within the cap |
 
 ```python
 from importlib.metadata import version
@@ -421,12 +421,12 @@ except ImportError:
     }
 else:
     def check_peft_lora_variant_conformance():
-        """核对 PEFT 三种适配器的缩放规则与参数预算。"""
+        """Check the scaling rules and parameter budgets of the three PEFT adapters."""
         rank, alpha, hidden_size = 4, 8, 16
         target_modules = ["q_proj", "v_proj"]
 
         def build_variant(adapter_rank=rank, **kwargs):
-            """创建随机微型基座并注入指定变体。"""
+            """Create a random miniature base and inject the specified variant."""
             config = LlamaConfig(
                 vocab_size=32, hidden_size=hidden_size, intermediate_size=32,
                 num_hidden_layers=1, num_attention_heads=2,
@@ -443,15 +443,15 @@ else:
         dora = build_variant(use_dora=True)
 
         def trainable_count(model):
-            """读取框架实际训练的参数数目。"""
+            """Read the number of parameters the framework actually trains."""
             return sum(parameter.numel() for parameter in model.parameters() if parameter.requires_grad)
 
         def q_scaling(model):
-            """读取已注入投影的实际缩放。"""
+            """Read the actual scaling of the injected projection."""
             projection = model.base_model.model.model.layers[0].self_attn.q_proj
             return float(projection.scaling["default"])
 
-        # q_proj 与 v_proj 是两个同形目标模块，预算需要同时计入两组 A/B。
+        # q_proj and v_proj are two target modules of the same shape; the budget must count both sets of A/B at once.
         shapes = {name: (hidden_size, hidden_size) for name in target_modules}
         specs = {
             name: build_lora_variant_spec({
@@ -499,56 +499,56 @@ framework_check
 
 <a id="gpu-experiment"></a>
 
-## Step 5：可选 GPU 实验——真实模型变体路径与预算对齐
+## Step 5: Optional GPU experiment — real-model variant paths and budget alignment
 
-CPU 题目确认缩放、参数账本和参数上限允许的 rank；GPU 实验固定真实模型、目标模块和监督输入，先在相同 rank 下比较 LoRA、rsLoRA、DoRA，再加入不超过同一参数上限的 DoRA 候选。每个候选单独记录检查结果、失败项和决策。
+The CPU exercises confirm the scaling, the parameter ledger, and the rank allowed by the parameter cap; the GPU experiment fixes a real model, target modules, and supervision input, first compares LoRA, rsLoRA, and DoRA at the same rank, then adds a DoRA candidate that does not exceed the same parameter cap. Each candidate records its check results, failed items, and decision separately.
 
-| 学习问题 | CPU 已确认 | GPU 要确认与后续使用 |
+| Learning question | Already confirmed on CPU | To confirm on GPU and use later |
 |:---|:---|:---|
-| 变体参数化与预算对齐是否进入真实训练路径 | 缩放公式、目标模块参数量、DoRA 幅值状态和最大 rank | PEFT 配置、实际可训练参数、短程梯度与损失、更新时间、峰值显存和 merge 等价性；质量排序交给 63 节项目 |
+| Whether variant parameterization and budget alignment enter the real training path | Scaling formulas, target module parameter count, DoRA magnitude state, and maximum rank | PEFT configuration, actual trainable parameters, short-range gradients and loss, update time, peak memory, and merge equivalence; quality ranking is left to the project in section 63 |
 
-### 5.1 环境与固定工作负载
+### 5.1 Environment and fixed workload
 
-本实验复用 [`PT-SFT-CUDA`](../gpu_environment_assets.md#pt-sft-cuda)，不新增环境。首次运行先完成[后训练实验 Quickstart](../topic_discussion/post_training_optimization/quickstart.md#pt-sft-cuda-quickstart)；已有环境只需通过 Profile 预检，并从同一解释器启动 JupyterLab。页面、工作负载和结果状态见[后训练优化实验资产表](../topic_discussion/post_training_optimization/experiment_assets.md)。
+This experiment reuses [`PT-SFT-CUDA`](../gpu_environment_assets.md#pt-sft-cuda) and does not add a new environment. On the first run, complete the [post-training experiment Quickstart](../topic_discussion/post_training_optimization/quickstart.md#pt-sft-cuda-quickstart) first; an existing environment only needs to pass the Profile preflight, and JupyterLab should be started from the same interpreter. For the page, workload, and result status, see the [post-training optimization experiment asset table](../topic_discussion/post_training_optimization/experiment_assets.md).
 
-| 配置层 | 本节固定条件 | 修改规则 |
+| Configuration layer | Fixed condition in this section | Modification rule |
 |:---|:---|:---|
-| 运行环境 | `PT-SFT-CUDA`；单张 NVIDIA GPU | 预检失败时停止实验；实测峰值显存见 5.4 |
-| 模型 / 数据来源 | `Qwen/Qwen2.5-0.5B`；两条内置监督样本 | 自动固定模型 commit；不下载数据集 |
-| 固定 rank 矩阵 | LoRA / rsLoRA / DoRA，均使用 rank 8、alpha 16 | 用于隔离缩放与参数化差异 |
-| 固定预算矩阵 | 以 LoRA rank 8 的参数量为上限，反推 DoRA rank | 改变目标模块或参数上限后递增 workload version |
-| 工作负载 | `q_proj + v_proj`；长度 128；5 次更新 | 模型、输入、dtype、学习率和随机种子保持一致 |
-| 测量方法 | 配置缩放、参数 / adapter 字节、loss / 梯度有限性、更新时间、峰值显存、合并前后输出差异 | 不把短程 loss 变化解释为任务质量 |
-| 结果资产 | `benchmarks/results/pt_lora_variants/pt-lora-variants_<run_label>.json` | 正式复测使用唯一标签并保留旧结果 |
+| Runtime environment | `PT-SFT-CUDA`; a single NVIDIA GPU | Stop the experiment if the preflight fails; measured peak memory is in 5.4 |
+| Model / data source | `Qwen/Qwen2.5-0.5B`; two built-in supervision samples | The model commit is pinned automatically; no dataset is downloaded |
+| Fixed-rank matrix | LoRA / rsLoRA / DoRA, all using rank 8 and alpha 16 | Used to isolate scaling and parameterization differences |
+| Fixed-budget matrix | Uses the parameter count of LoRA rank 8 as the cap and derives the DoRA rank | Increment the workload version after changing the target modules or the parameter cap |
+| Workload | `q_proj + v_proj`; length 128; 5 updates | Model, input, dtype, learning rate, and random seed stay identical |
+| Measurement method | Scaling configuration, parameter / adapter bytes, loss / gradient finiteness, update time, peak memory, output difference before and after merge | Do not interpret short-range loss changes as task quality |
+| Result artifact | `benchmarks/results/pt_lora_variants/pt-lora-variants_<run_label>.json` | Formal re-runs use a unique label and keep old results |
 
 ```python
-# 学习者入口：普通复测通常只修改这两项。
-RUN_MODE = "dry_run"  # 默认值 dry_run；改为 real_gpu 才执行真实 LoRA 变体矩阵。
-RUN_LABEL = "default"  # 默认值 default；正式复测改为唯一标签，避免覆盖旧结果。
+# Learner entry point: regular re-runs usually change only these two items.
+RUN_MODE = "dry_run"  # Default dry_run; change to real_gpu to execute the real LoRA variant matrix.
+RUN_LABEL = "default"  # Default default; formal re-runs use a unique label to avoid overwriting old results.
 
-ENVIRONMENT_PROFILE = "PT-SFT-CUDA"  # 默认值 PT-SFT-CUDA；运行前必须通过同名 Profile 预检。
-MODEL_ID = "Qwen/Qwen2.5-0.5B"  # 默认基础模型；更换模型后不得与旧结果直接合并。
-MODEL_REVISION = "main"  # 默认 main；5.2 自动解析并记录实际模型 commit。
-WORKLOAD_ID = "pt-lora-variants"  # 固定工作负载身份；不随运行标签变化。
-WORKLOAD_VERSION = "v3"  # v3 为每个候选记录逐项检查、失败原因与决策。
-MAX_LENGTH = 128  # 默认值 128 token；增大会提高激活占用和更新时间。
-FIXED_RANK = 8  # 默认值 8；固定 rank 矩阵中的共同 rank。
-LORA_ALPHA = 16  # 默认值 16；固定三种变体的 alpha。
-UPDATE_STEPS = 5  # 默认值 5；用于检查短程数值与资源，不代表模型收敛。
-LEARNING_RATE = 1e-3  # 默认值 1e-3；所有候选使用相同短程学习率。
-MIN_OUTPUT_COSINE = 0.999  # 默认值 0.999；约束初始与合并前后的完整 logits 方向一致性。
-MIN_OUTPUT_TOP1_AGREEMENT = 0.98  # 默认值 0.98；约束逐位置贪心预测一致率。
-MAX_OUTPUT_LOSS_DIFF = 0.02  # 默认值 0.02；约束同一监督批次上的 loss 绝对差。
-SEED = 42  # 默认值 42；固定初始化、输入和候选对照。
-LOCAL_FILES_ONLY = False  # 默认值 False；已缓存相同 commit 且离线运行时改为 True。
-TARGET_MODULES = ["q_proj", "v_proj"]  # 固定 q/v，避免与 14 节的挂载范围实验重复。
+ENVIRONMENT_PROFILE = "PT-SFT-CUDA"  # Default PT-SFT-CUDA; the same-named Profile preflight must pass before running.
+MODEL_ID = "Qwen/Qwen2.5-0.5B"  # Default base model; after changing the model, results must not be merged directly with old ones.
+MODEL_REVISION = "main"  # Default main; 5.2 resolves and records the actual model commit automatically.
+WORKLOAD_ID = "pt-lora-variants"  # Fixed workload identity; does not change with the run label.
+WORKLOAD_VERSION = "v3"  # v3 records per-item checks, failure reasons, and decisions for each candidate.
+MAX_LENGTH = 128  # Default 128 tokens; increasing it raises activation usage and update time.
+FIXED_RANK = 8  # Default 8; the shared rank in the fixed-rank matrix.
+LORA_ALPHA = 16  # Default 16; fixes the alpha of the three variants.
+UPDATE_STEPS = 5  # Default 5; used to check short-range numerics and resources, not to indicate model convergence.
+LEARNING_RATE = 1e-3  # Default 1e-3; all candidates use the same short-range learning rate.
+MIN_OUTPUT_COSINE = 0.999  # Default 0.999; constrains the direction consistency of the full logits initially and before/after merge.
+MIN_OUTPUT_TOP1_AGREEMENT = 0.98  # Default 0.98; constrains the per-position greedy-prediction agreement rate.
+MAX_OUTPUT_LOSS_DIFF = 0.02  # Default 0.02; constrains the absolute loss difference on the same supervision batch.
+SEED = 42  # Default 42; fixes initialization, input, and candidate comparison.
+LOCAL_FILES_ONLY = False  # Default False; change to True when the same commit is cached and running offline.
+TARGET_MODULES = ["q_proj", "v_proj"]  # Fixes q/v to avoid duplicating the target-scope experiment in section 14.
 OUTPUT_RELATIVE_PATH = f"benchmarks/results/pt_lora_variants/{WORKLOAD_ID}_{RUN_LABEL}.json"
 
 ```
 
-### 5.2 执行双口径变体矩阵并保存 JSON
+### 5.2 Execute the dual-criteria variant matrix and save JSON
 
-5.2 从同一模型 commit 构造监督输入，先读取真实 q/v 模块形状，再生成三个固定 rank 候选和一个参数上限对齐的 DoRA 候选。每个候选从相同基座重新加载，依次检查初始输出、短程更新、合并输出和参数上限，并写入 `checks`、`failed_checks` 与候选决策。
+5.2 constructs supervision input from the same model commit, first reads the real q/v module shapes, then generates three fixed-rank candidates and one DoRA candidate aligned to the parameter cap. Each candidate is reloaded from the same base, and the initial output, short-range updates, merged output, and parameter cap are checked in turn, with `checks`, `failed_checks`, and the candidate decision written out.
 
 ```python
 import gc
@@ -721,9 +721,9 @@ print(f"结果已保存：{OUTPUT_PATH}")
 
 ```
 
-### 5.3 读取双口径候选矩阵
+### 5.3 Read the dual-criteria candidate matrix
 
-先检查失败阶段和模型 commit，再核对参数上限、实际 rank、PEFT scaling、短程更新资源、合并误差以及每个候选的 `checks`、`failed_checks` 和 `decision`。
+First check the failure stage and model commit, then verify the parameter cap, actual rank, PEFT scaling, short-range update resources, merge error, and each candidate's `checks`, `failed_checks`, and `decision`.
 
 ```python
 import json
@@ -738,22 +738,22 @@ else:
 
 ```
 
-### 5.4 解释变体、预算与资源证据
+### 5.4 Interpret the variant, budget, and resource evidence
 
-先检查 `failure`、模型 commit 和参数上限；确认候选来自同一基座与输入后，再比较固定 rank 与固定参数上限两组证据。`rtx5070ti_lora_variants_v3` 已记录候选级 `checks`、`failed_checks` 和 `decision`，可以直接定位未通过的机制条件。
+First check `failure`, the model commit, and the parameter cap; after confirming that the candidates come from the same base and input, compare the two sets of evidence: fixed rank and fixed parameter cap. `rtx5070ti_lora_variants_v3` already records candidate-level `checks`, `failed_checks`, and `decision`, so you can locate the mechanism conditions that did not pass directly.
 
-| 观察项 | 读取字段 | 当前结果 | 解释与动作 |
+| Observation | Field to read | Current result | Interpretation and action |
 |:---|:---|:---|:---|
-| 运行与比较条件 | `failure`、model commit、target modules、roles | 无失败；四候选复用 q/v 模块、固定输入与模型 commit | 固定 rank 与固定参数上限两组结果可比较 |
-| 机制与路径 | variant、rank、`actual_scaling`、`checks` | LoRA / rsLoRA rank 8；DoRA rank 8 / 7；四组均保持基座冻结且 loss、梯度有限 | 变体、缩放与参数预算路径正确 |
-| 数值与等价性 | `initial_agreement`、`merge_agreement`、`failed_checks` | 前三组通过；`dora_r7` 合并余弦为 0.99839，低于 0.999 | 固定预算 DoRA 未通过 `merged_output_equivalent`，不能直接采用 |
-| 资源与性能 | `trainable_params`、更新时间、峰值显存 | 0.50M–0.57M；中位更新 38.3–50.8 ms；最高峰值分配约 1.97 GiB | DoRA 增加幅值参数与更新时间，本轮显存差异较小 |
-| 证据与决策 | `evidence_level`、候选 `decision`、整体 `decision` | 三组 `accept_candidate`，`dora_r7` 为 `tune_candidate`；整体为 `tune` | 保留前三组机制证据；调整固定预算 DoRA 的 rank、精度或合并阈值后复测 |
-## 相关阅读
+| Run and comparison conditions | `failure`, model commit, target modules, roles | No failures; the four candidates reuse the q/v modules, the fixed input, and the model commit | The two sets of results, fixed rank and fixed parameter cap, are comparable |
+| Mechanism and path | variant, rank, `actual_scaling`, `checks` | LoRA / rsLoRA rank 8; DoRA rank 8 / 7; all four keep the base frozen and have finite loss and gradients | The variant, scaling, and parameter-budget paths are correct |
+| Numerics and equivalence | `initial_agreement`, `merge_agreement`, `failed_checks` | The first three pass; the merge cosine of `dora_r7` is 0.99839, below 0.999 | The fixed-budget DoRA fails `merged_output_equivalent` and cannot be adopted directly |
+| Resources and performance | `trainable_params`, update time, peak memory | 0.50M–0.57M; median update 38.3–50.8 ms; highest peak allocation about 1.97 GiB | DoRA adds magnitude parameters and update time; the memory difference is small in this round |
+| Evidence and decision | `evidence_level`, candidate `decision`, overall `decision` | Three are `accept_candidate`, `dora_r7` is `tune_candidate`; the overall decision is `tune` | Keep the mechanism evidence of the first three; adjust the rank, precision, or merge threshold of the fixed-budget DoRA and re-measure |
+## Related Reading
 
-完成变体规格和比较指标后，可以继续阅读 LoRA 原论文、PEFT 实现和项目基准，核对方案是否适合具体训练预算。
+After completing the variant specifications and comparison metrics, you can continue with the original LoRA paper, the PEFT implementation, and the project benchmarks to check whether a scheme suits a specific training budget.
 
-- [LoRA 原论文：Low-Rank Adaptation of Large Language Models](https://arxiv.org/abs/2106.09685)
-- [Hugging Face PEFT 官方仓库](https://github.com/huggingface/peft)
-- [63. LoRA Variants Benchmark | LoRA 变体基准对比](./63_LoRA_Variants_Benchmark.md)
-- [65. QLoRA Selection Project | QLoRA 方案选择项目](./65_QLoRA_Selection_Project.md)
+- [The original LoRA paper: Low-Rank Adaptation of Large Language Models](https://arxiv.org/abs/2106.09685)
+- [Hugging Face PEFT official repository](https://github.com/huggingface/peft)
+- [63. LoRA Variant Benchmark Comparison](./63_LoRA_Variants_Benchmark.md)
+- [65. QLoRA Selection Project](./65_QLoRA_Selection_Project.md)

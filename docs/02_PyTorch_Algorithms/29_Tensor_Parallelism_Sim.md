@@ -1,6 +1,6 @@
 # 29. Tensor Parallelism Sim | Tensor 并行模拟
 
-**难度：** Hard | **环境：** CPU-first | **标签：** `并行通信`, `Tensor Parallelism`, `通信` | **目标人群：** 并行通信学习者
+**Difficulty:** Hard | **Environment:** CPU-first | **Tags:** `parallel communication`, `Tensor Parallelism`, `communication` | **Audience:** learners of parallel communication
 
 > 🚀 **云端运行环境**
 >
@@ -12,70 +12,70 @@
 
 ---
 
-## 本节导读
+## Section Guide
 
-当单个 Linear 的权重、计算或中间激活无法由一张设备高效承载时，可以沿张量维度把同一层拆到多个 rank 上共同计算。Tensor Parallelism（TP）因此既用于 MLP，也用于 Attention 的投影层。
+When the weights, computation, or intermediate activations of a single Linear cannot be efficiently carried by one device, the same layer can be split along the tensor dimension onto multiple ranks and computed jointly. Tensor Parallelism (TP) is therefore used both for the MLP and for the projection layers of Attention.
 
-TP 的核心不是孤立地切开矩阵，而是让相邻算子的布局连续：Column Parallel 产生的特征或 Head 分片，应尽量由后续算子直接消费；Row Parallel 再在需要完整输出的位置归约。本节先建立 Column / Row 的共同模型，再比较 MLP 配对路径与 Attention 的 Q/K/V、输出投影及 KV Head 映射。
+The core of TP is not to cut the matrix apart in isolation, but to keep the layout of adjacent operators continuous: the feature or head shards produced by Column Parallel should be consumed directly by the subsequent operator as far as possible; Row Parallel then reduces at the position where a complete output is needed. This section first builds the common Column / Row model, then compares the paired MLP path with Attention's Q/K/V, output projection, and KV head mapping.
 
-**关键词：** `Tensor Parallelism`, `Column Parallel`, `Row Parallel`
-
----
-
-## 前置阅读
-
-**导语：** 先用并行策略决策框架识别张量切分解决的问题；ZeRO 与 Pipeline 是并列比较项，不是学习本节的必经前置。
-
-- [P1: 26. Parallel Strategy Decision Framework | 并行策略决策框架](../01_Hardware_Math_and_Systems/26_Parallel_Strategy_Decision_Framework.md)
-
+**Keywords:** `Tensor Parallelism`, `Column Parallel`, `Row Parallel`
 
 ---
-### Step 1：理解 Column / Row 两种张量布局
 
-假设输入 $X$ 形状为 `(batch, in_dim)`，权重 $A$ 形状为 `(in_dim, out_dim)`，经过线性层变为 $Y = XA$，形状 `(batch, out_dim)`。
+## Prerequisite Reading
 
-> **Column Parallel（列切分）：切分 $A$ 的列，即输出维度**
-> $A=[A_0,A_1]$ 后，各 rank 计算 $Y_i=XA_i$，得到输出特征分片。若下游需要完整 $Y$，再 All-Gather 拼接；若下游正好接受相同分片布局，则可以先不聚合。
+**Introduction:** First use the parallel strategy decision framework to identify the problem that tensor sharding solves; ZeRO and Pipeline are side-by-side comparison items, not required prerequisites for this section.
 
-> **Row Parallel（行切分）：切分 $A$ 的行，即输入维度**
-> 输入也要按同一范围切为 $X_i$。各 rank 计算局部部分和 $Y_i=X_iA_i$；完整输出为 $Y=\sum_iY_i$，因此末端需要 All-Reduce（Sum）。
+- [P1: 26. Parallel Strategy Decision Framework](../01_Hardware_Math_and_Systems/26_Parallel_Strategy_Decision_Framework.md)
 
-两种布局在 MLP 中通常成对出现：扩维层采用 Column Parallel，激活保持分片，缩维层采用匹配的 Row Parallel；这样中间 activation 不需要先拼成完整张量再重新切分。
 
-![Tensor Parallelism：权重切分决定通信位置](../public/02_PyTorch_Algorithms/29_tensor_parallel_split.svg)
+---
+### Step 1: Understand the two tensor layouts, Column / Row
 
-### Step 2：在 MLP 与 Attention 中保持布局连续
+Assume the input $X$ has shape `(batch, in_dim)` and the weight $A$ has shape `(in_dim, out_dim)`; after the linear layer it becomes $Y = XA$, with shape `(batch, out_dim)`.
 
-在两层前馈网络 $Y=\operatorname{act}(XW_1)W_2$ 中，将 $W_1$ 按列切分会产生 hidden 分片 $H_i$；把 $W_2$ 按行切分后，rank $i$ 正好可以消费同一范围的 $H_i$。Attention 采用相同思想：Q/K/V 投影通常沿输出维按 Head 切分，各 rank 完成本地 Attention，输出投影再沿输入维切分并归约。
+> **Column Parallel (column sharding): shard the columns of $A$, that is, the output dimension**
+> After $A=[A_0,A_1]$, each rank computes $Y_i=XA_i$ and obtains an output feature shard. If downstream needs the complete $Y$, concatenate the shards with All-Gather; if downstream happens to accept the same shard layout, aggregation can be skipped for now.
 
-这里的重点是**布局连续性**：如果中途恢复完整激活，虽然数值正确，却会增加一次传输。对于 GQA，Query Head 通常需要能被 TP degree 整除；KV Head 可以均匀分片时优先分片，数量少于 TP rank 时则可能复制。复制能满足映射约束，却会增加 KV 状态占用。TP 切 Head / 特征维，不等同于切序列长度的 Context Parallelism。
+> **Row Parallel (row sharding): shard the rows of $A$, that is, the input dimension**
+> The input must also be sharded into $X_i$ over the same range. Each rank computes the local partial sum $Y_i=X_iA_i$; the complete output is $Y=\sum_iY_i$, so an All-Reduce (Sum) is required at the end.
 
-![Tensor Parallelism：切分方向决定通信算子](../public/02_PyTorch_Algorithms/29_tensor_parallel_communication.svg)
+The two layouts usually appear in pairs in an MLP: the expansion layer uses Column Parallel, the activation stays sharded, and the reduction layer uses a matching Row Parallel; this way the intermediate activation does not need to be concatenated into a complete tensor and then sharded again.
 
-### Step 3：比较布局收益与 collective 代价
-Tensor Parallel 降低每卡持有的权重与单层计算量，但在 layer 内引入高频 collective。是否值得使用，要同时看布局是否连续、payload 是否落在关键路径，以及互联能否承受这些重复同步。
+![Tensor Parallelism: weight sharding determines where communication happens](../public/02_PyTorch_Algorithms/29_tensor_parallel_split.svg)
 
-| 路径 | 切分对象 | 局部输出如何恢复 | 常见位置 | 主要代价 |
+### Step 2: Keep the layout continuous in MLP and Attention
+
+In the two-layer feed-forward network $Y=\operatorname{act}(XW_1)W_2$, sharding $W_1$ by column produces hidden shards $H_i$; after sharding $W_2$ by row, rank $i$ can consume exactly the same range of $H_i$. Attention follows the same idea: Q/K/V projections are usually sharded by head along the output dimension, each rank completes local Attention, and the output projection is then sharded along the input dimension and reduced.
+
+The key point here is **layout continuity**: restoring the complete activation midway is numerically correct but adds one extra transfer. For GQA, the Query head count usually must be divisible by the TP degree; KV heads are sharded first when they can be split evenly, and may be replicated when there are fewer of them than TP ranks. Replication satisfies the mapping constraint but increases KV state occupancy. TP shards the head / feature dimension and is not the same as Context Parallelism, which shards the sequence length.
+
+![Tensor Parallelism: the sharding direction determines the collective operator](../public/02_PyTorch_Algorithms/29_tensor_parallel_communication.svg)
+
+### Step 3: Compare layout benefits with the collective cost
+Tensor Parallel reduces the weights and single-layer computation held per card, but introduces high-frequency collectives within a layer. Whether it is worth using depends on whether the layout is continuous, whether the payload falls on the critical path, and whether the interconnect can withstand these repeated synchronizations.
+
+| Path | What is sharded | How the local output is restored | Typical location | Main cost |
 |---|---|---|---|---|
-| Column Parallel | 权重输出维 | 输出分片可暂存；需要完整输出时才 All-Gather | MLP 扩维层 | 输入复制与可选输出聚合 |
-| Row Parallel | 输入与权重输入维 | All-Reduce / 求和 | MLP 缩维层 | 输出归约 |
-| Column → Row 配对 | 中间 activation 保持分片 | 末端统一归约 | 两层 MLP | 布局不匹配会重新引入中间同步 |
-| Q/K/V 投影 | 输出维按 Head 切分 | 各 rank 保留本地 Head | Attention 输入投影 | Head 数必须满足映射约束 |
-| Attention 输出投影 | 输入 Head 维切分 | 末端 All-Reduce / Reduce-Scatter | Attention 输出 | 归约位于层内关键路径 |
-| GQA 的 KV Head 映射 | KV Head 分片或跨 rank 复制 | 本地 Q Head 访问对应 KV Head | 紧凑 KV 表示 | 复制会增加 KV 状态占用 |
+| Column Parallel | Output dimension of the weight | Output shards can be held; All-Gather only when the complete output is needed | MLP expansion layer | Input replication and optional output aggregation |
+| Row Parallel | Input dimension of the input and the weight | All-Reduce / sum | MLP reduction layer | Output reduction |
+| Column → Row pairing | Intermediate activation stays sharded | Unified reduction at the end | Two-layer MLP | A layout mismatch reintroduces intermediate synchronization |
+| Q/K/V projection | Output dimension sharded by head | Each rank keeps its local heads | Attention input projection | The head count must satisfy the mapping constraint |
+| Attention output projection | Input head dimension sharded | All-Reduce / Reduce-Scatter at the end | Attention output | The reduction lies on the critical path within the layer |
+| GQA KV head mapping | KV heads sharded or replicated across ranks | Local Q heads access the corresponding KV heads | Compact KV representation | Replication increases KV state occupancy |
 
-### Step 4：CPU 实现——验证配对 MLP 的 TP 布局
+### Step 4: CPU implementation — verify the TP layout of the paired MLP
 
-本题先实现独立 Linear 的 Column / Row 路径，再把它们连接成两层 MLP；最后根据 Query Head、KV Head 与 TP degree 判断 Attention 应采用 KV 分片还是复制。实现重点是局部布局、恢复位置和 Head 映射约束。
+This exercise first implements the Column / Row paths of an independent Linear, then connects them into a two-layer MLP; finally, based on the Query head, KV head, and TP degree, it decides whether Attention should shard or replicate the KV heads. The implementation focus is the local layout, the restoration position, and the head mapping constraint.
 
-测试区分别检查 Column / Row 与 dense 线性层的数值等价、配对 MLP 的布局连续性，以及 GQA 在可分片、需复制和不兼容配置下的行为。
+The test section separately checks numerical equivalence between Column / Row and the dense linear layer, the layout continuity of the paired MLP, and the behavior of GQA under shardable, replication-requiring, and incompatible configurations.
 
-| 任务与目的 | 已知条件 | 完成标准 | 测试验证 |
+| Task and purpose | Known conditions | Completion criteria | Test verification |
 | --- | --- | --- | --- |
-| TODO 1：完成 Column Parallel 路径 | `X`、沿输出维切分的权重 | 各 rank 计算输出分片；需要完整视图时沿特征维拼接 | 与 dense 输出的数值等价和形状契约 |
-| TODO 2：完成 Row Parallel 路径 | 沿同一输入维切分的 `X` 与权重 | 各 rank 计算部分和；末端按元素求和 | 与 dense 输出的数值等价和形状契约 |
-| TODO 3：保持配对 MLP 的 hidden 分片 | `W1 / W2` 的匹配 hidden 范围、`partial_outputs` | 中间 activation 不提前拼接，最终输出才归约 | 配对 MLP 与 dense 等价、hidden 维度边界 |
-| TODO 4：规划 Attention Head 映射 | `num_q_heads`、`num_kv_heads`、`tp_size` | Q Head 均匀分片；KV Head 可分片时分片，数量较少时复制，不兼容配置拒绝 | 分片、复制与异常输入 |
+| TODO 1: Complete the Column Parallel path | `X`, weights sharded along the output dimension | Each rank computes an output shard; concatenate along the feature dimension when a complete view is needed | Numerical equivalence and the shape contract with the dense output |
+| TODO 2: Complete the Row Parallel path | `X` and weights sharded along the same input dimension | Each rank computes a partial sum; sum element-wise at the end | Numerical equivalence and the shape contract with the dense output |
+| TODO 3: Keep the hidden shards of the paired MLP | Matching hidden ranges of `W1 / W2`, `partial_outputs` | The intermediate activation is not concatenated early; only the final output is reduced | Equivalence of the paired MLP with dense, and hidden dimension boundaries |
+| TODO 4: Plan the Attention head mapping | `num_q_heads`, `num_kv_heads`, `tp_size` | Q heads sharded evenly; KV heads sharded when divisible, replicated when there are few, incompatible configurations rejected | Sharding, replication, and invalid input |
 
 
 ```python
@@ -89,21 +89,21 @@ import math
 ```python
 def tensor_parallel_column_sim(X: torch.Tensor, A: torch.Tensor, num_gpus: int = 2):
     """
-    模拟 Column Parallel Linear: Y = X @ A
-    将权重 A 沿列 (输出特征维度) 切分，分布到不同的 GPU 上计算，最后拼接。
+    Simulate Column Parallel Linear: Y = X @ A
+    Split the weight A along the columns (output feature dimension), distribute it to different GPUs for computation, and concatenate at the end.
     
-    参数:
-    X: 形状 (batch, in_features)
-    A: 形状 (in_features, out_features)
+    Parameters:
+    X: shape (batch, in_features)
+    A: shape (in_features, out_features)
     """
     in_features, out_features = A.shape
     assert out_features % num_gpus == 0, "输出维度必须能被 GPU 数量整除"
     
     # ==========================================
-    # TODO 1（Column Parallel）：完成输出维切分、本地计算与结果恢复。
-    # weight_chunks = ???  # 沿输出特征维形成 num_gpus 个权重分片。
-    # local_outputs = ???  # 每个权重分片与完整输入对应的局部输出。
-    # Y_tp = ???  # 沿输出特征维恢复完整结果。
+    # TODO 1 (Column Parallel): Complete the output-dimension sharding, local computation, and result restoration.
+    # weight_chunks = ???  # Form num_gpus weight shards along the output feature dimension.
+    # local_outputs = ???  # The local output of each weight shard against the complete input.
+    # Y_tp = ???  # Restore the complete result along the output feature dimension.
     # ==========================================
     raise NotImplementedError
     return Y_tp
@@ -111,22 +111,22 @@ def tensor_parallel_column_sim(X: torch.Tensor, A: torch.Tensor, num_gpus: int =
 
 def tensor_parallel_row_sim(X: torch.Tensor, A: torch.Tensor, num_gpus: int = 2):
     """
-    模拟 Row Parallel Linear: Y = X @ A
-    将权重 A 沿行 (输入特征维度) 切分，输入 X 也同步切分，最后将各卡输出求和。
+    Simulate Row Parallel Linear: Y = X @ A
+    Split the weight A along the rows (input feature dimension), split the input X in sync, and sum the outputs of each card at the end.
     
-    参数:
-    X: 形状 (batch, in_features)
-    A: 形状 (in_features, out_features)
+    Parameters:
+    X: shape (batch, in_features)
+    A: shape (in_features, out_features)
     """
     in_features, out_features = A.shape
     assert in_features % num_gpus == 0, "输入维度必须能被 GPU 数量整除"
     
     # ==========================================
-    # TODO 2（Row Parallel）：完成输入维配对切分、局部部分和与结果归约。
-    # input_chunks = ???  # 沿输入特征维形成 num_gpus 个输入分片。
-    # weight_chunks = ???  # 与输入分片覆盖相同特征范围的权重分片。
-    # partial_outputs = ???  # 各 rank 对完整输出贡献的局部部分和。
-    # Y_tp = ???  # 按元素归约所有局部部分和。
+    # TODO 2 (Row Parallel): Complete the paired input-dimension sharding, local partial sums, and result reduction.
+    # input_chunks = ???  # Form num_gpus input shards along the input feature dimension.
+    # weight_chunks = ???  # Weight shards covering the same feature range as the input shards.
+    # partial_outputs = ???  # The local partial sums each rank contributes to the complete output.
+    # Y_tp = ???  # Reduce all local partial sums element-wise.
     # ==========================================
     raise NotImplementedError
     return Y_tp
@@ -134,10 +134,10 @@ def tensor_parallel_row_sim(X: torch.Tensor, A: torch.Tensor, num_gpus: int = 2)
 
 def tensor_parallel_mlp_sim(X: torch.Tensor, W1: torch.Tensor, W2: torch.Tensor, num_gpus: int = 2):
     """
-    模拟 Column Parallel → ReLU → Row Parallel 的两层 MLP。
+    Simulate a two-layer MLP of Column Parallel → ReLU → Row Parallel.
 
-    W1 沿输出维切分，W2 沿输入维按相同范围切分。中间 activation
-    始终保持分片，只有最终输出执行逻辑 All-Reduce。
+    W1 is sharded along the output dimension, and W2 is sharded along the input dimension over the same range. The intermediate activation
+    always stays sharded, and only the final output performs a logical All-Reduce.
     """
     if W1.shape[1] != W2.shape[0]:
         raise ValueError('W1 的输出维必须与 W2 的输入维一致')
@@ -151,24 +151,24 @@ def tensor_parallel_mlp_sim(X: torch.Tensor, W1: torch.Tensor, W2: torch.Tensor,
         start = rank * hidden_per_rank
         end = start + hidden_per_rank
         # ==========================================
-        # TODO 3（配对 MLP）：保持 hidden activation 分片并计算局部部分和。
-        # w1_local = ???  # 第一层中属于当前 rank 的输出特征分片。
-        # hidden_local = ???  # 当前 rank 的激活分片，不恢复完整 hidden。
-        # w2_local = ???  # 第二层中消费同一 hidden 范围的输入分片。
-        # partial_output = ???  # 当前 rank 对最终输出的局部贡献。
+        # TODO 3 (Paired MLP): Keep the hidden activation sharded and compute the local partial sum.
+        # w1_local = ???  # The output feature shard of the first layer that belongs to the current rank.
+        # hidden_local = ???  # The activation shard of the current rank; the complete hidden is not restored.
+        # w2_local = ???  # The input shard of the second layer that consumes the same hidden range.
+        # partial_output = ???  # The local contribution of the current rank to the final output.
         # ==========================================
         raise NotImplementedError
         partial_outputs.append(partial_output)
 
-    # 只有末端输出需要恢复完整视图，模拟 All-Reduce (Sum)。
+    # Only the final output needs its complete view restored, simulating All-Reduce (Sum).
     return torch.stack(partial_outputs, dim=0).sum(dim=0)
 
 
 def plan_attention_tp(num_q_heads: int, num_kv_heads: int, tp_size: int):
-    """规划 GQA 的 Query / KV Head 在 TP rank 间的映射。
+    """Plan the mapping of GQA Query / KV heads across TP ranks.
 
-    KV Head 能均匀切分时采用 shard；KV Head 少于 rank 且可均匀复制时采用
-    replicate。其余组合没有稳定的一对多映射，应显式拒绝。
+    Use shard when the KV heads can be split evenly; when there are fewer KV heads than ranks and they can be
+    replicated evenly, use replicate. Other combinations have no stable one-to-many mapping and should be rejected explicitly.
     """
     if min(num_q_heads, num_kv_heads, tp_size) <= 0:
         raise ValueError('Head 数与 tp_size 必须为正整数')
@@ -177,13 +177,13 @@ def plan_attention_tp(num_q_heads: int, num_kv_heads: int, tp_size: int):
 
     q_heads_per_rank = num_q_heads // tp_size
     # ==========================================
-    # TODO 4（Attention TP）：选择 KV Head 的分片或复制方式。
+    # TODO 4 (Attention TP): Choose how to shard or replicate the KV heads.
     # ==========================================
     if num_kv_heads % tp_size == 0:
-        # kv_plan = ???  # 依次给出布局、每 rank 数量和单个 KV Head 副本数。
+        # kv_plan = ???  # Give the layout, the number per rank, and the number of replicas of a single KV head in order.
         raise NotImplementedError
     elif tp_size % num_kv_heads == 0:
-        # kv_plan = ???  # 依次给出布局、每 rank 数量和单个 KV Head 副本数。
+        # kv_plan = ???  # Give the layout, the number per rank, and the number of replicas of a single KV head in order.
         raise NotImplementedError
     else:
         raise ValueError('KV Head 无法在 TP rank 间均匀分片或复制')
@@ -200,30 +200,30 @@ def plan_attention_tp(num_q_heads: int, num_kv_heads: int, tp_size: int):
 
 
 ```python
-# 测试你的实现
+# Test your implementation
 def test_column_parallel_contract():
-    """Column 切分后必须按输出维恢复完整线性层结果。"""
+    """After column sharding, the complete linear layer result must be restored along the output dimension."""
     torch.manual_seed(42)
     X = torch.randn(2, 8)
     A = torch.randn(8, 12)
     assert torch.allclose(tensor_parallel_column_sim(X, A, 2), X @ A)
 
 def test_row_parallel_contract():
-    """Row 切分后必须用局部部分和恢复完整线性层结果。"""
+    """After row sharding, the complete linear layer result must be restored from the local partial sums."""
     torch.manual_seed(42)
     X = torch.randn(2, 8)
     A = torch.randn(8, 12)
     assert torch.allclose(tensor_parallel_row_sim(X, A, 2), X @ A, atol=1e-5)
 
 def test_tensor_parallel_shape_contract():
-    """两条 TP 路径不得改变 batch 或输出特征维度。"""
+    """The two TP paths must not change the batch or output feature dimension."""
     X = torch.randn(2, 8)
     A = torch.randn(8, 12)
     assert tensor_parallel_column_sim(X, A, 2).shape == (2, 12)
     assert tensor_parallel_row_sim(X, A, 2).shape == (2, 12)
 
 def test_tensor_parallel_dimension_contract():
-    """切分维度不能整除 TP degree 时必须显式失败。"""
+    """It must fail explicitly when the sharding dimension is not divisible by the TP degree."""
     X = torch.randn(2, 8)
     try:
         tensor_parallel_column_sim(X, torch.randn(8, 11), 2)
@@ -239,7 +239,7 @@ def test_tensor_parallel_dimension_contract():
         raise AssertionError('Row 输入维不可整除时应失败')
 
 def test_paired_tensor_parallel_mlp_contract():
-    """Column → Row 配对 MLP 应等价于 dense MLP，且中间 hidden 可保持分片。"""
+    """The Column → Row paired MLP should be equivalent to the dense MLP, and the intermediate hidden can stay sharded."""
     torch.manual_seed(7)
     X = torch.randn(3, 8)
     W1 = torch.randn(8, 16)
@@ -256,7 +256,7 @@ def test_paired_tensor_parallel_mlp_contract():
         raise AssertionError('hidden 维度不可整除时应抛出 ValueError')
 
 def test_attention_tp_head_mapping_contract():
-    """GQA 的 KV Head 应在可分片时分片、较少时复制。"""
+    """GQA KV heads should be sharded when divisible and replicated when there are few."""
     sharded = plan_attention_tp(num_q_heads=32, num_kv_heads=8, tp_size=4)
     assert sharded == {
         'q_heads_per_rank': 8,
@@ -274,7 +274,7 @@ def test_attention_tp_head_mapping_contract():
     }
 
 def test_attention_tp_invalid_mapping():
-    """无法形成均匀 Head 映射的配置必须显式失败。"""
+    """Configurations that cannot form an even head mapping must fail explicitly."""
     for args in [(30, 8, 4), (32, 6, 4), (32, 8, 0)]:
         try:
             plan_attention_tp(*args)
@@ -297,22 +297,22 @@ test_attention_tp_invalid_mapping()
 
 🛑 **STOP HERE** 🛑
 <br><br><br><br><br><br><br><br><br><br>
-> 请先尝试自己完成代码并跑通测试。<br>
-> 如果你正在 Colab 中运行，并且遇到困难没有思路，可以向下滚动查看参考答案。
+> Try to complete the code yourself and get the tests passing first.<br>
+> If you are running in Colab and encounter difficulties, you can scroll down to view the reference answer.
 <br><br><br><br><br><br><br><br><br><br>
 
 ---
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 
 ```python
 def tensor_parallel_column_sim(X: torch.Tensor, A: torch.Tensor, num_gpus: int = 2):
-    """沿输出维切分权重，拼接局部输出以模拟 Column Parallel。"""
+    """Shard the weight along the output dimension and concatenate the local outputs to simulate Column Parallel."""
     in_features, out_features = A.shape
     assert out_features % num_gpus == 0, '输出维度必须能被 GPU 数量整除'
-    # TODO 1：切分输出维、计算各 rank 的局部输出，并恢复完整特征视图。
+    # TODO 1: Shard the output dimension, compute the local output of each rank, and restore the complete feature view.
     weight_chunks = torch.chunk(A, num_gpus, dim=1)
     local_outputs = [X @ weight_chunk for weight_chunk in weight_chunks]
     Y_tp = torch.cat(local_outputs, dim=-1)
@@ -320,10 +320,10 @@ def tensor_parallel_column_sim(X: torch.Tensor, A: torch.Tensor, num_gpus: int =
 
 
 def tensor_parallel_row_sim(X: torch.Tensor, A: torch.Tensor, num_gpus: int = 2):
-    """沿输入维切分输入与权重，求和局部输出以模拟 Row Parallel。"""
+    """Shard the input and weight along the input dimension and sum the local outputs to simulate Row Parallel."""
     in_features, out_features = A.shape
     assert in_features % num_gpus == 0, '输入维度必须能被 GPU 数量整除'
-    # TODO 2：沿同一输入维切分输入与权重，计算并归约局部部分和。
+    # TODO 2: Shard the input and weight along the same input dimension, then compute and reduce the local partial sums.
     input_chunks = torch.chunk(X, num_gpus, dim=1)
     weight_chunks = torch.chunk(A, num_gpus, dim=0)
     partial_outputs = [
@@ -335,7 +335,7 @@ def tensor_parallel_row_sim(X: torch.Tensor, A: torch.Tensor, num_gpus: int = 2)
 
 
 def tensor_parallel_mlp_sim(X: torch.Tensor, W1: torch.Tensor, W2: torch.Tensor, num_gpus: int = 2):
-    """保持 hidden 分片的 Column → ReLU → Row Parallel MLP。"""
+    """Column → ReLU → Row Parallel MLP that keeps the hidden dimension sharded."""
     if W1.shape[1] != W2.shape[0]:
         raise ValueError('W1 的输出维必须与 W2 的输入维一致')
     hidden_dim = W1.shape[1]
@@ -347,7 +347,7 @@ def tensor_parallel_mlp_sim(X: torch.Tensor, W1: torch.Tensor, W2: torch.Tensor,
     for rank in range(num_gpus):
         start = rank * hidden_per_rank
         end = start + hidden_per_rank
-        # TODO 3：Column 输出分片直接作为匹配 Row 权重分片的输入。
+        # TODO 3: The Column output shard directly serves as the input of the matching Row weight shard.
         w1_local = W1[:, start:end]
         hidden_local = torch.relu(X @ w1_local)
         w2_local = W2[start:end, :]
@@ -358,14 +358,14 @@ def tensor_parallel_mlp_sim(X: torch.Tensor, W1: torch.Tensor, W2: torch.Tensor,
 
 
 def plan_attention_tp(num_q_heads: int, num_kv_heads: int, tp_size: int):
-    """规划 GQA 的 Query / KV Head 在 TP rank 间的映射。"""
+    """Plan the mapping of GQA Query / KV heads across TP ranks."""
     if min(num_q_heads, num_kv_heads, tp_size) <= 0:
         raise ValueError('Head 数与 tp_size 必须为正整数')
     if num_q_heads % tp_size != 0:
         raise ValueError('Query Head 数必须能被 tp_size 整除')
 
     q_heads_per_rank = num_q_heads // tp_size
-    # TODO 4：优先均匀分片 KV Head；KV Head 较少时按 rank 复制。
+    # TODO 4: Prefer even sharding of the KV heads; replicate across ranks when there are fewer KV heads.
     if num_kv_heads % tp_size == 0:
         kv_plan = ('shard', num_kv_heads // tp_size, 1)
     elif tp_size % num_kv_heads == 0:
@@ -383,73 +383,73 @@ def plan_attention_tp(num_q_heads: int, num_kv_heads: int, tp_size: int):
 
 ```
 
-### 解析
+### Analysis
 
-**TODO 1：Column Parallel 路径**
+**TODO 1: Column Parallel path**
 
-权重沿输出特征维分片，输入 `X` 在各 rank 可见，因此每个 rank 得到一个输出特征分片。需要完整视图时，再沿特征维拼接；这对应逻辑上的 All-Gather。
+The weight is sharded along the output feature dimension, and the input `X` is visible on every rank, so each rank obtains one output feature shard. Concatenate along the feature dimension when a complete view is needed; this corresponds to a logical All-Gather.
 
-**TODO 2：Row Parallel 路径**
+**TODO 2: Row Parallel path**
 
-输入与权重必须沿同一输入维范围切分，各 rank 才能得到完整输出的局部部分和。末端按元素求和恢复输出，对应 All-Reduce（Sum），不能用拼接替代。
+The input and the weight must be sharded over the same input-dimension range, so that each rank obtains the partial sum of the complete output. Element-wise summation at the end restores the output, corresponding to All-Reduce (Sum); concatenation cannot replace it.
 
-**TODO 3：配对 MLP 的分片连续性**
+**TODO 3: Shard continuity of the paired MLP**
 
-- 第一层的列分片产生 hidden 特征分片；第二层沿同一 hidden 范围做行分片，便可直接消费该分片。
-- 因而中间 activation 无需先恢复成完整张量，通信集中在需要完整输出的边界。
+- The column shard of the first layer produces hidden feature shards; the second layer does row sharding over the same hidden range, so it can consume that shard directly.
+- Therefore the intermediate activation does not need to be restored to a complete tensor first, and communication is concentrated at the boundary where the complete output is needed.
 
-**TODO 4：Attention TP 的 Head 映射**
+**TODO 4: Head mapping of Attention TP**
 
-- Query Head 必须均匀落到各 TP rank，保证每个 rank 的本地 Attention 工作量一致。
-- KV Head 足够多时直接分片；KV Head 少于 rank 且能均匀覆盖时复制，每个 KV Head 会服务多个 rank。
-- 复制避免了不规则映射，但会增加 KV 状态占用；无法均匀分片或复制的配置应在执行前失败。
+- Query heads must be distributed evenly across TP ranks so that the local Attention workload is the same on every rank.
+- KV heads are sharded directly when there are enough of them; when there are fewer KV heads than ranks and they can be covered evenly, they are replicated, and each KV head serves multiple ranks.
+- Replication avoids irregular mappings but increases KV state occupancy; configurations that cannot be evenly sharded or replicated should fail before execution.
 
-### Step 5（可选）：GPU Tensor Parallel 机制基准
+### Step 5 (Optional): GPU Tensor Parallel mechanism benchmark
 
-先用 CPU 实验验证 Column / Row Parallel 的等价关系，再在多张 GPU 上运行真实的 Column → 激活 → Row 配对 MLP。每个 rank 只持有本地权重分片，末端执行 All-Reduce，并与 dense 输出核对。
+First use the CPU experiment to verify the equivalence relationship of Column / Row Parallel, then run the real Column → activation → Row paired MLP on multiple GPUs. Each rank holds only its local weight shard, performs All-Reduce at the end, and checks against the dense output.
 
-| 学习问题 | CPU 已确认 | GPU 要确认与后续使用 |
+| Learning question | Already confirmed on CPU | To confirm on GPU and use later |
 | --- | --- | --- |
-| Column / Row 切分能否保持正确性并降低每 rank 状态 | 局部矩阵计算、归约与 hidden 分片连续性 | 记录 dense 等价误差、分片 MLP 时间、末端 payload、每 rank 峰值显存和吞吐代理，再到 79 做组合并行复测 |
+| Whether Column / Row sharding preserves correctness and reduces per-rank state | Local matrix computation, reduction, and hidden shard continuity | Record the dense equivalence error, sharded MLP time, end payload, per-rank peak memory, and throughput proxy, then go to 79 for a combined-parallelism re-measurement |
 
-#### 5.1 环境与固定 workload
+#### 5.1 Environment and fixed workload
 
-安装与双卡预检见通信专题 Quickstart。以下配置固定配对 MLP 的形状、dtype、warmup 和重复次数。
+Installation and the dual-GPU preflight are described in the communication topic Quickstart. The following configuration fixes the shape, dtype, warmup, and repeat count of the paired MLP.
 
-| 类别 | 固定并记录的字段 | 用途 |
+| Category | Field fixed and recorded | Purpose |
 | --- | --- | --- |
-| 运行环境 | GPU 数、PyTorch / CUDA、NCCL、world size | 确认 collective 路径可运行 |
-| workload | dtype、batch、输入 / hidden / 输出维、payload、warmup、repeats | 固定每 rank 的通信规模 |
-| 对照 | dense 数值参考、真实分片 MLP | 同时验证正确性与端到端机制成本 |
-| 输出 | `RESULT_PATH`、默认关闭开关 | 保存 benchmark JSON、failure 与 evidence level |
+| Runtime environment | Number of GPUs, PyTorch / CUDA, NCCL, world size | Confirm that the collective path can run |
+| workload | dtype, batch, input / hidden / output dimensions, payload, warmup, repeats | Fix the communication size per rank |
+| Comparison | dense numerical reference, real sharded MLP | Verify correctness and the end-to-end mechanism cost at the same time |
+| Output | `RESULT_PATH`, switch off by default | Save the benchmark JSON, failure, and evidence level |
 
 
 ```python
-RUN_MODE = 'dry_run'  # 默认 dry_run；双卡 Profile 预检通过后改为 real_gpu。
-RUN_LABEL = 'default'  # 默认 default；正式复测改为唯一标签并保留历史 JSON。
-ENVIRONMENT_PROFILE = 'PAR-CUDA-MECHANISM'  # TP collective 使用的双卡环境。
-WORKLOAD_ID = 'par-tensor-column-row-mlp'  # Column → 激活 → Row 配对 MLP。
-WORLD_SIZE = 2  # TP rank 数；hidden 维必须能够整除该值。
-BATCH_SIZE = 8  # 每次前向的 Token/样本行数。
-IN_DIM = 4096  # MLP 输入维度。
-HIDDEN_DIM = 11008  # 中间维度，也是 Column/Row 配对切分维。
-OUT_DIM = 4096  # MLP 输出维度和末端 All-Reduce 宽度。
-DTYPE = 'bf16'  # Notebook 配置名；runner 转换为 bfloat16。
+RUN_MODE = 'dry_run'  # Default dry_run; change to real_gpu after the dual-GPU Profile preflight passes.
+RUN_LABEL = 'default'  # Default default; formal re-measurement uses a unique label and keeps historical JSON.
+ENVIRONMENT_PROFILE = 'PAR-CUDA-MECHANISM'  # Dual-GPU environment used by the TP collective.
+WORKLOAD_ID = 'par-tensor-column-row-mlp'  # Column → activation → Row paired MLP.
+WORLD_SIZE = 2  # Number of TP ranks; the hidden dimension must be divisible by this value.
+BATCH_SIZE = 8  # Number of Token/sample rows per forward pass.
+IN_DIM = 4096  # MLP input dimension.
+HIDDEN_DIM = 11008  # Intermediate dimension, also the Column/Row paired sharding dimension.
+OUT_DIM = 4096  # MLP output dimension and the width of the final All-Reduce.
+DTYPE = 'bf16'  # Notebook configuration name; the runner converts it to bfloat16.
 RUNNER_DTYPE = 'bfloat16' if DTYPE == 'bf16' else 'float32'
-WARMUP = 5  # 预热轮数，不进入统计。
-REPEATS = 20  # 正式重复轮数。
-RESULT_PATH = f'benchmarks/results/29_tensor_parallel_benchmark_{RUN_LABEL}.json'  # 标签隔离历史结果。
+WARMUP = 5  # Number of warmup rounds, not included in the statistics.
+REPEATS = 20  # Number of formal repeat rounds.
+RESULT_PATH = f'benchmarks/results/29_tensor_parallel_benchmark_{RUN_LABEL}.json'  # Labels isolate historical results.
 print({'run_mode': RUN_MODE, 'profile': ENVIRONMENT_PROFILE, 'world_size': WORLD_SIZE, 'shape': [BATCH_SIZE, IN_DIM, HIDDEN_DIM, OUT_DIM], 'dtype': DTYPE, 'result': RESULT_PATH})
 
 ```
 
-#### 5.2 执行并保存 JSON
+#### 5.2 Execute and save JSON
 
-开启后用 `torchrun` 初始化 NCCL，执行本地 Column / Row GEMM 与末端 All-Reduce。JSON 同时记录 dense 等价误差、最慢 rank 时间、峰值显存和实际归约 payload。
+After enabling it, use `torchrun` to initialize NCCL, execute the local Column / Row GEMM and the final All-Reduce. The JSON also records the dense equivalence error, the slowest rank time, peak memory, and the actual reduction payload.
 
 
 ```python
-# 5.2：执行真实分片 MLP benchmark。
+# 5.2: Run the real sharded MLP benchmark.
 if RUN_MODE == 'real_gpu':
     import subprocess
     command = [
@@ -467,13 +467,13 @@ else:
 
 ```
 
-#### 5.3 读取结果
+#### 5.3 Read the results
 
-读取正确性、最慢 rank 时间、峰值显存、末端 payload 与吞吐代理。解释和决策集中放在 5.4。
+Read correctness, the slowest rank time, peak memory, the end payload, and the throughput proxy. Interpretation and decisions are concentrated in 5.4.
 
 
 ```python
-# 5.3：读取真实 TP 机制结果；正确性失败时不得解释性能。
+# 5.3: Read the real TP mechanism results; do not interpret performance when correctness fails.
 import json
 from pathlib import Path
 if Path(RESULT_PATH).exists():
@@ -488,21 +488,21 @@ else:
 
 ```
 
-#### 5.4 解释证据并形成决策
+#### 5.4 Interpret the evidence and form a decision
 
-先检查 dense 等价误差；正确性失败时停止性能解读。正确性通过后，再把每 rank 权重状态、末端 All-Reduce payload、最慢 rank 时间和吞吐放在一起，判断切分是否解决了单层容量问题。
+First check the dense equivalence error; stop interpreting performance if correctness fails. After correctness passes, put the per-rank weight state, the final All-Reduce payload, the slowest rank time, and throughput together to judge whether sharding has solved the single-layer capacity problem.
 
-| 观察项 | 读取字段 | 当前结果 | 解释与动作 |
+| Observation | Field to read | Current result | Interpretation and action |
 | --- | --- | --- | --- |
-| 正确性 | `max_abs_error`、`failure` | 运行后填写 | 未通过时检查切分维与归约语义 |
-| 状态与通信 | 每 rank 峰值显存、`all_reduce_payload_bytes_per_rank` | 运行后填写 | 核对容量收益是否伴随预期 payload |
-| 时间与吞吐 | `max_rank_step_ms`、`tokens_per_s_proxy` | 运行后填写 | 判断层内同步是否吞掉局部计算收益 |
-| 证据出口 | `evidence_level`、`decision` | 运行后填写 | 通过后与 46 同 payload 口径复测 collective |
-## 相关阅读
+| Correctness | `max_abs_error`, `failure` | Filled in after the run | If it does not pass, check the sharding dimension and the reduction semantics |
+| State and communication | Per-rank peak memory, `all_reduce_payload_bytes_per_rank` | Filled in after the run | Check whether the capacity benefit comes with the expected payload |
+| Time and throughput | `max_rank_step_ms`, `tokens_per_s_proxy` | Filled in after the run | Judge whether synchronization within the layer swallows the local computation benefit |
+| Evidence and decision | `evidence_level`, `decision` | Filled in after the run | After passing, re-measure the collective with 46 under the same payload basis |
+## Related Reading
 
-Tensor Parallelism 的关键不是切分本身，而是切分后计算和通信如何交替。可以继续阅读 Megatron-LM 和分布式基准项目。
+The key to Tensor Parallelism is not sharding itself, but how computation and communication alternate after sharding. You can continue with the Megatron-LM and distributed benchmark projects.
 
-- [Megatron-LM 原论文](https://arxiv.org/abs/2104.04473)
-- [Megatron-LM 开源仓库](https://github.com/NVIDIA/Megatron-LM)
-- [P1: 通信调度优化](../01_Hardware_Math_and_Systems/27_Communication_Scheduling_Optimization.md)
-- [79. 分布式并行基准](../02_PyTorch_Algorithms/79_Distributed_Parallel_Benchmark.md)
+- [The original Megatron-LM paper](https://arxiv.org/abs/2104.04473)
+- [Megatron-LM open-source repository](https://github.com/NVIDIA/Megatron-LM)
+- [P1: Communication Scheduling Optimization](../01_Hardware_Math_and_Systems/27_Communication_Scheduling_Optimization.md)
+- [79. Distributed Parallel Benchmark](../02_PyTorch_Algorithms/79_Distributed_Parallel_Benchmark.md)

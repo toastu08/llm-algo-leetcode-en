@@ -1,5 +1,6 @@
-# 35. Multi Token Decoding | 原生多 Token 预测
-**难度：** Hard | **环境：** CPU-first | **标签：** `推理优化`, `投机解码`, `MTP` | **目标人群：** 推理优化学习者
+# 35. Multi Token Decoding | Native Multi-Token Prediction｜原生多 Token 预测
+
+**Difficulty:** Hard | **Environment:** CPU + GPU | **Tags:** `inference optimization`, `speculative decoding`, `MTP`
 
 > 🚀 **云端运行环境**
 >
@@ -9,419 +10,390 @@
 > [![Open In Studio](https://img.shields.io/badge/Open%20In-ModelScope-blueviolet?logo=alibabacloud)](https://modelscope.cn/my/mynotebook) *(国内推荐：魔搭社区免费实例)*
 
 
----
+## Section Guide
 
-## 本节导读
+Native multi-token prediction (MTP) places prediction modules for future positions inside the target model and uses the shared state to form multiple candidates, no longer relying on a separate draft model. This section focuses on how the built-in candidates are produced, how they are verified position by position against the target model's results, and how the consecutive acceptance length determines the effective advancement of a single round.
 
-经典投机解码由独立草稿模型提出候选；原生 Multi-Token Prediction（MTP）则把多个未来 token 的预测头或层放在目标模型内部。它减少了独立 draft checkpoint 的配对成本，但只有原生带有 MTP 模块的模型才能直接使用这条路径。
+## Prerequisite Reading
 
-本节聚焦原生 MTP 的候选形成、连续接受、首次拒绝和回退。EAGLE 的外置特征草稿器以及 DFlash / DSpark 的并行草稿拓扑分别由独立机制页承载，避免把不同候选来源混成一种实现。
+- [Part 02 · 21 Decoding Strategies](./21_Decoding_Strategies.md)
+- [Part 02 · 23 Speculative Decoding](./23_Speculative_Decoding.md)
 
-**关键词：** `multi-token decoding`, `speculative decoding`, `verification`, `rollback`
-## 前置阅读
+### Step 1: How the built-in prediction modules form candidates
 
-**导语：** 先理解单 token 解码怎样更新状态，以及投机验证怎样按位置推进；再观察一次请求如何在一轮中处理多个候选 token。
-- [21. Decoding Strategies | 解码策略](./21_Decoding_Strategies.md)
-- [23. Speculative Decoding | 投机解码](./23_Speculative_Decoding.md)
+Native MTP candidates come from inside the target model checkpoint. Multiple prediction depths reuse the main model state and each provides vocabulary scores for a farther future position; after one candidate is selected for each depth, they form an ordered candidate block by position. When the model checkpoint does not have the corresponding modules, runtime parameters cannot enable this path out of thin air.
 
----
+| Object | Role | Condition that must hold |
+| --- | --- | --- |
+| Main model state | Provides the current context representation | Shares the same model semantics as this round's target verification |
+| MTP prediction depth | Gives vocabulary scores for different future positions | The checkpoint contains the corresponding number of built-in modules |
+| Ordered candidate block | Arranges candidate Tokens by prediction depth | The order corresponds one-to-one with the positions to be verified |
 
-### Step 1: 原生 MTP 在投机策略谱系中的位置
+![Native MTP and speculative decoding mechanism chain](../public/02_PyTorch_Algorithms/35_multi_token_overview.svg)
 
-原生 MTP 与经典投机解码共享“提出候选 → 目标模型验证 → 接受或回退”的主线，区别在于候选由目标模型 checkpoint 内部的多 Token 预测模块产生。放回 Task2 看，21 提供 Decode 基础，23 解释精确验证语义，本节解释原生 MTP 候选和连续前缀，68 再用匹配的模型与 backend 判断真实收益。
+### Step 2: How candidates are verified position by position against the target results
 
-一次验证先由原生 MTP 模块形成候选序列，再从左到右确认可接受的连续前缀。前缀越长，单轮有效推进越多；较早发生拒绝时，后续候选不能直接沿用，需要回退并进入下一轮。模型没有原生 MTP 层时，不能仅靠配置参数凭空启用该路径。
+The target model gives verification results for the candidate positions. On the greedy path, the $i$-th MTP candidate is compared with the target model's preferred Token at the same position: if they are the same, it enters the consecutively accepted prefix; at the first difference, the suffix is closed and the target model's result at that position is used to correct this round's output.
 
-图中上方区分候选产生方式，下方展开本节共享的执行闭环：候选形成后进入目标模型验证，再根据接受前缀或首次拒绝更新解码状态；状态随后反馈到下一轮候选形成。
+| Verification state | Condition | State change |
+| --- | --- | --- |
+| Current position matches | The MTP candidate equals the target's preferred Token | Acceptance length increases by one, and checking continues |
+| First mismatch | The two differ at the current position | Commit the accepted prefix and the target correction Token |
+| All match | All candidates pass | Commit the candidate block and the additional target Token |
 
-| 路径 | 候选如何产生 | 验证后的状态 | 本节关注点 |
-|---|---|---|---|
-| 经典投机解码 | 独立草稿模型提出候选 | 概率接受、residual correction 或 bonus | 经典投机语义，详见 [23](./23_Speculative_Decoding.md) |
-| 原生 MTP | verifier checkpoint 内部的多 Token 预测层 | 连续接受前缀、首次拒绝和回退 | 本节的核心机制 |
-| EAGLE | 外置轻量草稿器复用目标隐藏表示 | 候选树与目标验证 | [INF-EAGLE](./INF-EAGLE_Feature_Drafter_and_Candidate_Tree.md) |
-| DFlash / DSpark | 块并行草稿与置信度调度 | 并行候选、块内依赖与预算 | [INF-PARALLEL-DRAFTING](./INF-PARALLEL-DRAFTING_DFlash_and_DSpark.md) |
-| 项目验证 | 在统一 workload 下比较候选、验证与服务结果 | acceptance、质量、成本和端到端收益 | 由 [68](./68_Speculative_Decoding_Benchmark.md) 收口 |
+### Step 3: How the consecutive acceptance length translates into effective advancement
 
-![原生 MTP 与投机解码机制链](../public/02_PyTorch_Algorithms/35_multi_token_overview.svg)
-### Step 2: 候选序列与验证状态
+The number of candidates only indicates how many positions are attempted at most; the consecutive acceptance length is what determines how many candidates can be reused in this round. A longer candidate block expands the potential advancement but also increases candidate computation and verification cost; the earlier the first mismatch occurs, the harder it is for the later candidates to translate into actual gain.
 
-先看一轮验证中有哪些信息，再理解状态如何变化。候选序列说明本轮准备尝试哪些 token；记目标模型对候选 token 给出的概率分布为 p，草稿路径给出的概率分布为 q，二者用于比较候选是否可靠。验证从左到右进行，首次拒绝会把序列分成可接受前缀和待回退后缀。
+| Observation | Mechanism it represents | Conclusion that cannot be drawn from it alone |
+| --- | --- | --- |
+| Candidate length | Maximum attempt range of this round | Not equal to the actual advancement |
+| Consecutive acceptance length | Number of candidates that can be committed directly | Not equal to the end-to-end speedup |
+| Output length per round | Accepted prefix plus corrected or appended Tokens | Still needs to be combined with candidate and verification cost |
 
+![Acceptance length and gain of multi-token decoding](../public/02_PyTorch_Algorithms/35_acceptance_budget.svg)
 
-| 机制阶段 | 关键对象 | 作用 |
-|------|----------|------|
-| 提议序列 | 候选 token 与本轮候选上限 | 确定本轮最多尝试的范围 |
-| 接受判断 | 草稿概率与目标概率 | 判断单个候选 token 是否可靠 |
-| 顺序验证 | 候选序列与当前前缀 | 从左到右验证，首次拒绝后停止 |
-| 结果汇总 | 接受前缀、拒绝位置、回退后缀 | 区分可直接推进与需要重新生成的部分 |
+### Step 4: Implement native MTP candidates and greedy verification
 
-### Step 3: 连续接受、首次拒绝与有效推进
-
-多 Token 解码的收益取决于连续接受长度，而不是候选数量本身。若一轮提出四个候选、前面三个通过验证，本轮有效推进量就是三个；若第一个就被拒绝，候选长度再长也不能带来有效推进。接受比例可以帮助比较候选质量，但最终还要结合目标模型验证和回退成本。
-
-因此，原生 MTP 不能只看候选头数量：还要记录实际接受长度、目标验证耗时、额外 MTP 权重与 KV 状态，以及 backend 是否真正启用了 MTP。只有有效推进量能够抵消候选生成和验证成本时，这条路径才有端到端收益。
-
-| 机制因素 | 偏大时的风险 | 偏小时的限制 |
-|------|--------------|--------------|
-| 候选长度 | 尝试范围更大，但拒绝和回退可能增加 | 单轮推进短，潜在收益有限 |
-| 接受阈值 | 判断更严格，连续接受长度可能下降 | 判断更宽松，错误候选或重生成代价可能增加 |
-
-![多 Token 解码的接受长度与收益](../public/02_PyTorch_Algorithms/35_acceptance_budget.svg)
-
-### Step 4: 实现多 Token 候选验证
-
-题目区提供候选概率、目标概率和结果汇总骨架。学习者只需完成候选截断、单点接受判断和连续前缀更新三个机制；测试分别覆盖长度上限、接受阈值、首次拒绝、后缀关闭与全部接受。
-
-| 函数 | 学习者完成的机制 | 必须满足的约束 | 测试证据 |
-|---|---|---|---|
-| `propose` | 按候选预算截取本轮前缀 | 不修改输入，长度不超过上限 | 多种候选长度与空输入 |
-| `_accept_token` | 比较草稿概率、目标概率与接受阈值 | 草稿概率非正时单独处理 | 接受与拒绝阈值边界 |
-| `verify` | 从左到右维护连续接受前缀 | 首次拒绝后立即停止 | 中途拒绝与后续高概率候选 |
+| TODO / function | Mechanism the learner completes | Constraint that must be satisfied | Test evidence |
+| --- | --- | --- | --- |
+| TODO 1 · `select_mtp_candidates` | Form an ordered candidate block from each prediction depth | Each depth selects independently; the number of candidates does not exceed the budget | Normal candidates, budget truncation, empty input, and dimension error |
+| TODO 2 · `continuous_match_length` | Compute the consecutive match length between candidates and target results | Stop immediately at the first mismatch | First-position failure, mid-way failure, and all match |
+| TODO 3 · `build_mtp_round` | Commit a correction or an appended Token according to the match boundary | The suffix must not cross the first mismatch position | Correction path, all-match path, and unified state record |
 
 
 ```python
-from typing import List, Sequence, Tuple
+from typing import List, Sequence
 import torch
-```
-
-
-```python
-class MultiTokenDecoderSim:
-    """教学用的多 token 提议—验证模拟器。
-
-    用于观察候选长度、接受前缀和回退后缀如何共同决定一轮推进结果。"""
-
-    def __init__(self, max_proposal_len: int = 4, min_accept_ratio: float = 0.5):
-        if not isinstance(max_proposal_len, int) or isinstance(max_proposal_len, bool) or max_proposal_len <= 0:
-            raise ValueError("max_proposal_len must be positive")
-        if not (0.0 < min_accept_ratio <= 1.0):
-            raise ValueError("min_accept_ratio must be in (0, 1]")
-        self.max_proposal_len = max_proposal_len
-        self.min_accept_ratio = min_accept_ratio
-        self.history: List[dict] = []
-
-    def propose(self, draft_tokens: Sequence[int]) -> List[int]:
-        """把草稿序列截断为本轮允许验证的候选前缀。
-
-        空序列返回空列表；返回长度不超过 `max_proposal_len`。"""
-        # TODO 1（候选预算）：复制输入并截取本轮允许验证的候选前缀。
-        # proposed = ???
-        raise NotImplementedError('TODO 1：请构造候选前缀')
-        return proposed
-
-    def _accept_token(self, draft_prob: float, target_prob: float) -> bool:
-        """按教学用概率阈值判断一个候选是否通过验证。
-
-        这里的阈值规则用于观察控制流，不等同于严格的分布保持算法。"""
-        # TODO 2（接受阈值）：比较目标概率与草稿概率经过阈值缩放后的下界。
-        if draft_prob <= 0:
-            return target_prob > 0
-        # accepted = ???
-        raise NotImplementedError('TODO 2：请判断候选是否接受')
-        return accepted
-
-    def verify(
-        self,
-        draft_probs: torch.Tensor,
-        target_probs: torch.Tensor,
-        draft_tokens: Sequence[int],
-    ) -> Tuple[List[int], int | None]:
-        """从左到右验证候选，并在首次拒绝处停止。
-
-        `draft_probs` 和 `target_probs` 的第 i 行对应第 i 个候选位置；
-        返回已接受前缀以及首次拒绝的位置。"""
-        proposed = self.propose(draft_tokens)
-        accepted_tokens: List[int] = []
-        rejected_at = None
-        draft_probs = torch.as_tensor(draft_probs)
-        target_probs = torch.as_tensor(target_probs)
-
-        if draft_probs.ndim != 2 or target_probs.ndim != 2:
-            raise ValueError("draft_probs 和 target_probs 必须是二维张量")
-        if draft_probs.shape != target_probs.shape or draft_probs.shape[0] < len(proposed):
-            raise ValueError("概率矩阵必须具有相同形状，并覆盖所有候选位置")
-        vocab_size = draft_probs.shape[1]
-        if any(not isinstance(token_id, int) or not 0 <= token_id < vocab_size for token_id in proposed):
-            raise ValueError("draft token id 必须是词表范围内的整数")
-
-        for i, token_id in enumerate(proposed):
-            draft_prob = float(draft_probs[i, token_id])
-            target_prob = float(target_probs[i, token_id])
-            # TODO 3（连续前缀）：计算当前位置的接受结果；下方骨架负责追加或终止。
-            # accepted = ???
-            raise NotImplementedError('TODO 3：请计算当前位置的接受结果')
-
-            if accepted:
-                accepted_tokens = accepted_tokens + [token_id]
-            else:
-                rejected_at = i
-                break
-
-        return accepted_tokens, rejected_at
-
-    def decode(
-        self,
-        draft_probs: torch.Tensor,
-        target_probs: torch.Tensor,
-        draft_tokens: Sequence[int],
-    ) -> dict:
-        """汇总接受前缀、拒绝位置、回退后缀和本轮推进比例。
-
-        `progress_per_round` 只表示本轮接受比例，不代表真实吞吐提升。"""
-        proposed = self.propose(draft_tokens)
-        accepted_tokens, rejected_at = self.verify(draft_probs, target_probs, draft_tokens)
-        rejected_suffix = proposed[rejected_at:] if rejected_at is not None else []
-
-        result = {
-            "proposed_tokens": proposed,
-            "accepted_tokens": accepted_tokens,
-            "accepted_len": len(accepted_tokens),
-            # 本轮真正推进的 token 占提议长度的比例，和项目 benchmark 的指标对应
-            "progress_per_round": (len(accepted_tokens) / len(proposed)) if proposed else 0.0,
-            "rejected_at": rejected_at,
-            "rejected_suffix": rejected_suffix,
-        }
-        self.history.append(result)
-        return result
 
 ```
 
 
 ```python
-# 按机制拆分测试，分别定位候选提议、接受判断、首次拒绝和回退状态。
-def _build_multi_token_fixture():
-    """构造包含中途拒绝位置的候选与概率矩阵。"""
-    draft_tokens = [10, 20, 30, 31]
-    draft_probs = torch.zeros(4, 40)
-    target_probs = torch.zeros(4, 40)
-    for index, token in enumerate(draft_tokens):
-        draft_probs[index, token] = 0.5
-        target_probs[index, token] = 0.8 if index < 2 else 0.2
-    return draft_tokens, draft_probs, target_probs
-
-def test_proposal_contract():
-    """验证候选前缀受预算限制且顺序保持不变。"""
-    draft_tokens, _, _ = _build_multi_token_fixture()
-    sim = MultiTokenDecoderSim(max_proposal_len=3, min_accept_ratio=0.6)
-    assert sim.propose(draft_tokens) == [10, 20, 30]
-
-def test_acceptance_rule():
-    """验证单点接受规则的通过与拒绝分支。"""
-    sim = MultiTokenDecoderSim(max_proposal_len=3, min_accept_ratio=0.6)
-    assert sim._accept_token(0.5, 0.31) is True
-    assert sim._accept_token(0.5, 0.2) is False
-
-def test_first_rejection():
-    """验证过程在首次拒绝位置停止。"""
-    draft_tokens, draft_probs, target_probs = _build_multi_token_fixture()
-    sim = MultiTokenDecoderSim(max_proposal_len=3, min_accept_ratio=0.6)
-    accepted, rejected_at = sim.verify(draft_probs, target_probs, draft_tokens)
-    assert accepted == [10, 20]
-    assert rejected_at == 2
-
-def test_rejection_closes_the_suffix():
-    """验证后续高概率候选不能越过首次拒绝。"""
-    draft_tokens, draft_probs, target_probs = _build_multi_token_fixture()
-    target_probs[3, draft_tokens[3]] = 0.9  # 后一个候选即使满足阈值，也不能越过第 3 个位置的拒绝。
-    sim = MultiTokenDecoderSim(max_proposal_len=4, min_accept_ratio=0.6)
-    accepted, rejected_at = sim.verify(draft_probs, target_probs, draft_tokens)
-    assert accepted == [10, 20] and rejected_at == 2
-
-def test_rollback_suffix():
-    """验证拒绝后缀、推进比例与历史记录。"""
-    draft_tokens, draft_probs, target_probs = _build_multi_token_fixture()
-    sim = MultiTokenDecoderSim(max_proposal_len=3, min_accept_ratio=0.6)
-    result = sim.decode(draft_probs, target_probs, draft_tokens)
-    assert result["proposed_tokens"] == [10, 20, 30]
-    assert result["accepted_tokens"] == [10, 20]
-    assert result["accepted_len"] == 2
-    assert result["progress_per_round"] == 2 / 3
-    assert result["rejected_at"] == 2
-    assert result["rejected_suffix"] == [30]
-    assert len(sim.history) == 1
-
-def test_all_accept_and_variable_length():
-    """验证不同候选预算下的全部接受路径。"""
-    draft_tokens, draft_probs, _ = _build_multi_token_fixture()
-    all_target = torch.zeros(4, 40)
-    for index, token in enumerate(draft_tokens):
-        all_target[index, token] = 0.8
-    for proposal_len in (1, 2, 3, 4):
-        sim = MultiTokenDecoderSim(max_proposal_len=proposal_len, min_accept_ratio=0.6)
-        result = sim.decode(draft_probs, all_target, draft_tokens)
-        assert result["accepted_len"] == proposal_len
-        assert result["progress_per_round"] == 1.0
-        assert result["rejected_at"] is None
-        assert result["rejected_suffix"] == []
-
-def test_multi_token_decoder():
-    """汇总运行候选、接受、拒绝和回退机制测试。"""
-    try:
-        test_proposal_contract()
-        test_acceptance_rule()
-        test_first_rejection()
-        test_rejection_closes_the_suffix()
-        test_rollback_suffix()
-        test_all_accept_and_variable_length()
-        print("✅ MultiTokenDecoderSim 机制测试通过：提议、接受、拒绝和回退均符合预期。")
-    except NotImplementedError:
-        print("请先完成 TODO 部分的代码！")
-        raise
-    except Exception as error:
-        print(f"❌ MultiTokenDecoderSim 测试失败: {type(error).__name__}: {error}")
-        raise
+def _validate_depth_logits(depth_logits: torch.Tensor) -> torch.Tensor:
+    """Check the MTP prediction depth and vocabulary dimensions."""
+    scores = torch.as_tensor(depth_logits)
+    if scores.ndim != 2 or scores.shape[0] == 0 or scores.shape[1] == 0:
+        raise ValueError("depth_logits 必须是非空二维张量 [depth, vocab]")
+    if not torch.isfinite(scores).all():
+        raise ValueError("词表分数不能包含 NaN 或 Inf")
+    return scores
 
 
-test_multi_token_decoder()
+def select_mtp_candidates(depth_logits: torch.Tensor, max_candidates: int) -> List[int]:
+    """Form an ordered candidate block constrained by the budget according to prediction depth."""
+    scores = _validate_depth_logits(depth_logits)
+    if not isinstance(max_candidates, int) or isinstance(max_candidates, bool) or max_candidates < 1:
+        raise ValueError("max_candidates 必须是正整数")
+    # ==========================================
+    # TODO 1: Form an ordered candidate block from each prediction depth.
+    # ==========================================
+    # candidates = ???  # Highest-scoring Token at each depth, with length not exceeding max_candidates.
+    raise NotImplementedError("TODO 1：请形成 MTP 候选块")
+    return candidates
+
+
+def continuous_match_length(
+    candidates: Sequence[int],
+    target_tokens: Sequence[int],
+) -> int:
+    """Return the length of consecutive matches between candidates and target results starting from the first position."""
+    if len(target_tokens) < len(candidates):
+        raise ValueError("目标结果必须覆盖所有候选位置")
+    accepted_length = 0
+    for candidate, target in zip(candidates, target_tokens):
+        # ==========================================
+        # TODO 2: Stop consecutive acceptance at the first mismatch position.
+        # ==========================================
+        # matches = ???  # True when the current MTP candidate equals the target's preferred Token.
+        raise NotImplementedError("TODO 2：请比较当前位置")
+        if not matches:
+            break
+        accepted_length += 1
+    return accepted_length
+
+
+def build_mtp_round(candidates: Sequence[int], target_tokens: Sequence[int]) -> dict:
+    """Form this round's output and the next round's state according to the consecutive match boundary."""
+    if len(target_tokens) != len(candidates) + 1:
+        raise ValueError("目标结果必须包含候选位置和一个额外位置")
+    accepted_length = continuous_match_length(candidates, target_tokens)
+    # ==========================================
+    # TODO 3: Commit the accepted prefix and append the corrected or additional target Token.
+    # ==========================================
+    # emitted_tokens = ???  # Append target_tokens[accepted_length] after the accepted prefix.
+    # all_candidates_accepted = ???  # True when the acceptance length equals the candidate length.
+    raise NotImplementedError("TODO 3：请形成本轮输出")
+    return {
+        "candidate_count": len(candidates),
+        "accepted_length": accepted_length,
+        "emitted_tokens": emitted_tokens,
+        "all_candidates_accepted": all_candidates_accepted,
+        "first_mismatch": None if all_candidates_accepted else accepted_length,
+    }
 
 ```
 
+### Test
 
-## 参考代码与解析
-
-### 代码
+The tests respectively check built-in candidate formation, consecutive match boundaries, and the two state paths of correction and appending.
 
 
 ```python
-class MultiTokenDecoderSim:
-    """教学用的多 token 提议—验证模拟器。
+def test_select_mtp_candidates():
+    """Candidates should be ordered by prediction depth and limited by the maximum candidate count."""
+    logits = torch.tensor([[0.1, 0.9, 0.0], [0.8, 0.1, 0.1], [0.2, 0.3, 0.5]])
+    assert select_mtp_candidates(logits, 2) == [1, 0]
+    assert select_mtp_candidates(logits, 8) == [1, 0, 2]
+    for invalid in (torch.empty(0, 3), torch.tensor([0.1, 0.9])):
+        try:
+            select_mtp_candidates(invalid, 2)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("空输入或非二维输入应失败")
 
-    用于观察候选长度、接受前缀和回退后缀如何共同决定一轮推进结果。"""
 
-    def __init__(self, max_proposal_len: int = 4, min_accept_ratio: float = 0.5):
-        if not isinstance(max_proposal_len, int) or isinstance(max_proposal_len, bool) or max_proposal_len <= 0:
-            raise ValueError("max_proposal_len must be positive")
-        if not (0.0 < min_accept_ratio <= 1.0):
-            raise ValueError("min_accept_ratio must be in (0, 1]")
-        self.max_proposal_len = max_proposal_len
-        self.min_accept_ratio = min_accept_ratio
-        self.history: List[dict] = []
+def test_continuous_match_length():
+    """Consecutive matching must stop at the first differing position."""
+    assert continuous_match_length([4, 5, 6], [4, 5, 9, 8]) == 2
+    assert continuous_match_length([4, 5], [9, 5, 8]) == 0
+    assert continuous_match_length([4, 5], [4, 5, 8]) == 2
 
-    def propose(self, draft_tokens: Sequence[int]) -> List[int]:
-        """把草稿序列截断为本轮允许验证的候选前缀。
 
-        空序列返回空列表；返回长度不超过 `max_proposal_len`。"""
-        # ==========================================
-        # TODO 1: 从草稿 token 中生成本轮候选序列
-        # 提示：先把 draft_tokens 转成 list，再截取前 max_proposal_len 个 token。
-        # 这个结果决定本轮最多验证多少个位置，不要修改输入序列。
-        # ==========================================
-        proposed = list(draft_tokens)[: self.max_proposal_len]
-        return proposed
+def test_build_mtp_round():
+    """A mid-way mismatch uses the target correction, while a full match uses the additional target Token."""
+    rejected = build_mtp_round([4, 5, 6], [4, 5, 9, 8])
+    assert rejected == {
+        "candidate_count": 3,
+        "accepted_length": 2,
+        "emitted_tokens": [4, 5, 9],
+        "all_candidates_accepted": False,
+        "first_mismatch": 2,
+    }
+    accepted = build_mtp_round([4, 5], [4, 5, 8])
+    assert accepted["emitted_tokens"] == [4, 5, 8]
+    assert accepted["all_candidates_accepted"] is True
+    assert accepted["first_mismatch"] is None
 
-    def _accept_token(self, draft_prob: float, target_prob: float) -> bool:
-        """按教学用概率阈值判断一个候选是否通过验证。
 
-        这里的阈值规则用于观察控制流，不等同于严格的分布保持算法。"""
-        # ==========================================
-        # TODO 2: 判断单个候选 token 是否被目标模型接受
-        # 提示：正常情况下，target_prob 至少要达到
-        # draft_prob * min_accept_ratio；draft_prob <= 0 时单独处理，并保持布尔返回值。
-        # ==========================================
-        if draft_prob <= 0:
-            return target_prob > 0
-        accepted = target_prob >= draft_prob * self.min_accept_ratio
-        return accepted
-
-    def verify(
-        self,
-        draft_probs: torch.Tensor,
-        target_probs: torch.Tensor,
-        draft_tokens: Sequence[int],
-    ) -> Tuple[List[int], int | None]:
-        """从左到右验证候选，并在首次拒绝处停止。
-
-        `draft_probs` 和 `target_probs` 的第 i 行对应第 i 个候选位置；
-        返回已接受前缀以及首次拒绝的位置。"""
-        proposed = self.propose(draft_tokens)
-        accepted_tokens: List[int] = []
-        rejected_at = None
-        draft_probs = torch.as_tensor(draft_probs)
-        target_probs = torch.as_tensor(target_probs)
-
-        if draft_probs.ndim != 2 or target_probs.ndim != 2:
-            raise ValueError("draft_probs 和 target_probs 必须是二维张量")
-        if draft_probs.shape != target_probs.shape or draft_probs.shape[0] < len(proposed):
-            raise ValueError("概率矩阵必须具有相同形状，并覆盖所有候选位置")
-        vocab_size = draft_probs.shape[1]
-        if any(not isinstance(token_id, int) or not 0 <= token_id < vocab_size for token_id in proposed):
-            raise ValueError("draft token id 必须是词表范围内的整数")
-
-        for i, token_id in enumerate(proposed):
-            draft_prob = float(draft_probs[i, token_id])
-            target_prob = float(target_probs[i, token_id])
-            # ==========================================
-            # TODO 3: 维护连续接受前缀
-            # 提示：先得到 accepted。若为 True，将 token 加入 accepted_tokens；
-            #       若为 False，记录当前 i 为 rejected_at 并停止，后续候选不能继续加入。
-            # ==========================================
-            accepted = self._accept_token(draft_prob, target_prob)
-
-            if accepted:
-                accepted_tokens = accepted_tokens + [token_id]
-            else:
-                rejected_at = i
-                break
-
-        return accepted_tokens, rejected_at
-
-    def decode(
-        self,
-        draft_probs: torch.Tensor,
-        target_probs: torch.Tensor,
-        draft_tokens: Sequence[int],
-    ) -> dict:
-        """汇总接受前缀、拒绝位置、回退后缀和本轮推进比例。
-
-        `progress_per_round` 只表示本轮接受比例，不代表真实吞吐提升。"""
-        proposed = self.propose(draft_tokens)
-        accepted_tokens, rejected_at = self.verify(draft_probs, target_probs, draft_tokens)
-        rejected_suffix = proposed[rejected_at:] if rejected_at is not None else []
-
-        result = {
-            "proposed_tokens": proposed,
-            "accepted_tokens": accepted_tokens,
-            "accepted_len": len(accepted_tokens),
-            # 本轮真正推进的 token 占提议长度的比例，和项目 benchmark 的指标对应
-            "progress_per_round": (len(accepted_tokens) / len(proposed)) if proposed else 0.0,
-            "rejected_at": rejected_at,
-            "rejected_suffix": rejected_suffix,
-        }
-        self.history.append(result)
-        return result
+test_select_mtp_candidates()
+test_continuous_match_length()
+test_build_mtp_round()
+print("✅ 原生 MTP 候选与贪心验证测试通过")
 
 ```
 
-### 解析
+---
 
-**TODO 1：构造候选前缀**
-- 将草稿 token 复制为列表后按 `max_proposal_len` 截取。候选长度只规定本轮最多验证多少个位置，不改变原始草稿序列。
+🛑 **STOP HERE** 🛑
+<br><br><br><br><br><br><br><br><br><br>
+> Try to complete the code yourself and get the tests passing first.<br>
+> If you run into difficulties, scroll down to view the reference code and analysis.
+<br><br><br><br><br><br><br><br><br><br>
 
-**TODO 2：判断当前位置是否接受**
-- 当 `draft_prob > 0` 时，比较 `target_prob` 与 `draft_prob * min_accept_ratio`；草稿概率为零时单独处理，避免把无意义的比例带入判断。
+---
 
-**TODO 3：维护连续接受前缀**
-- 验证顺序决定状态：当前 token 被接受才可继续；首次拒绝的位置写入 `rejected_at` 后立即停止。这样 `accepted_tokens` 始终是候选序列的连续前缀，`rejected_suffix` 则由骨架据此生成。
+## Reference Code and Analysis
 
-| 观察量 | 说明 | 在后续基准中的作用 |
-|---|---|---|
-| `max_proposal_len` | 每轮最多尝试的候选数 | 影响可获得的推进空间 |
-| `accepted_len` / `progress_per_round` | 本轮实际被连续接受的前缀 | 反映候选质量与回退压力 |
-| `rejected_at` / `rejected_suffix` | 首次拒绝及其后的候选 | 说明下一轮需要重新处理的部分 |
+### Code
 
 
-### 真实 GPU 验证出口
+```python
+def _validate_depth_logits(depth_logits: torch.Tensor) -> torch.Tensor:
+    """Check the MTP prediction depth and vocabulary dimensions."""
+    scores = torch.as_tensor(depth_logits)
+    if scores.ndim != 2 or scores.shape[0] == 0 or scores.shape[1] == 0:
+        raise ValueError("depth_logits 必须是非空二维张量 [depth, vocab]")
+    if not torch.isfinite(scores).all():
+        raise ValueError("词表分数不能包含 NaN 或 Inf")
+    return scores
 
-本节的 CPU 实现用于验证候选组织、连续接受、首次拒绝与回退状态。同一份 logits 上的批量前缀运算不是 MTP GPU 实验，因为它没有真实草稿模块、目标验证、KV Cache 和服务调度。
 
-真实验需要固定目标模型与 MTP 草稿模块，比较自回归 baseline 与 MTP candidate 的接受率、有效推进 Token、TPOT、吞吐和输出质量。该证据由 [68 投机解码基准](./68_Speculative_Decoding_Benchmark.md) 在真实 backend 中承接。
-## 相关阅读
+# ==========================================
+# TODO 1: Form an ordered candidate block from each prediction depth.
+# ==========================================
+def select_mtp_candidates(depth_logits: torch.Tensor, max_candidates: int) -> List[int]:
+    """Form an ordered candidate block constrained by the budget according to prediction depth."""
+    scores = _validate_depth_logits(depth_logits)
+    if not isinstance(max_candidates, int) or isinstance(max_candidates, bool) or max_candidates < 1:
+        raise ValueError("max_candidates 必须是正整数")
+    candidates = scores.argmax(dim=-1)[:max_candidates].tolist()
+    return candidates
 
-完成原生 MTP 候选、顺序验证和回退处理后，可以继续比较外置特征草稿、块并行草稿与真实 backend benchmark。
 
-- [DeepSeek-V3：Multi-Token Prediction](https://arxiv.org/abs/2412.19437)
-- [vLLM Speculators：MTP](https://docs.vllm.ai/projects/speculators/en/latest/user_guide/algorithms/decision_guide/)
-- [INF-EAGLE：特征草稿器与候选树](./INF-EAGLE_Feature_Drafter_and_Candidate_Tree.md)
-- [INF-PARALLEL-DRAFTING：DFlash 与 DSpark](./INF-PARALLEL-DRAFTING_DFlash_and_DSpark.md)
-- [36. Decode Scheduling | Decode 调度](./36_Decode_Scheduling.md)
-- [68. Speculative Decoding Benchmark | 投机解码基准](./68_Speculative_Decoding_Benchmark.md)
+# ==========================================
+# TODO 2: Stop consecutive acceptance at the first mismatch position.
+# ==========================================
+def continuous_match_length(
+    candidates: Sequence[int],
+    target_tokens: Sequence[int],
+) -> int:
+    """Return the length of consecutive matches between candidates and target results starting from the first position."""
+    if len(target_tokens) < len(candidates):
+        raise ValueError("目标结果必须覆盖所有候选位置")
+    accepted_length = 0
+    for candidate, target in zip(candidates, target_tokens):
+        matches = int(candidate) == int(target)
+        if not matches:
+            break
+        accepted_length += 1
+    return accepted_length
+
+
+# ==========================================
+# TODO 3: Commit the accepted prefix and append the corrected or additional target Token.
+# ==========================================
+def build_mtp_round(candidates: Sequence[int], target_tokens: Sequence[int]) -> dict:
+    """Form this round's output and the next round's state according to the consecutive match boundary."""
+    if len(target_tokens) != len(candidates) + 1:
+        raise ValueError("目标结果必须包含候选位置和一个额外位置")
+    accepted_length = continuous_match_length(candidates, target_tokens)
+    emitted_tokens = list(candidates[:accepted_length]) + [int(target_tokens[accepted_length])]
+    all_candidates_accepted = accepted_length == len(candidates)
+    return {
+        "candidate_count": len(candidates),
+        "accepted_length": accepted_length,
+        "emitted_tokens": emitted_tokens,
+        "all_candidates_accepted": all_candidates_accepted,
+        "first_mismatch": None if all_candidates_accepted else accepted_length,
+    }
+
+```
+
+### Analysis
+
+#### TODO 1: Form the MTP candidate block
+
+- **Mechanism:** Each built-in prediction depth provides vocabulary scores for one future position; candidates are selected in depth order to form the candidate block.
+- **Invariant:** The candidate order must not be rearranged, and the count must not exceed the prediction depth or this round's budget.
+- **Test evidence:** The tests cover normal candidates, budget truncation, a budget larger than the number of depths, empty input, and dimension errors.
+
+#### TODO 2: Compute the consecutive match length
+
+- **Mechanism:** Compare the MTP candidates with the target's preferred Tokens one by one from the first position; the accepted prefix ends at the first mismatch.
+- **Invariant:** The accepted result is always a consecutive prefix of the candidate block; a later match cannot cross an earlier mismatch position.
+- **Test evidence:** The tests cover first-position failure, mid-way failure, and a full match.
+
+#### TODO 3: Form this round's output
+
+- **Mechanism:** Commit the consecutively accepted prefix, then add the target model's correction Token at the first mismatch position; when all match, add the additional target Token.
+- **Invariant:** Each round adds only one target Token after the accepted prefix, and the unverified candidate suffix must not enter the output.
+- **Test evidence:** The tests check the correction path, the all-match path, the first mismatch position, and the unified state fields.
+
+### Step 5: GPU mechanism experiment — the native MTP path
+
+The CPU problems confirm built-in candidates, consecutive matching, and the correction/appending states; the GPU experiment further checks whether the model checkpoint contains native MTP layers, whether the backend hits the corresponding path, and the correctness, effective advancement, latency, and memory on a real model.
+
+| Learning question | Confirmed on CPU | To confirm on GPU |
+| --- | --- | --- |
+| Whether native MTP can increase the effective advancement per target model call | Candidate formation, consecutive matching, and first-mismatch handling | Whether target-only/MTP-1 of the same model checkpoint pair successfully, plus output, acceptance length, Median/P95, throughput, and peak memory |
+
+#### 5.1 Environment and fixed workload
+
+This experiment uses the isolated `INF-VLLM-MTP` environment. On the first run, complete the [Inference Optimization Experiment Quickstart](../topic_discussion/inference_optimization/quickstart.md#inf-vllm-mtp-quickstart) first; for an existing environment, run the pre-check through the Profile of the same name first. Enable MTP-1 only after the target-only path has completed model loading, kernel initialization, warmup, and fixed-input generation.
+
+| Configuration layer | Fixed convention in this section | Modification rule |
+| --- | --- | --- |
+| Runtime environment | `INF-VLLM-MTP`; an isolated combination of vLLM, PyTorch, CUDA wheel, and Triton | After changing the driver, wheel, or Triton, use a new run label and rerun the target-only path first |
+| 12 GB configuration | `Qwen/Qwen3.5-0.8B`; MTP-1; BF16; batch 1; `max_model_len=2048`; GPU memory utilization 0.75 | The model checkpoint must contain native MTP layers; the candidate depth must not exceed the number of available layers |
+| 24 GB configuration | Reuse the 0.8B pairing first, then expand the context, concurrency, or repeat count | 9B BF16 is not the default configuration; after changing the model, register the workload version separately |
+| Paired variable | Target-only → MTP-1 of the same model checkpoint | Both paths share the input, data type, generation length, random seed, and execution mode |
+| Measurement method | Output consistency, acceptance length, Median/P95, throughput, peak memory, and failure stage | Initialization and download are not counted in the formal latency; warm up each path separately |
+| Result asset | `benchmarks/results/inf_mtp_<run_label>.json` | Use a unique label for formal re-measurement; failed results must not be overwritten |
+
+
+```python
+RUN_MODE = 'real_backend'  # Default real_backend; change to dry_run when only checking the configuration.
+RUN_LABEL = 'rtx5070ti_qwen35_08b_mtp1_v4'  # Does not overwrite measured results by default; use a unique label for a real re-measurement.
+PROFILE_ID = 'INF-VLLM-MTP'  # Native MTP uses an isolated vLLM environment.
+SEMANTIC_ID = 'INF-MTP'  # Stable mechanism identity.
+WORKLOAD_ID = 'inf-native-mtp-qwen35-08b'  # Stable workload identity.
+WORKLOAD_VERSION = 'v2'  # v2 fixes the pairing protocol between native MTP-1 and the isolated worker.
+MODEL_ID = 'Qwen/Qwen3.5-0.8B'  # Default small model with native MTP.
+MODEL_REVISION = 'main'  # Resolved automatically at runtime and recorded as an immutable commit.
+DTYPE = 'bfloat16'  # Baseline and candidate share BF16.
+MAX_NEW_TOKENS = 64  # Generate a fixed 64 Tokens per prompt.
+MAX_MODEL_LEN = 2048  # The single-GPU mechanism experiment keeps only a short context capacity.
+GPU_MEMORY_UTILIZATION = 0.75  # Reserve memory headroom for the Notebook and the backend.
+ENFORCE_EAGER = False  # Both paths share the vLLM default compile/CUDA Graph path.
+WARMUP_STEPS = 2  # Warm up each path independently 2 times.
+REPEAT_STEPS = 5  # Formally repeat each path 5 times.
+SPECULATIVE_TOKENS = 1  # The checkpoint has only one native MTP layer.
+SEED = 42  # Fix greedy generation and the backend random state.
+PROMPTS = [
+    'Explain why speculative decoding can reduce latency in two concise paragraphs.',
+    'Write a Python function that checks whether a string is a palindrome, then explain its complexity.',
+    'A shop applies a 20 percent discount and then a 10 percent tax. Explain the final price for an item costing 100 dollars.',
+]
+OUTPUT_RELATIVE_PATH = f'02_PyTorch_Algorithms/benchmarks/results/inf_mtp_{RUN_LABEL}.json'
+
+```
+
+#### 5.2 Execute the real-backend pairing and save JSON
+
+This cell first checks the native MTP layer in the model configuration, then runs target-only and MTP-1 sequentially in two separate subprocesses. Initialization and model download are not counted in the formal latency; results are collected only after each path has been warmed up separately.
+
+
+```python
+import importlib
+from tools.project_runtime import resolve_project_root
+import tools.mtp_mechanism_runtime as mtp_runtime
+
+mtp_runtime = importlib.reload(mtp_runtime)
+RESULT_PATH = resolve_project_root() / OUTPUT_RELATIVE_PATH
+GPU_REPORT = mtp_runtime.run_native_mtp_benchmark(
+    semantic_id=SEMANTIC_ID, profile_id=PROFILE_ID, run_mode=RUN_MODE, run_label=RUN_LABEL,
+    workload_id=WORKLOAD_ID, workload_version=WORKLOAD_VERSION,
+    model_id=MODEL_ID, model_revision=MODEL_REVISION, dtype=DTYPE, prompts=PROMPTS,
+    max_new_tokens=MAX_NEW_TOKENS, max_model_len=MAX_MODEL_LEN,
+    gpu_memory_utilization=GPU_MEMORY_UTILIZATION, enforce_eager=ENFORCE_EAGER,
+    warmup_steps=WARMUP_STEPS, repeat_steps=REPEAT_STEPS,
+    speculative_tokens=SPECULATIVE_TOKENS, seed=SEED, output_path=RESULT_PATH,
+)
+GPU_REPORT
+
+```
+
+#### 5.3 Read the results
+
+Read the stable identity, model contract, both paths, and the paired comparison. When `failure` is non-empty, handle the environment, model, or execution backend first and do not interpret the performance fields.
+
+
+```python
+import json
+from pathlib import Path
+
+report = json.loads(Path(RESULT_PATH).read_text(encoding='utf-8'))
+{
+    'semantic_id': report.get('semantic_id'),
+    'workload': report.get('workload'),
+    'model_contract': report.get('model_contract'),
+    'comparison': report.get('comparison'),
+    'failure': report.get('failure'),
+    'evidence_level': report.get('evidence_level'),
+    'decision': report.get('decision'),
+}
+
+```
+
+#### 5.4 Interpret the results and make a decision
+
+An RTX 5070 Ti has completed one real-backend attempt. The Qwen3.5-0.8B model configuration and one native MTP layer were both identified, but target-only failed when vLLM initialized the Triton RoPE kernel, so this run produced no baseline/candidate paired result.
+
+The failure occurred before MTP was enabled, which means the current driver, CUDA 12.9 wheel, vLLM, and Triton combination did not pass execution admission; it is neither a conclusion about MTP performance nor one about insufficient memory. The next re-measurement should first let target-only fully generate the fixed output, and then enable MTP-1.
+
+| Observation | Fields read | Current result | Interpretation and action |
+| --- | --- | --- | --- |
+| Model contract | `model_contract`, resolved commit | Qwen3.5-0.8B commit `2fc0636`; 1 MTP layer identified | The checkpoint supports MTP-1 |
+| Backend startup | `failure`, `evidence_level` | The Triton RoPE kernel reports `device kernel image is invalid` | target-only did not pass execution admission; keep the failed environment snapshot |
+| Correctness and advancement | `comparison`, acceptance statistics | Not produced | Regenerate paired evidence after fixing the execution stack |
+| Performance and resources | Median/P95, throughput, peak memory | Not produced | Do not infer performance from the duration of a failed initialization |
+| Evidence and decision | `evidence_level`, `decision` | `failed_real_backend_attempt`; `reject_until_fixed` | Re-measure starting from target-only in a compatible environment |
+
+## Related Reading
+
+- [DeepSeek-V3: Multi-Token Prediction](https://arxiv.org/abs/2412.19437)
+- [vLLM Speculators: MTP](https://docs.vllm.ai/projects/speculators/en/latest/user_guide/algorithms/decision_guide/)
+- [Part 02 · INF-EAGLE Feature Drafter and Candidate Tree](./INF-EAGLE_Feature_Drafter_and_Candidate_Tree.md)
+- [Part 02 · INF-PARALLEL-DRAFTING Parallel Drafting and Confidence Scheduling](./INF-PARALLEL-DRAFTING_DFlash_and_DSpark.md)
