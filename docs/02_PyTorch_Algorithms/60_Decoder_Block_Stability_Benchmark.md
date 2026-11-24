@@ -1,6 +1,6 @@
 # 60. Decoder Block Stability Benchmark | Decoder Block 稳定性基准
 
-**难度：** Hard  
+**Difficulty:** Hard  
 
 > 🚀 **云端运行环境**
 >
@@ -9,66 +9,66 @@
 > [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/datawhalechina/llm-algo-leetcode/blob/main/02_PyTorch_Algorithms/60_Decoder_Block_Stability_Benchmark.ipynb)
 > [![Open In Studio](https://img.shields.io/badge/Open%20In-ModelScope-blueviolet?logo=alibabacloud)](https://modelscope.cn/my/mynotebook) *(国内推荐：魔搭社区免费实例)*
 
-**环境：** CPU-first；GPU 可选  
-**标签：** `模型架构`, `Decoder Block`, `Pre-Norm`, `RMSNorm`, `SwiGLU`, `Benchmark`  
-**目标人群：** 已理解 Decoder Block 组件，准备比较结构变体的学习者
+**Environment:** CPU-first; GPU optional  
+**Tags:** `model architecture`, `Decoder Block`, `Pre-Norm`, `RMSNorm`, `SwiGLU`, `Benchmark`  
+**Audience:** learners who already understand Decoder Block components and are ready to compare structural variants
 
 ---
 
-## 本节导读
+## Section Guide
 
-现代 Decoder Block 通常由 Norm、Attention、FFN 与两条 residual 路径组成。组件名称相同，不代表训练行为相同：Norm 放置、Norm 类型和 FFN 激活都会改变梯度路径、激活尺度与参数成本。本节把这些选择写成单变量候选，在固定输入和深度下先做 CPU 稳定性检查；有匹配 checkpoint 时，再用 GPU 记录质量、step time 与峰值显存。
-## 前置阅读
+A modern Decoder Block usually consists of Norm, Attention, FFN, and two residual paths. Sharing component names does not mean sharing training behavior: Norm placement, Norm type, and FFN activation all change the gradient path, the activation scale, and the parameter cost. This section writes these choices as single-variable candidates, first running a CPU stability check under fixed inputs and depth; when matched checkpoints are available, it then uses the GPU to record quality, step time, and peak memory.
+## Prerequisite Reading
 
-**导语：** 先理解 hidden state 如何经过 Norm、Attention、FFN 与 residual 形成一个 Decoder Block，再比较同一骨架中一个结构选择改变后会影响什么。
+**Introduction:** First understand how the hidden state passes through Norm, Attention, FFN, and residual to form one Decoder Block, then compare what changes when one structural choice in the same skeleton is altered.
 
-- [01. RMSNorm Tutorial | RMSNorm 教程](./01_RMSNorm_Tutorial.md)
-- [02. SwiGLU Activation | SwiGLU 激活](./02_SwiGLU_Activation.md)
-- [05. LLaMA3 Block Tutorial | LLaMA3 Block 组装](./05_LLaMA3_Block_Tutorial.md)
-- [模型架构演进 · Block 与 Residual 主干](../topic_discussion/llm_architecture_evolution/06_block_residual_path.md)
-### Step 1：把 Block 变体写成受控候选
+- [01. RMSNorm Tutorial](./01_RMSNorm_Tutorial.md)
+- [02. SwiGLU Activation](./02_SwiGLU_Activation.md)
+- [05. LLaMA3 Block Tutorial](./05_LLaMA3_Block_Tutorial.md)
+- [LLM Architecture Evolution · Block and Residual Backbone](../topic_discussion/llm_architecture_evolution/06_block_residual_path.md)
+### Step 1: Write Block Variants as Controlled Candidates
 
-本节以 `Pre-Norm + RMSNorm + SwiGLU` 为基线。每个候选只改变一个结构字段：Norm 位置、Norm 类型或 FFN 激活；模型宽度、层数、输入、随机种子和训练预算保持一致。这样，梯度或成本的变化才可以归因到该字段。
+This section takes `Pre-Norm + RMSNorm + SwiGLU` as the baseline. Each candidate changes only one structural field: Norm placement, Norm type, or FFN activation; the model width, number of layers, inputs, random seed, and training budget stay the same. Only then can a change in gradients or cost be attributed to that field.
 
-| 候选维度 | 基线 | 单变量候选 | 先观察什么 |
+| Candidate dimension | Baseline | Single-variable candidate | What to observe first |
 | --- | --- | --- | --- |
-| Norm 位置 | Pre-Norm | Post-Norm | 深层 residual 路径与梯度尺度 |
-| Norm 类型 | RMSNorm | LayerNorm | 激活尺度、参数与稳定性代理 |
-| FFN 激活 | SwiGLU | GELU | FFN 参数量与输出变化 |
-| 固定条件 | `d_model`、`d_ff`、层数、输入、seed | 不变 | 保证候选可比 |
+| Norm placement | Pre-Norm | Post-Norm | Deep residual paths and gradient scale |
+| Norm type | RMSNorm | LayerNorm | Activation scale, parameters, and the stability proxy |
+| FFN activation | SwiGLU | GELU | FFN parameter count and output changes |
+| Fixed conditions | `d_model`, `d_ff`, number of layers, inputs, seed | Unchanged | Keeps the candidates comparable |
 
-![Decoder Block 的受控比较：在同一 residual 主干中只替换一个结构选择](../public/02_PyTorch_Algorithms/60_decoder_block_stability_map.svg)
-### Step 2：稳定性来自 residual 路径与尺度控制
+![Controlled comparison of Decoder Block variants: replacing only one structural choice in the same residual backbone](../public/02_PyTorch_Algorithms/60_decoder_block_stability_map.svg)
+### Step 2: Stability Comes from the Residual Path and Scale Control
 
-Pre-Norm 先把 hidden state 调整到可控尺度，再送入 Attention 或 FFN，子层输出通过 residual 回到主干；Post-Norm 则在 residual 相加后再归一化。RMSNorm 和 LayerNorm 都控制尺度，但 LayerNorm 还会重新中心化。它们不是“谁一定更好”的结论，而是不同深度、学习率和数据条件下需要复测的候选。
+Pre-Norm first adjusts the hidden state to a controllable scale and then feeds it into Attention or the FFN, with the sublayer output returning to the backbone through the residual; Post-Norm instead normalizes after the residual sum. RMSNorm and LayerNorm both control scale, but LayerNorm also re-centers. They are not a conclusion about "which one is necessarily better", but candidates that need re-measurement under different depths, learning rates, and data conditions.
 
-| 机制 | 直接改变 | CPU 代理证据 | GPU 需要补的证据 |
+| Mechanism | Directly changes | CPU proxy evidence | Evidence the GPU must add |
 | --- | --- | --- | --- |
-| Norm 位置 | 子层输入与 residual 的顺序 | 输出是否有限、输入梯度范数 | loss 曲线、梯度异常、收敛稳定性 |
-| Norm 类型 | 是否减均值与缩放方式 | 激活标准差、参数量 | step time、验证集质量 |
-| FFN 激活 | 通道门控与非线性 | 参数量、输出尺度 | 同预算质量与吞吐 |
+| Norm placement | The order of the sublayer input and the residual | Whether the output is finite, the input gradient norm | The loss curve, gradient anomalies, convergence stability |
+| Norm type | Whether the mean is subtracted and how scaling is done | Activation standard deviation, parameter count | step time, validation-set quality |
+| FFN activation | Channel gating and nonlinearity | Parameter count, output scale | Quality and throughput under the same budget |
 
-![Pre-Norm 与 Post-Norm 的 residual 路径](../public/02_PyTorch_Algorithms/60_norm_residual_paths.svg)
-### Step 3：质量、稳定性与成本分别记录
+![Residual paths of Pre-Norm and Post-Norm](../public/02_PyTorch_Algorithms/60_norm_residual_paths.svg)
+### Step 3: Record Quality, Stability, and Cost Separately
 
-一次 Block benchmark 至少保留三类证据。CPU 只能检查结构、数值与梯度是否可达；GPU 才能测量真实 step time、峰值显存和验证质量。质量变好而成本超预算，或成本下降而质量失守，都不能直接采用候选。
+One Block benchmark keeps at least three kinds of evidence. The CPU can only check whether the structure, the numerical values, and the gradients are reachable; only the GPU can measure the real step time, peak memory, and validation quality. If quality improves while cost exceeds the budget, or cost drops while quality fails, the candidate cannot be adopted directly.
 
-| 证据层 | 最少字段 | 用于回答的问题 |
+| Evidence layer | Minimum fields | The question it answers |
 | --- | --- | --- |
-| 结构契约 | baseline、candidate、唯一变化字段、固定条件 | 比较是否真的只改了一个设计 |
-| CPU 稳定性代理 | finite、loss、input grad norm、activation std、参数量 | 结构是否可运行、梯度是否可达 |
-| GPU 实测 | checkpoint、eval metric、step time、peak memory、失败记录 | 候选能否在真实训练中保留 |
-| 决策 | 质量门槛、成本预算、evidence level、`accept / tune / reject` | 下一步是否值得扩大实验 |
-### Step 4：代码设计——Block 契约、稳定性探针与决策
+| Structural contract | baseline, candidate, the single changed field, fixed conditions | Whether the comparison really changed only one design |
+| CPU stability proxy | finite, loss, input grad norm, activation std, parameter count | Whether the structure runs and the gradients are reachable |
+| GPU measurement | checkpoint, eval metric, step time, peak memory, failure record | Whether the candidate can be retained in real training |
+| Decision | quality gate, cost budget, evidence level, `accept / tune / reject` | Whether it is worth expanding the experiment next |
+### Step 4: Code Design — Block Contract, Stability Probe, and Decision
 
-题目区先校验一个 Block 规格是否成立，再确保候选只改变一个字段。随后用小型多层 Block 检查前向数值、输入梯度、激活尺度和参数量，最后将基线与候选放入质量—成本决策。这个 CPU 探针不替代真实训练，但能阻止不合法或不可比的候选进入 GPU 实验。
+The problem area first validates whether a Block specification holds, then ensures that a candidate changes only one field. It then uses small multi-layer Blocks to check the forward values, the input gradient, the activation scale, and the parameter count, and finally places the baseline and the candidate into a quality–cost decision. This CPU probe does not replace real training, but it can stop invalid or incomparable candidates from entering the GPU experiment.
 
-| TODO | 机制责任 | 变量级提示 | 测试重点 |
+| TODO | Mechanism responsibility | Variable-level hint | Test focus |
 | --- | --- | --- | --- |
-| TODO 1 | 校验 Block 规格 | `norm_position`、`norm_kind`、`activation`、维度 | 合法结构与 FFN 宽度 |
-| TODO 2 | 识别唯一结构差异 | `changed_fields`、`declared_field` | 只允许一个候选变量 |
-| TODO 3 | 运行稳定性探针 | `loss`、`input_grad_norm`、`activation_std`、`finite` | 前向与反向均可达 |
-| TODO 4 | 汇总质量—成本决策 | `quality_ok`、`cost_ok`、`decision` | 证据等级与拒绝分支 |
+| TODO 1 | Validate the Block specification | `norm_position`, `norm_kind`, `activation`, dimensions | Valid structure and FFN width |
+| TODO 2 | Identify the single structural difference | `changed_fields`, `declared_field` | Only one candidate variable is allowed |
+| TODO 3 | Run the stability probe | `loss`, `input_grad_norm`, `activation_std`, `finite` | Both forward and backward are reachable |
+| TODO 4 | Summarize the quality–cost decision | `quality_ok`, `cost_ok`, `decision` | Evidence level and reject branches |
 
 ```python
 from __future__ import annotations
@@ -95,7 +95,7 @@ class BlockSpec:
     d_ff: int = 32
 
 
-# TODO 1：校验 Block 规格。
+# TODO 1: Validate the Block specification.
 def validate_block_spec(spec: BlockSpec) -> Dict[str, Any]:
     """Return a ready flag and issues for one Block candidate.
 
@@ -108,7 +108,7 @@ def validate_block_spec(spec: BlockSpec) -> Dict[str, Any]:
     raise NotImplementedError('请先完成 TODO 1')
 
 
-# TODO 2：确认基线与候选只改变一个结构字段。
+# TODO 2: Confirm that the baseline and the candidate change only one structural field.
 def validate_single_block_change(baseline: BlockSpec, candidate: BlockSpec, declared_field: str) -> Dict[str, Any]:
     """Return the changed field only when the comparison is controlled.
 
@@ -164,7 +164,7 @@ class _ToyDecoderBlock(nn.Module):
         return self.norm2(x + self._ffn(x))
 
 
-# TODO 3：对固定输入运行多层 Block，返回稳定性代理。
+# TODO 3: Run multi-layer Blocks on fixed inputs and return the stability proxy.
 def run_block_stability_probe(spec: BlockSpec, *, depth: int = 4, seed: int = 0) -> Dict[str, Any]:
     """Measure a CPU-only forward/backward probe for one valid Block spec.
 
@@ -178,7 +178,7 @@ def run_block_stability_probe(spec: BlockSpec, *, depth: int = 4, seed: int = 0)
     raise NotImplementedError('请先完成 TODO 3')
 
 
-# TODO 4：在质量、成本和证据等级下形成下一步建议。
+# TODO 4: Form the next-step recommendation under quality, cost, and evidence level.
 def decide_block_candidate(baseline: Dict[str, Any], candidate: Dict[str, Any], *, max_param_ratio: float = 1.25) -> Dict[str, str]:
     """Return accept/tune/reject for one controlled candidate.
 
@@ -239,12 +239,12 @@ print('测试通过：Block 契约、单变量比较、稳定性探针与决策�
 
 🛑 **STOP HERE**
 
-先完成题目区并运行测试，再查看参考实现。
+Complete the problem area and run the tests first, then view the reference implementation.
 
 ---
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 ```python
 from dataclasses import dataclass
@@ -311,7 +311,7 @@ class _ToyDecoderBlock(nn.Module):
 
 
 def validate_block_spec(spec: BlockSpec) -> Dict[str, Any]:
-    """TODO 1：校验 Block 的结构字段与 FFN 宽度契约。"""
+    """TODO 1: Validate the structural fields and FFN width contract of the Block."""
     issues = []
     if spec.norm_position not in {'pre_norm', 'post_norm'}:
         issues.append('norm_position must be pre_norm or post_norm')
@@ -327,7 +327,7 @@ def validate_block_spec(spec: BlockSpec) -> Dict[str, Any]:
 
 
 def validate_single_block_change(baseline: BlockSpec, candidate: BlockSpec, declared_field: str) -> Dict[str, Any]:
-    """TODO 2：只接受一个声明字段与真实差分一致的候选。"""
+    """TODO 2: Accept only candidates whose real difference matches one declared field."""
     fields = ('norm_position', 'norm_kind', 'activation')
     changed_fields = [field for field in fields if getattr(baseline, field) != getattr(candidate, field)]
     issues = []
@@ -343,7 +343,7 @@ def validate_single_block_change(baseline: BlockSpec, candidate: BlockSpec, decl
 
 
 def run_block_stability_probe(spec: BlockSpec, *, depth: int = 4, seed: int = 0) -> Dict[str, Any]:
-    """TODO 3：在固定输入和 seed 下测量玩具 Block 的数值与梯度代理。"""
+    """TODO 3: Measure numerical and gradient proxies of the toy Block under fixed inputs and seed."""
     contract = validate_block_spec(spec)
     if not contract['ready']:
         return {'finite': False, 'issues': contract['issues']}
@@ -368,7 +368,7 @@ def run_block_stability_probe(spec: BlockSpec, *, depth: int = 4, seed: int = 0)
 
 
 def decide_block_candidate(baseline: Dict[str, Any], candidate: Dict[str, Any], *, max_param_ratio: float = 1.25) -> Dict[str, str]:
-    """TODO 4：把稳定性、参数预算和证据等级收成下一步动作。"""
+    """TODO 4: Condense stability, the parameter budget, and the evidence level into the next action."""
     quality_ok = bool(baseline.get('finite') and candidate.get('finite') and candidate.get('input_grad_norm', 0.0) > 0.0)
     baseline_params = max(int(baseline.get('param_count', 0)), 1)
     cost_ok = int(candidate.get('param_count', 0)) / baseline_params <= max_param_ratio
@@ -382,27 +382,27 @@ def decide_block_candidate(baseline: Dict[str, Any], candidate: Dict[str, Any], 
 
 ```
 
-### 解析
+### Analysis
 
-- **TODO 1** 先排除无法公平比较的规格：SwiGLU 的门和值必须等宽，候选不能偷偷改变模型宽度或 FFN 预算。
-- **TODO 2** 将“只改一个结构选择”写成可验证契约；如果同时替换 Norm 位置和类型，结果不能归因。
-- **TODO 3** 使用固定随机输入检查前向有限、反向可达、激活尺度和参数量。它是稳定性代理，不是语言任务质量。
-- **TODO 4** 把 CPU 记录保留为 `tune`：只有匹配 checkpoint、独立验证指标和真实成本都齐全时，才可以 `accept`。
-### Step 5：可选 GPU 实验——匹配 checkpoint 的 Block 复测
+- **TODO 1** First exclude specifications that cannot be compared fairly: the gate and value of SwiGLU must have equal width, and a candidate must not secretly change the model width or the FFN budget.
+- **TODO 2** Write "change only one structural choice" as a verifiable contract; if the Norm placement and type are replaced at the same time, the result cannot be attributed.
+- **TODO 3** Use fixed random inputs to check that the forward pass is finite, the backward pass is reachable, and the activation scale and parameter count are recorded. It is a stability proxy, not language-task quality.
+- **TODO 4** Keep the CPU record as `tune`: only when a matched checkpoint, an independent validation metric, and real cost are all available can it become `accept`.
+### Step 5: Optional GPU Experiment — Block Re-measurement with Matched Checkpoints
 
-GPU 实验只接收已经按相同数据、预算和训练流程得到的 baseline / candidate checkpoint。它分别记录验证损失、step time、峰值显存、梯度范数与失败原因，输出独立 JSON；没有这对 checkpoint 时，保留 CPU 机制结论即可。Block 稳定性使用 PyTorch / Transformers 训练语义，不引入 Serving backend；版本、能力 profile 与预检方式统一见[模型、执行栈与环境资产表](../gpu_environment_assets.md)。
+The GPU experiment only accepts baseline / candidate checkpoints that were produced with the same data, budget, and training procedure. It records the validation loss, step time, peak memory, gradient norm, and failure reasons separately and outputs an independent JSON; without this pair of checkpoints, keeping the CPU mechanism conclusion is enough. Block stability uses PyTorch / Transformers training semantics and does not introduce a Serving backend; versions, capability profiles, and pre-check methods are described together in the [GPU environment asset table](../gpu_environment_assets.md).
 
-#### 5.1 环境、候选与固定条件
+#### 5.1 Environment, Candidates, and Fixed Conditions
 
-| 条目 | 固定或输入内容 | 记录目的 |
+| Item | Fixed or input content | Purpose of the record |
 | --- | --- | --- |
-| checkpoint | baseline / candidate 路径与 revision | 追溯实际 Block 变体 |
-| workload | eval batch、seq_len、dtype、重复次数、seed | 保证结果可比较 |
-| 指标 | validation loss、step time、peak memory、grad norm | 同时观察质量、稳定性与成本 |
-| 输出 | `benchmarks/results/60_decoder_block_stability/` | 保存独立证据 |
+| checkpoint | baseline / candidate paths and revision | Trace the actual Block variant |
+| workload | eval batch, seq_len, dtype, repeat count, seed | Keep the results comparable |
+| Metrics | validation loss, step time, peak memory, grad norm | Observe quality, stability, and cost together |
+| Output | `benchmarks/results/60_decoder_block_stability/` | Save independent evidence |
 
 ```python
-# 默认关闭：请填入已训练且仅有一个 Block 结构差异的两个 checkpoint 后再开启。
+# Off by default: fill in two checkpoints that have been trained and differ in exactly one Block structural field before enabling.
 import json
 import os
 from datetime import datetime, timezone
@@ -422,9 +422,9 @@ BLOCK_RESULT_DIR = Path('benchmarks/results/60_decoder_block_stability')
 
 ```
 
-#### 5.2 环境与候选预检
+#### 5.2 Environment and Candidate Pre-check
 
-预检确认 CUDA、Transformers、两个 checkpoint 和结构差分。条件不满足时停止，不下载模型或把单模型 smoke 写成结构对照。
+The pre-check confirms CUDA, Transformers, the two checkpoints, and the structural difference. Stop when the conditions are not met; do not download a model or write a single-model smoke test as a structural comparison.
 
 ```python
 if RUN_BLOCK_GPU_BENCHMARK:
@@ -442,9 +442,9 @@ else:
 
 ```
 
-#### 5.3 固定 workload 与评测协议
+#### 5.3 Fixed Workload and Evaluation Protocol
 
-两个候选使用相同的 token 输入、dtype、batch、长度和重复次数。这里的随机 token loss 只检查运行期数值和成本；正式质量结论必须将独立验证集指标写入 JSON。
+Both candidates use the same token inputs, dtype, batch, length, and repeat count. The random token loss here only checks runtime numerics and cost; a formal quality conclusion must write independent validation-set metrics into the JSON.
 
 ```python
 GPU_WORKLOAD = {
@@ -459,9 +459,9 @@ print(GPU_WORKLOAD)
 
 ```
 
-#### 5.4 执行 matched replay 并保存 JSON
+#### 5.4 Execute Matched Replay and Save JSON
 
-每个 checkpoint 独立加载、warmup 后重复执行相同的前向/反向探针。输出记录是运行期证据；未提供验证集质量时会标记为 `runtime_probe_only`。
+Each checkpoint is loaded independently, and the same forward/backward probe is repeated after warmup. The output record is runtime evidence; when no validation-set quality is provided, it is marked as `runtime_probe_only`.
 
 ```python
 if RUN_BLOCK_GPU_BENCHMARK:
@@ -519,9 +519,9 @@ if RUN_BLOCK_GPU_BENCHMARK:
 
 ```
 
-#### 5.5 读取结果并补齐质量证据
+#### 5.5 Read the Results and Complete the Quality Evidence
 
-先确认两组记录的 workload 相同，再比较运行期 loss、step time、峰值显存和梯度范数。正式验证集 loss 或任务分数应追加到同一 JSON；缺失时不能从 runtime probe 直接推导模型质量。
+First confirm that the two records share the same workload, then compare the runtime loss, step time, peak memory, and gradient norm. The formal validation-set loss or task score should be appended to the same JSON; when it is missing, model quality cannot be derived directly from the runtime probe.
 
 ```python
 result_path = globals().get('BLOCK_RESULT_PATH')
@@ -536,9 +536,9 @@ else:
 
 ```
 
-#### 5.6 形成结构采用建议
+#### 5.6 Form the Structural Adoption Recommendation
 
-只有在候选通过独立验证集质量门槛、满足成本预算、结构差异可追溯且没有运行失败时，才将证据提交给 61 的架构审计。否则保留 `tune` 或 `reject` 与失败原因。
+Only when the candidate passes the independent validation-set quality gate, meets the cost budget, has a traceable structural difference, and has no runtime failure should the evidence be submitted to the architecture audit in 61. Otherwise keep `tune` or `reject` together with the failure reason.
 
 ```python
 if result_path is not None:
@@ -548,7 +548,7 @@ if result_path is not None:
     decision = 'tune' if runtime_ok and not quality_ready else ('accept' if runtime_ok else 'reject')
     next_action = 'append matched validation metrics before architecture adoption'
 
-    # 定位仓库工具；兼容从仓库根目录或章节目录启动 Notebook。
+    # Locate the repository tools; this works whether the Notebook is started from the repository root or a chapter directory.
     import sys
     repository_root = next(
         (path for path in (Path.cwd(), *Path.cwd().parents) if (path / 'tools' / 'architecture_result_schema.py').is_file()),
@@ -610,11 +610,11 @@ if result_path is not None:
 
 ```
 
-## 相关阅读
+## Related Reading
 
 - [On Layer Normalization in the Transformer Architecture](https://arxiv.org/abs/2002.04745)
 - [Root Mean Square Layer Normalization](https://arxiv.org/abs/1910.07467)
 - [GLU Variants Improve Transformer](https://arxiv.org/abs/2002.05202)
-- [模型架构演进 · 归一化演化](../topic_discussion/llm_architecture_evolution/03_norm_evolution.md)
-- [模型架构演进 · Block 与 Residual 主干](../topic_discussion/llm_architecture_evolution/06_block_residual_path.md)
-- [61. Model Architecture Exploration | 架构验证项目](./61_Model_Architecture_Exploration.md)：将本节的专项证据汇入架构审计。
+- [LLM Architecture Evolution · Normalization Evolution](../topic_discussion/llm_architecture_evolution/03_norm_evolution.md)
+- [LLM Architecture Evolution · Block and Residual Backbone](../topic_discussion/llm_architecture_evolution/06_block_residual_path.md)
+- [61. Model Architecture Exploration](./61_Model_Architecture_Exploration.md): feed this section's dedicated evidence into the architecture audit.

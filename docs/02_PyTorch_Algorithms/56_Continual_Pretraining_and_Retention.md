@@ -1,6 +1,6 @@
 # 56. Continual Pretraining and Retention | 持续预训练与能力保留
 
-**难度：** Hard | **环境：** [CPU 主线，GPU 可选](#runtime-environment) | **标签：** `持续预训练`, `全序列监督`, `域内评测`, `能力保留`, `checkpoint` | **目标人群：** 需要判断领域续训是否值得继续、而不是只比较训练 loss 的学习者
+**Difficulty:** Hard | **Environment:** [CPU mainline, GPU optional](#runtime-environment) | **Tags:** `continual pretraining`, `full-sequence supervision`, `in-domain evaluation`, `capability retention`, `checkpoint` | **Audience:** learners who need to judge whether domain continued training is worth continuing, rather than only comparing training loss
 
 > 🚀 **云端运行环境**
 >
@@ -12,91 +12,91 @@
 
 ---
 
-## 本节导读
+## Section Guide
 
-持续预训练用新领域文本继续训练已有语言模型，目标是改变模型对该领域 token 序列的概率分布。它通常使用全序列监督：每个非 padding token 都参与下一个 token 预测。这与 SFT 的 response-only mask 不同，后者只监督助手回答部分。本节把领域数据、独立领域评测、通用保留集和可恢复 checkpoint 放入同一判断链路。
+Continual pretraining continues training an existing language model on new domain text, with the goal of changing the model's probability distribution over token sequences in that domain. It usually uses full-sequence supervision: every non-padding token participates in next-token prediction. This differs from the response-only mask of SFT, which supervises only the assistant's answer part. This section puts domain data, independent domain evaluation, a general retention set, and a recoverable checkpoint into a single decision chain.
 
-**关键词：** `continual pretraining`, `full-sequence supervision`, `domain evaluation`, `retention set`, `checkpoint recovery`
+**Keywords:** `continual pretraining`, `full-sequence supervision`, `domain evaluation`, `retention set`, `checkpoint recovery`
 <a id="runtime-environment"></a>
 
-## 运行环境
+## Runtime Environment
 
-- **基础练习：** 默认使用 [`BASE-CPU`](../guide.md#base-cpu)，运行 [Step 4 的题目与测试](#mechanism-practice)。
-- **框架核对：** 使用 [`TRAIN-CPU`](../topic_discussion/backpropagation_training_mechanism/quickstart.md#train-cpu-quickstart)，完成 Step 4 后运行 [框架一致性核对](#framework-check)。
-- **GPU 实测：** 使用 `TRAIN-CUDA-MECHANISM`，按 [Step 5](#gpu-experiment) 的说明配置并运行。
-
----
-## 前置阅读
-
-**导语：** 先理解一次有效更新怎样由梯度和状态组成；再区分全序列监督与 SFT 的监督范围，最后用独立领域集和保留集判断继续训练的代价。
-
-- [Part 02 · 55 Training Update Dynamics | 训练更新动力学](./55_Training_Update_Dynamics.md)
-- [Part 02 · 13 SFT Training Loop | SFT 训练循环](./13_SFT_Training_Loop.md)
-- [后训练优化 · 01 SFT 数据与监督契约](../topic_discussion/post_training_optimization/01_sft_data_and_loss.md)
+- **Basic exercises:** use [`BASE-CPU`](../guide.md#base-cpu) by default, and run the [problems and tests in Step 4](#mechanism-practice).
+- **Framework check:** use [`TRAIN-CPU`](../topic_discussion/backpropagation_training_mechanism/quickstart.md#train-cpu-quickstart), and after finishing Step 4 run the [framework conformance check](#framework-check).
+- **GPU measurement:** use `TRAIN-CUDA-MECHANISM`, and configure and run it as described in [Step 5](#gpu-experiment).
 
 ---
-## Step 1：哪些 Token 参与持续预训练损失
+## Prerequisite Reading
 
-持续预训练沿用自回归语言建模目标：序列中的每个非 padding Token 都为下一 Token 预测提供监督。它与只监督回答区间的 SFT 使用不同标签掩码，下图先对照两种监督范围。
+**Introduction:** First understand how one effective update is composed of gradients and state; then distinguish the supervision scope of full-sequence supervision from that of SFT, and finally use an independent domain set and a retention set to judge the cost of continuing training.
 
-![持续预训练与 SFT 的监督范围对照](../public/02_PyTorch_Algorithms/56_supervision_scope.svg)
+- [Part 02 · 55 Training Update Dynamics](./55_Training_Update_Dynamics.md)
+- [Part 02 · 13 SFT Training Loop](./13_SFT_Training_Loop.md)
+- [Post-Training Optimization · 01 SFT Data and Supervision Contract](../topic_discussion/post_training_optimization/01_sft_data_and_loss.md)
 
-设有效预测位置集合为 $\mathcal V$，持续预训练的平均自回归损失为
+---
+## Step 1: Which Tokens Participate in the Continual Pretraining Loss
+
+Continual pretraining follows the autoregressive language modeling objective: every non-padding token in the sequence provides supervision for next-token prediction. It uses a different label mask from SFT, which supervises only the answer span; the figure below first contrasts the two supervision scopes.
+
+![Comparison of the supervision scope of continual pretraining and SFT](../public/02_PyTorch_Algorithms/56_supervision_scope.svg)
+
+Let the set of valid prediction positions be $\mathcal V$. The average autoregressive loss of continual pretraining is
 
 $$
 L_{CLM}=-\frac{1}{|\mathcal V|}\sum_{t\in\mathcal V}\log p_\theta(x_{t+1}\mid x_{\le t}).
 $$
 
-| 符号 | 含义 | 在目标函数中的作用 |
+| Symbol | Meaning | Role in the objective |
 |:---|:---|:---|
-| $\mathcal V$、$|\mathcal V|$ | 非 padding 的有效预测位置集合及其大小 | 决定哪些位置参与平均 |
-| $t$ | 当前预测位置索引 | 枚举每个有效监督位置 |
-| $x_{\le t}$、$x_{t+1}$ | 当前及以前的上下文、下一 Token 目标 | 定义一次因果语言建模预测 |
-| $p_\theta$ | 参数为 $\theta$ 的当前模型分布 | 给出目标 Token 的条件概率 |
-| $L_{CLM}$ | 有效位置上的平均负对数似然 | 作为持续预训练的优化目标 |
-## Step 2：如何用领域集与保留集测量收益和退化
+| $\mathcal V$, $|\mathcal V|$ | The set of valid non-padding prediction positions and its size | Determines which positions participate in the average |
+| $t$ | Index of the current prediction position | Enumerates each valid supervised position |
+| $x_{\le t}$, $x_{t+1}$ | The current and earlier context, and the next-token target | Defines one causal language modeling prediction |
+| $p_\theta$ | The current model distribution with parameters $\theta$ | Gives the conditional probability of the target token |
+| $L_{CLM}$ | The average negative log-likelihood over valid positions | Serves as the optimization objective of continual pretraining |
+## Step 2: How to Measure Gain and Degradation with a Domain Set and a Retention Set
 
-训练 loss 只能说明模型对参与更新的数据拟合得怎样。要判断持续预训练是否值得，需要把领域训练集、独立领域评测集和通用保留集按样本身份隔离，并在更新前后使用相同评测口径。
+Training loss only shows how well the model fits the data that participated in the update. To judge whether continual pretraining is worthwhile, you need to isolate the domain training set, the independent domain evaluation set, and the general retention set by sample identity, and use the same evaluation protocol before and after the update.
 
-设领域评测损失和通用保留损失在训练前后的变化分别为
+Let the changes of the domain evaluation loss and the general retention loss before and after training be
 
 $$
 \Delta_{domain}=L^{after}_{domain}-L^{before}_{domain},\qquad
 \Delta_{retain}=L^{after}_{retain}-L^{before}_{retain}.
 $$
 
-其中 $L^{before}_{domain}$、$L^{after}_{domain}$ 是更新前后的领域评测损失，$L^{before}_{retain}$、$L^{after}_{retain}$ 是通用保留损失；$\Delta_{domain}<0$ 表示域内损失降低，$\Delta_{retain}>0$ 表示保留集退化。若允许的最大保留损失增量为 $\tau_{retain}\ge0$，最小接受门槛可写为 $\Delta_{domain}<0$ 且 $\Delta_{retain}\le\tau_{retain}$。
+Here $L^{before}_{domain}$ and $L^{after}_{domain}$ are the domain evaluation losses before and after the update, and $L^{before}_{retain}$ and $L^{after}_{retain}$ are the general retention losses; $\Delta_{domain}<0$ means the in-domain loss decreased, and $\Delta_{retain}>0$ means the retention set degraded. If the maximum allowed retention loss increase is $\tau_{retain}\ge0$, the minimum acceptance gate can be written as $\Delta_{domain}<0$ and $\Delta_{retain}\le\tau_{retain}$.
 
-![领域收益与通用能力保留的双评测路径](../public/02_PyTorch_Algorithms/56_retention_decision.svg)
+![Dual-evaluation path of domain gain and general capability retention](../public/02_PyTorch_Algorithms/56_retention_decision.svg)
 
-| 数据切分 | 是否参与参数更新 | 它回答的问题 | 不允许的混用 |
+| Data split | Participates in the parameter update | The question it answers | Prohibited mixing |
 |:---|:---|:---|:---|
-| 领域训练集 | 是 | 新领域 Token 让模型看到什么 | 直接兼作领域评测 |
-| 领域评测集 | 否 | 域内损失或任务指标是否改善 | 回流为训练样本 |
-| 通用保留集 | 否 | 原有通用能力是否明显退化 | 由领域训练文本派生 |
-## Step 3：何时继续、调低或回退持续预训练
+| Domain training set | Yes | What new-domain tokens let the model see | Also serving directly as domain evaluation |
+| Domain evaluation set | No | Whether the in-domain loss or task metric improves | Flowing back as training samples |
+| General retention set | No | Whether the original general capability degrades noticeably | Being derived from the domain training text |
+## Step 3: When to Continue, Tune Down, or Roll Back Continual Pretraining
 
-领域收益和保留代价只有在更新数值有效、数据切分独立且 checkpoint 可恢复时才可解释。判断顺序应先处理不可恢复和非有限状态，再检查保留阈值，最后确认领域评测是否改善。
+Domain gain and retention cost are interpretable only when the update values are finite, the data splits are independent, and the checkpoint is recoverable. The judgment order should first handle unrecoverable and non-finite states, then check the retention threshold, and finally confirm whether the domain evaluation improves.
 
-| 检查顺序 | 通过时说明什么 | 失败时的处理 |
+| Check order | What passing means | Handling on failure |
 |:---|:---|:---|
-| checkpoint 包含模型、优化器、调度器、随机数状态和全局步 | 中断后可从同一训练状态继续 | 补齐状态，暂不接受候选 |
-| 更新及两类损失变化均为有限值 | 本轮参数写回和指标可解释 | 定位数值或输入问题 |
-| $\Delta_{retain}\le\tau_{retain}$ | 通用能力退化未超过预设上限 | 降低步数或学习率，或回退 checkpoint |
-| $\Delta_{domain}<0$ | 独立领域集上的语言建模损失降低 | 调整数据配比或训练日程 |
-| 全部通过 | 候选可进入更完整的任务评测 | 继续观察，不直接宣称能力提升 |
+| The checkpoint contains model, optimizer, scheduler, RNG state, and global step | Training can continue from the same training state after an interruption | Complete the state and do not accept the candidate for now |
+| The update and both loss changes are finite | This round's parameter write-back and metrics are interpretable | Locate the numerical or input problem |
+| $\Delta_{retain}\le\tau_{retain}$ | General capability degradation does not exceed the preset ceiling | Reduce the number of steps or the learning rate, or roll back the checkpoint |
+| $\Delta_{domain}<0$ | The language modeling loss on the independent domain set decreased | Adjust the data mixture or the training schedule |
+| All checks pass | The candidate can enter a more complete task evaluation | Continue observing; do not directly claim a capability improvement |
 <a id="mechanism-practice"></a>
 
-## Step 4：实现全序列损失、切分审计与继续训练判断
+## Step 4: Implement the Full-Sequence Loss, Split Audit, and Continue-Training Decision
 
-题目区用 Token ID、logits 和样本 ID 建立最小持续预训练判断。学习者先构造全序列标签并按有效 Token 归约下一 Token 损失，再审计三份数据切分，最后根据领域收益、保留退化和恢复清单形成顺序判断。
+The problem area uses token IDs, logits, and sample IDs to build a minimal continual pretraining decision. Learners first construct full-sequence labels and reduce the next-token loss over valid tokens, then audit the three data splits, and finally form an ordered decision from domain gain, retention degradation, and the recovery checklist.
 
-| TODO / 函数 | 学习者完成的机制 | 必须满足的约束 | 测试证据 |
+| TODO / function | Mechanism the learner completes | Constraints that must hold | Test evidence |
 | --- | --- | --- | --- |
-| TODO 1：构造全序列标签<br>`build_continual_pretraining_labels` | 保留全部非 padding Token，屏蔽 padding | 输入与掩码形状一致；掩码只能取 0 或 1 | 非 padding 标签保持原 Token，padding 标签为 `-100` |
-| TODO 2：归约全序列损失<br>`continual_pretraining_loss` | 位移 logits 与标签，只平均有效预测位置 | batch、序列维对齐；至少存在一个有效目标 | 与手工有效 Token 平均一致；全忽略输入被拒绝 |
-| TODO 3：审计数据切分<br>`audit_continual_splits` | 检查训练、领域评测和保留集的样本身份 | 三个集合均非空；任意两集合不得重叠 | 清洁切分返回各组数量，污染切分被拒绝 |
-| TODO 4：形成继续训练判断<br>`decide_continual_pretraining` | 按恢复、数值、保留阈值和领域收益依次判断 | 阈值非负；损失变化有限；不可恢复优先阻断 | 区分阻断、回退、调整数据日程和继续评测 |
+| TODO 1: construct full-sequence labels<br>`build_continual_pretraining_labels` | Keep all non-padding tokens and mask padding | Input and mask shapes match; the mask may only take 0 or 1 | Non-padding labels keep the original token, padding labels are `-100` |
+| TODO 2: reduce the full-sequence loss<br>`continual_pretraining_loss` | Shift logits and labels, and average only over valid prediction positions | batch and sequence dimensions align; at least one valid target exists | Matches a hand-computed valid-token average; an all-ignored input is rejected |
+| TODO 3: audit the data splits<br>`audit_continual_splits` | Check the sample identity of the training, domain evaluation, and retention sets | All three sets are non-empty; no two sets may overlap | A clean split returns the size of each group; a contaminated split is rejected |
+| TODO 4: form the continue-training decision<br>`decide_continual_pretraining` | Judge in order by recovery, numerical values, the retention threshold, and domain gain | The threshold is non-negative; loss changes are finite; unrecoverable states block first | Distinguishes blocking, rollback, adjusting the data schedule, and continuing evaluation |
 
 ```python
 import math
@@ -105,37 +105,37 @@ import torch
 
 
 ```python
-# 题目设计：用标签、样本身份和可恢复状态建立持续预训练的最小判断。
+# Problem design: build a minimal continual pretraining decision from labels, sample identity, and recoverable state.
 
 def build_continual_pretraining_labels(input_ids: torch.Tensor, attention_mask: torch.Tensor) -> torch.Tensor:
-    """构造全序列监督标签，仅屏蔽 padding。"""
-    # TODO 1：检查形状和二值掩码，并把 padding 位置写为 -100。
+    """Construct full-sequence supervision labels that mask only padding."""
+    # TODO 1: Check the shapes and the binary mask, and write -100 at padding positions.
     raise NotImplementedError
 
 def continual_pretraining_loss(logits: torch.Tensor, labels: torch.Tensor) -> torch.Tensor:
-    """位移因果语言模型目标，并按有效 Token 数平均损失。"""
-    # TODO 2：对齐下一 Token 目标，忽略 -100，并按有效位置归约。
+    """Shift the causal language modeling target and average the loss over the valid token count."""
+    # TODO 2: Align the next-token target, ignore -100, and reduce over valid positions.
     raise NotImplementedError
 
 def audit_continual_splits(train_ids: set[str], domain_eval_ids: set[str], retention_ids: set[str]) -> dict:
-    """审计领域训练、领域评测和通用保留集之间的样本身份。"""
-    # TODO 3：拒绝空集合与任意集合交叠，并返回每组大小。
+    """Audit sample identity across the domain training, domain evaluation, and general retention sets."""
+    # TODO 3: Reject empty sets and any set overlap, and return the size of each group.
     raise NotImplementedError
 
 def decide_continual_pretraining(*, update_finite: bool, domain_loss_change: float, retention_loss_change: float, max_retention_increase: float, checkpoint_fields: set[str]) -> dict:
-    """在恢复、更新和两类独立评测都具备后给出继续、调低或阻断建议。"""
-    # TODO 4：验证阈值和指标，再按不可恢复、非有限、保留退化与领域收益判断。
+    """Give a continue, tune-down, or block recommendation once recovery, the update, and both independent evaluations are available."""
+    # TODO 4: Validate the threshold and metrics, then judge by unrecoverable, non-finite, retention degradation, and domain gain.
     raise NotImplementedError
 
 ```
 
-## 测试
+## Test
 
 ```python
-# 每个测试都针对监督范围、数据隔离或决策优先级。
+# Each test targets the supervision scope, data isolation, or decision priority.
 
 def test_full_sequence_labels():
-    """持续预训练保留所有非 padding Token，并拒绝非法掩码。"""
+    """Continual pretraining keeps all non-padding tokens and rejects an invalid mask."""
     labels = build_continual_pretraining_labels(torch.tensor([[5, 6, 7, 0]]), torch.tensor([[1, 1, 1, 0]]))
     assert labels.tolist() == [[5, 6, 7, -100]]
     invalid_inputs = [
@@ -150,7 +150,7 @@ def test_full_sequence_labels():
         raise AssertionError('形状不一致或非二值掩码必须被拒绝')
 
 def test_effective_token_loss():
-    """下一 Token 损失只按非 -100 的有效目标位置平均。"""
+    """The next-token loss averages only over valid target positions that are not -100."""
     torch.manual_seed(7)
     logits = torch.randn(1, 4, 10, dtype=torch.double)
     labels = torch.tensor([[2, 4, 6, -100]])
@@ -166,7 +166,7 @@ def test_effective_token_loss():
         raise AssertionError('没有有效下一 Token 目标时必须被拒绝')
 
 def test_continual_split_audit():
-    """三类数据集必须非空且按样本身份隔离。"""
+    """The three data sets must be non-empty and isolated by sample identity."""
     report = audit_continual_splits({'train-1'}, {'domain-1'}, {'retain-1'})
     assert report == {'clean': True, 'counts': {'train': 1, 'domain_eval': 1, 'retention': 1}}
     try:
@@ -177,7 +177,7 @@ def test_continual_split_audit():
         raise AssertionError('训练和领域评测重叠必须被拒绝')
 
 def test_continual_decision_priority():
-    """恢复与数值前提优先于领域 loss 的短期改善。"""
+    """Recovery and numerical preconditions take priority over a short-term improvement in domain loss."""
     fields = {'model', 'optimizer', 'scheduler', 'rng', 'global_step'}
     assert decide_continual_pretraining(update_finite=True, domain_loss_change=-0.2, retention_loss_change=0.01, max_retention_increase=0.05, checkpoint_fields=fields)['decision'] == 'continue_with_evaluation'
     assert decide_continual_pretraining(update_finite=True, domain_loss_change=-0.2, retention_loss_change=0.08, max_retention_increase=0.05, checkpoint_fields=fields)['decision'] == 'tune_or_rollback'
@@ -197,19 +197,19 @@ print('✅ 持续预训练机制测试通过')
 
 🛑 **STOP HERE** 🛑
 
-> 请先完成题目区并运行测试，再查看参考代码。
+> Complete the problem area and run the tests first, then view the reference code.
 
 ---
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 ```python
-# 参考实现：保留题目区的函数、参数和 TODO 位置，只补全机制规则。
+# Reference implementation: keep the functions, parameters, and TODO positions of the problem area, and only complete the mechanism rules.
 
 def build_continual_pretraining_labels(input_ids: torch.Tensor, attention_mask: torch.Tensor) -> torch.Tensor:
-    """构造全序列监督标签，仅屏蔽 padding。"""
-    # TODO 1：检查形状和二值掩码，并把 padding 位置写为 -100。
+    """Construct full-sequence supervision labels that mask only padding."""
+    # TODO 1: Check the shapes and the binary mask, and write -100 at padding positions.
     if input_ids.shape != attention_mask.shape:
         raise ValueError('input_ids 与 attention_mask 形状必须一致')
     if not bool(torch.all((attention_mask == 0) | (attention_mask == 1))):
@@ -219,8 +219,8 @@ def build_continual_pretraining_labels(input_ids: torch.Tensor, attention_mask: 
     return labels
 
 def continual_pretraining_loss(logits: torch.Tensor, labels: torch.Tensor) -> torch.Tensor:
-    """位移因果语言模型目标，并按有效 Token 数平均损失。"""
-    # TODO 2：对齐下一 Token 目标，忽略 -100，并按有效位置归约。
+    """Shift the causal language modeling target and average the loss over the valid token count."""
+    # TODO 2: Align the next-token target, ignore -100, and reduce over valid positions.
     if logits.ndim != 3 or labels.ndim != 2:
         raise ValueError('logits 必须为 [batch, seq, vocab]，labels 必须为 [batch, seq]')
     if logits.shape[:2] != labels.shape or logits.size(1) < 2:
@@ -239,8 +239,8 @@ def continual_pretraining_loss(logits: torch.Tensor, labels: torch.Tensor) -> to
     return loss_sum / valid_count
 
 def audit_continual_splits(train_ids: set[str], domain_eval_ids: set[str], retention_ids: set[str]) -> dict:
-    """审计领域训练、领域评测和通用保留集之间的样本身份。"""
-    # TODO 3：拒绝空集合与任意集合交叠，并返回每组大小。
+    """Audit sample identity across the domain training, domain evaluation, and general retention sets."""
+    # TODO 3: Reject empty sets and any set overlap, and return the size of each group.
     groups = {'train': train_ids, 'domain_eval': domain_eval_ids, 'retention': retention_ids}
     if any(not ids for ids in groups.values()):
         raise ValueError('三类数据集都必须非空')
@@ -254,8 +254,8 @@ def audit_continual_splits(train_ids: set[str], domain_eval_ids: set[str], reten
     return {'clean': True, 'counts': {name: len(ids) for name, ids in groups.items()}}
 
 def decide_continual_pretraining(*, update_finite: bool, domain_loss_change: float, retention_loss_change: float, max_retention_increase: float, checkpoint_fields: set[str]) -> dict:
-    """在恢复、更新和两类独立评测都具备后给出继续、调低或阻断建议。"""
-    # TODO 4：验证阈值和指标，再按不可恢复、非有限、保留退化与领域收益判断。
+    """Give a continue, tune-down, or block recommendation once recovery, the update, and both independent evaluations are available."""
+    # TODO 4: Validate the threshold and metrics, then judge by unrecoverable, non-finite, retention degradation, and domain gain.
     if not math.isfinite(max_retention_increase) or max_retention_increase < 0:
         raise ValueError('max_retention_increase 必须是有限非负数')
     required_fields = {'model', 'optimizer', 'scheduler', 'rng', 'global_step'}
@@ -272,37 +272,37 @@ def decide_continual_pretraining(*, update_finite: bool, domain_loss_change: flo
 
 ```
 
-### 解析
+### Analysis
 
-#### TODO 1：构造全序列标签
+#### TODO 1: Construct full-sequence labels
 
-- 持续预训练监督所有非 padding Token，因此输入和掩码必须同形，且掩码只能表达保留或屏蔽；response-only mask 不能直接复用。
-- 答案复制 `input_ids` 并把 padding 位置写成 `-100`；`test_full_sequence_labels` 在 CPU 上同时验证正常标签和两类非法掩码。
+- Continual pretraining supervises every non-padding token, so the input and the mask must have the same shape, and the mask can only express keep or mask; a response-only mask cannot be reused directly.
+- The answer copies `input_ids` and writes `-100` at padding positions; `test_full_sequence_labels` verifies normal labels and both kinds of invalid mask on the CPU at the same time.
 
-#### TODO 2：归约全序列损失
+#### TODO 2: Reduce the full-sequence loss
 
-- 因果语言模型用位置 $t$ 的 logits 预测位置 $t+1$ 的标签，平均分母只能包含非 `-100` 的有效目标。
-- 答案完成时间位移，以 `sum / valid_count` 归约并拒绝全忽略输入；`test_effective_token_loss` 在 CPU 上用手工 log-prob 平均核对数值和空分母边界。
+- Causal language modeling uses the logits at position $t$ to predict the label at position $t+1$, so the averaging denominator may only include valid targets that are not `-100`.
+- The answer performs the time shift, reduces with `sum / valid_count`, and rejects an all-ignored input; `test_effective_token_loss` checks the value and the empty-denominator boundary on the CPU against a hand-computed log-prob average.
 
-#### TODO 3：审计数据切分
+#### TODO 3: Audit the data splits
 
-- 领域训练、领域评测和通用保留集必须非空且两两不相交，否则更新后的损失变化无法区分训练记忆、领域收益和通用退化。
-- 答案显式计算三组交集并返回样本计数；`test_continual_split_audit` 在 CPU 上验证清洁切分和训练—评测污染，但不能替代真实数据的版本与来源审计。
+- The domain training, domain evaluation, and general retention sets must be non-empty and pairwise disjoint; otherwise the loss changes after the update cannot distinguish training memorization, domain gain, and general degradation.
+- The answer explicitly computes the three pairwise intersections and returns the sample counts; `test_continual_split_audit` verifies a clean split and training–evaluation contamination on the CPU, but it cannot replace a version and provenance audit of real data.
 
-#### TODO 4：形成继续训练判断
+#### TODO 4: Form the continue-training decision
 
-- 恢复字段和有限值是解释收益的前提，随后才比较保留阈值与领域损失变化；短期领域改善不能覆盖不可恢复或非有限状态。
-- 答案按不可恢复、非有限、保留退化、领域无收益的顺序返回状态；`test_continual_decision_priority` 在 CPU 上覆盖四条失败分支和继续评测分支，但不证明真实领域能力已经提升。
+- The recovery fields and finite values are preconditions for interpreting the gain, and only after that are the retention threshold and the domain loss change compared; a short-term domain improvement cannot override an unrecoverable or non-finite state.
+- The answer returns the state in the order unrecoverable, non-finite, retention degradation, and no domain gain; `test_continual_decision_priority` covers the four failure branches and the continue-evaluation branch on the CPU, but it does not prove that real domain capability has improved.
 <a id="framework-check"></a>
 
-## 框架一致性核对（可选）
+## Framework Conformance Check (Optional)
 
-下面使用 Transformers 的微型随机 Causal LM 核对全序列标签、下一 Token 位移和有效位置平均；该核对不下载模型。
+The following uses a tiny random Causal LM from Transformers to check the full-sequence labels, the next-token shift, and the averaging over valid positions; this check does not download a model.
 
-| 核对对象 | 本节实现 | 成熟框架入口 | 通过条件 |
+| Check target | This section's implementation | Mature framework entry point | Pass condition |
 | --- | --- | --- | --- |
-| 全序列标签 | `build_continual_pretraining_labels` | Transformers Causal LM 标签接口 | 非 padding Token 保留，padding 写为 `-100` |
-| 下一 Token 损失 | `continual_pretraining_loss` | `AutoModelForCausalLM` 内置 loss | 相同 logits、labels 和有效位置下损失一致 |
+| Full-sequence labels | `build_continual_pretraining_labels` | Transformers Causal LM label interface | Non-padding tokens are kept, padding is written as `-100` |
+| Next-token loss | `continual_pretraining_loss` | The built-in loss of `AutoModelForCausalLM` | The loss matches under the same logits, labels, and valid positions |
 
 ```python
 from importlib.metadata import version
@@ -316,7 +316,7 @@ except ImportError:
     }
 else:
     def check_continual_pretraining_framework_conformance():
-        """核对全序列标签及其下一 Token 损失是否符合 Transformers Causal LM。"""
+        """Check whether the full-sequence labels and their next-token loss match the Transformers Causal LM."""
         input_ids = torch.tensor([[1, 5, 7, 2, 0], [1, 8, 9, 4, 2]])
         attention_mask = torch.tensor([[1, 1, 1, 1, 0], [1, 1, 1, 1, 1]])
         labels = build_continual_pretraining_labels(input_ids, attention_mask)
@@ -350,25 +350,25 @@ framework_check
 
 <a id="gpu-experiment"></a>
 
-## Step 5：可选 GPU 实验——领域收益与保留代价
+## Step 5: Optional GPU Experiment — Domain Gain and Retention Cost
 
-CPU 题目确认监督范围、样本隔离和决策顺序；GPU 实验在同一真实模型上比较更新前后独立领域文本与通用保留文本的 token loss。实验使用内置小型文本集来验证方法，不把它当作真实领域语料的性能结论。
+The CPU problems confirm the supervision scope, sample isolation, and decision order; the GPU experiment compares, on the same real model, the token loss of independent domain text and general retention text before and after the update. The experiment uses a built-in small text set to verify the method and does not treat it as a performance conclusion about real domain corpora.
 
-| 学习问题 | CPU 已确认 | GPU 要确认与后续使用 |
+| Learning question | Already confirmed on CPU | To confirm on GPU and use later |
 | --- | --- | --- |
-| 少量领域续训是否同时带来领域变化与可接受保留代价 | 标签、切分、判断优先级和恢复字段 | 更新前后领域 / 保留 token loss、有限值、step 时间、峰值显存与 checkpoint 状态；真实项目必须换成任务数据和独立保留集 |
+| Whether a small amount of domain continued training brings both a domain change and an acceptable retention cost | Labels, splits, decision priority, and recovery fields | Domain / retention token loss before and after the update, finiteness, step time, peak memory, and checkpoint state; a real project must switch to task data and an independent retention set |
 
-#### 5.1 环境与固定工作负载
+#### 5.1 Environment and Fixed Workload
 
-本实验使用 `TRAIN-CUDA-MECHANISM`，首次运行先完成[专题 Quickstart](../topic_discussion/backpropagation_training_mechanism/quickstart.md#train-cuda-mechanism-quickstart)。
+This experiment uses `TRAIN-CUDA-MECHANISM`; on the first run, complete the [topic Quickstart](../topic_discussion/backpropagation_training_mechanism/quickstart.md#train-cuda-mechanism-quickstart) first.
 
-| 配置层 | 本节固定条件 | 修改规则 |
+| Configuration layer | Fixed basis in this section | Modification rule |
 | --- | --- | --- |
-| 运行环境 | 单张 CUDA GPU；`TRAIN-CUDA-MECHANISM` | Profile 预检失败时停止 |
-| 模型与精度 | `Qwen/Qwen2.5-0.5B`；FP32 | 改动模型或 commit 使用新 `RUN_LABEL` |
-| 数据角色 | 内置领域训练、独立领域评测、通用保留文本 | 任何文本不得跨角色复用 |
-| 对照变量 | `base` 0 更新 → `continual` 固定更新步 | 只改变是否执行全序列领域更新 |
-| 结果字段 | 三组 token loss、有限值、更新记录、checkpoint 字段、step median/P95、峰值 | 内置文本结果仅验证测量链，不外推为领域能力 |
+| Runtime environment | A single CUDA GPU; `TRAIN-CUDA-MECHANISM` | Stop when the Profile pre-check fails |
+| Model and precision | `Qwen/Qwen2.5-0.5B`; FP32 | Use a new `RUN_LABEL` after changing the model or commit |
+| Data roles | Built-in domain training, independent domain evaluation, general retention text | No text may be reused across roles |
+| Comparison variable | `base` with 0 updates → `continual` with a fixed number of update steps | Change only whether the full-sequence domain update is executed |
+| Result fields | Three groups of token loss, finiteness, update records, checkpoint fields, step median/P95, peak | The built-in text result only verifies the measurement chain and is not extrapolated to domain capability |
 
 ```python
 RUN_MODE = 'dry_run'
@@ -388,9 +388,9 @@ RESULTS_RELATIVE_DIR = 'benchmarks/results/train_continual_pretrain'
 
 ```
 
-#### 5.2 执行并保存 JSON
+#### 5.2 Execute and Save JSON
 
-下方单元在固定 commit 上测量三类文本的 token loss，再执行全序列领域更新并复测。模型、优化器、随机数状态和全局步记录到结果中，便于下一层项目接管。
+The cell below measures the token loss of the three kinds of text on a fixed commit, then performs the full-sequence domain update and re-measures. The model, optimizer, RNG state, and global step are recorded in the result so that the next-layer project can take over.
 
 ```python
 from pathlib import Path
@@ -459,9 +459,9 @@ else:
 
 ```
 
-#### 5.3 读取结果
+#### 5.3 Read the Results
 
-先查看领域与保留文本是否确实独立，再读取更新前后 loss 变化、有限值、时间和峰值。
+First check whether the domain and retention texts are really independent, then read the loss changes before and after the update, finiteness, time, and peak.
 
 ```python
 if RUN_MODE == 'real_gpu':
@@ -477,12 +477,12 @@ else:
 
 ```
 
-#### 5.4 解释证据与决策
+#### 5.4 Interpret the Evidence and Decision
 
-先检查 `finite_all` 和 `checkpoint_fields`；任一失败时，不解释 loss 变化。接着比较 `domain_loss_change` 与 `retention_loss_change`：前者为负才表示这组独立领域文本上的 token loss 降低，后者为正表示保留文本损失增加。内置文本只验证“领域收益—保留代价—恢复字段”的测量链，不足以决定真实领域训练是否采用。真实项目应替换为版本化领域语料、独立领域任务和预先声明阈值。
-## 相关阅读
+First check `finite_all` and `checkpoint_fields`; if either fails, do not interpret the loss changes. Then compare `domain_loss_change` with `retention_loss_change`: only a negative former means that the token loss on this set of independent domain text decreased, and a positive latter means that the retention-text loss increased. The built-in text only verifies the measurement chain of "domain gain — retention cost — recovery fields", and is not enough to decide whether real domain training should be adopted. A real project should switch to versioned domain corpora, independent domain tasks, and pre-declared thresholds.
+## Related Reading
 
-- [Part 02 · 13 SFT Training Loop | SFT 训练循环](./13_SFT_Training_Loop.md)
-- [Part 02 · 55 Training Update Dynamics | 训练更新动力学](./55_Training_Update_Dynamics.md)
-- [后训练优化 · 01 SFT 数据与监督契约](../topic_discussion/post_training_optimization/01_sft_data_and_loss.md)
-- [后训练优化 · 10 独立评测与采用决策](../topic_discussion/post_training_optimization/10_evaluation_and_adoption_decision.md)
+- [Part 02 · 13 SFT Training Loop](./13_SFT_Training_Loop.md)
+- [Part 02 · 55 Training Update Dynamics](./55_Training_Update_Dynamics.md)
+- [Post-Training Optimization · 01 SFT Data and Supervision Contract](../topic_discussion/post_training_optimization/01_sft_data_and_loss.md)
+- [Post-Training Optimization · 10 Independent Evaluation and Adoption Decision](../topic_discussion/post_training_optimization/10_evaluation_and_adoption_decision.md)

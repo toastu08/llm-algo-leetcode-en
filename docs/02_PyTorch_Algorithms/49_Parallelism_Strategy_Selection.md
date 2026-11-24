@@ -1,5 +1,5 @@
 # 49. Parallelism Strategy Selection | 并行策略选型
-**难度：** Medium | **环境：** CPU-first | **标签：** `并行通信`, `并行策略`, `策略选择` | **目标人群：** 并行通信学习者
+**Difficulty:** Medium | **Environment:** CPU-first | **Tags:** `parallel communication`, `parallel strategy`, `strategy selection` | **Audience:** parallel communication learners
 
 > 🚀 **云端运行环境**
 >
@@ -11,78 +11,78 @@
 
 ---
 
-## 本节导读
+## Section Guide
 
-模型训练与推理都可能遇到单卡容量、层内计算、长上下文、流水线气泡和负载不均问题，但这些压力对应的切分维度不同。本节把观测信号转成 TP、PP、CP、EP、训练状态分片或 Serving 副本候选，并为组合方案保留复测证据。
+Model training and inference can both run into single-GPU capacity, intra-layer compute, long-context, pipeline bubble, and load imbalance problems, but these pressures correspond to different partitioning dimensions. This section turns observation signals into TP, PP, CP, EP, training-state sharding, or Serving replica candidates, and keeps re-measurement evidence for combined plans.
 
-**关键词：** `ZeRO`, `TP`, `PP`, `CP`, `EP`, `replica routing`
-
----
-
-## 前置阅读
-
-**导语：** 先回顾四类并行各自切分什么，再把显存、通信和负载信号连接到合适的候选方案。
-- [27. ZeRO Optimizer Sim | ZeRO 优化器模拟](./27_ZeRO_Optimizer_Sim.md)
-- [28. Pipeline Parallelism MicroBatch | Pipeline 并行与 MicroBatch](./28_Pipeline_Parallelism_MicroBatch.md)
-- [29. Tensor Parallelism Sim | Tensor Parallelism 模拟](./29_Tensor_Parallelism_Sim.md)
-- [PAR-CONTEXT. Context and Sequence Parallelism | 上下文与序列并行](./PAR-CONTEXT_Context_and_Sequence_Parallelism.md)
-- [46. MoE Expert Parallel | MoE 专家并行](./46_MoE_Expert_Parallel.md)
-- [PAR-REPLICA. Serving Replica Routing | Serving 副本与请求路由](./PAR-REPLICA_Serving_Replica_Routing.md)
+**Keywords:** `ZeRO`, `TP`, `PP`, `CP`, `EP`, `replica routing`
 
 ---
 
-### Step 1：从 workload 信号识别切分对象
+## Prerequisite Reading
 
-先判断压力来自训练状态、单层张量、模型层、序列上下文、专家路由，还是 Serving 请求队列。切分对象判断错误，会用新的 collective 或路由开销掩盖原有问题。
+**Introduction:** First review what each of the four parallelism types partitions, then connect memory, communication, and load signals to the appropriate candidates.
+- [27. ZeRO Optimizer Sim](./27_ZeRO_Optimizer_Sim.md)
+- [28. Pipeline Parallelism MicroBatch](./28_Pipeline_Parallelism_MicroBatch.md)
+- [29. Tensor Parallelism Sim](./29_Tensor_Parallelism_Sim.md)
+- [PAR-CONTEXT. Context and Sequence Parallelism](./PAR-CONTEXT_Context_and_Sequence_Parallelism.md)
+- [46. MoE Expert Parallel](./46_MoE_Expert_Parallel.md)
+- [PAR-REPLICA. Serving Replica Routing](./PAR-REPLICA_Serving_Replica_Routing.md)
 
-| 观察到的信号 | 首先要追问的问题 | 常见候选方向 |
+---
+
+### Step 1: Identify the partitioning object from workload signals
+
+First decide whether the pressure comes from training state, a single-layer tensor, model layers, sequence context, expert routing, or the Serving request queue. If the partitioning object is misjudged, the new collective or routing overhead will mask the original problem.
+
+| Observed signal | Question to ask first | Common candidate direction |
 | --- | --- | --- |
-| optimizer state 或参数显存高 | 状态能否按 rank 分片？ | DP + ZeRO |
-| 单层矩阵过大且互联强 | 张量维度能否拆到多卡？ | TP |
-| 模型无法放入单卡、stage 时长不同 | 层能否分段且气泡是否可接受？ | PP |
-| MoE token 分布不均 | 专家负载和 dispatch 能否均衡？ | EP |
-| 长上下文导致单 rank 序列状态过大 | 序列维是否需要跨 rank 切分？ | CP / Sequence Parallel |
-| Serving 队列或副本负载不均 | 请求能否按队列、缓存或会话路由？ | 模型副本 + 请求路由 |
+| optimizer state or high parameter memory | Can the state be sharded by rank? | DP + ZeRO |
+| A single-layer matrix is too large and the interconnect is strong | Can the tensor dimension be split across GPUs? | TP |
+| The model cannot fit on a single GPU and stage durations differ | Can the layers be segmented, and is the bubble acceptable? | PP |
+| Uneven MoE token distribution | Can expert load and dispatch be balanced? | EP |
+| Long context makes the single-rank sequence state too large | Does the sequence dimension need to be split across ranks? | CP / Sequence Parallel |
+| Uneven Serving queue or replica load | Can requests be routed by queue, cache, or session? | Model replicas + request routing |
 
-![并行策略选择总览](../public/02_PyTorch_Algorithms/49_parallel_strategy_overview.svg)
+![Parallelism strategy selection overview](../public/02_PyTorch_Algorithms/49_parallel_strategy_overview.svg)
 
-### Step 2：用约束生成并行候选
+### Step 2: Generate parallel candidates from constraints
 
-并行方式不是互斥菜单。ZeRO 处理训练状态，TP 切层内张量，PP 切模型层，CP 切长序列，EP 切专家；Serving 副本不切模型，而是分发独立请求。候选排序还要满足模型结构、workload 与互联条件。
+Parallelism modes are not a mutually exclusive menu. ZeRO handles training state, TP splits intra-layer tensors, PP splits model layers, CP splits long sequences, and EP splits experts; a Serving replica does not split the model but distributes independent requests. Candidate ranking must also satisfy the model structure, workload, and interconnect conditions.
 
-| 候选 | 适用约束 | 主要收益 | 首先复测的风险 |
+| Candidate | Applicable constraints | Main benefit | Risk to re-measure first |
 | --- | --- | --- | --- |
-| DP + ZeRO | 状态显存压力大 | 分片参数、梯度或优化器状态 | collective 频率与单卡峰值显存 |
-| TP | 大线性层且互联强 | 拆分矩阵计算与权重 | all-reduce 暴露时间 |
-| PP | 模型不能放入单卡 | 分段放置模型层 | bubble 与 stage 不均衡 |
-| EP | 存在 MoE 路由 | 分配专家计算 | all-to-all 与专家负载偏斜 |
-| CP / Sequence Parallel | 长上下文状态成为单 rank 瓶颈 | 切分序列状态与 Attention 工作 | all-gather、reduce-scatter 或 ring 通信 |
-| Serving 副本 | 模型可由单实例承载且请求可独立执行 | 扩展请求吞吐并隔离队列 | cache locality、sticky session 与尾延迟 |
+| DP + ZeRO | High state memory pressure | Shard parameters, gradients, or optimizer state | collective frequency and per-GPU peak memory |
+| TP | Large linear layers with a strong interconnect | Split matrix computation and weights | all-reduce exposed time |
+| PP | The model cannot fit on a single GPU | Place model layers in segments | bubble and stage imbalance |
+| EP | MoE routing exists | Distribute expert computation | all-to-all and expert load skew |
+| CP / Sequence Parallel | Long-context state becomes a single-rank bottleneck | Split sequence state and Attention work | all-gather, reduce-scatter, or ring communication |
+| Serving replica | The model can be hosted by a single instance and requests can execute independently | Scale request throughput and isolate queues | cache locality, sticky session, and tail latency |
 
-![并行候选的收益与代价](../public/02_PyTorch_Algorithms/49_strategy_tradeoff.svg)
+![Benefits and costs of parallel candidates](../public/02_PyTorch_Algorithms/49_strategy_tradeoff.svg)
 
-### Step 3：比较风险并设计复测
+### Step 3: Compare risks and design re-measurement
 
-候选排序只是开始。对每个候选固定同一模型、batch、序列长度和精度后，再读取容量、最大 rank 时间、通信量和负载分布。47 提供 `collective / payload_bytes_per_rank / median_max_rank_ms / p95_max_rank_ms`，48 在同一口径上增加配对调度收益；只有真实 Trace 提供 `exposed_comm_ms` 和 step time 时，才计算 49 使用的 `comm_exposed_ratio`。
+Ranking candidates is only the beginning. After fixing the same model, batch, sequence length, and precision for each candidate, read capacity, maximum rank time, communication volume, and load distribution. 47 provides `collective / payload_bytes_per_rank / median_max_rank_ms / p95_max_rank_ms`, and 48 adds the paired scheduling benefit on the same basis; only when a real trace provides `exposed_comm_ms` and step time do you compute the `comm_exposed_ratio` used by 49.
 
-| 方案已被排到前列时 | 需要保留的证据 | 出现什么情况要回调策略 |
+| When a plan has been ranked near the top | Evidence to keep | What requires revising the strategy |
 | --- | --- | --- |
-| DP + ZeRO | 单卡峰值显存、collective 时间 | 显存下降但同步时间显著增长 |
-| TP | all-reduce payload、暴露时间、矩阵吞吐 | 互联不足导致通信主导 |
-| PP | bubble ratio、各 stage 时长、micro-batch 数 | 一个 stage 长期拖慢全流水线 |
-| EP | all-to-all 时间、专家 token 分布 | 热门专家或 dispatch 造成长尾 |
-| CP / Sequence Parallel | 序列通信量、暴露通信时间、单 rank 状态 | 通信增长抵消长上下文容量收益 |
-| Serving 副本 | 各副本队列、缓存命中、P95 / P99 | 吞吐增加但请求或缓存分布持续偏斜 |
+| DP + ZeRO | Per-GPU peak memory, collective time | Memory drops but synchronization time grows significantly |
+| TP | all-reduce payload, exposed time, matrix throughput | Insufficient interconnect makes communication dominant |
+| PP | bubble ratio, per-stage duration, micro-batch count | One stage slows the whole pipeline for a long time |
+| EP | all-to-all time, expert token distribution | Hot experts or dispatch cause a long tail |
+| CP / Sequence Parallel | Sequence communication volume, exposed communication time, single-rank state | Communication growth cancels the long-context capacity benefit |
+| Serving replica | Per-replica queues, cache hits, P95 / P99 | Throughput increases but the request or cache distribution stays skewed |
 
-### Step 4：CPU 机制实现——从约束到候选方案
+### Step 4: CPU mechanism implementation — from constraints to candidate plans
 
-题目区用归一化信号模拟选型：先识别最强压力，再结合模型容量、互联、结构、上下文长度和 Serving workload 生成候选，最后给出主策略、兼容候选和复测证据。`signals` 的值在 0–1 之间；`constraints` 表示模型与集群条件。
+The problem area uses normalized signals to simulate strategy selection: first identify the strongest pressure, then combine model capacity, interconnect, structure, context length, and Serving workload to generate candidates, and finally give the primary strategy, compatible candidates, and re-measurement evidence. The values of `signals` are between 0 and 1; `constraints` represents the model and cluster conditions.
 
-| 任务与目的 | 已知条件 | 完成标准 | 测试验证 |
+| Task and purpose | Known conditions | Completion criteria | Test verification |
 | --- | --- | --- | --- |
-| TODO 1：识别主要压力并保留次要风险 | `classify_parallel_bottleneck` 已提供信号到瓶颈的映射 | 只保留一个主压力；达到阈值的其余信号进入次要风险 | 最大信号、阈值边界与非法输入 |
-| TODO 2：对满足硬约束的候选计算相关度并排序 | `rank_parallel_candidates` 已提供候选的适用条件、目标压力和风险 | 不可行候选不得进入列表；主压力匹配优先于次要风险匹配 | 状态、MoE、长上下文与 Serving 条件 |
-| TODO 3：组合兼容方案并形成复测决策 | `recommend_parallel_followup` 已提供兼容关系和每类候选的测量字段 | 输出首选方案、兼容候选和 `accept / tune / collect_more_evidence` | 无候选、无风险接受、风险调优与组合兼容 |
+| TODO 1: Identify the primary pressure and keep secondary risks | `classify_parallel_bottleneck` already provides the signal-to-bottleneck mapping | Keep only one primary pressure; the remaining signals that reach the threshold become secondary risks | maximum signal, threshold boundary, and invalid input |
+| TODO 2: Compute the relevance of candidates that satisfy the hard constraints and rank them | `rank_parallel_candidates` already provides each candidate's applicability conditions, target pressures, and risks | Infeasible candidates must not enter the list; a primary-pressure match takes precedence over secondary-risk matches | state, MoE, long-context, and Serving conditions |
+| TODO 3: Combine compatible plans and form a re-measurement decision | `recommend_parallel_followup` already provides the compatibility relations and the measurement fields for each candidate type | Output the preferred plan, compatible candidates, and `accept / tune / collect_more_evidence` | no candidates, risk-free acceptance, risk tuning, and combination compatibility |
 
 
 ```python
@@ -93,7 +93,7 @@ from typing import Any, Dict, List
 
 ```python
 def classify_parallel_bottleneck(signals: Dict[str, float]) -> Dict[str, Any]:
-    """识别最强并行压力，并保留达到阈值的次要风险。"""
+    """Identify the strongest parallelism pressure and keep secondary risks that reach the threshold."""
     if not signals or any(value < 0.0 or value > 1.0 for value in signals.values()):
         raise ValueError('signals 必须非空，且所有值都位于 0–1')
     signal_to_bottleneck = {
@@ -105,16 +105,16 @@ def classify_parallel_bottleneck(signals: Dict[str, float]) -> Dict[str, Any]:
         'long_context_pressure': 'long_context',
         'serving_queue_pressure': 'serving_queue',
     }
-    # TODO 1（压力归因）：找出最强信号，并保留达到阈值的其他风险。
-    # primary_signal, severity = ???  # 原始信号名及其强度；强度最大。
-    # primary = ???  # 由 signal_to_bottleneck 映射得到的机制压力。
-    # secondary_risks = ???  # 排除主信号，且原始强度不低于 0.50。
+    # TODO 1 (pressure attribution): find the strongest signal and keep the other risks that reach the threshold.
+    # primary_signal, severity = ???  # the original signal name and its strength; the strength is the largest.
+    # primary = ???  # the mechanism pressure obtained from the signal_to_bottleneck mapping.
+    # secondary_risks = ???  # exclude the primary signal, and keep the original strength at or above 0.50.
     raise NotImplementedError
     return {'primary': primary, 'severity': severity, 'secondary_risks': secondary_risks}
 
 
 def rank_parallel_candidates(summary: Dict[str, Any], constraints: Dict[str, bool]) -> List[Dict[str, Any]]:
-    """筛掉不满足硬约束的方案，再按压力相关度排序。"""
+    """Filter out plans that do not satisfy the hard constraints, then sort by pressure relevance."""
     primary = summary['primary']
     secondary = set(summary['secondary_risks'])
     profiles = [
@@ -129,10 +129,10 @@ def rank_parallel_candidates(summary: Dict[str, Any], constraints: Dict[str, boo
     for profile in profiles:
         if not profile['eligible']:
             continue
-        # TODO 2（候选排序）：主压力匹配权重大于次要风险匹配。
-        # primary_match = ???  # 主压力是否属于候选可处理的压力集合。
-        # secondary_matches = ???  # 次要风险与候选压力集合的交集数量。
-        # score = ???  # 主压力匹配计 3 分，次要风险每项计 1 分。
+        # TODO 2 (candidate ranking): a primary-pressure match weighs more than a secondary-risk match.
+        # primary_match = ???  # whether the primary pressure belongs to the set of pressures the candidate can handle.
+        # secondary_matches = ???  # the number of intersections between the secondary risks and the candidate's pressure set.
+        # score = ???  # a primary-pressure match counts 3 points, and each secondary risk counts 1 point.
         raise NotImplementedError
         if score > 0:
             known_pressures = {primary} | secondary
@@ -145,7 +145,7 @@ def recommend_parallel_followup(
     summary: Dict[str, Any],
     ranked: List[Dict[str, Any]],
 ) -> Dict[str, Any]:
-    """把首选候选、兼容组合和风险转成下一轮复测计划。"""
+    """Turn the preferred candidate, compatible combinations, and risks into the next round of re-measurement planning."""
     if not ranked or ranked[0]['score'] <= 0:
         return {
             'decision': 'collect_more_evidence',
@@ -169,10 +169,10 @@ def recommend_parallel_followup(
         'cp': ['kv_exchange_bytes_per_rank', 'median_max_rank_ms', 'peak_memory_mb_per_rank'],
         'replica': ['queue_wait_p95_ms', 'cache_hit_rate', 'throughput_requests_per_s'],
     }
-    # TODO 3（复测决策）：只组合兼容候选，并让已知风险触发 tune。
-    # compatible_plans = ???  # ranked[1:] 中与主策略兼容的候选名称。
-    # needs_tuning = ???  # 候选风险或次要风险存在时为 True。
-    # decision = ???  # needs_tuning 为真时 tune，否则 accept。
+    # TODO 3 (re-measurement decision): combine only compatible candidates, and let a known risk trigger tune.
+    # compatible_plans = ???  # the names of candidates in ranked[1:] that are compatible with the primary strategy.
+    # needs_tuning = ???  # True when a candidate risk or a secondary risk exists.
+    # decision = ???  # tune when needs_tuning is true, otherwise accept.
     raise NotImplementedError
     return {
         'decision': decision,
@@ -187,7 +187,7 @@ def recommend_parallel_followup(
 
 ```python
 def test_parallel_bottleneck_classification():
-    """最大信号成为主压力，达到阈值的其他信号保留为次要风险。"""
+    """The maximum signal becomes the primary pressure; the other signals that reach the threshold are kept as secondary risks."""
     summary = classify_parallel_bottleneck({
         'state_memory_pressure': 0.85, 'activation_memory_pressure': 0.20,
         'comm_exposed_ratio': 0.40, 'pipeline_bubble_ratio': 0.10,
@@ -196,7 +196,7 @@ def test_parallel_bottleneck_classification():
     assert summary == {'primary': 'state_memory', 'severity': 0.85, 'secondary_risks': ['load_imbalance']}
 
 def test_parallel_bottleneck_validation():
-    """空信号和越界强度不能形成并行候选。"""
+    """Empty signals and out-of-range strengths must not form parallel candidates."""
     for signals in ({}, {'state_memory_pressure': 1.1}):
         try:
             classify_parallel_bottleneck(signals)
@@ -206,7 +206,7 @@ def test_parallel_bottleneck_validation():
             raise AssertionError('非法 signals 应抛出 ValueError')
 
 def test_training_state_candidate_gate():
-    """状态压力应保留 ZeRO，并排除不满足硬约束的候选。"""
+    """State pressure should keep ZeRO and exclude candidates that do not satisfy the hard constraints."""
     ranked = rank_parallel_candidates(
         {'primary': 'state_memory', 'severity': 0.85, 'secondary_risks': []},
         {'model_fits_single_gpu': True, 'strong_interconnect': False, 'large_linear_layer': False, 'has_moe': False},
@@ -214,7 +214,7 @@ def test_training_state_candidate_gate():
     assert ranked == [{'name': 'dp_zero', 'score': 3, 'risk': None}]
 
 def test_specialized_candidate_ranking():
-    """MoE、长上下文和 Serving 条件应激活各自候选。"""
+    """MoE, long-context, and Serving conditions should activate their respective candidates."""
     cases = [
         ({'primary': 'load_imbalance', 'severity': 0.8, 'secondary_risks': ['communication']}, {'model_fits_single_gpu': True, 'strong_interconnect': True, 'has_moe': True}, 'ep'),
         ({'primary': 'long_context', 'severity': 0.9, 'secondary_risks': ['communication']}, {'model_fits_single_gpu': False, 'strong_interconnect': True, 'long_context': True}, 'cp'),
@@ -224,7 +224,7 @@ def test_specialized_candidate_ranking():
         assert rank_parallel_candidates(summary, constraints)[0]['name'] == expected
 
 def test_parallel_followup_accept_and_tune():
-    """无风险候选可以接受，已有风险必须进入调优。"""
+    """A risk-free candidate can be accepted, while an existing risk must enter tuning."""
     accepted = recommend_parallel_followup(
         {'primary': 'state_memory', 'severity': 0.85, 'secondary_risks': []},
         [{'name': 'dp_zero', 'score': 3, 'risk': None}],
@@ -239,7 +239,7 @@ def test_parallel_followup_accept_and_tune():
     assert 'load_skew_ratio' in tuned['required_measurements']
 
 def test_parallel_followup_compatibility_and_missing_evidence():
-    """组合只保留兼容候选；空候选要求继续收集证据。"""
+    """Combinations keep only compatible candidates; empty candidates require collecting more evidence."""
     combined = recommend_parallel_followup(
         {'primary': 'state_memory', 'severity': 0.90, 'secondary_risks': []},
         [{'name': 'dp_zero', 'score': 4, 'risk': None}, {'name': 'tp', 'score': 3, 'risk': None}, {'name': 'replica', 'score': 2, 'risk': None}],
@@ -262,20 +262,20 @@ print('parallel strategy selection passed')
 
 🛑 **STOP HERE** 🛑
 <br><br><br><br><br><br><br><br><br><br>
-> 请先尝试自己完成代码并跑通测试。<br>
-> 如果你正在 Colab 中运行，并且遇到困难没有思路，可以向下滚动查看参考答案。
+> Please try to complete the code and pass the tests on your own first.<br>
+> If you are running in Colab and get stuck without any idea, you can scroll down to view the reference answer.
 <br><br><br><br><br><br><br><br><br><br>
 
 ---
 
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 
 ```python
 def classify_parallel_bottleneck(signals: Dict[str, float]) -> Dict[str, Any]:
-    """识别最强并行压力，并保留达到阈值的次要风险。"""
+    """Identify the strongest parallelism pressure and keep secondary risks that reach the threshold."""
     if not signals or any(value < 0.0 or value > 1.0 for value in signals.values()):
         raise ValueError('signals 必须非空，且所有值都位于 0–1')
     signal_to_bottleneck = {
@@ -298,7 +298,7 @@ def classify_parallel_bottleneck(signals: Dict[str, float]) -> Dict[str, Any]:
 
 
 def rank_parallel_candidates(summary: Dict[str, Any], constraints: Dict[str, bool]) -> List[Dict[str, Any]]:
-    """筛掉不满足硬约束的方案，再按压力相关度排序。"""
+    """Filter out plans that do not satisfy the hard constraints, then sort by pressure relevance."""
     primary = summary['primary']
     secondary = set(summary['secondary_risks'])
     profiles = [
@@ -327,7 +327,7 @@ def recommend_parallel_followup(
     summary: Dict[str, Any],
     ranked: List[Dict[str, Any]],
 ) -> Dict[str, Any]:
-    """把首选候选、兼容组合和风险转成下一轮复测计划。"""
+    """Turn the preferred candidate, compatible combinations, and risks into the next round of re-measurement planning."""
     if not ranked or ranked[0]['score'] <= 0:
         return {
             'decision': 'collect_more_evidence',
@@ -370,30 +370,30 @@ def recommend_parallel_followup(
 
 ```
 
-### 解析
+### Analysis
 
-本题依次完成压力归因、候选排序和复测决策。答案保留题目区的规则表与控制流，只补全对应的机制判断。
+The problem completes pressure attribution, candidate ranking, and re-measurement decision in sequence. The answer keeps the rule table and control flow of the problem area and only fills in the corresponding mechanism judgments.
 
-**TODO 1：识别主要压力并保留次要风险**
+**TODO 1: Identify the primary pressure and keep secondary risks**
 
-- 最大信号决定唯一主压力，其他达到阈值的信号保留为次要风险；输入校验阻止空信号和越界强度进入选型。
-- 归因测试同时验证主压力、阈值筛选和非法输入。
+- The maximum signal determines the single primary pressure, and the other signals that reach the threshold are kept as secondary risks; input validation prevents empty signals and out-of-range strengths from entering strategy selection.
+- The attribution test verifies the primary pressure, threshold filtering, and invalid input at the same time.
 
-**TODO 2：按硬约束和压力相关度排序候选**
+**TODO 2: Rank candidates by hard constraints and pressure relevance**
 
-- 候选先通过模型结构、互联和 workload 条件，再比较它与主压力及次要风险的匹配程度。
-- 专项测试分别覆盖训练状态、MoE、长上下文和 Serving，确认不可行候选不会进入列表。
+- Candidates first pass the model structure, interconnect, and workload conditions, and then their match with the primary pressure and secondary risks is compared.
+- The specialized tests cover training state, MoE, long context, and Serving respectively, confirming that infeasible candidates do not enter the list.
 
-**TODO 3：形成兼容组合与复测决策**
+**TODO 3: Form compatible combinations and a re-measurement decision**
 
-- `compatible_plans` 只保留能与首选方案叠加的候选；已知风险或次要风险触发 `tune`。
-- 决策测试覆盖接受、调优、组合兼容和证据不足四条路径。
+- `compatible_plans` keeps only candidates that can be stacked with the preferred plan; a known risk or secondary risk triggers `tune`.
+- The decision test covers the four paths of acceptance, tuning, combination compatibility, and insufficient evidence.
 
-## 相关阅读
+## Related Reading
 
-完成训练状态、张量、层、序列、专家与请求副本的切分对象比较后，可以继续阅读并行框架实现和分布式基准，验证候选组合是否可靠。
+After comparing the partitioning objects of training state, tensors, layers, sequences, experts, and request replicas, you can continue reading parallel framework implementations and distributed benchmarks to verify whether the candidate combinations are reliable.
 
-- [Megatron-LM 原论文](https://arxiv.org/abs/2104.04473)
-- [DeepSpeed 官方仓库](https://github.com/microsoft/DeepSpeed)
-- [79. Distributed Parallel Benchmark | 分布式并行基准](./79_Distributed_Parallel_Benchmark.md)
-- [80. MoE Expert Parallel Benchmark | MoE 专家并行基准](./80_MoE_Expert_Parallel_Benchmark.md)
+- [Megatron-LM original paper](https://arxiv.org/abs/2104.04473)
+- [DeepSpeed official repository](https://github.com/microsoft/DeepSpeed)
+- [79. Distributed Parallel Benchmark](./79_Distributed_Parallel_Benchmark.md)
+- [80. MoE Expert Parallel Benchmark](./80_MoE_Expert_Parallel_Benchmark.md)

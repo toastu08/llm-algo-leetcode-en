@@ -1,6 +1,6 @@
 # 61. Model Architecture Exploration | 模型架构审计
 
-**难度：** Hard | **环境：** CPU-first；真实 checkpoint 配置审计可选 | **标签：** `模型结构`, `架构审计`, `选型决策` | **目标人群：** 希望把模型配置转成结构判断的学习者
+**Difficulty:** Hard | **Environment:** CPU-first; real checkpoint config audit optional | **Tags:** `model structure`, `architecture audit`, `selection decision` | **Audience:** learners who want to turn a model config into structural judgments
 
 > 🚀 **云端运行环境**
 >
@@ -12,65 +12,65 @@
 
 ---
 
-## 本节导读
+## Section Guide
 
-看到一个模型配置时，真正需要回答的不是“它用了哪些名词”，而是：它改动了哪个结构变量、这个变量怎样改变参数和状态账本、以及还缺少哪些真实证据才能进入训练或部署。本节把 baseline 与单变量候选整理为架构审计卡，先核对结构差异和理论账本，再决定继续做真实 checkpoint 审计、专项 benchmark，还是停止当前假设。
+When you look at a model config, the real question is not "which terms does it use," but: which structural variable did it change, how does that variable change the parameter and state ledger, and which real evidence is still missing before it can enter training or deployment. This section organizes the baseline and single-variable candidates into architecture audit cards: first check the structural difference and the theoretical ledger, then decide whether to continue with a real checkpoint audit, a dedicated benchmark, or stop the current hypothesis.
 
-长序列记忆的质量和成本不在本节直接测量；当候选涉及显式 KV、递推状态或混合架构时，使用 [77 长序列记忆架构基准](./77_Long_Sequence_Memory_Architecture_Benchmark.md) 运行长度阶梯对照。
+The quality and cost of long-sequence memory are not measured directly in this section; when a candidate involves explicit KV, recurrent state, or a hybrid architecture, use [77. Long-Sequence Memory Architecture Benchmark](./77_Long_Sequence_Memory_Architecture_Benchmark.md) to run the length-ladder comparison.
 
-**关键词：** `baseline`, `candidate`, `architecture profile`, `single-variable change`, `evidence level`
-## 前置阅读
+**Keywords:** `baseline`, `candidate`, `architecture profile`, `single-variable change`, `evidence level`
+## Prerequisite Reading
 
-**导语：** 先能读出 Decoder Block 的组成与配置字段，再把一个结构改动写成可比较的候选，而不是把多个模型差异混成一个结论。
+**Introduction:** First be able to read out the composition and config fields of a Decoder Block, then write a structural change as a comparable candidate instead of merging differences across multiple models into one conclusion.
 
-- [05. LLaMA3 Block Tutorial | LLaMA3 Block 教程](./05_LLaMA3_Block_Tutorial.md)
-- [08. Architecture Tricks | 架构技巧](./08_Architecture_Tricks.md)
-- [ARCH-MLA. Multi-head Latent Attention | 多头潜在注意力](./ARCH-MLA_Multihead_Latent_Attention.md)
-- [ARCH-HYBRID-MEMORY. Attention / SSM Hybrid | Attention 与 SSM 混合记忆](./ARCH-HYBRID-MEMORY_Attention_SSM_Hybrid.md)
-- [大模型架构 · 代表模型与结构对照](../topic_discussion/llm_architecture_evolution/08_representative_models.md)
-### Step 1：从模型配置提出一个可检验的结构问题
+- [05. LLaMA3 Block Tutorial](./05_LLaMA3_Block_Tutorial.md)
+- [08. Architecture Tricks](./08_Architecture_Tricks.md)
+- [ARCH-MLA. Multi-head Latent Attention](./ARCH-MLA_Multihead_Latent_Attention.md)
+- [ARCH-HYBRID-MEMORY. Attention / SSM Hybrid](./ARCH-HYBRID-MEMORY_Attention_SSM_Hybrid.md)
+- [Large Model Architectures · Representative Models and Structure Comparison](../topic_discussion/llm_architecture_evolution/08_representative_models.md)
+### Step 1: Pose a testable structural question from the model config
 
-架构审计从一个明确的 baseline 和一个候选改动开始。例如，把 MHA 改为 GQA 时，研究变量是 `num_key_value_heads`；改变 FFN 容量时，研究变量是 `intermediate_size`。模型名称、训练数据、tokenizer、dtype、workload 与评测协议应先固定，避免把多个变化误写成单一结构收益。
+An architecture audit starts from an explicit baseline and one candidate change. For example, when changing MHA to GQA, the study variable is `num_key_value_heads`; when changing FFN capacity, the study variable is `intermediate_size`. The model name, training data, tokenizer, dtype, workload, and evaluation protocol should be fixed first, to avoid miswriting multiple changes as a single structural benefit.
 
-| 审计元素 | 需要写清楚 | 作用 |
+| Audit element | What must be specified | Role |
 | --- | --- | --- |
-| baseline | 模型版本与完整 profile | 给所有差分一个参照 |
-| 单变量候选 | 改动字段、改动前后值、设计动机 | 说明这轮究竟在检验什么 |
-| 固定条件 | 数据、tokenizer、dtype、workload 与评测协议 | 保持结果可比较 |
-| 证据出口 | config 审计、专项 benchmark、训练或服务评测 | 明确下一步需要的证据 |
+| baseline | Model version and full profile | Gives every difference a reference |
+| Single-variable candidate | Changed field, values before and after, design motivation | States what this round is actually testing |
+| Fixed conditions | Data, tokenizer, dtype, workload, and evaluation protocol | Keeps results comparable |
+| Evidence exit | Config audit, dedicated benchmark, training or serving evaluation | Makes clear which evidence the next step needs |
 
-![架构候选的受控比较](../public/02_PyTorch_Algorithms/61_architecture_experiment_flow.svg)
-### Step 2：把结构差异落到参数、状态与访问接口
+![Controlled comparison of architecture candidates](../public/02_PyTorch_Algorithms/61_architecture_experiment_flow.svg)
+### Step 2: Ground structural differences in parameters, state, and access interfaces
 
-Decoder 结构差异通常会先体现在三类账本：参数量、历史状态表示和访问接口。MHA/GQA/MQA 主要改变 KV 投影与推理状态；FFN 宽度主要改变参数和计算；窗口、稀疏访问或递推状态则改变历史的保存与读取方式。账本用于提出假设，不能替代真实模型运行。
+Decoder structural differences usually show up first in three ledgers: parameter count, historical state representation, and access interface. MHA/GQA/MQA mainly change the KV projection and inference state; FFN width mainly changes parameters and computation; window, sparse access, or recurrent state change how history is stored and read. The ledger is used to raise hypotheses; it cannot replace running a real model.
 
-| 结构变量 | 直接变化 | 审计账本 | 后续证据入口 |
+| Structural variable | Direct change | Audit ledger | Subsequent evidence entry |
 | --- | --- | --- | --- |
-| `num_key_value_heads` / `latent_dim` | K/V 共享或 latent 表示 | Attention 参数、每 token KV/latent 字节 | [71 MLA / KV Cache 结构基准](./71_MLA_KV_Cache_Architecture_Benchmark.md) |
-| `intermediate_size` | FFN 宽度 | MLP 参数与权重字节 | 训练或推理 workload 复测 |
-| `attention_pattern` / `window_size` | 历史可见范围 | 连接范围与传播路径 | [78 Attention 访问模式基准](./78_Attention_Access_Pattern_Benchmark.md) |
-| `state_representation` / `layer_schedule` | 显式 KV、递推或混合状态 | 状态增长与 Attention/SSM 层分工 | [77 长序列记忆架构基准](./77_Long_Sequence_Memory_Architecture_Benchmark.md) |
-### Step 3：区分结构假设、真实配置与专项性能证据
+| `num_key_value_heads` / `latent_dim` | K/V sharing or latent representation | Attention parameters, KV/latent bytes per token | [71. MLA / KV Cache Architecture Benchmark](./71_MLA_KV_Cache_Architecture_Benchmark.md) |
+| `intermediate_size` | FFN width | MLP parameters and weight bytes | Training or inference workload re-measurement |
+| `attention_pattern` / `window_size` | Visible range of history | Connection range and propagation path | [78. Attention Access Pattern Benchmark](./78_Attention_Access_Pattern_Benchmark.md) |
+| `state_representation` / `layer_schedule` | Explicit KV, recurrent, or hybrid state | State growth and the split between Attention/SSM layers | [77. Long-Sequence Memory Architecture Benchmark](./77_Long_Sequence_Memory_Architecture_Benchmark.md) |
+### Step 3: Distinguish structural hypotheses, real configs, and dedicated performance evidence
 
-结构账本只能说明“可能改变什么”。真实 checkpoint 的 config 审计可以确认候选是否真的采用该结构；固定 workload 下的 benchmark 才能说明质量、延迟或显存是否变化。不同模型之间即使数值不同，也可能受规模、训练数据、tokenizer 和实现路径影响。
+The structural ledger can only say "what might change." A config audit of a real checkpoint can confirm whether the candidate really adopts that structure; only a benchmark under a fixed workload can say whether quality, latency, or memory changes. Even when different models have different numbers, those numbers may be affected by scale, training data, tokenizer, and implementation path.
 
-| 证据等级 | 可以回答的问题 | 不能直接推出的结论 | 下一步 |
+| Evidence level | Questions it can answer | Conclusions it cannot directly support | Next step |
 | --- | --- | --- | --- |
-| `cpu_structure_ledger` | 参数、状态和接口是否自洽 | 真实速度或任务质量 | 读取 checkpoint config |
-| `checkpoint_config_audit` | 候选实际使用了哪些结构字段 | 结构必然带来质量收益 | 选择对应专项 benchmark |
-| `same_family_benchmark` | 近似同家族条件下的质量 / 成本差分 | 对其他模型家族的普遍结论 | 扩展长度或任务集 |
-| `cross_model_observational` | 不同模型的部署候选差异 | 差异完全由某个结构变量造成 | 寻找匹配变体或保留为观察记录 |
-### Step 4：代码设计——生成架构审计卡
+| `cpu_structure_ledger` | Whether parameters, state, and interfaces are self-consistent | Real speed or task quality | Read the checkpoint config |
+| `checkpoint_config_audit` | Which structural fields the candidate actually uses | That the structure necessarily brings quality gains | Select the corresponding dedicated benchmark |
+| `same_family_benchmark` | Quality / cost difference under approximately same-family conditions | General conclusions for other model families | Extend the length or task set |
+| `cross_model_observational` | Deployment-candidate differences across models | That the difference is entirely caused by one structural variable | Find a matching variant or keep it as an observational record |
+### Step 4: Code design — generate architecture audit cards
 
-题目区把 config、单变量候选、理论账本、专项证据和推荐动作连接为一张审计卡。结构账本说明候选改变了什么；质量、成本、失败状态和证据等级说明这个改变是否已经在相同 workload 下得到验证。
+The problem area connects the config, single-variable candidate, theoretical ledger, dedicated evidence, and recommended action into one audit card. The structural ledger states what the candidate changed; quality, cost, failure status, and evidence level state whether that change has already been verified under the same workload.
 
-| TODO | 代码契约与机制责任 | 关键约束 | 测试证据 |
+| TODO | Code contract and mechanism responsibility | Key constraint | Test evidence |
 | --- | --- | --- | --- |
-| TODO 1 | 提取并校验 Decoder profile | hidden/head/KV head 与层数合法 | MHA、GQA、MQA 与非法维度 |
-| TODO 2 | 核对候选是否是单变量结构改动 | `changed_field` 与真实差分一致 | 合法单变量与多变量候选 |
-| TODO 3 | 建立参数与状态账本 | Q/K/V、FFN 与状态表示分别记录 | GQA 与 MHA 的 KV 账本差异 |
-| TODO 4 | 生成带专项证据字段的审计卡 | 记录 workload、质量、成本、failure 与 evidence level | KV head 变更指向 71；空证据保持待测 |
-| TODO 5 | 根据预算和证据状态给出下一步 | `accept` 需要可比质量与成本记录 | 结构账本、失败记录与完整 benchmark 走向不同 |
+| TODO 1 | Extract and validate the Decoder profile | hidden/head/KV head and layer count are legal | MHA, GQA, MQA, and illegal dimensions |
+| TODO 2 | Check whether the candidate is a single-variable structural change | `changed_field` matches the real difference | Legal single-variable and multi-variable candidates |
+| TODO 3 | Build the parameter and state ledger | Q/K/V, FFN, and state representation are recorded separately | KV ledger difference between GQA and MHA |
+| TODO 4 | Generate an audit card with dedicated evidence fields | Record workload, quality, cost, failure, and evidence level | KV head change points to 71; empty evidence stays pending |
+| TODO 5 | Give the next step based on budget and evidence status | `accept` requires comparable quality and cost records | Structural ledger, failure record, and complete benchmark lead to different outcomes |
 
 ```python
 from typing import Dict, List
@@ -79,21 +79,21 @@ from typing import Dict, List
 
 ```python
 def extract_architecture_profile(config: Dict[str, object]) -> Dict[str, object]:
-    """TODO 1：提取并校验 Decoder 的核心结构字段。"""
+    """TODO 1: Extract and validate the core structural fields of the Decoder."""
     # hidden_size = ???
     # attention_type = ???
     raise NotImplementedError('请先完成 TODO 1')
 
 
 def validate_single_variable_candidate(baseline: Dict[str, object], candidate: Dict[str, object]) -> Dict[str, object]:
-    """TODO 2：检查候选声明的 changed_field 是否与真实结构差分一致。"""
+    """TODO 2: Check whether the candidate's declared changed_field matches the real structural difference."""
     # changed_fields = ???
     # ready = ???
     raise NotImplementedError('请先完成 TODO 2')
 
 
 def build_architecture_ledger(profile: Dict[str, object], dtype_bytes: int = 2, seq_len: int = 1024) -> Dict[str, object]:
-    """TODO 3：建立参数、理论权重和每 token KV / 状态账本。"""
+    """TODO 3: Build the parameter, theoretical weight, and per-token KV / state ledger."""
     # attention_params = ???
     # kv_bytes_per_token = ???
     raise NotImplementedError('请先完成 TODO 3')
@@ -102,7 +102,7 @@ def build_architecture_ledger(profile: Dict[str, object], dtype_bytes: int = 2, 
 def build_architecture_audit_card(
     baseline: Dict[str, object], candidate: Dict[str, object], evidence: Dict[str, object] | None = None
 ) -> Dict[str, object]:
-    """TODO 4：把结构差分、账本和对应证据入口写成审计卡。"""
+    """TODO 4: Write the structural difference, ledger, and corresponding evidence entry as an audit card."""
     # comparison = ???
     # evidence_record = ???  # workload / quality / cost / failure / evidence_level
     # required_evidence = ???
@@ -110,7 +110,7 @@ def build_architecture_audit_card(
 
 
 def recommend_audit_action(card: Dict[str, object], *, max_param_delta: int) -> Dict[str, object]:
-    """TODO 5：按参数预算和证据状态返回 accept、tune 或 reject。"""
+    """TODO 5: Return accept, tune, or reject according to the parameter budget and evidence status."""
     # decision = ???
     # next_action = ???
     raise NotImplementedError('请先完成 TODO 5')
@@ -118,7 +118,7 @@ def recommend_audit_action(card: Dict[str, object], *, max_param_delta: int) -> 
 
 
 ```python
-# 每个测试只验证一个审计机制，便于定位 TODO 的责任。
+# Each test verifies only one audit mechanism, making it easier to locate TODO responsibility.
 def test_profile_contract():
     mha = extract_architecture_profile({'hidden_size': 16, 'num_hidden_layers': 2, 'num_attention_heads': 4, 'num_key_value_heads': 4, 'intermediate_size': 32, 'vocab_size': 100})
     gqa = extract_architecture_profile({**mha, 'num_key_value_heads': 2})
@@ -177,16 +177,15 @@ test_architecture_ledger(mha_profile, gqa_profile)
 test_audit_card_evidence_contract(mha_profile, gqa_profile)
 test_audit_decision(mha_profile, gqa_profile)
 print('✅ 模型架构审计项目：结构、账本、专项证据与决策测试通过。')
-
 ```
 
 ---
 
-## 参考代码与解析
+## Reference Code and Analysis
 
 ```python
 def extract_architecture_profile(config: Dict[str, object]) -> Dict[str, object]:
-    """TODO 1：提取并校验 Decoder 的核心结构字段。"""
+    """TODO 1: Extract and validate the core structural fields of the Decoder."""
     required = ('hidden_size', 'num_hidden_layers', 'num_attention_heads', 'intermediate_size', 'vocab_size')
     missing = [key for key in required if key not in config]
     if missing:
@@ -216,7 +215,7 @@ def extract_architecture_profile(config: Dict[str, object]) -> Dict[str, object]
 
 
 def validate_single_variable_candidate(baseline: Dict[str, object], candidate: Dict[str, object]) -> Dict[str, object]:
-    """TODO 2：检查候选声明的 changed_field 是否与真实结构差分一致。"""
+    """TODO 2: Check whether the candidate's declared changed_field matches the real structural difference."""
     fields = ('num_key_value_heads', 'intermediate_size', 'num_hidden_layers', 'attention_pattern', 'state_representation', 'num_local_experts', 'num_experts_per_tok', 'capacity_factor')
     changes = [field for field in fields if baseline.get(field) != candidate.get(field)]
     declared = str(candidate.get('changed_field', ''))
@@ -231,7 +230,7 @@ def validate_single_variable_candidate(baseline: Dict[str, object], candidate: D
 
 
 def build_architecture_ledger(profile: Dict[str, object], dtype_bytes: int = 2, seq_len: int = 1024) -> Dict[str, object]:
-    """TODO 3：建立参数、理论权重和每 token KV / 状态账本。"""
+    """TODO 3: Build the parameter, theoretical weight, and per-token KV / state ledger."""
     if not profile.get('ready', False) or dtype_bytes <= 0 or seq_len <= 0:
         raise ValueError('profile、dtype_bytes 或 seq_len 不合法')
     h, layers, heads, kv_heads = (int(profile[key]) for key in ('hidden_size', 'num_hidden_layers', 'num_attention_heads', 'num_key_value_heads'))
@@ -249,7 +248,7 @@ def build_architecture_ledger(profile: Dict[str, object], dtype_bytes: int = 2, 
 def build_architecture_audit_card(
     baseline: Dict[str, object], candidate: Dict[str, object], evidence: Dict[str, object] | None = None
 ) -> Dict[str, object]:
-    """TODO 4：把结构差分、账本与专项证据写成审计卡。"""
+    """TODO 4: Write the structural difference, ledger, and dedicated evidence as an audit card."""
     comparison = validate_single_variable_candidate(baseline, candidate)
     if not comparison['ready']:
         return {'ready': False, 'issues': comparison['issues']}
@@ -289,7 +288,7 @@ def build_architecture_audit_card(
 
 
 def recommend_audit_action(card: Dict[str, object], *, max_param_delta: int) -> Dict[str, object]:
-    """TODO 5：按参数预算和专项证据返回 accept、tune 或 reject。"""
+    """TODO 5: Return accept, tune, or reject according to the parameter budget and dedicated evidence."""
     if not card.get('ready', False):
         return {'decision': 'reject', 'reason': '候选结构契约不成立', 'next_action': 'repair_candidate'}
     if int(card['param_delta']) > max_param_delta:
@@ -302,36 +301,35 @@ def recommend_audit_action(card: Dict[str, object], *, max_param_delta: int) -> 
     if not evidence.get('quality', {}).get('passed') or not evidence.get('cost', {}).get('passed'):
         return {'decision': 'tune', 'reason': '质量与成本尚未同时满足目标', 'next_action': 'expand_or_remeasure'}
     return {'decision': 'accept', 'reason': '结构差分、预算与可比质量/成本证据一致', 'next_action': 'document_adoption'}
-
 ```
 
-### 解析
+### Analysis
 
-审计卡先确认结构差分是否可归因，再把专项项目返回的证据按统一字段接入判断。
+The audit card first confirms whether the structural difference can be attributed, then plugs the evidence returned by the dedicated projects into the judgment through uniform fields.
 
-**TODO 1：结构 profile**：hidden size、Attention heads、KV heads 与层数构成最小结构记录；head 与 KV head 的关系区分 MHA、GQA、MQA。
+**TODO 1: Structural profile**: hidden size, Attention heads, KV heads, and layer count form the minimal structural record; the relation between heads and KV heads distinguishes MHA, GQA, and MQA.
 
-**TODO 2：单变量候选**：候选一次只改变一个结构字段，才能把后续质量或成本变化与该改动对应。
+**TODO 2: Single-variable candidate**: only when the candidate changes one structural field at a time can later quality or cost changes be matched to that change.
 
-**TODO 3：结构账本**：参数与每 token KV 状态账本给出候选的资源趋势，但不能替代真实测量。
+**TODO 3: Structural ledger**: the parameter and per-token KV state ledger gives the candidate's resource trend, but cannot replace real measurement.
 
-**TODO 4：专项证据**：审计卡统一接收 `workload`、`quality`、`cost`、`failure` 和 `evidence_level`。KV head 的比较去 71，访问范围去 78，递推状态去 77；这些项目的结果回填后才能形成可比结论。
+**TODO 4: Dedicated evidence**: the audit card uniformly accepts `workload`, `quality`, `cost`, `failure`, and `evidence_level`. KV head comparisons go to 71, access range to 78, and recurrent state to 77; only after the results of these projects are filled back can a comparable conclusion be formed.
 
-**TODO 5：项目决策**：结构不合法或超预算时拒绝；缺同家族 benchmark、质量/成本不达标或存在失败记录时继续调优；只有结构差分、预算与可比证据一致时才采用。
-### Step 5：可选真实 checkpoint 配置审计
+**TODO 5: Project decision**: reject when the structure is illegal or over budget; continue tuning when a same-family benchmark is missing, quality/cost does not meet the target, or a failure record exists; adopt only when the structural difference, budget, and comparable evidence are consistent.
+### Step 5: Optional real checkpoint config audit
 
-这一组单元只读取两个 checkpoint 的 config，生成结构 profile 和审计卡，不加载权重、不测吞吐，也不把 config 差异写成性能结论。Block 宽度或深度变化进入 60；涉及 KV heads 时进入 71；涉及 MoE 专家容量、overflow 或 dispatch 时进入 80；涉及 Attention 访问范围时进入 78，涉及长序列记忆时进入 77。
+This group of cells only reads the configs of two checkpoints and generates structural profiles and audit cards; it does not load weights, measure throughput, or write config differences as performance conclusions. Block width or depth changes go to 60; KV heads go to 71; MoE expert capacity, overflow, or dispatch goes to 80; Attention access range goes to 78; long-sequence memory goes to 77.
 
-#### 5.1 配置模型候选与审计口径
+#### 5.1 Configure the model candidates and audit scope
 
-| 条目 | 配置内容 | 记录目的 |
+| Item | Configuration content | Recording purpose |
 | --- | --- | --- |
-| baseline / candidate | 两个 checkpoint ID、revision | 追溯 config 来源 |
-| `changed_field` | 预期唯一变化的结构字段 | 检查是否确实是单变量候选 |
-| 审计输出 | profile、ledger、audit card 与 decision | 保存可复查的结构判断 |
+| baseline / candidate | Two checkpoint IDs and revisions | Trace the config source |
+| `changed_field` | The structural field expected to be the only change | Check whether it really is a single-variable candidate |
+| Audit output | profile, ledger, audit card, and decision | Preserve a reviewable structural judgment |
 
 ```python
-# 默认关闭；只读取 checkpoint config，不下载或加载模型权重。
+# Disabled by default; only reads the checkpoint config, without downloading or loading model weights.
 import json
 import os
 from datetime import datetime, timezone
@@ -356,9 +354,9 @@ print('Architecture config audit is', 'enabled' if RUN_ARCH_CONFIG_AUDIT else 'd
 print('Set two checkpoint IDs and RUN_ARCH_CONFIG_AUDIT=1 to read their configs.')
 ```
 
-#### 5.2 读取 config，生成审计卡并保存 JSON
+#### 5.2 Read the config, generate an audit card, and save JSON
 
-读取到的 config 会被映射为本节 profile。若真实差分不止一个字段，审计卡会返回 `reject`；这表示应拆分候选，不是模型不可用。
+The config read in is mapped to the profile of this section. If the real difference involves more than one field, the audit card returns `reject`; this means the candidate should be split, not that the model is unusable.
 
 ```python
 if not RUN_ARCH_CONFIG_AUDIT:
@@ -370,7 +368,7 @@ else:
         raise ValueError(f'请先配置 checkpoint：{missing}')
 
     def profile_from_hf_config(model_id: str) -> Dict[str, object]:
-        """读取常见 Decoder config 字段；缺失字段会在 profile 契约中暴露。"""
+        """Read common Decoder config fields; missing fields are exposed by the profile contract."""
         config = AutoConfig.from_pretrained(model_id, revision=ARCH_CONFIG_AUDIT['revision'])
         raw = {
             'hidden_size': getattr(config, 'hidden_size', None),
@@ -412,9 +410,9 @@ else:
     print(f'Saved config audit: {ARCH_CONFIG_AUDIT_PATH}')
 ```
 
-#### 5.3 读取审计结果并进入专项证据
+#### 5.3 Read the audit result and move on to dedicated evidence
 
-配置审计只确定“需要补哪类证据”。`60` 比较 Block 变体，`71` 比较 KV 表示，`77` 比较长序列记忆，`80` 提供 MoE 容量、overflow 与 dispatch 的交叉证据。这些项目各自保存 workload、quality、cost、failure 与 evidence level；61 只汇总返回记录形成选型结论。
+The config audit only determines "which kind of evidence needs to be added." `60` compares Block variants, `71` compares KV representations, `77` compares long-sequence memory, and `80` provides cross evidence on MoE capacity, overflow, and dispatch. These projects each store workload, quality, cost, failure, and evidence level; 61 only aggregates the returned records into a selection conclusion.
 
 ```python
 result_path = globals().get('ARCH_CONFIG_AUDIT_PATH')
@@ -430,9 +428,9 @@ else:
     print(f"decision: {decision['decision']} — {decision['reason']}")
 ```
 
-#### 5.4 登记专项 producer 结果
+#### 5.4 Register the dedicated producer results
 
-在 5.1 的 `producer_results` 填入已经生成的 architecture companion。61 不复制其质量或性能指标，只登记语义 ID、文件路径和哈希。MoE 的 80 仍属于通信与并行契约，不混入架构 producer 列表。
+Fill the `producer_results` in 5.1 with the architecture companions that have already been generated. 61 does not copy their quality or performance metrics; it only registers the semantic ID, file path, and hash. The MoE 80 still belongs to the communication and parallelism contract and is not mixed into the architecture producer list.
 
 ```python
 import sys
@@ -460,9 +458,9 @@ ARCH_PROJECT_TO_SEMANTIC_ID = {
 
 ```
 
-#### 5.5 校验来源、哈希与证据状态
+#### 5.5 Verify sources, hashes, and evidence status
 
-每个来源必须是有效的 producer companion，语义 ID 必须与登记项一致。缺失文件、字段错误或哈希变化都会进入问题列表；失败来源可以保留用于解释，但不能支持 `accept`。
+Each source must be a valid producer companion, and the semantic ID must match the registered item. Missing files, field errors, or hash changes all enter the issue list; a failed source can be kept for explanation, but cannot support `accept`.
 
 ```python
 ARCH_PRODUCER_REFERENCES = []
@@ -499,9 +497,9 @@ if ARCH_REFERENCE_ISSUES:
 
 ```
 
-#### 5.6 生成架构审计记录
+#### 5.6 Generate the architecture audit record
 
-最终判断同时检查配置差分和所需专项证据。来源缺失、producer 失败、producer 尚为 `tune/reject`，或当前改动只能由 80 等交叉项目解释时，61 都不会给出 `accept`。
+The final judgment checks both the config difference and the required dedicated evidence. When sources are missing, a producer fails, a producer is still `tune/reject`, or the current change can only be explained by a cross project such as 80, 61 will not give `accept`.
 
 ```python
 if result_path is None:
@@ -565,13 +563,13 @@ else:
 
 ```
 
-## 相关阅读
+## Related Reading
 
-- [Attention Is All You Need](https://arxiv.org/abs/1706.03762)：Transformer 的基础结构。
-- [LLaMA](https://arxiv.org/abs/2302.13971)：现代 Decoder 的 RMSNorm、SwiGLU 与 RoPE 组合。
-- [Hugging Face Transformers AutoConfig](https://huggingface.co/docs/transformers/main_classes/configuration)：读取 checkpoint 结构字段的官方接口。
-- [60. Decoder Block Stability Benchmark](./60_Decoder_Block_Stability_Benchmark.md)：Block 变体的稳定性、质量与成本专项对照。
-- [71. MLA / KV Cache Architecture Benchmark](./71_MLA_KV_Cache_Architecture_Benchmark.md)：KV 表示与容量专项对照。
-- [77. Long-Sequence Memory Architecture Benchmark](./77_Long_Sequence_Memory_Architecture_Benchmark.md)：显式 KV、递推状态与混合记忆的长度阶梯对照。
-- [78. Attention Access Pattern Benchmark](./78_Attention_Access_Pattern_Benchmark.md)：全局、窗口、块稀疏与选择性稀疏访问的专项证据。
-- [80. MoE Expert Parallel Benchmark](./80_MoE_Expert_Parallel_Benchmark.md)：MoE 容量、overflow、dispatch 与跨卡通信证据；本节只引用其结论。
+- [Attention Is All You Need](https://arxiv.org/abs/1706.03762): The foundational structure of the Transformer.
+- [LLaMA](https://arxiv.org/abs/2302.13971): The combination of RMSNorm, SwiGLU, and RoPE in the modern Decoder.
+- [Hugging Face Transformers AutoConfig](https://huggingface.co/docs/transformers/main_classes/configuration): The official interface for reading checkpoint structural fields.
+- [60. Decoder Block Stability Benchmark](./60_Decoder_Block_Stability_Benchmark.md): Dedicated comparison of stability, quality, and cost across Block variants.
+- [71. MLA / KV Cache Architecture Benchmark](./71_MLA_KV_Cache_Architecture_Benchmark.md): Dedicated comparison of KV representations and capacity.
+- [77. Long-Sequence Memory Architecture Benchmark](./77_Long_Sequence_Memory_Architecture_Benchmark.md): Length-ladder comparison of explicit KV, recurrent state, and hybrid memory.
+- [78. Attention Access Pattern Benchmark](./78_Attention_Access_Pattern_Benchmark.md): Dedicated evidence for global, windowed, block-sparse, and selectively sparse access.
+- [80. MoE Expert Parallel Benchmark](./80_MoE_Expert_Parallel_Benchmark.md): Evidence on MoE capacity, overflow, dispatch, and cross-GPU communication; this section only cites its conclusions.

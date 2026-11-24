@@ -1,6 +1,6 @@
 # 53. Activation Quantization and SmoothQuant | 激活量化与 SmoothQuant
 
-**难度：** Hard | **环境：** [CPU 主线，GPU 可选](#runtime-environment) | **标签：** `量化`、`激活`、`SmoothQuant` | **目标人群：** 理解线性层与量化缩放的读者
+**Difficulty:** Hard | **Environment:** [CPU mainline, GPU optional](#runtime-environment) | **Tags:** `quantization`, `activation`, `SmoothQuant` | **Audience:** readers who understand linear layers and quantization scaling
 
 > 🚀 **云端运行环境**
 >
@@ -10,84 +10,90 @@
 > [![Open In Studio](https://img.shields.io/badge/Open%20In-ModelScope-blueviolet?logo=alibabacloud)](https://modelscope.cn/my/mynotebook) *(国内推荐：魔搭社区免费实例)*
 
 
-## 本节导读
+## Section Guide
 
-同一层权重用 INT8 表示时误差很小，为什么再把激活变成 INT8，输出误差却可能明显增大？W8A8 中 W8 表示 8 位权重，A8 表示 8 位激活；它同时降低两侧位宽，但两者的数值分布并不对称：权重通常较平稳，激活却可能在少数通道出现远大于其他通道的异常值。SmoothQuant 通过保持线性层输出不变的通道变换，把部分量化难度从激活迁移到权重。
+When a whole layer's weights are represented with INT8, the error is small; why can the output error grow noticeably once the activations are also turned into INT8? In W8A8, W8 means 8-bit weights and A8 means 8-bit activations; it lowers the bit width on both sides at the same time, but the two value distributions are not symmetric: weights are usually fairly stable, while activations may show outliers in a few channels that are far larger than those in the other channels. SmoothQuant moves part of the quantization difficulty from the activations to the weights through a channel transform that keeps the linear-layer output unchanged.
 
-本节比较异常通道、等价平滑和不同 `alpha` 的量化误差，判断范围迁移是否降低 W8A8 输出误差，还是仅把误差从激活侧转移到权重侧。
+This section compares the quantization error of outlier channels, equivalent smoothing, and different `alpha`, and judges whether range migration lowers the W8A8 output error or merely moves the error from the activation side to the weight side.
+
 <a id="runtime-environment"></a>
 
-## 运行环境
+## Runtime Environment
 
-- **基础练习：** 使用 [`BASE-CPU`](../guide.md#base-cpu)，运行 [Step 4 的题目与测试](#mechanism-practice)。
-- **框架核对：** 使用 [`Q-CPU`](../topic_discussion/quantization_compression/quickstart.md#q-cpu-quickstart)，运行 [框架函数保持检查](#framework-check)。
-- **GPU 实测：** 使用 `Q-CUDA-MECHANISM`；实验环境、运行配置与固定工作负载见 [Step 5](#gpu-experiment)。
+- **Basic exercises:** Uses [`BASE-CPU`](../guide.md#base-cpu) and runs [the Step 4 problems and tests](#mechanism-practice).
+- **Framework check:** Uses [`Q-CPU`](../topic_discussion/quantization_compression/quickstart.md#q-cpu-quickstart) and runs [the framework function preservation check](#framework-check).
+- **GPU measurement:** Uses `Q-CUDA-MECHANISM`; see [Step 5](#gpu-experiment) for the experiment environment, run configuration, and fixed workload.
 
 ---
-## 前置阅读
 
-先理解量化值、缩放因子与反量化，再进入“为什么激活比权重更难量化”的问题。
+## Prerequisite Reading
 
-- [52 量化校准与误差控制](./52_Quantization_Calibration_and_Error.md)
-- [25 W8A16 量化](./25_Quantization_W8A16.md)
-## Step 1：识别阻塞 W8A8 的激活异常通道
+First understand quantized values, scale factors, and dequantization, then move on to the question "why are activations harder to quantize than weights".
 
-激活是模型在当前输入下产生的中间值。在线性层 `Y = XWᵀ` 中，`X` 的最后一维和 `W` 的输入维表示同一组通道。若少数激活通道的绝对值范围远大于其余通道，逐张量量化为整个张量共用一个缩放因子；这个激活缩放因子必须覆盖这些异常值，普通通道可用的整数码点随之减少。判断是否需要 SmoothQuant，应先比较逐通道范围，而不是只看整个张量的最大值。
+- [52. Quantization Calibration and Error Control](./52_Quantization_Calibration_and_Error.md)
+- [25. W8A16 Quantization](./25_Quantization_W8A16.md)
 
-| 观察对象 | 需要记录的统计量 | 对 W8A8 的影响 |
+## Step 1: Identify the activation outlier channels that block W8A8
+
+An activation is an intermediate value that the model produces for the current input. In the linear layer `Y = XWᵀ`, the last dimension of `X` and the input dimension of `W` denote the same set of channels. If the absolute-value range of a few activation channels is far larger than that of the remaining channels, per-tensor quantization uses one shared scale factor for the whole tensor; this activation scale factor must cover these outliers, so the integer code points available to ordinary channels shrink accordingly. To judge whether SmoothQuant is needed, compare per-channel ranges first rather than only the maximum of the whole tensor.
+
+| Observation target | Statistic to record | Effect on W8A8 |
 |---|---|---|
-| 激活通道 | 校准样本上的 绝对最大值（`absmax`）及其相对普通通道的幅度 | 决定激活量化的动态范围 |
-| 权重输入通道 | 每个输入通道的 `absmax` | 决定可承接多少范围压力 |
-| 线性层输出 | 浮点输出与量化输出误差 | 判断范围迁移是否真正有效 |
+| Activation channels | Absolute maximum (`absmax`) on the calibration samples and its magnitude relative to ordinary channels | Determines the dynamic range of activation quantization |
+| Weight input channels | `absmax` of each input channel | Determines how much range pressure can be absorbed |
+| Linear-layer output | Error between the float output and the quantized output | Judges whether range migration is really effective |
 
-![SmoothQuant 全局关系](../public/02_PyTorch_Algorithms/53_smoothquant_overview.svg)
-## Step 2：用等价变换迁移量化难度
+![SmoothQuant global relationships](../public/02_PyTorch_Algorithms/53_smoothquant_overview.svg)
 
-令 $X$ 的最后一维与 $W$ 的输入维对齐，并为每个输入通道选择 $s_j>0$。记 $D_s=\operatorname{diag}(s)$，则
+## Step 2: Migrate the quantization difficulty with an equivalent transform
+
+Align the last dimension of $X$ with the input dimension of $W$, and choose $s_j>0$ for each input channel. Let $D_s=\operatorname{diag}(s)$; then
 
 $$
 XW^{\mathsf T}=(XD_s^{-1})(WD_s)^{\mathsf T}.
 $$
 
-该等式说明平滑只迁移动态范围，不改变浮点线性层输出。若 $a_j=\max|X_{:j}|$、$w_j=\max|W_{:j}|$，常用候选为
+This equality shows that smoothing only migrates the dynamic range and does not change the float linear-layer output. If $a_j=\max|X_{:j}|$ and $w_j=\max|W_{:j}|$, the common candidate is
 
 $$
 s_j=\frac{a_j^{\alpha}}{w_j^{1-\alpha}},\qquad 0\le\alpha\le1.
 $$
 
-$\alpha$ 控制两侧如何分担范围：忽略正下限时，平滑后的通道范围分别为 $(a_jw_j)^{1-\alpha}$ 与 $(a_jw_j)^{\alpha}$。因此改变强度不保证所有通道的绝对范围都同向变化，更不保证输出误差单调下降。零范围通道用正下限保护除法；确定平滑因子后，在独立样本上复用同一因子。
+$\alpha$ controls how the two sides share the range: ignoring the positive lower bound, the channel ranges after smoothing are $(a_jw_j)^{1-\alpha}$ and $(a_jw_j)^{\alpha}$ respectively. Therefore changing the strength does not guarantee that the absolute ranges of all channels move in the same direction, and it does not guarantee that the output error decreases monotonically either. Zero-range channels use a positive lower bound to protect the division; once the smoothing factor is determined, the same factor is reused on independent samples.
 
-| `alpha` 位置 | 激活侧变化 | 权重侧变化 | 校准时重点观察 |
+| `alpha` position | Change on the activation side | Change on the weight side | What to watch during calibration |
 |---|---|---|---|
-| 接近 0 | 保留较多两侧范围乘积 | 输入通道范围趋近 1 | 激活异常值是否仍主导误差 |
-| 中间区域 | 两侧共同承担范围 | 两侧共同变化 | 端到端输出误差是否最低 |
-| 接近 1 | 输入通道范围趋近 1 | 承接较多两侧范围乘积 | 权重量化误差是否反超 |
+| Close to 0 | Keeps more of the product of the two ranges | Input-channel range approaches 1 | Whether activation outliers still dominate the error |
+| Middle region | Both sides share the range | Both sides change together | Whether the end-to-end output error is the lowest |
+| Close to 1 | Input-channel range approaches 1 | Absorbs more of the product of the two ranges | Whether the weight quantization error overtakes it |
 
-![SmoothQuant 等价平滑机制](../public/02_PyTorch_Algorithms/53_smoothquant_mechanism.svg)
-## Step 3：把浮点等价、量化误差与实际执行分开检查
+![SmoothQuant equivalent smoothing mechanism](../public/02_PyTorch_Algorithms/53_smoothquant_mechanism.svg)
 
-平滑前后的浮点输出保持等价，说明通道变换没有改变线性函数；它不保证舍入后的输出误差必然更小。激活或权重各自的恢复误差可帮助定位变化，但最终仍需比较线性层输出：两侧误差进入乘法后会共同传播，不能要求两侧误差都下降。
+## Step 3: Check float equivalence, quantization error, and actual execution separately
 
-在校准样本上选出平滑强度后，固定逐通道因子，在独立样本上检查输出误差。教学对照把 INT8 数值恢复为浮点后执行矩阵乘法；压缩产物生成则说明参数与配置可以保存。真实 W8A8 加速还需要目标后端的整数计算路径及完整调用计时。
+The float output stays equivalent before and after smoothing, which shows that the channel transform did not change the linear function; it does not guarantee that the output error after rounding must be smaller. The respective reconstruction errors of the activations and the weights help locate the change, but in the end the linear-layer output still has to be compared: once the errors of both sides enter the multiplication they propagate together, so you cannot require both sides to decrease.
 
-| 证据 | 判断问题 | 失败时的处理 |
+After selecting the smoothing strength on the calibration samples, fix the per-channel factor and check the output error on independent samples. The tutorial comparison restores the INT8 values to floating point and then runs the matrix multiplication; compressed-artifact generation, in turn, shows that the parameters and configuration can be saved. Real W8A8 speedup still needs the integer compute path of the target backend and timing of the complete call.
+
+| Evidence | Question it answers | What to do on failure |
 |---|---|---|
-| 浮点等价误差 | 同一输入下变换前后是否保持线性函数 | 修正广播维度或缩放方向 |
-| 两侧恢复误差与输出误差 | 误差迁移后，输出是否满足预设容差 | 调整平滑强度或粒度 |
-| 固定因子的独立样本误差 | 校准选择是否适用于新输入 | 扩充代表性校准输入或保留高精度 |
-| 真实执行与完整调用时间 | 是否使用整数路径，缩放和转换是否抵消收益 | 检查内核、融合与目标负载 |
+| Float equivalence error | Whether the linear function is preserved before and after the transform on the same input | Fix the broadcast dimension or the scaling direction |
+| Reconstruction error on both sides and output error | Whether the output meets the preset tolerance after the error migration | Adjust the smoothing strength or granularity |
+| Independent-sample error with a fixed factor | Whether the calibration choice applies to new inputs | Expand representative calibration inputs or keep high precision |
+| Real execution and complete-call time | Whether the integer path is used and whether scaling and conversion cancel out the gain | Check the kernel, the fusion, and the target workload |
 
 <a id="mechanism-practice"></a>
 
-## Step 4：实现通道平滑与 `alpha` 校准
+## Step 4: Implement channel smoothing and `alpha` calibration
 
-题目区保留三个机制决策：由逐通道范围计算缩放因子、执行保持线性层等价的范围迁移、在候选集合中选择输出误差最低的 `alpha`。量化与反量化由骨架提供，让练习集中在 SmoothQuant 本身。
+The problem area keeps three mechanism decisions: compute the scale factor from the per-channel ranges, perform the range migration that keeps the linear layer equivalent, and select the `alpha` with the lowest output error from the candidate set. Quantization and dequantization are provided by the skeleton, so that the exercise stays focused on SmoothQuant itself.
 
-| TODO / 函数 | 待实现机制 | 必须满足的约束 | 测试证据 |
+| TODO / function | Mechanism to implement | Constraint that must hold | Test evidence |
 |:---|:---|:---|:---|
-| TODO 1：计算逐通道平滑因子<br>`SmoothQuantSimulator.channel_scale` | 由激活与权重的输入通道范围生成平滑因子 | 两类范围必须对齐同一输入通道，缩放因子有限且为正 | 形状、有限值与异常通道响应 |
-| TODO 2：执行等价范围迁移<br>`SmoothQuantSimulator.smooth` | 在同一输入通道上完成激活除法和权重乘法 | 变换前后的浮点线性层输出必须等价 | 广播形状与浮点输出等价 |
-| TODO 3：选择误差最低的 `alpha`<br>`SmoothQuantSimulator.select_alpha` | 从候选集合中选择 W8A8 输出误差最低的 `alpha` | 保留完整记录与因子，独立评测复用因子；空候选集失败 | 最优候选、非法候选与误差记录 |
+| TODO 1: Compute the per-channel smoothing factor<br>`SmoothQuantSimulator.channel_scale` | Generate the smoothing factor from the input-channel ranges of the activations and the weights | The two kinds of range must align to the same input channel, and the scale factor must be finite and positive | Shape, finite values, and outlier-channel response |
+| TODO 2: Perform the equivalent range migration<br>`SmoothQuantSimulator.smooth` | Complete the activation division and the weight multiplication on the same input channel | The float linear-layer output must be equivalent before and after the transform | Broadcast shape and float output equivalence |
+| TODO 3: Select the `alpha` with the lowest error<br>`SmoothQuantSimulator.select_alpha` | Select the `alpha` with the lowest W8A8 output error from the candidate set | Keep the complete records and the factor, and reuse the factor in the independent evaluation; an empty candidate set fails | Best candidate, invalid candidates, and error records |
+
 
 ```python
 from math import isfinite
@@ -96,12 +102,12 @@ import torch
 
 
 ```python
-# 题目区：补全范围迁移与 alpha 校准；量化、反量化和结果记录由骨架提供。
+# Problem area: complete the range migration and alpha calibration; quantization, dequantization, and result recording are provided by the skeleton.
 class SmoothQuantSimulator:
-    """在输入通道上执行 SmoothQuant 等价平滑与教学 W8A8 对照。
+    """Run SmoothQuant equivalent smoothing on input channels with a teaching W8A8 comparison.
 
-    `activations` 的最后一维与 `weight` 的输入维相同；`weight` 形状为
-    `[out_features, in_features]`。输出用于比较范围迁移与量化误差；先恢复浮点再计算，不执行整数内核。Step 5 生成校准产物，内核证据需目标后端另行验证。
+    The last dimension of `activations` matches the input dimension of `weight`; `weight` has shape
+    `[out_features, in_features]`. The output compares range migration and quantization error; floating point is restored before computing, and no integer kernel is executed. Step 5 generates the calibration artifact, and kernel evidence must be verified separately on the target backend.
     """
 
     def __init__(self, qmax: int = 127, eps: float = 1e-8):
@@ -114,7 +120,7 @@ class SmoothQuantSimulator:
 
     @staticmethod
     def _validate_inputs(activations, weight):
-        """检查输入通道、设备以及 FP32 教学计算所需的有限范围。"""
+        """Check the input channels, the device, and the finite range required by the FP32 teaching computation."""
         if activations.ndim < 1 or weight.ndim != 2 or activations.numel() == 0 or weight.numel() == 0:
             raise ValueError('activations must be nonempty and weight must be a nonempty matrix.')
         if activations.shape[-1] != weight.shape[-1] or activations.device != weight.device:
@@ -124,30 +130,30 @@ class SmoothQuantSimulator:
                 raise ValueError('inputs must be floating point and finite in FP32.')
 
     def channel_scale(self, activations: torch.Tensor, weight: torch.Tensor, alpha: float):
-        """根据校准激活与权重的逐输入通道范围计算平滑缩放因子。"""
+        """Compute the smoothing scale factor from the per-input-channel ranges of the calibration activations and the weights."""
         self._validate_inputs(activations, weight)
         if not 0.0 <= alpha <= 1.0:
             raise ValueError('alpha must be in [0, 1].')
 
-        # TODO 1（通道范围）：分别沿样本维和输出维统计输入通道 absmax，
-        # 再计算 s = act_max**alpha / weight_max**(1-alpha)。
-        # act_max = ???     # 每个输入通道的激活绝对最大值。
-        # weight_max = ???  # 每个输入通道的权重绝对最大值。
-        # scale = ???       # 与输入通道一一对应的平滑因子。
+        # TODO 1 (channel ranges): measure the input-channel absmax along the sample dimension and the output dimension respectively,
+        # then compute s = act_max**alpha / weight_max**(1-alpha).
+        # act_max = ???     # Absolute maximum of the activations for each input channel.
+        # weight_max = ???  # Absolute maximum of the weights for each input channel.
+        # scale = ???       # Smoothing factor that corresponds one-to-one to the input channels.
         raise NotImplementedError("TODO 1: compute channel ranges and smoothing scale")
 
     def smooth(self, activations: torch.Tensor, weight: torch.Tensor, alpha: float):
-        """返回 X/s、W*s 和 s；变换前后的浮点线性层输出应保持一致。"""
+        """Return X/s, W*s, and s; the float linear-layer output must stay consistent before and after the transform."""
         scale = self.channel_scale(activations, weight, alpha)
 
-        # TODO 2（等价迁移）：激活除以逐通道缩放因子，权重在输入通道维乘以同一缩放因子。
+        # TODO 2 (equivalent migration): divide the activations by the per-channel scale factor, and multiply the weights by the same scale factor along the input-channel dimension.
         # smooth_activations = ???
         # smooth_weight = ???
         raise NotImplementedError("TODO 2: smooth_activations, smooth_weight")
         return smooth_activations, smooth_weight, scale
 
     def _quantize_dequantize_per_tensor(self, tensor: torch.Tensor):
-        """执行对称逐张量 INT8 量化并立即恢复为浮点张量。"""
+        """Run symmetric per-tensor INT8 quantization and immediately restore the tensor to floating point."""
         absmax = tensor.detach().float().abs().max().clamp_min(self.eps)
         scale = absmax / self.qmax
         quantized = torch.clamp(
@@ -156,12 +162,12 @@ class SmoothQuantSimulator:
         return quantized.float() * scale
 
     def compare(self, activations: torch.Tensor, weight: torch.Tensor, alpha: float):
-        """返回一个 alpha 对应的浮点等价误差和教学 W8A8 输出误差。"""
+        """Return the float equivalence error and the teaching W8A8 output error for one alpha."""
         smooth_x, smooth_w, channel_scale = self.smooth(activations, weight, alpha)
         return self._record(activations, weight, smooth_x, smooth_w, channel_scale, alpha)
 
     def evaluate(self, activations: torch.Tensor, weight: torch.Tensor, channel_scale: torch.Tensor):
-        """独立样本复用校准因子，不重新统计逐通道范围或选择 alpha。"""
+        """Reuse the calibration factor on independent samples, without re-measuring per-channel ranges or selecting alpha."""
         self._validate_inputs(activations, weight)
         if channel_scale.shape != (weight.shape[-1],) or channel_scale.device != weight.device:
             raise ValueError('scale must match input channels and device.')
@@ -172,7 +178,7 @@ class SmoothQuantSimulator:
         return self._record(activations, weight, smooth_x, smooth_w, channel_scale, alpha=None)
 
     def _record(self, activations, weight, smooth_x, smooth_w, channel_scale, alpha):
-        """计算恢复误差；矩阵乘使用恢复后的 FP32 数值。"""
+        """Compute the reconstruction error; the matrix multiplication uses the restored FP32 values."""
         if not bool(torch.isfinite(smooth_x).all()) or not bool(torch.isfinite(smooth_w).all()):
             raise ValueError('smoothing exceeds the finite FP32 range.')
         reference = activations.float() @ weight.float().t()
@@ -195,27 +201,28 @@ class SmoothQuantSimulator:
         }
 
     def select_alpha(self, activations: torch.Tensor, weight: torch.Tensor, candidates):
-        """比较候选 alpha，并返回 W8A8 输出误差最低的结果及全部校准记录。"""
+        """Compare candidate alphas and return the result with the lowest W8A8 output error together with all calibration records."""
         candidates = list(candidates)
         if not candidates:
             raise ValueError('candidates must not be empty.')
 
         records = [self.compare(activations, weight, alpha) for alpha in candidates]
-        # TODO 3（校准选择）：从已有记录中选出 W8A8 输出误差最低的候选。
-        # best = ???  # `quantized_mse` 最小的完整候选记录。
+        # TODO 3 (calibration selection): select the candidate with the lowest W8A8 output error from the existing records.
+        # best = ???  # Complete candidate record with the smallest `quantized_mse`.
         raise NotImplementedError("TODO 3: select the record with the lowest quantized_mse")
         return {'best': best, 'records': records}
 
 ```
 
-## 测试
+## Test
 
-测试不评价某个 `alpha` 是否对所有模型最佳，只验证通道缩放因子、等价变换和量化恢复的机制契约。
+The tests do not judge whether a certain `alpha` is best for all models; they only verify the mechanism contract of the channel scale factor, the equivalent transform, and the quantization reconstruction.
+
 
 ```python
-# 机制测试：覆盖逐通道范围、等价迁移、异常值响应和 alpha 校准。
+# Mechanism tests: cover per-channel ranges, equivalent migration, outlier response, and alpha calibration.
 def make_smoothquant_fixture():
-    """构造包含显著激活异常通道的固定校准样本。"""
+    """Build a fixed calibration sample that contains a conspicuous activation outlier channel."""
     activations = torch.tensor([
         [1.0, 120.0, 0.5, -1.0],
         [2.0, -90.0, -0.5, 0.5],
@@ -229,7 +236,7 @@ def make_smoothquant_fixture():
 
 
 def test_channel_scale_contract_and_outlier_response():
-    """每个输入通道应有正缩放因子，异常激活通道应获得更强平滑。"""
+    """Every input channel should get a positive scale factor, and the outlier activation channel should be smoothed more strongly."""
     activations, weight = make_smoothquant_fixture()
     scale = SmoothQuantSimulator().channel_scale(activations, weight, alpha=0.5)
     assert scale.shape == (activations.shape[-1],)
@@ -238,7 +245,7 @@ def test_channel_scale_contract_and_outlier_response():
 
 
 def test_smoothing_preserves_float_product():
-    """XWᵀ 与 (X/s)(W*s)ᵀ 在浮点路径上应等价。"""
+    """XWᵀ and (X/s)(W*s)ᵀ should be equivalent on the float path."""
     torch.manual_seed(0)
     activations, weight = torch.randn(2, 3, 6), torch.randn(4, 6)
     result = SmoothQuantSimulator().compare(activations, weight, alpha=0.6)
@@ -246,7 +253,7 @@ def test_smoothing_preserves_float_product():
 
 
 def test_smoothing_reduces_activation_peak_for_outlier_fixture():
-    """较大的 alpha 应压低固定样本的激活峰值，同时允许权重范围上升。"""
+    """A larger alpha should push down the activation peak of the fixed sample while allowing the weight range to rise."""
     activations, weight = make_smoothquant_fixture()
     sim = SmoothQuantSimulator()
     weak = sim.compare(activations, weight, alpha=0.0)
@@ -256,7 +263,7 @@ def test_smoothing_reduces_activation_peak_for_outlier_fixture():
 
 
 def test_alpha_selection_returns_lowest_error_candidate():
-    """最佳候选必须来自给定集合，并具有集合中的最低 W8A8 输出误差。"""
+    """The best candidate must come from the given set and have the lowest W8A8 output error in that set."""
     activations, weight = make_smoothquant_fixture()
     selection = SmoothQuantSimulator().select_alpha(activations, weight, [0.0, 0.5, 0.8])
     errors = [record['quantized_mse'] for record in selection['records']]
@@ -265,7 +272,7 @@ def test_alpha_selection_returns_lowest_error_candidate():
 
 
 def test_invalid_alpha_candidates_are_rejected():
-    """空候选集合和越界 alpha 都应给出明确错误。"""
+    """Both an empty candidate set and an out-of-range alpha should raise an explicit error."""
     activations, weight = make_smoothquant_fixture()
     sim = SmoothQuantSimulator()
     try:
@@ -281,7 +288,7 @@ def test_invalid_alpha_candidates_are_rejected():
 
 
 def test_frozen_scale_on_independent_inputs():
-    """选择后固定因子，独立输入不能触发重新拟合。"""
+    """The factor is fixed after selection; independent inputs must not trigger a refit."""
     calibration, weight = make_smoothquant_fixture()
     sim = SmoothQuantSimulator()
     best = sim.select_alpha(calibration, weight, [0.0, 0.5, 0.8])['best']
@@ -296,7 +303,7 @@ def test_frozen_scale_on_independent_inputs():
 
 
 def test_zero_channels_and_invalid_inputs():
-    """零通道保持等价；INT8 容器、形状和有限范围不合法时明确失败。"""
+    """Zero channels stay equivalent; invalid INT8 containers, shapes, and finite ranges fail explicitly."""
     sim = SmoothQuantSimulator()
     for alpha in (0.0, 0.5, 1.0):
         result = sim.compare(torch.zeros(2, 3), torch.zeros(4, 3), alpha)
@@ -318,7 +325,7 @@ def test_zero_channels_and_invalid_inputs():
 
 
 def run_smoothquant_tests():
-    """汇总 SmoothQuant 的七组机制测试。"""
+    """Run the seven groups of SmoothQuant mechanism tests."""
     tests = (
         test_channel_scale_contract_and_outlier_response,
         test_smoothing_preserves_float_product,
@@ -341,23 +348,24 @@ run_smoothquant_tests()
 
 🛑 **STOP HERE** 🛑
 <br><br><br><br><br><br><br><br><br><br>
-> 请先尝试自己完成代码并跑通测试。<br>
-> 如果遇到困难，再向下查看参考代码与解析。
+> Please first try to complete the code yourself and get the tests passing.<br>
+> If you run into difficulties, then scroll down to view the reference code and analysis.
 <br><br><br><br><br><br><br><br><br><br>
 
 ---
 
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
+
 
 ```python
-# 参考答案：实现范围迁移与 alpha 校准；量化、反量化和结果记录由骨架提供。
+# Reference answer: implement the range migration and alpha calibration; quantization, dequantization, and result recording are provided by the skeleton.
 class SmoothQuantSimulator:
-    """在输入通道上执行 SmoothQuant 等价平滑与教学 W8A8 对照。
+    """Run SmoothQuant equivalent smoothing on input channels with a teaching W8A8 comparison.
 
-    `activations` 的最后一维与 `weight` 的输入维相同；`weight` 形状为
-    `[out_features, in_features]`。输出用于比较范围迁移与量化误差；先恢复浮点再计算，不执行整数内核。Step 5 生成校准产物，内核证据需目标后端另行验证。
+    The last dimension of `activations` matches the input dimension of `weight`; `weight` has shape
+    `[out_features, in_features]`. The output compares range migration and quantization error; floating point is restored before computing, and no integer kernel is executed. Step 5 generates the calibration artifact, and kernel evidence must be verified separately on the target backend.
     """
 
     def __init__(self, qmax: int = 127, eps: float = 1e-8):
@@ -370,7 +378,7 @@ class SmoothQuantSimulator:
 
     @staticmethod
     def _validate_inputs(activations, weight):
-        """检查输入通道、设备以及 FP32 教学计算所需的有限范围。"""
+        """Check the input channels, the device, and the finite range required by the FP32 teaching computation."""
         if activations.ndim < 1 or weight.ndim != 2 or activations.numel() == 0 or weight.numel() == 0:
             raise ValueError('activations must be nonempty and weight must be a nonempty matrix.')
         if activations.shape[-1] != weight.shape[-1] or activations.device != weight.device:
@@ -380,13 +388,13 @@ class SmoothQuantSimulator:
                 raise ValueError('inputs must be floating point and finite in FP32.')
 
     def channel_scale(self, activations: torch.Tensor, weight: torch.Tensor, alpha: float):
-        """根据校准激活与权重的逐输入通道范围计算平滑缩放因子。"""
+        """Compute the smoothing scale factor from the per-input-channel ranges of the calibration activations and the weights."""
         self._validate_inputs(activations, weight)
         if not 0.0 <= alpha <= 1.0:
             raise ValueError('alpha must be in [0, 1].')
 
-        # TODO 1（通道范围）：分别沿样本维和输出维统计输入通道 absmax，
-        # 再计算 s = act_max**alpha / weight_max**(1-alpha)。
+        # TODO 1 (channel ranges): measure the input-channel absmax along the sample dimension and the output dimension respectively,
+        # then compute s = act_max**alpha / weight_max**(1-alpha).
         act_max = activations.detach().float().abs().reshape(-1, activations.shape[-1]).amax(dim=0).clamp_min(self.eps)
         weight_max = weight.detach().float().abs().amax(dim=0).clamp_min(self.eps)
         scale = (act_max.pow(alpha) / weight_max.pow(1.0 - alpha)).clamp_min(self.eps)
@@ -395,16 +403,16 @@ class SmoothQuantSimulator:
         return scale
 
     def smooth(self, activations: torch.Tensor, weight: torch.Tensor, alpha: float):
-        """返回 X/s、W*s 和 s；变换前后的浮点线性层输出应保持一致。"""
+        """Return X/s, W*s, and s; the float linear-layer output must stay consistent before and after the transform."""
         scale = self.channel_scale(activations, weight, alpha)
 
-        # TODO 2（等价迁移）：激活除以逐通道缩放因子，权重在输入通道维乘以同一缩放因子。
+        # TODO 2 (equivalent migration): divide the activations by the per-channel scale factor, and multiply the weights by the same scale factor along the input-channel dimension.
         smooth_activations = activations.float() / scale
         smooth_weight = weight.float() * scale.unsqueeze(0)
         return smooth_activations, smooth_weight, scale
 
     def _quantize_dequantize_per_tensor(self, tensor: torch.Tensor):
-        """执行对称逐张量 INT8 量化并立即恢复为浮点张量。"""
+        """Run symmetric per-tensor INT8 quantization and immediately restore the tensor to floating point."""
         absmax = tensor.detach().float().abs().max().clamp_min(self.eps)
         scale = absmax / self.qmax
         quantized = torch.clamp(
@@ -413,12 +421,12 @@ class SmoothQuantSimulator:
         return quantized.float() * scale
 
     def compare(self, activations: torch.Tensor, weight: torch.Tensor, alpha: float):
-        """返回一个 alpha 对应的浮点等价误差和教学 W8A8 输出误差。"""
+        """Return the float equivalence error and the teaching W8A8 output error for one alpha."""
         smooth_x, smooth_w, channel_scale = self.smooth(activations, weight, alpha)
         return self._record(activations, weight, smooth_x, smooth_w, channel_scale, alpha)
 
     def evaluate(self, activations: torch.Tensor, weight: torch.Tensor, channel_scale: torch.Tensor):
-        """独立样本复用校准因子，不重新统计逐通道范围或选择 alpha。"""
+        """Reuse the calibration factor on independent samples, without re-measuring per-channel ranges or selecting alpha."""
         self._validate_inputs(activations, weight)
         if channel_scale.shape != (weight.shape[-1],) or channel_scale.device != weight.device:
             raise ValueError('scale must match input channels and device.')
@@ -429,7 +437,7 @@ class SmoothQuantSimulator:
         return self._record(activations, weight, smooth_x, smooth_w, channel_scale, alpha=None)
 
     def _record(self, activations, weight, smooth_x, smooth_w, channel_scale, alpha):
-        """计算恢复误差；矩阵乘使用恢复后的 FP32 数值。"""
+        """Compute the reconstruction error; the matrix multiplication uses the restored FP32 values."""
         if not bool(torch.isfinite(smooth_x).all()) or not bool(torch.isfinite(smooth_w).all()):
             raise ValueError('smoothing exceeds the finite FP32 range.')
         reference = activations.float() @ weight.float().t()
@@ -452,44 +460,45 @@ class SmoothQuantSimulator:
         }
 
     def select_alpha(self, activations: torch.Tensor, weight: torch.Tensor, candidates):
-        """比较候选 alpha，并返回 W8A8 输出误差最低的结果及全部校准记录。"""
+        """Compare candidate alphas and return the result with the lowest W8A8 output error together with all calibration records."""
         candidates = list(candidates)
         if not candidates:
             raise ValueError('candidates must not be empty.')
 
-        # TODO 3（校准选择）：逐个调用 compare，并按 quantized_mse 选择最佳候选。
+        # TODO 3 (calibration selection): call compare one by one, and select the best candidate by quantized_mse.
         records = [self.compare(activations, weight, alpha) for alpha in candidates]
         best = min(records, key=lambda record: record['quantized_mse'])
         return {'best': best, 'records': records}
 
 ```
 
-### 解析
+### Analysis
 
-#### TODO 1：计算逐通道平滑因子
+#### TODO 1: Compute the per-channel smoothing factor
 
-- 激活范围与权重范围必须对应同一输入通道，平滑因子必须有限且为正。
-- 答案分别聚合激活样本维和权重输出维；形状、有限值与异常通道测试证明通道语义一致。
+- The activation range and the weight range must correspond to the same input channel, and the smoothing factor must be finite and positive.
+- The answer aggregates the activation sample dimension and the weight output dimension respectively; the shape, finite-value, and outlier-channel tests prove that the channel semantics agree.
 
-#### TODO 2：执行等价范围迁移
+#### TODO 2: Perform the equivalent range migration
 
-- 激活除以平滑因子、权重输入通道乘以同一因子后，浮点线性层输出必须保持不变。
-- 答案在同一输入通道上完成两侧变换；广播形状与浮点输出测试证明范围迁移没有改变函数。
+- After the activations are divided by the smoothing factor and the weight input channels are multiplied by the same factor, the float linear-layer output must stay unchanged.
+- The answer completes the transform on both sides along the same input channel; the broadcast-shape and float-output tests prove that the range migration did not change the function.
 
-#### TODO 3：选择误差最低的 `alpha`
+#### TODO 3: Select the `alpha` with the lowest error
 
-- 每个候选都必须保留量化误差记录，最终选择当前校准样本上误差最低的候选；选出的因子在独立输入上固定使用。
-- 答案评估完整候选集合后取最小值；最优候选测试核对取最小值，独立输入测试核对复用的是原因子而非重新拟合。
+- Every candidate must keep a quantization-error record, and in the end the candidate with the lowest error on the current calibration samples is selected; the selected factor is used as a fixed factor on independent inputs.
+- The answer evaluates the complete candidate set and then takes the minimum; the best-candidate test checks that the minimum is taken, and the independent-input test checks that the original factor is reused rather than refitted.
+
 <a id="framework-check"></a>
 
-## 框架函数保持检查（可选）
+## Framework Function Preservation Check (Optional)
 
-教学线性层与 LLM Compressor 的微型 Llama 分别检查平滑前后的函数保持。两侧共用平滑强度，但模型、校准激活和缩放映射不同，因此结果不能解释为逐通道因子或算法实现等价。
+The teaching linear layer and the miniature Llama from LLM Compressor each check the function preservation before and after smoothing. Both sides share the smoothing strength, but the model, the calibration activations, and the scale mapping differ, so the results cannot be interpreted as equality of per-channel factors or of the algorithm implementation.
 
-| 检查路径 | 受控输入 | 比较对象 | 通过条件 |
+| Check path | Controlled input | Comparison target | Pass condition |
 |:---|:---|:---|:---|
-| 教学线性层 | 固定随机激活与权重、`alpha=0.5` | 变换前后浮点输出 | 相同输入上的输出在容差内一致 |
-| LLM Compressor 微型 Llama | 固定随机种子与两条校准序列、`alpha=0.5` | 变换前后目标权重与 logits | 权重发生变化且有限，相同 Token 的 logits 在容差内一致 |
+| Teaching linear layer | Fixed random activations and weights, `alpha=0.5` | Float output before and after the transform | Outputs on the same input agree within tolerance |
+| LLM Compressor miniature Llama | Fixed random seed and two calibration sequences, `alpha=0.5` | Target weights and logits before and after the transform | The weights change and are finite, and the logits of the same Token agree within tolerance |
 
 
 ```python
@@ -505,7 +514,7 @@ from llmcompressor.modifiers.transform.smoothquant import SmoothQuantModifier
 
 
 def check_smoothquant_framework_conformance():
-    """分别检查教学线性层与框架模型的函数保持，不声称两侧因子等价。"""
+    """Check the function preservation of the teaching linear layer and of the framework model separately, without claiming that the two factors are equivalent."""
     torch.manual_seed(0)
     alpha = 0.5
     activations = torch.randn(4, 8)
@@ -580,82 +589,82 @@ framework_check
 
 <a id="gpu-experiment"></a>
 
-## Step 5：可选 GPU 实验——用 LLM Compressor 验证 SmoothQuant
+## Step 5: Optional GPU experiment — verify SmoothQuant with LLM Compressor
 
-CPU 题目解释激活异常值、范围迁移和 `alpha` 的作用；GPU 实验把相同 BF16 检查点转换为未平滑 W8A8 与多个 SmoothQuant W8A8 产物，比较 Token 加权 NLL、真实层输入范围、校准成本和产物元数据。
+The CPU problems explain activation outliers, range migration, and the role of `alpha`; the GPU experiment converts the same BF16 checkpoint into unsmoothed W8A8 and several SmoothQuant W8A8 artifacts, and compares token-weighted NLL, real layer input ranges, calibration cost, and artifact metadata.
 
-### 5.1 固定实验条件并定义候选矩阵
+### 5.1 Fix the experimental conditions and define the candidate matrix
 
-本实验使用 `Q-CUDA-MECHANISM`。首次运行先完成[量化机制 GPU 环境 Quickstart](../topic_discussion/quantization_compression/quickstart.md#q-cuda-mechanism-quickstart)，已有环境执行 Profile 预检后再启动 JupyterLab。预检确认环境污染时才进入[环境隔离故障处理](../gpu_environment_assets.md#environment-isolation-troubleshooting)。
+This experiment uses `Q-CUDA-MECHANISM`. On the first run, first complete the [quantization mechanism GPU environment Quickstart](../topic_discussion/quantization_compression/quickstart.md#q-cuda-mechanism-quickstart); on an existing environment, run the Profile preflight before starting JupyterLab. Only when the preflight confirms environment contamination do you go to [environment isolation troubleshooting](../gpu_environment_assets.md#environment-isolation-troubleshooting).
 
-实际执行包含三类、六条路径。所有路径固定模型与分词器版本、WikiText-2 版本、样本抽取种子、最大序列长度、BF16 基线、W8A8 方案、GPU 和软件环境；每个量化候选都从同一 BF16 检查点重新加载。校准集固定为 train 的 64 条样本，候选比较固定使用 validation 的 64 条样本及相同顺序，样本 ID 哈希随结果保存。唯一自变量是是否启用 SmoothQuant，以及启用时的 `alpha`。
+The actual execution contains three categories and six paths. All paths fix the model and tokenizer revision, the WikiText-2 revision, the sample-drawing seed, the maximum sequence length, the BF16 baseline, the W8A8 scheme, the GPU, and the software environment; every quantization candidate is reloaded from the same BF16 checkpoint. The calibration set is fixed to 64 samples from train, candidate comparison is fixed to 64 samples from validation in the same order, and the sample ID hashes are saved with the results. The only independent variables are whether SmoothQuant is enabled and, when it is, `alpha`.
 
-四个 `alpha` 控制同一种范围分配。`0.5` 让两侧分担，`0.7`、`0.8`、`0.9` 逐渐把输入通道的激活范围推向 1、让权重承接更多范围乘积；绝对范围变化还取决于原通道统计，质量不保证单调改善。比较这组候选时固定其他条件；扩展搜索时修改 5.1 中的 `SMOOTHQUANT_ALPHA_CANDIDATES`，并使用新的运行标签和工作负载版本。
+The four `alpha` values control the same kind of range allocation. `0.5` lets both sides share it, while `0.7`, `0.8`, and `0.9` gradually push the activation range of the input channels toward 1 and let the weights absorb more of the range product; the absolute range change also depends on the original channel statistics, and quality is not guaranteed to improve monotonically. Keep the other conditions fixed when comparing this set of candidates; to extend the search, modify `SMOOTHQUANT_ALPHA_CANDIDATES` in 5.1 and use a new run label and workload version.
 
-`MODEL_REVISION="main"` 表示请求当前主分支；5.2 会在首次加载前自动解析一次实际 commit，并让 tokenizer、BF16 和全部量化候选共同使用该不可变快照。正式复测只需使用唯一 `RUN_LABEL`，JSON 会同时保存请求 revision 与解析出的 commit。本节 validation 结果用于筛选候选，不替代独立 test 或 Serving 后端验收。
+`MODEL_REVISION="main"` means requesting the current main branch; 5.2 automatically resolves the actual commit once before the first load and lets the tokenizer, BF16, and all quantization candidates share that immutable snapshot. A formal re-measurement only needs a unique `RUN_LABEL`, and the JSON saves both the requested revision and the resolved commit. The validation results in this section are used to screen candidates and do not replace an independent test or Serving backend acceptance.
 
-| 类别 | 结果名称 | 平滑设置 | 低精度设置 | 本组作用 |
+| Category | Result name | Smoothing setting | Low-precision setting | Role of this group |
 |---|---|---|---|---|
-| 浮点基线 | `bf16` | 无 | 无 | 建立 Token 加权 NLL、生成输出和真实层输入范围基线 |
-| 未平滑量化 | `w8a8` | 无 | W8A8 PTQ | 暴露激活异常值直接进入 W8A8 时的质量变化 |
-| SmoothQuant 候选 | `smoothquant_alpha_0.5/0.7/0.8/0.9` | `0.5` 平衡锚点 → `0.7` 中等 → `0.8` 较强 → `0.9` 激进 | 与未平滑组相同的 W8A8 PTQ | 沿同一强度轴寻找激活误差与权重误差的平衡点 |
+| Float baseline | `bf16` | None | None | Establish the baseline for token-weighted NLL, generation output, and real layer input ranges |
+| Unsmoothed quantization | `w8a8` | None | W8A8 PTQ | Expose the quality change when activation outliers enter W8A8 directly |
+| SmoothQuant candidates | `smoothquant_alpha_0.5/0.7/0.8/0.9` | `0.5` balanced anchor → `0.7` moderate → `0.8` stronger → `0.9` aggressive | The same W8A8 PTQ as the unsmoothed group | Find the balance point between activation error and weight error along the same strength axis |
 
 
 ```python
-# 此单元设置运行模式、结果标签、模型与固定工作负载；dry_run 不下载模型或占用 GPU。
-# 学习者入口：普通复测通常只修改这两项。
-RUN_MODE = "dry_run"  # 默认值 dry_run：只登记计划；改为 real_gpu 才下载资产并执行完整候选矩阵。
-RUN_LABEL = "default"  # 默认值 default；正式复测改为唯一标签，并创建独立产物目录和 JSON。
+# This cell sets the run mode, result label, model, and fixed workload; dry_run does not download the model or occupy the GPU.
+# Learner entry point: an ordinary re-measurement usually only changes these two items.
+RUN_MODE = "dry_run"  # Default dry_run: only register the plan; switch to real_gpu to download assets and run the complete candidate matrix.
+RUN_LABEL = "default"  # Default default; a formal re-measurement changes it to a unique label and creates a separate artifact directory and JSON.
 
-# 模型来源：main 会在 5.2 自动解析并记录为本次运行实际使用的 commit。
-MODEL_ID = "Qwen/Qwen2.5-0.5B-Instruct"  # 机制矩阵固定模型；换模型后结果不得直接合并。
-MODEL_REVISION = "main"  # 请求的 Hub revision；可填写分支、标签或 commit hash。
+# Model source: main is resolved automatically in 5.2 and recorded as the commit actually used by this run.
+MODEL_ID = "Qwen/Qwen2.5-0.5B-Instruct"  # Fixed model for the mechanism matrix; after changing it, results must not be merged directly.
+MODEL_REVISION = "main"  # Requested Hub revision; a branch, tag, or commit hash may be filled in.
 
-# 固定实验身份：普通复测保持不变，协议变化时只递增 WORKLOAD_VERSION。
-ENVIRONMENT_PROFILE = "Q-CUDA-MECHANISM"  # 固定环境身份；必须先通过同名 Profile 预检。
-WORKLOAD_ID = "quant-smoothquant-w8a8"  # 稳定工作负载身份，不在 ID 中重复编码版本。
-WORKLOAD_VERSION = "v4"  # v4 按候选临时构造 recipe，并显式释放压缩会话。
+# Fixed experiment identity: an ordinary re-measurement keeps it unchanged, and only WORKLOAD_VERSION is incremented when the protocol changes.
+ENVIRONMENT_PROFILE = "Q-CUDA-MECHANISM"  # Fixed environment identity; the Profile preflight with the same name must pass first.
+WORKLOAD_ID = "quant-smoothquant-w8a8"  # Stable workload identity; the version is not encoded again in the ID.
+WORKLOAD_VERSION = "v4"  # v4 builds the recipe temporarily per candidate and explicitly releases the compression session.
 
-# 数据协议：校准集生成量化统计，评测集比较候选质量。
-DATA_SOURCE = "huggingface"  # huggingface 使用固定 Hub 数据；local_jsonl 使用登记后的离线副本。
-DATASET_ID = "Salesforce/wikitext"  # 数据集稳定身份；更换后必须新建实验记录。
-DATASET_CONFIG = "wikitext-2-raw-v1"  # WikiText-2 原始文本配置；决定字段与样本集合。
-DATASET_REVISION = "f776294184f13b8ff2337b3841cf9269a6216d1e"  # 固定 Hub commit，避免样本漂移。
-CALIBRATION_SPLIT = "train"  # 只收集 PTQ 统计，不直接形成最终质量结论。
-EVALUATION_SPLIT = "validation"  # 固定候选比较集；不得回写校准统计。
-CALIBRATION_SAMPLES = 64  # 校准文本数；增大会提高统计覆盖并增加产物生成时间。
-EVALUATION_SAMPLES = 64  # Token 加权 NLL 样本数；增大会提高稳定性和执行时间。
-GENERATION_SAMPLES = 8  # greedy 前缀一致率样本数；只作为 NLL 的辅助诊断。
-RANGE_AUDIT_SAMPLES = 8  # 输入范围审计样本数；只解释范围迁移，不参与 alpha 选择。
-DATA_SEED = 42  # 固定非空文本抽样，结果中保存样本 ID 哈希。
-LOCAL_DATA_FILES = None  # 仅当 DATA_SOURCE=local_jsonl 时填写 JSONL 路径或 split 映射。
+# Data protocol: the calibration set generates the quantization statistics, and the evaluation set compares candidate quality.
+DATA_SOURCE = "huggingface"  # huggingface uses fixed Hub data; local_jsonl uses a registered offline copy.
+DATASET_ID = "Salesforce/wikitext"  # Stable dataset identity; after changing it, a new experiment record must be created.
+DATASET_CONFIG = "wikitext-2-raw-v1"  # WikiText-2 raw text configuration; determines the fields and the sample set.
+DATASET_REVISION = "f776294184f13b8ff2337b3841cf9269a6216d1e"  # Fixed Hub commit to avoid sample drift.
+CALIBRATION_SPLIT = "train"  # Only collects PTQ statistics and does not directly form a final quality conclusion.
+EVALUATION_SPLIT = "validation"  # Fixed candidate comparison set; calibration statistics must not be written back into it.
+CALIBRATION_SAMPLES = 64  # Number of calibration texts; a larger value improves statistical coverage and increases artifact generation time.
+EVALUATION_SAMPLES = 64  # Number of token-weighted NLL samples; a larger value improves stability and increases execution time.
+GENERATION_SAMPLES = 8  # Number of greedy prefix agreement samples; only an auxiliary diagnostic for NLL.
+RANGE_AUDIT_SAMPLES = 8  # Number of input-range audit samples; only explains range migration and does not participate in alpha selection.
+DATA_SEED = 42  # Fixed non-empty text sampling; the sample ID hash is saved with the results.
+LOCAL_DATA_FILES = None  # Fill in JSONL paths or a split mapping only when DATA_SOURCE=local_jsonl.
 
-# 候选与决策协议：四个数值是同一 alpha 超参数的有序候选，不是四个独立变量。
-MAX_SEQ_LENGTH = 256  # tokenizer 截断上限，单位为 Token；增大会提高显存和执行时间。
-MAX_NEW_TOKENS = 32  # 每条生成样本最多新增 Token；只影响 greedy 一致率成本。
-SMOOTHQUANT_ALPHA_CANDIDATES = (0.5, 0.7, 0.8, 0.9)  # 平衡→中等→较强→激进的范围迁移强度。
-MAX_NLL_RATIO_VS_BF16 = 1.10  # 候选 NLL / BF16 NLL 上限；超过时不接受该候选。
-MAX_NLL_RATIO_VS_W8A8 = 0.995  # SmoothQuant / 普通 W8A8 NLL 上限，要求至少改善 0.5%。
-RANGE_AUDIT_MODULES = (  # 固定范围审计模块；换模型时必须同步核对模块名称。
-    "model.layers.0.self_attn.q_proj",  # Attention Query 投影输入范围。
-    "model.layers.0.mlp.gate_proj",  # MLP Gate 投影输入范围。
-    "model.layers.0.mlp.down_proj",  # MLP Down 投影输入范围与变换覆盖情况。
+# Candidate and decision protocol: the four values are ordered candidates of the same alpha hyperparameter, not four independent variables.
+MAX_SEQ_LENGTH = 256  # tokenizer truncation limit, in units of Token; a larger value increases memory use and execution time.
+MAX_NEW_TOKENS = 32  # Maximum new Token per generated sample; only affects the greedy agreement cost.
+SMOOTHQUANT_ALPHA_CANDIDATES = (0.5, 0.7, 0.8, 0.9)  # Balanced→moderate→stronger→aggressive range migration strength.
+MAX_NLL_RATIO_VS_BF16 = 1.10  # Upper limit of candidate NLL / BF16 NLL; the candidate is not accepted when it is exceeded.
+MAX_NLL_RATIO_VS_W8A8 = 0.995  # Upper limit of SmoothQuant / ordinary W8A8 NLL, requiring an improvement of at least 0.5%.
+RANGE_AUDIT_MODULES = (  # Fixed range audit modules; the module names must be checked as well when the model changes.
+    "model.layers.0.self_attn.q_proj",  # Input range of the Attention Query projection.
+    "model.layers.0.mlp.gate_proj",  # Input range of the MLP Gate projection.
+    "model.layers.0.mlp.down_proj",  # Input range of the MLP Down projection and whether the transform covers it.
 )
-SEED = 42  # 固定 PyTorch 随机状态与生成过程；正式复测保持不变。
+SEED = 42  # Fixes the PyTorch random state and the generation process; a formal re-measurement keeps it unchanged.
 
-# 结果资产：5.1 只声明仓库相对路径，5.2 负责定位仓库和创建目录。
-ARTIFACT_RELATIVE_PATH = f"benchmarks/artifacts/53_smoothquant/{RUN_LABEL}"  # 每个 alpha 候选的量化产物根目录。
-OUTPUT_RELATIVE_PATH = f"benchmarks/results/53_llmcompressor_smoothquant_{RUN_LABEL}.json"  # 本轮 alpha 矩阵 JSON。
+# Result assets: 5.1 only declares repository-relative paths; 5.2 locates the repository and creates the directories.
+ARTIFACT_RELATIVE_PATH = f"benchmarks/artifacts/53_smoothquant/{RUN_LABEL}"  # Root directory of the quantized artifact for each alpha candidate.
+OUTPUT_RELATIVE_PATH = f"benchmarks/results/53_llmcompressor_smoothquant_{RUN_LABEL}.json"  # JSON of this round's alpha matrix.
 
 ```
 
-### 5.2 执行 BF16 / W8A8 / SmoothQuant alpha 矩阵
+### 5.2 Run the BF16 / W8A8 / SmoothQuant alpha matrix
 
-每个候选从同一 BF16 检查点独立加载，并共享校准样本、评测样本和范围审计样本。实验先生成未平滑 W8A8，再遍历四个 alpha；质量使用 Token 加权 NLL，生成一致率只作为小样本辅证。输出保存范围摘要、校准成本和量化产物清单；这些结果覆盖范围迁移与局部质量，Serving 吞吐需要在目标推理后端中测量。
+Each candidate is loaded independently from the same BF16 checkpoint and shares the calibration samples, the evaluation samples, and the range audit samples. The experiment first generates the unsmoothed W8A8 and then iterates over the four alphas; quality uses token-weighted NLL, and the generation agreement rate serves only as auxiliary small-sample evidence. The output saves the range summary, the calibration cost, and the quantized artifact manifest; these results cover range migration and local quality, while Serving throughput must be measured in the target inference backend.
 
 
 ```python
-# 5.2 使用 LLM Compressor 执行真实校准、范围审计与压缩产物生成。
+# 5.2 uses LLM Compressor to run real calibration, range audit, and compressed artifact generation.
 from tools.notebook_runtime import hash_ids, package_version, proxy_transport_status, resolve_model_commit, stable_sample
 from tools.project_runtime import resolve_project_root
 from tools.quantization_runtime import artifact_manifest, mean_prefix_agreement
@@ -854,7 +863,7 @@ if RUN_MODE == "real_gpu":
         )
 
         class EvaluationTextDataset(TorchDataset):
-            """为全部候选提供相同顺序的独立评测文本。"""
+            """Provide independent evaluation texts in the same order for all candidates."""
 
             def __init__(self, texts):
                 self.texts = list(texts)
@@ -873,7 +882,7 @@ if RUN_MODE == "real_gpu":
         )
 
         def load_model():
-            """每个候选从相同 BF16 检查点独立加载。"""
+            """Load every candidate independently from the same BF16 checkpoint."""
             return AutoModelForCausalLM.from_pretrained(
                 MODEL_ID,
                 revision=loader_revision,
@@ -884,11 +893,11 @@ if RUN_MODE == "real_gpu":
             ).eval()
 
         def model_device(model):
-            """返回模型首个参数所在设备；0.5B 单卡实验应为 CUDA。"""
+            """Return the device of the model's first parameter; in a 0.5B single-GPU experiment it should be CUDA."""
             return next(model.parameters()).device
 
         def collect_input_ranges(model):
-            """使用固定评测文本汇总指定 Linear 输入的通道范围。"""
+            """Aggregate the channel ranges of the specified Linear inputs using the fixed evaluation texts."""
             modules = dict(model.named_modules())
             missing = [name for name in RANGE_AUDIT_MODULES if name not in modules]
             if missing:
@@ -938,7 +947,7 @@ if RUN_MODE == "real_gpu":
             return summary
 
         def evaluate_model(model):
-            """返回 Token 加权 NLL、perplexity 与固定子集的 greedy 输出。"""
+            """Return the token-weighted NLL, perplexity, and the greedy outputs of the fixed subset."""
             total_nll = 0.0
             total_tokens = 0
             generated = []
@@ -1010,7 +1019,7 @@ if RUN_MODE == "real_gpu":
             "input_range_audit": baseline_ranges,
         })
 
-        # 只保存候选参数，不跨轮次持有已经执行过的 Modifier/recipe 对象。
+        # Keep only the candidate parameters and do not hold executed Modifier/recipe objects across rounds.
         candidate_specs = [("w8a8", None)] + [
             (f"smoothquant_alpha_{alpha:.1f}", alpha)
             for alpha in SMOOTHQUANT_ALPHA_CANDIDATES
@@ -1089,8 +1098,8 @@ if RUN_MODE == "real_gpu":
                 "input_range_audit": candidate_ranges,
                 "input_range_ratio_vs_bf16": range_ratios,
             }
-            # oneshot 会按 clear_sparse_session 重置一次；这里再次显式重置，
-            # 随后删除本轮 model 与 recipe，避免 Modifier 状态跨候选保留。
+            # oneshot resets once according to clear_sparse_session; it is reset explicitly again here,
+            # and then the model and recipe of this round are deleted to avoid Modifier state persisting across candidates.
             reset_session()
             del model, recipe
             gc.collect()
@@ -1178,13 +1187,13 @@ print(json.dumps(result, ensure_ascii=False, indent=2))
 
 ```
 
-### 5.3 读取 W8A8 与 alpha 候选矩阵
+### 5.3 Read the W8A8 and alpha candidate matrix
 
-读取单元先展示环境、数据划分和最终决策，再逐项列出未平滑 W8A8 与四个 SmoothQuant 候选的 Token 加权 NLL、质量比率、范围变化和产物完整性，不重新加载模型。
+The read cell first shows the environment, the data split, and the final decision, and then lists the token-weighted NLL, the quality ratios, the range changes, and the artifact completeness of the unsmoothed W8A8 and the four SmoothQuant candidates item by item, without reloading the model.
 
 
 ```python
-# 5.3 只读取 5.2 保存的 JSON，不重复下载模型或执行压缩。
+# 5.3 only reads the JSON saved by 5.2 and does not download the model or run compression again.
 if OUTPUT_PATH.exists():
     saved = json.loads(OUTPUT_PATH.read_text(encoding="utf-8"))
     overview = {
@@ -1238,30 +1247,30 @@ else:
 
 ```
 
-### 5.4 解释范围迁移、量化产物与质量代理
+### 5.4 Interpret range migration, quantized artifacts, and quality proxies
 
-先确认数据划分哈希、候选矩阵和产物清单（artifact manifest）完整，再比较未平滑 W8A8 与各 `alpha` 的 Token 加权 NLL。SmoothQuant 只有在满足 BF16 质量上限，并相对未平滑 W8A8 达到预设改善幅度时，才被接受为候选产物；真实层范围比率用于解释改善来自哪里，贪心前缀一致率只作为小样本辅证。
+First confirm that the data split hashes, the candidate matrix, and the artifact manifest are complete, then compare the token-weighted NLL of the unsmoothed W8A8 and of each `alpha`. SmoothQuant is accepted as a candidate artifact only when it meets the BF16 quality ceiling and reaches the preset improvement over the unsmoothed W8A8; the real layer range ratios explain where the improvement comes from, and the greedy prefix agreement rate serves only as auxiliary small-sample evidence.
 
-本地 v4 结果选择 `smoothquant_alpha_0.5`：它相对 BF16 的 NLL 比率约为 1.0022，相对未平滑 W8A8 约为 0.9903。`q_proj` 与 `gate_proj` 的输入范围明显收缩，而 `down_proj` 基本不变，说明范围迁移具有模块差异。入选候选的贪心前缀一致率约为 0.1289，远比 NLL 更敏感，因此不能单独用作质量门槛。
+The local v4 result selects `smoothquant_alpha_0.5`: its NLL ratio against BF16 is about 1.0022, and against the unsmoothed W8A8 about 0.9903. The input ranges of `q_proj` and `gate_proj` shrink noticeably, while `down_proj` stays essentially unchanged, which shows that range migration differs by module. The greedy prefix agreement rate of the selected candidate is about 0.1289, far more sensitive than NLL, so it cannot be used alone as a quality gate.
 
-共享进程中的显存字段承担诊断职责，不参与 alpha 选择。本地 v4 复测中，五个候选的 `peak_incremental_bytes` 都约为 1.38 GB，但 `allocated_after_cleanup_bytes` 每轮仍增加约 0.99 GB；临时构造 recipe、`reset_session()`、垃圾回收与 `empty_cache()` 均未解除全部活跃张量引用。这说明递增的是压缩执行链的跨轮状态残留，而不是 alpha 越大需要越多显存。`empty_cache()` 只能归还未被活跃张量引用的缓存块，因此不能修复这类残留。严格比较候选峰值显存时，应让每个候选在独立进程中运行；本节只用增量峰值描述单轮生成开销，并用清理后驻留量检查共享进程是否累积状态。最终质量、Serving 吞吐和延迟仍需独立数据与兼容后端复测。
+The memory fields in a shared process serve a diagnostic purpose and do not participate in alpha selection. In the local v4 re-measurement, `peak_incremental_bytes` is about 1.38 GB for all five candidates, but `allocated_after_cleanup_bytes` still grows by about 0.99 GB per round; temporarily building the recipe, `reset_session()`, garbage collection, and `empty_cache()` all fail to release every live tensor reference. This shows that what grows is state left over across rounds by the compression execution chain, not that a larger alpha needs more memory. `empty_cache()` can only return cache blocks that no live tensor references, so it cannot fix this kind of residue. To compare candidate peak memory strictly, each candidate should run in a separate process; this section only uses the incremental peak to describe the cost of generating one round and uses the post-cleanup residency to check whether the shared process accumulates state. Final quality, Serving throughput, and latency still need independent data and a compatible backend for re-measurement.
 
-| 观察项 | 读取字段 | 判断问题 |
+| Observation | Field read | Question judged |
 |---|---|---|
-| 数据隔离 | `calibration_ids_hash`、`evaluation_ids_hash` | 校准与评测是否使用固定且互斥的样本集合 |
-| alpha 选择 | `selected_smoothquant_candidate`、`selected_nll_ratio_vs_bf16` | 哪个 alpha 在 BF16 质量约束内取得最低 Token 加权 NLL |
-| 相对收益 | `nll_ratio_vs_w8a8`、`selected_nll_ratio_vs_unsmoothed_w8a8` | 各 alpha 及入选候选是否优于未平滑 W8A8 |
-| 范围迁移 | `input_range_audit`、`input_range_ratio_vs_bf16` | Attention/MLP 真实层的输入绝对范围是否按预期改变 |
-| 质量辅证 | `perplexity`、`mean_greedy_prefix_agreement`、`evaluated_tokens` | NLL 改善是否伴随可观察的生成变化 |
-| 单轮生成开销 | `calibration_seconds`、`peak_incremental_bytes` | 当前候选在既有进程状态之上新增多少时间与峰值显存；不代表独立进程峰值 |
-| 共享进程残留 | `allocated_before_bytes`、`allocated_after_cleanup_bytes`、`memory_isolation`、`memory_comparison_valid` | 清理后活跃显存是否持续增长；若标记为不可比较，则不能横向比较绝对峰值 |
-| 产物契约 | `artifact_manifest`、`artifact_manifests_complete` | 配置、量化元数据和权重文件是否完整 |
-| 决策 | `decision` | 接受 SmoothQuant 候选、保留未平滑 W8A8 候选，或继续调参与拒绝 |
+| Data isolation | `calibration_ids_hash`, `evaluation_ids_hash` | Whether calibration and evaluation use fixed and mutually exclusive sample sets |
+| alpha selection | `selected_smoothquant_candidate`, `selected_nll_ratio_vs_bf16` | Which alpha achieves the lowest token-weighted NLL within the BF16 quality constraint |
+| Relative gain | `nll_ratio_vs_w8a8`, `selected_nll_ratio_vs_unsmoothed_w8a8` | Whether each alpha and the selected candidate beat the unsmoothed W8A8 |
+| Range migration | `input_range_audit`, `input_range_ratio_vs_bf16` | Whether the input absolute range of the real Attention/MLP layers changes as expected |
+| Quality auxiliary evidence | `perplexity`, `mean_greedy_prefix_agreement`, `evaluated_tokens` | Whether the NLL improvement comes with an observable change in generation |
+| Single-round generation cost | `calibration_seconds`, `peak_incremental_bytes` | How much time and peak memory the current candidate adds on top of the existing process state; not the peak of a separate process |
+| Shared-process residue | `allocated_before_bytes`, `allocated_after_cleanup_bytes`, `memory_isolation`, `memory_comparison_valid` | Whether the live memory keeps growing after cleanup; if marked as not comparable, absolute peaks cannot be compared across candidates |
+| Artifact contract | `artifact_manifest`, `artifact_manifests_complete` | Whether the configuration, the quantization metadata, and the weight files are complete |
+| Decision | `decision` | Accept the SmoothQuant candidate, keep the unsmoothed W8A8 candidate, or continue tuning and reject |
 
-## 相关阅读
+## Related Reading
 
-- [SmoothQuant 原论文](https://arxiv.org/abs/2211.10438)
-- [LLM Compressor：oneshot 入口](https://docs.vllm.ai/projects/llm-compressor/en/latest/guides/entrypoints/oneshot/)
-- [LLM Compressor：W8A8 SmoothQuant 示例](https://github.com/vllm-project/llm-compressor/tree/main/examples/quantization_w8a8_int8)
-- [SmoothQuant 开源实现](https://github.com/mit-han-lab/smoothquant)
-- [40. GPTQ and AWQ Weight Quantization | GPTQ 与 AWQ 权重量化](./40_GPTQ_and_AWQ_Weight_Quantization.md)
+- [SmoothQuant original paper](https://arxiv.org/abs/2211.10438)
+- [LLM Compressor: oneshot entry point](https://docs.vllm.ai/projects/llm-compressor/en/latest/guides/entrypoints/oneshot/)
+- [LLM Compressor: W8A8 SmoothQuant example](https://github.com/vllm-project/llm-compressor/tree/main/examples/quantization_w8a8_int8)
+- [SmoothQuant open-source implementation](https://github.com/mit-han-lab/smoothquant)
+- [40. GPTQ and AWQ Weight Quantization](./40_GPTQ_and_AWQ_Weight_Quantization.md)

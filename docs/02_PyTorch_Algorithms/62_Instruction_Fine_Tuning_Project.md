@@ -1,6 +1,6 @@
 # 62. Instruction Fine Tuning Project | SFT 训练交付项目
 
-**难度：** Hard | **环境：** CPU + 单卡 GPU | **标签：** `监督微调`, `断点恢复`, `adapter 交付` | **目标人群：** 已完成数据与配置选型的学习者
+**Difficulty:** Hard | **Environment:** CPU + single-GPU | **Tags:** `supervised fine-tuning`, `checkpoint resumption`, `adapter delivery` | **Audience:** learners who have completed data and config selection
 
 > 🚀 **云端运行环境**
 >
@@ -12,84 +12,83 @@
 
 ---
 
-## 本节导读
+## Section Guide
 
-本节以 63 节 LoRA 选型清单为唯一直接上游，沿其血缘引用读取 64 节数据准入快照，按固定配置完成一次可恢复训练。训练交付包括检查点（checkpoint）、最终适配器（adapter）、分词器（tokenizer）、重载评测和不可变产物清单（manifest），并作为 DPO 或 GRPO 的基线。
+This section takes the LoRA selection manifest from section 63 as its only direct upstream, reads the data admission snapshot from section 64 through its lineage reference, and completes one resumable training run under a fixed config. Training delivery includes the checkpoint, the final adapter, the tokenizer, the reload evaluation, and an immutable artifact manifest, and serves as the baseline for DPO or GRPO.
 
-**关键词：** `SFT`, `检查点恢复`, `适配器`, `产物清单`
-
----
-## 前置阅读
-
-**导语：** 先完成数据准入和更新方案选型，再进入固定配置的训练交付。
-
-- [Part 02 · 15 端到端微调实验](./15_End_to_End_Fine_Tuning_Experiment.md)
-- [Part 02 · 64 SFT 数据质量项目](./64_SFT_Data_Quality_Project.md)
-- [Part 02 · 63 LoRA 变体选型项目](./63_LoRA_Variants_Benchmark.md)
-- 可选低资源对照（不是本页输入）：[Part 02 · 65 QLoRA 低资源选型项目](./65_QLoRA_Selection_Project.md)
+**Keywords:** `SFT`, `checkpoint recovery`, `adapter`, `artifact manifest`
 
 ---
-### Step 1：从选定方案走到可交付训练产物
+## Prerequisite Reading
 
-通过准入的数据快照和已选定的 LoRA 配置共同构成训练输入。模型版本、数据身份、更新配置和训练预算固定后，执行可恢复、可重载、可独立评测的 SFT 训练，并保存适配器、分词器、检查点、更新动力学摘要、评测结果和产物清单。
+**Introduction:** First complete data admission and update-plan selection, then proceed to training delivery under a fixed config.
 
-| 阶段 | 输入 | 关键问题 | 输出 |
+- [Part 02 · 15 End-to-End Fine-Tuning Experiment](./15_End_to_End_Fine_Tuning_Experiment.md)
+- [Part 02 · 64 SFT Data Quality Project](./64_SFT_Data_Quality_Project.md)
+- [Part 02 · 63 LoRA Variant Selection Project](./63_LoRA_Variants_Benchmark.md)
+- Optional low-resource comparison (not an input to this page): [Part 02 · 65 QLoRA Low-Resource Selection Project](./65_QLoRA_Selection_Project.md)
+
+---
+### Step 1: Move from the selected plan to deliverable training artifacts
+
+The data snapshot that passed admission and the selected LoRA config together form the training input. Once the model version, data identity, update config, and training budget are fixed, run SFT training that is resumable, reloadable, and independently evaluable, and save the adapter, tokenizer, checkpoints, update-dynamics summary, evaluation results, and artifact manifest.
+
+| Stage | Input | Key question | Output |
 |:---|:---|:---|:---|
-| 启动检查 | 数据准入与方案选型结果 | 上游证据是否完整且相互一致 | 固定训练身份 |
-| 训练与保存 | 固定配置和目标步数 | 梯度、参数增量和有限值是否可解释；中断前是否保存了继续训练所需状态 | 阶段检查点与更新摘要 |
-| 恢复与完成 | 检查点和剩余训练预算 | 是否从正确步数继续且达到目标步数 | 最终候选 |
-| 重载与交付 | 保存产物和独立评测集 | 新模型实例能否复现质量（当前不退出进程） | SFT 基线产物清单 |
+| Startup check | Data admission and plan-selection results | Whether upstream evidence is complete and mutually consistent | Fixed training identity |
+| Training and saving | Fixed config and target step count | Whether gradients, parameter delta, and finite values are explainable; whether the state needed to continue training was saved before interruption | Stage checkpoint and update summary |
+| Resume and completion | Checkpoint and remaining training budget | Whether training continues from the correct step and reaches the target step count | Final candidate |
+| Reload and delivery | Saved artifacts and independent evaluation set | Whether a new model instance can reproduce the quality (currently without exiting the process) | SFT baseline artifact manifest |
 
-![指令微调的交付判断链](../public/02_PyTorch_Algorithms/62_instruction_finetuning_flow.svg)
+![Delivery decision chain for instruction fine-tuning](../public/02_PyTorch_Algorithms/62_instruction_finetuning_flow.svg)
 
-### Step 2：把恢复训练视为同一次训练的延续
+### Step 2: Treat resumed training as a continuation of the same run
 
-检查点只有在训练身份、可训练状态、调度器与随机数状态、以及进度连续性同时成立时才能恢复。本项目保存适配器、优化器、调度器、随机数和训练进度；恢复前核对模型、数据与更新配置，恢复后核对首个新步是否紧接保存步。身份变化时启动新运行；状态缺失或步数断裂时修复检查点，防止把两次不同实验记录为同一次训练。
+A checkpoint can be resumed only when the training identity, trainable state, scheduler and RNG state, and progress continuity all hold at the same time. This project saves the adapter, optimizer, scheduler, RNG, and training progress; before resuming it checks the model, data, and update config, and after resuming it checks whether the first new step immediately follows the saved step. When the identity changes, start a new run; when state is missing or the step sequence is broken, repair the checkpoint, to prevent recording two different experiments as the same run.
 
-| 恢复条件 | 使用的证据 | 通过条件 | 失败动作 |
+| Resume condition | Evidence used | Pass condition | Failure action |
 |:---|:---|:---|:---|
-| 训练身份 | 模型版本、数据哈希和更新配置哈希 | 三项均与当前训练一致 | 启动新运行，不复用旧优化器状态 |
-| 可训练状态 | 适配器、优化器、调度器与随机数状态 | 四类状态都存在且可读取 | 修复或重新生成检查点 |
-| 保存进度 | 已保存步数与目标步数 | 保存步位于起点和目标步之间 | 拒绝无效检查点 |
-| 恢复连续性 | 保存步与恢复后的首个新步 | 首个新步紧接保存步 | 停止恢复并检查进度记录 |
-| 预算完成 | 最终步数与原定目标步数 | 恢复后达到同一训练预算 | 继续训练，不进入交付 |
+| Training identity | Model version, data hash, and update-config hash | All three match the current run | Start a new run and do not reuse the old optimizer state |
+| Trainable state | Adapter, optimizer, scheduler, and RNG state | All four states exist and are readable | Repair or regenerate the checkpoint |
+| Saved progress | Saved step count and target step count | The saved step lies between the start and the target step | Reject the invalid checkpoint |
+| Resume continuity | Saved step and the first new step after resuming | The first new step immediately follows the saved step | Stop resuming and check the progress record |
+| Budget completion | Final step count and the originally planned target step count | The same training budget is reached after resuming | Continue training and do not enter delivery |
 
-### Step 3：让独立重载决定产物能否交付
+### Step 3: Let independent reload decide whether the artifact can be delivered
 
-训练进程中的损失下降只能证明参数发生了更新。交付前还要确认更新过程始终有限，且梯度范数和参数增量已随结果保存；这些量只能解释训练过程，不替代独立质量评测或通用能力保留判断。训练结束后，在新模型实例中重载基础模型与适配器，并在同一独立评测集上比较保存前后的结果。交付门槛采用合取关系：任一门槛失败都进入 `reject`（拒绝）并记录失败项；全部通过才进入 `accept`（接受），随后冻结 SFT 基线产物清单。
+A loss decrease inside the training process only proves that the parameters were updated. Before delivery, also confirm that the update process stayed finite and that the gradient norm and parameter delta were saved with the results; these quantities can only explain the training process and do not replace an independent quality evaluation or a judgment on general-capability retention. After training ends, reload the base model and adapter in a new model instance, and compare the results before and after saving on the same independent evaluation set. The delivery gates use a conjunction: any gate failure enters `reject` and records the failed item; only when all pass does it enter `accept`, after which the SFT baseline artifact manifest is frozen.
 
-| 交付门槛 | 检查证据 | 通过条件 | 失败后的处理 |
+| Delivery gate | Checking evidence | Pass condition | Handling after failure |
 |:---|:---|:---|:---|
-| 执行状态 | 训练运行状态 | 运行正常结束且没有未处理失败 | `reject`，修复执行失败后重跑 |
-| 恢复位置 | 保存步与恢复起点 | 恢复起点等于保存步，后续更新连续 | `reject`，检查进度与恢复入口 |
-| 训练预算 | 最终步数与目标步数 | 完成固定更新预算 | `reject`，继续训练至目标步数 |
-| 更新过程 | 有限值、梯度范数与参数增量摘要 | 全部更新有限且摘要完整 | `reject`，先定位数值或更新异常 |
-| 独立质量 | 更新前后独立评测损失 | 退化不超过预设上限 | `reject`，调整数据、配置或训练预算 |
-| 重载一致性 | 保存前结果与新实例重载结果的绝对差 | 偏差不超过序列化容差 | `reject`，检查保存、加载与数值精度 |
-| 产物完整性 | 适配器、分词器、检查点和目录哈希 | 必需产物存在且具有稳定身份 | `reject`，补齐产物后重新核验 |
+| Execution status | Training run status | The run ends normally with no unhandled failure | `reject`, fix the execution failure and rerun |
+| Resume position | Saved step and resume starting point | The resume starting point equals the saved step and subsequent updates are continuous | `reject`, check the progress and resume entry |
+| Training budget | Final step count and target step count | The fixed update budget is completed | `reject`, continue training to the target step count |
+| Update process | Finite values, gradient norm, and parameter-delta summary | All updates are finite and the summary is complete | `reject`, first locate the numerical or update anomaly |
+| Independent quality | Independent evaluation loss before and after the update | Degradation does not exceed the preset upper bound | `reject`, adjust the data, config, or training budget |
+| Reload consistency | Absolute difference between the pre-save result and the new-instance reload result | The deviation does not exceed the serialization tolerance | `reject`, check saving, loading, and numerical precision |
+| Artifact integrity | Adapter, tokenizer, checkpoint, and directory hashes | The required artifacts exist and have a stable identity | `reject`, fill in the missing artifacts and re-verify |
 
-![SFT 交付的恢复与重载检查](../public/02_PyTorch_Algorithms/62_instruction_cpu_todo_flow.svg)
+![Resume and reload checks for SFT delivery](../public/02_PyTorch_Algorithms/62_instruction_cpu_todo_flow.svg)
 
-### Step 4：实现选型清单检查、连续恢复与交付判断
+### Step 4: Implement selection-manifest checks, continuous resumption, and delivery judgment
 
-CPU 题目依次检查更新方案清单、检查点摘要和独立评测结果。学习者需要判断复测记录是否属于同一候选且随机种子互不重复，检查训练身份与恢复步数是否连续，并在全部交付门槛通过后生成接受决定。测试覆盖候选混入、重复种子、数据漂移、状态缺失、恢复错位、质量退化和重载偏差。
+The CPU exercise checks the update-plan manifest, the checkpoint summary, and the independent evaluation results in order. Learners need to judge whether the repeat records belong to the same candidate with no duplicate random seeds, check whether the training identity and resume step are continuous, and produce an accept decision after all delivery gates pass. The tests cover candidate mixing, duplicate seeds, data drift, missing state, resume misalignment, quality degradation, and reload deviation.
 
-| 任务与目的 | 已知条件 | 完成标准 | 测试验证 |
+| Task and purpose | Known conditions | Completion criterion | Test verification |
 |:---|:---|:---|:---|
-| TODO 1：验证选型结果能否作为训练输入 | 唯一配置、配对复测和适配器信息 | 复测属于同一候选且随机种子不重复 | 状态失败、候选混入、复测不足与字段缺失 |
-| TODO 2：验证恢复确实延续原训练 | 训练身份、状态文件、保存步与恢复首步 | 身份一致、状态齐全且步数连续 | 数据漂移、缺优化器、重新从零开始 |
-| TODO 3：判断重载产物能否交付 | 初始/最终质量、目标步数、重载和哈希 | 完成预算且质量不退化，重载结果一致 | 步数不足、质量退化、重载偏差与产物缺失 |
+| TODO 1: Verify whether the selection result can serve as training input | Unique config, paired repeats, and adapter information | Repeats belong to the same candidate and random seeds do not repeat | Status failure, candidate mixing, insufficient repeats, and missing fields |
+| TODO 2: Verify that resumption really continues the original run | Training identity, state files, saved step, and first resumed step | Identity matches, state is complete, and steps are continuous | Data drift, missing optimizer, and restarting from scratch |
+| TODO 3: Judge whether the reloaded artifact can be delivered | Initial/final quality, target step count, reload, and hashes | Budget completed and quality not degraded, with consistent reload results | Insufficient steps, quality degradation, reload deviation, and missing artifacts |
 
 ```python
 from typing import Any, Dict, List
 import math
 
 def finite_number(value, *, minimum=0.0):
-    """拒绝布尔值、非数、NaN、Inf 及小于合法下界的输入。"""
+    """Reject booleans, non-numbers, NaN, Inf, and inputs below the legal lower bound."""
     return type(value) in (int, float) and math.isfinite(value) and value >= minimum
-
 def valid_selected_config(config):
-    """候选身份不止名称；检查可训练配置的数值与模块集合。"""
+    """Candidate identity is more than a name; check the values and module set of the trainable config."""
     return (isinstance(config, dict) and isinstance(config.get('name'), str)
             and bool(config['name'].strip())
             and type(config.get('rank')) is int and config['rank'] > 0
@@ -98,16 +97,15 @@ def valid_selected_config(config):
             and isinstance(config.get('target_modules'), list) and bool(config['target_modules'])
             and all(isinstance(x, str) and x.strip() for x in config['target_modules'])
             and len(set(config['target_modules'])) == len(config['target_modules']))
-
 ```
 
 
 ```python
 # ==========================================
-# TODO 1：校验上游选型清单
+# TODO 1: Validate the upstream selection manifest
 # ==========================================
 def validate_selection_manifest(manifest: Dict[str, Any]) -> Dict[str, Any]:
-    """检查已接受的唯一配置、复测证据和 artifact 是否完整。"""
+    """Check whether the accepted unique config, repeat evidence, and artifact are complete."""
     required_config = {"name", "rank", "alpha", "dropout", "target_modules"}
     selected_config = manifest.get("selected_config", {})
     repeat_results = manifest.get("repeat_results", [])
@@ -122,19 +120,19 @@ def validate_selection_manifest(manifest: Dict[str, Any]) -> Dict[str, Any]:
         "artifact_present": bool(manifest.get("artifact", {}).get("adapter_path")),
     }
 
-    # 同名但 config 漂移也必须失败（简化输入可省略 config）。
-    # checks["same_candidate"] = ???  # 每次复测必须属于 selected_config 指定的候选。
-    # checks["independent_seeds"] = ???  # 随机种子必须存在且不能重复。
-    # failed_checks, consumable = ???  # 保留失败原因；无失败项时才能进入训练。
+    # Same name with config drift must also fail (simplified inputs may omit config).
+    # checks["same_candidate"] = ???  # Every repeat must belong to the candidate specified by selected_config.
+    # checks["independent_seeds"] = ???  # Random seeds must exist and must not repeat.
+    # failed_checks, consumable = ???  # Keep the failure reasons; training can start only when there are no failed items.
     raise NotImplementedError("TODO 1：请验证候选身份、复测独立性与训练输入条件")
     return {"consumable": consumable, "failed_checks": failed_checks}
 
 
 # ==========================================
-# TODO 2：检查检查点恢复条件
+# TODO 2: Check the checkpoint resume conditions
 # ==========================================
 def check_resume_contract(checkpoint: Dict[str, Any], expected: Dict[str, Any]) -> Dict[str, Any]:
-    """检查训练身份、状态文件和恢复步数。"""
+    """Check the training identity, state files, and resume step."""
     identity_keys = ("model_commit", "data_hash", "config_hash")
     state_complete = all(checkpoint.get(key) is True for key in ("adapter_present", "optimizer_state_present", "scheduler_state_present", "rng_state_present"))
     progress_valid = (type(checkpoint.get("global_step")) is int and type(expected.get("total_steps")) is int
@@ -142,18 +140,18 @@ def check_resume_contract(checkpoint: Dict[str, Any], expected: Dict[str, Any]) 
     identity_matches = False
     continuation_valid = False
 
-    # identity_matches = ???  # 模型、数据和配置身份必须全部与当前训练一致。
-    # continuation_valid = ???  # 恢复后的第一步必须紧接检查点保存步。
-    # resumable = ???  # 身份、状态、进度和步数连续性必须同时成立。
+    # identity_matches = ???  # The model, data, and config identities must all match the current run.
+    # continuation_valid = ???  # The first step after resuming must immediately follow the checkpoint's saved step.
+    # resumable = ???  # Identity, state, progress, and step continuity must all hold at the same time.
     raise NotImplementedError("TODO 2：请验证检查点身份与连续恢复关系")
     return {"resumable": resumable, "identity_matches": identity_matches, "state_complete": state_complete, "progress_valid": progress_valid, "continuation_valid": continuation_valid}
 
 
 # ==========================================
-# TODO 3：判断 SFT 产物能否交付
+# TODO 3: Decide whether the SFT artifact can be delivered
 # ==========================================
 def decide_sft_delivery(evidence: Dict[str, Any], gates: Dict[str, float]) -> Dict[str, Any]:
-    """依据恢复、独立评测、重载一致性和产物哈希形成交付决策。"""
+    """Form the delivery decision from resumption, independent evaluation, reload consistency, and artifact hashes."""
     checks = {
         "execution": evidence.get("status") == "ok",
         "resume": type(evidence.get("checkpoint", {}).get("saved_step")) is int and 0 < evidence["checkpoint"]["saved_step"] < evidence["target_step"] and evidence["checkpoint"]["saved_step"] == evidence["checkpoint"].get("resumed_from_step"),
@@ -165,8 +163,8 @@ def decide_sft_delivery(evidence: Dict[str, Any], gates: Dict[str, float]) -> Di
         "artifact": bool(evidence.get("artifact", {}).get("sha256")),
     }
 
-    # 任一硬门槛失败都不能交付；返回失败字段供下一轮修复。
-    # decision = ???  # 任一交付门槛失败都应拒绝。
+    # No delivery is possible if any hard gate fails; return the failed fields for the next repair round.
+    # decision = ???  # Any failed delivery gate should reject.
     raise NotImplementedError("TODO 3：请形成 SFT 交付决策")
     return {"decision": decision, "failed_checks": [name for name, passed in checks.items() if not passed]}
 ```
@@ -174,7 +172,7 @@ def decide_sft_delivery(evidence: Dict[str, Any], gates: Dict[str, float]) -> Di
 
 ```python
 def test_selection_manifest_contract():
-    """验证同一候选的独立复测和产物信息缺一不可。"""
+    """Verify that independent repeats of the same candidate and artifact information are both indispensable."""
     selection = {
         "decision": "accept",
         "selected_config": {"name": "rank8", "rank": 8, "alpha": 16, "dropout": 0.0, "target_modules": ["q_proj", "v_proj"]},
@@ -190,7 +188,7 @@ def test_selection_manifest_contract():
 
 
 def test_resume_contract():
-    """验证恢复身份、状态文件和训练步连续性。"""
+    """Verify the resume identity, state files, and training-step continuity."""
     expected = {"model_commit": "m1", "data_hash": "d1", "config_hash": "c1", "total_steps": 20, "first_resumed_step": 11}
     checkpoint = {**expected, "adapter_present": True, "optimizer_state_present": True, "scheduler_state_present": True, "rng_state_present": True, "global_step": 10}
     assert check_resume_contract(checkpoint, expected)["resumable"]
@@ -200,7 +198,7 @@ def test_resume_contract():
 
 
 def test_sft_delivery_decision():
-    """验证预算、质量、重载和产物门槛采用合取关系。"""
+    """Verify that the budget, quality, reload, and artifact gates use a conjunction."""
     gates = {"maximum_eval_loss_regression": 0.0, "maximum_reload_loss_abs_diff": 1e-4}
     evidence = {
         "status": "ok", "initial_eval_loss": 1.9, "final_eval_loss": 1.8, "final_step": 20, "target_step": 20, "reload_loss_abs_diff": 1e-6,
@@ -236,7 +234,7 @@ def test_sft_fail_closed_boundaries():
 test_sft_fail_closed_boundaries()
 
 def _load_visible_run_gate():
-    """仅编译页面纯函数，禁止执行 GPU、导出和结果登记单元。"""
+    """Compile only the page's pure functions; do not execute the GPU, export, or result-registration cells."""
     import ast
     import json
     from pathlib import Path
@@ -263,28 +261,27 @@ def test_visible_sft_run_gate():
         assert gate({**e, 'checkpoint': {**e['checkpoint'], key: False}}, limits, 24)['decision'] == 'reject'
 
 test_visible_sft_run_gate()
-
 ```
 
 ---
 
 🛑 **STOP HERE** 🛑
 <br><br><br><br><br><br><br><br><br><br>
-> 请先尝试自己完成代码并跑通测试。<br>
-> 如果你正在 Colab 中运行，并且遇到困难没有思路，可以向下滚动查看参考答案。
+> Please first try to complete the code yourself and get the tests passing.<br>
+> If you are running in Colab and are stuck without ideas, you can scroll down to view the reference answer.
 <br><br><br><br><br><br><br><br><br><br>
 
 ---
 
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 
 ```python
-# TODO 1：校验上游选型清单
+# TODO 1: Validate the upstream selection manifest
 def validate_selection_manifest(manifest: Dict[str, Any]) -> Dict[str, Any]:
-    """检查已接受的唯一配置、复测证据和产物是否完整。"""
+    """Check whether the accepted unique config, repeat evidence, and artifact are complete."""
     required_config = {"name", "rank", "alpha", "dropout", "target_modules"}
     selected_config = manifest.get("selected_config", {})
     repeat_results = manifest.get("repeat_results", [])
@@ -305,9 +302,9 @@ def validate_selection_manifest(manifest: Dict[str, Any]) -> Dict[str, Any]:
     return {"consumable": consumable, "failed_checks": failed_checks}
 
 
-# TODO 2：检查检查点恢复条件
+# TODO 2: Check the checkpoint resume conditions
 def check_resume_contract(checkpoint: Dict[str, Any], expected: Dict[str, Any]) -> Dict[str, Any]:
-    """检查训练身份、状态文件和恢复步数。"""
+    """Check the training identity, state files, and resume step."""
     identity_keys = ("model_commit", "data_hash", "config_hash")
     state_complete = all(checkpoint.get(key) is True for key in ("adapter_present", "optimizer_state_present", "scheduler_state_present", "rng_state_present"))
     progress_valid = (type(checkpoint.get("global_step")) is int and type(expected.get("total_steps")) is int
@@ -318,9 +315,9 @@ def check_resume_contract(checkpoint: Dict[str, Any], expected: Dict[str, Any]) 
     return {"resumable": resumable, "identity_matches": identity_matches, "state_complete": state_complete, "progress_valid": progress_valid, "continuation_valid": continuation_valid}
 
 
-# TODO 3：判断 SFT 产物能否交付
+# TODO 3: Decide whether the SFT artifact can be delivered
 def decide_sft_delivery(evidence: Dict[str, Any], gates: Dict[str, float]) -> Dict[str, Any]:
-    """依据恢复、独立评测、重载一致性和产物哈希形成交付决策。"""
+    """Form the delivery decision from resumption, independent evaluation, reload consistency, and artifact hashes."""
     checks = {
         "execution": evidence.get("status") == "ok",
         "resume": type(evidence.get("checkpoint", {}).get("saved_step")) is int and 0 < evidence["checkpoint"]["saved_step"] < evidence["target_step"] and evidence["checkpoint"]["saved_step"] == evidence["checkpoint"].get("resumed_from_step"),
@@ -335,47 +332,47 @@ def decide_sft_delivery(evidence: Dict[str, Any], gates: Dict[str, float]) -> Di
     return {"decision": decision, "failed_checks": [name for name, passed in checks.items() if not passed]}
 ```
 
-### 解析
+### Analysis
 
-#### TODO 1：校验上游选型
+#### TODO 1: Validate the upstream selection
 
-- **判断依据**：正式训练只接受一个已经通过选型的配置；复测记录必须属于同一候选并来自不同随机种子。
-- **实现动作**：根据候选身份验证每次复测的归属，检查随机种子是否重复，再汇总是否可以进入训练及具体失败项。
-- **测试证据**：测试覆盖复测不足、候选混入和随机种子重复，避免仅凭 `accept` 状态进入训练。
+- **Basis for judgment**: Formal training accepts only one config that has passed selection; repeat records must belong to the same candidate and come from different random seeds.
+- **Implementation action**: Verify the ownership of each repeat against the candidate identity, check whether random seeds repeat, then aggregate whether training can start and the specific failed items.
+- **Test evidence**: The tests cover insufficient repeats, candidate mixing, and duplicate random seeds, avoiding entering training based only on the `accept` status.
 
-#### TODO 2：检查恢复契约
+#### TODO 2: Check the resume contract
 
-- **判断依据**：模型、数据或配置变化时，旧优化器状态不再属于当前训练；恢复首步还必须紧接保存步。
-- **实现动作**：分别检查身份、状态文件、保存进度和恢复首步是否连续。
-- **测试证据**：数据哈希漂移、缺失调度器状态和恢复首步错位都会阻止恢复；新增边界用例还检查缺失身份。
+- **Basis for judgment**: When the model, data, or config changes, the old optimizer state no longer belongs to the current run; the first resumed step must also immediately follow the saved step.
+- **Implementation action**: Check the identity, state files, saved progress, and whether the first resumed step is continuous, separately.
+- **Test evidence**: Data hash drift, a missing scheduler state, and a misaligned first resumed step all block resumption; the added boundary cases also check a missing identity.
 
-#### TODO 3：判断交付
+#### TODO 3: Judge delivery
 
-- **判断依据**：执行成功、训练预算完成、质量不退化、恢复位置一致、重载误差在容差内且产物有哈希，缺一不可。
-- **实现动作**：保留每项硬门槛和失败字段，不使用综合分数。
-- **测试证据**：测试覆盖正常交付、重载偏差和缺失产物。
-## Step 5：真实 SFT 训练交付
+- **Basis for judgment**: Successful execution, completed training budget, no quality degradation, consistent resume position, reload error within tolerance, and an artifact with a hash are all indispensable.
+- **Implementation action**: Keep each hard gate and failed field, without using a composite score.
+- **Test evidence**: The tests cover normal delivery, reload deviation, and missing artifacts.
+## Step 5: Real SFT training delivery
 
-CPU 题目区验证选型、恢复和交付条件；GPU 实验读取 63 节的 LoRA 选型清单，执行“训练到中点 → 保存恢复状态 → 重建模型、优化器与调度器 → 继续训练 → 保存并重载适配器”的完整训练。
+The CPU problem area verifies the selection, resume, and delivery conditions; the GPU experiment reads the LoRA selection manifest from section 63 and executes the full training sequence: "train to the midpoint → save the resume state → rebuild the model, optimizer, and scheduler → continue training → save and reload the adapter."
 
-| 对照层 | 输入 | 主要证据 | 输出与证据边界 |
+| Comparison layer | Input | Main evidence | Output and evidence boundary |
 |:---|:---|:---|:---|
-| CPU 交付状态机 | 人工构造的选型、检查点与评测摘要 | 选型一致性、恢复连续性、采用状态 | 只确认交付逻辑，不证明真实训练完成 |
-| 真实 SFT 交付 | 已接受的数据和 LoRA 选型清单 | 中断恢复、更新动力学、相对评测、重载一致性与产物哈希 | 输出 SFT 基线清单；不证明偏好、安全或通用能力保留 |
-### 5.1 运行意图与配置
+| CPU delivery state machine | Manually constructed selection, checkpoint, and evaluation summaries | Selection consistency, resume continuity, adoption status | Confirms only the delivery logic; does not prove that real training completed |
+| Real SFT delivery | Accepted data and LoRA selection manifest | Interruption recovery, update dynamics, relative evaluation, reload consistency, and artifact hashes | Outputs the SFT baseline manifest; does not prove preference, safety, or general-capability retention |
+### 5.1 Run intent and configuration
 
-按[后训练优化 Quickstart](../topic_discussion/post_training_optimization/quickstart.md#pt-sft-cuda-quickstart)准备 `PT-SFT-CUDA` 环境。固定实验使用 Qwen2.5-0.5B、长度 256 和 LoRA，历史运行峰值分配约 1.77 GiB。先用 `prepare` 核对输入，再以唯一标签运行 `measure`；采集完成后切换到 `close`，重新读取记录并登记。准备和登记阶段均无需加载模型或占用 GPU。
+Prepare the `PT-SFT-CUDA` environment according to the [post-training optimization Quickstart](../topic_discussion/post_training_optimization/quickstart.md#pt-sft-cuda-quickstart). The fixed experiment uses Qwen2.5-0.5B, length 256, and LoRA; the historical run allocated about 1.77 GiB at peak. First use `prepare` to check the inputs, then run `measure` with a unique label; after collection completes, switch to `close`, re-read the record, and register it. Neither the preparation nor the registration stage needs to load the model or occupy a GPU.
 
 
 ```python
-RUN_LABEL = "replace_with_unique_label"  # 测量或登记前设置唯一标签。
-RUN_STAGE = "prepare"  # prepare：只读准备；measure：GPU训练；close：读取并登记。
+RUN_LABEL = "replace_with_unique_label"  # Set a unique label before measuring or registering.
+RUN_STAGE = "prepare"  # prepare: read-only preparation; measure: GPU training; close: read and register.
 
 ```
 
-### 5.2 预检环境与选型清单
+### 5.2 Preflight the environment and selection manifest
 
-从注册表加载[固定交付合同](../../benchmarks/contracts/sft_delivery_v4.json)，核对63节选型清单及其扫描、64节数据清单的 SHA256。当前合同固定使用历史 v2 选型配置，交付训练从基座重新开始；新的恢复测量版本为 v4。历史绝对引用按合同中的仓库相对路径定位。只有测量阶段检查 GPU 和训练依赖。
+Load the [fixed delivery contract](../../benchmarks/contracts/sft_delivery_v4.json) from the registry, and check the SHA256 of the section-63 selection manifest and its scan and the section-64 data manifest. The current contract fixes the historical v2 selection config, and delivery training restarts from the base model; the new recovery measurement version is v4. Historical absolute references are located according to the repository-relative paths in the contract. Only the measurement stage checks the GPU and training dependencies.
 
 
 ```python
@@ -424,21 +421,21 @@ print({"stage": RUN_STAGE, "profile": CONTRACT["environment_profile"],
 
 ```
 
-### 5.3 固定恢复与交付门槛
+### 5.3 Fixed resume and delivery gates
 
-训练按列表顺序逐条取样，有效 batch 为单卡 micro-batch 1、累积 1。检查点同时记录模型提交、实际分词后的样本顺序摘要、LoRA 配置与下一条样本位置，重建前核对文件哈希。恢复范围是同进程中重建模型、优化器和调度器；保存的状态包括 Torch CPU/单卡 CUDA 随机数及常数学习率调度器。
+Training samples records one by one in list order; the effective batch is a single-GPU micro-batch of 1 with accumulation of 1. The checkpoint records the model commit, the sample-order digest after actual tokenization, the LoRA config, and the position of the next sample, and verifies file hashes before rebuild. The resume scope is rebuilding the model, optimizer, and scheduler in the same process; the saved state includes the Torch CPU/single-GPU CUDA RNG and the constant learning-rate scheduler.
 
-评测先计算每条样本回答部分（含保留 EOS，排除提示与 padding）的平均 token loss，再对样本等权平均。梯度范数覆盖全部梯度，参数增量探测首个可训练张量的前4096个元素；有限性检查覆盖每次更新后的全部可训练参数。
+Evaluation first computes the average token loss over each sample's answer portion (including the retained EOS, excluding the prompt and padding), then averages the samples with equal weight. The gradient norm covers all gradients; the parameter-delta probe uses the first 4096 elements of the first trainable tensor; the finiteness check covers all trainable parameters after each update.
 
-| 检查 | 固定条件 | 失败结果 |
+| Check | Fixed condition | Failure result |
 |:---|:---|:---|
-| 检查点身份 | 模型、数据顺序、配置与下一条样本位置匹配 | 禁止恢复 |
-| 可恢复状态 | 适配器、优化器、调度器、随机数和进度文件齐全且哈希匹配 | 禁止恢复 |
-| 训练进度 | 从检查点继续至完整预算，更新总数完整 | `reject` |
-| 更新过程 | 损失、梯度范数、参数增量和更新后参数有限 | `reject` |
-| 独立评测 | 满足绝对损失门槛且相对初始评测不退化 | `reject` |
-| 重载一致性 | 保存前后损失差异不超过容差 | `reject` |
-| 本地产物 | 检查点、适配器和目录哈希匹配 | `reject` |
+| Checkpoint identity | Model, data order, config, and next-sample position match | Resumption forbidden |
+| Resumable state | Adapter, optimizer, scheduler, RNG, and progress files are complete and hashes match | Resumption forbidden |
+| Training progress | Continue from the checkpoint to the full budget with a complete total update count | `reject` |
+| Update process | Loss, gradient norm, parameter delta, and post-update parameters are finite | `reject` |
+| Independent evaluation | Meets the absolute loss gate and does not degrade relative to the initial evaluation | `reject` |
+| Reload consistency | The loss difference before and after saving does not exceed the tolerance | `reject` |
+| Local artifacts | Checkpoint, adapter, and directory hashes match | `reject` |
 
 
 ```python
@@ -454,9 +451,9 @@ print({"model": CONTRACT["model"], "selected_config": selection_manifest["select
 
 ```
 
-### 5.4 执行恢复训练并保存原始记录
+### 5.4 Run resumable training and save the raw record
 
-`measure` 加载固定数据切分，先确认实际样本成员与审计快照一致，再完成训练、保存、重建、续训和重载评测。原始记录保存后，转入读取阶段；报告和基线清单由 `close` 生成。训练中断而未形成完整原始记录时，保留现场，重新测量使用新标签。
+`measure` loads the fixed data split, first confirms that the actual sample members match the audit snapshot, then completes training, saving, rebuild, continued training, and reload evaluation. After the raw record is saved, move to the read stage; the report and baseline manifest are generated by `close`. If training is interrupted before a complete raw record is formed, preserve the scene, and use a new label for re-measurement.
 
 
 ```python
@@ -503,14 +500,14 @@ else:
 
 ```
 
-### 5.5 读取结果并核对恢复、质量与重载
+### 5.5 Read the results and check resume, quality, and reload
 
-从磁盘重新读取原始记录，核对标签、合同摘要、模型、负载、上游来源及本地检查点和适配器文件，再按以下规则计算交付决策。读取过程不训练、不改写原始记录。
+Re-read the raw record from disk, check the label, contract digest, model, workload, upstream sources, and local checkpoint and adapter files, then compute the delivery decision according to the following rules. The read process does not train and does not rewrite the raw record.
 
 
 ```python
 def decide_sft_delivery_for_run(evidence, gates, target_steps):
-    """依据恢复、评测、重载和产物哈希形成交付决策。"""
+    """Form the delivery decision from resumption, evaluation, reload, and artifact hashes."""
     from math import isfinite
     def finite_metric(value):
         """Reject bool, non-finite and negative metrics."""
@@ -546,29 +543,30 @@ else:
 
 ```
 
-### 5.6 形成 SFT 基线产物清单
+### 5.6 Form the SFT baseline artifact manifest
 
-`close` 重新核对5.5的记录，生成报告和含来源文件、检查点及适配器哈希的登记回执；全部门槛通过才生成供84／85节加载的基线清单。同一标签和相同内容可重复登记，缺失的报告或清单可补齐；已有不同内容时停止。
+`close` re-checks the record from 5.5 and generates the report and a registration receipt containing the source files, checkpoint, and adapter hashes; only when all gates pass does it generate the baseline manifest loaded by sections 84/85. The same label with identical content can be registered repeatedly, and a missing report or manifest can be filled in; when different content already exists, it stops.
 
-| 决策项 | 实测证据 | 结果 | 后续动作 |
+| Decision item | Measured evidence | Result | Follow-up action |
 |:---|:---|:---|:---|
-| 恢复连续性 | 适配器、优化器、调度器、随机数状态和训练步连续 | 新运行读取 5.5 结果 | 任一缺失时拒绝交付 |
-| 更新过程 | `finite_all`、梯度范数、参数增量和学习率摘要 | 新运行读取 5.5 结果 | 非有限时先定位，不生成基线 |
-| 质量与重载 | 独立评测变化与重载差值 | 新运行读取 5.5 结果 | 固定 SFT 基线前必须通过 |
-| 项目决策 | 全部硬门槛 | 新运行读取 5.5 结果 | `accept` 后才交给 84 / 85 |
+| Resume continuity | Adapter, optimizer, scheduler, RNG state, and training steps are continuous | The new run reads the 5.5 results | Reject delivery if any is missing |
+| Update process | `finite_all`, gradient norm, parameter delta, and learning-rate summary | The new run reads the 5.5 results | If non-finite, locate the cause first and do not generate the baseline |
+| Quality and reload | Independent evaluation change and reload difference | The new run reads the 5.5 results | Must pass before freezing the SFT baseline |
+| Project decision | All hard gates | The new run reads the 5.5 results | Hand over to 84 / 85 only after `accept` |
 
-`sft_delivery_v2_1` 保留旧交付链的恢复、质量和重载结果。新的 v4 记录会在重建前核对检查点文件、模型提交、实际分词后的样本顺序、训练配置和下一条样本位置，并检查每次更新后的全部可训练参数是否有限；历史记录缺少这些字段，因此按历史协议解读。当前恢复仍在同一进程中重建模型、优化器和调度器，v4 尚待真实 GPU 运行验证。
+`sft_delivery_v2_1` keeps the resume, quality, and reload results of the old delivery chain. The new v4 record verifies the checkpoint files, model commit, sample order after actual tokenization, training config, and next-sample position before rebuild, and checks whether all trainable parameters after each update are finite; historical records lack these fields, so they are interpreted under the historical protocol. The current resume still rebuilds the model, optimizer, and scheduler in the same process, and v4 still awaits verification by a real GPU run.
 
-**当前登记结果**
+**Current registration result**
 
-| 字段 | 登记内容 |
+| Field | Registered content |
 | --- | --- |
-| 项目与标签 | 62 节 SFT 交付；`sft_delivery_v2_1` |
-| 运行条件 | Qwen2.5-0.5B（Base，按证据 model.id）；中断恢复训练与独立重载检查 |
-| 原始证据 | 训练、恢复和评测记录保存在正式证据中 |
-| 正式证据 | [SFT 证据](../../benchmarks/results/62_sft_delivery/sft_delivery_evidence_sft_delivery_v2_1.json) |
-| 清单与交接 | [交付清单](../../benchmarks/results/62_sft_delivery/sft_delivery_manifest_sft_delivery_v2_1.json)；本地 adapter 与 checkpoint 由清单记录 |
-| 结论 | 旧契约下可复用；当前契约仍需新标签复测调度器、随机数和更新动力学 |
+| Project and label | Section 62 SFT delivery; `sft_delivery_v2_1` |
+| Run conditions | Qwen2.5-0.5B (Base, per the evidence model.id); interrupted-resume training and independent reload check |
+| Raw evidence | Training, resume, and evaluation records are stored in the formal evidence |
+| Formal evidence | [SFT evidence](../../benchmarks/results/62_sft_delivery/sft_delivery_evidence_sft_delivery_v2_1.json) |
+| Manifest and handoff | [Delivery manifest](../../benchmarks/results/62_sft_delivery/sft_delivery_manifest_sft_delivery_v2_1.json); the local adapter and checkpoint are recorded by the manifest |
+| Conclusion | Reusable under the old contract; the current contract still needs a new label to re-measure the scheduler, RNG, and update dynamics |
+
 
 ```python
 if RUN_STAGE == "close":
@@ -582,9 +580,9 @@ else:
 
 ```
 
-## 相关阅读
+## Related Reading
 
-- [Transformers PEFT 集成文档](https://huggingface.co/docs/transformers/peft)
-- [Hugging Face PEFT checkpoint 格式](https://huggingface.co/docs/peft/developer_guides/checkpoint)
-- [Part 02 · 84 DPO 偏好优化项目](./84_DPO_Preference_Project.md)
-- [Part 02 · 85 GRPO 在线奖励优化项目](./85_GRPO_Groupwise_Alignment_Project.md)
+- [Transformers PEFT integration documentation](https://huggingface.co/docs/transformers/peft)
+- [Hugging Face PEFT checkpoint format](https://huggingface.co/docs/peft/developer_guides/checkpoint)
+- [Part 02 · 84 DPO Preference Project](./84_DPO_Preference_Project.md)
+- [Part 02 · 85 GRPO Online Reward Optimization Project](./85_GRPO_Groupwise_Alignment_Project.md)

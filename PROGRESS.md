@@ -1,8 +1,8 @@
 # PROGRESS.md — English Translation Progress
 
 > **Last updated:** 2026-11-24  
-> **Overall:** 127 / 472 source files translated (26.9%)  
-> **Current focus:** M3 Part 02 batch `02-4` (notebooks 37–48) is complete; next is batch `02-5` (notebooks 49–62)
+> **Overall:** 141 / 472 source files translated (29.9%)  
+> **Current focus:** M3 Part 02 batch `02-5` (notebooks 49–62) is complete; next is batch `02-6` (notebooks 63–72)
 
 This file is the single source of truth for translation status. Update it
 after every file and every batch. Do not delete completed rows.
@@ -25,7 +25,7 @@ after every file and every batch. Do not delete completed rows.
 | M0 | Bootstrap and dry run | 0 | 0 | 0 | 0 | 0 | ✅ |
 | M1 | Part 00 — Prerequisites | 26 | 26 | 0 | 0 | 0 | 100% |
 | M2 | Part 01 — Hardware, Math, and Systems | 41 | 41 | 0 | 0 | 0 | 100% |
-| M3 | Part 02 — PyTorch Algorithms | 136 | 60 | 0 | 0 | 76 | 44.1% |
+| M3 | Part 02 — PyTorch Algorithms | 136 | 74 | 0 | 0 | 62 | 54.4% |
 | M4 | Part 03 — Triton Kernels | 26 | 0 | 0 | 0 | 26 | 0% |
 | M5 | Part 04 — CUDA and System Optimization | 25 | 0 | 0 | 0 | 25 | 0% |
 | M6 | Part 05 — Integrated Projects and Decisions | 13 | 0 | 0 | 0 | 13 | 0% |
@@ -34,7 +34,7 @@ after every file and every batch. Do not delete completed rows.
 | M9 | Docs-only pages | 14 | 0 | 0 | 0 | 14 | 0% |
 | M10 | Ancillary development and environment docs (optional) | 5 | 0 | 0 | 0 | 5 | 0% |
 | M11 | Regeneration and final QA | 0 | 0 | 0 | 0 | 0 | — |
-| **Total** | | **472** | **127** | **0** | **0** | **345** | **26.9%** |
+| **Total** | | **472** | **141** | **0** | **0** | **331** | **29.9%** |
 
 Update the counts as you go. A file counts as “Translated” only when it
 meets the definition of done in `AGENTS.md` §13. “Reviewed” means a second
@@ -42,11 +42,11 @@ agent checked it and confirmed the same criteria.
 
 ## Current focus
 
-**M3 Part 02 batch `02-4` is complete.** Notebooks 37–48 are translated, mirrored, and checked.
+**M3 Part 02 batch `02-5` is complete.** Notebooks 49–62 are translated, mirrored, and checked.
 
 Next focus:
 
-- Proceed to batch `02-5` (notebooks 49–62).
+- Proceed to batch `02-6` (notebooks 63–72).
 - The group pages already point at those notebooks, so each notebook batch also completes the reading paths described by `2_1.md`–`2_10.md`.
 
 ### M0 dry-run notes
@@ -241,20 +241,20 @@ notes. Append `· reviewed`, `· blocked: reason`, or a short note as needed.
 
 #### 02-5 — Notebooks 49–62 (14 files, 39,173 CJK)
 
-- [ ] `02_PyTorch_Algorithms/49_Parallelism_Strategy_Selection.ipynb`
-- [ ] `02_PyTorch_Algorithms/50_Preference_Data_and_Evaluation.ipynb`
-- [ ] `02_PyTorch_Algorithms/51_Online_DPO.ipynb`
-- [ ] `02_PyTorch_Algorithms/52_Quantization_Calibration_and_Error.ipynb`
-- [ ] `02_PyTorch_Algorithms/53_Activation_Quantization_and_SmoothQuant.ipynb`
-- [ ] `02_PyTorch_Algorithms/54_KV_Cache_Quantization_Strategies.ipynb`
-- [ ] `02_PyTorch_Algorithms/55_Training_Update_Dynamics.ipynb`
-- [ ] `02_PyTorch_Algorithms/56_Continual_Pretraining_and_Retention.ipynb`
-- [ ] `02_PyTorch_Algorithms/57_Reserved_57.ipynb`
-- [ ] `02_PyTorch_Algorithms/58_Reserved_58.ipynb`
-- [ ] `02_PyTorch_Algorithms/59_Reserved_59.ipynb`
-- [ ] `02_PyTorch_Algorithms/60_Decoder_Block_Stability_Benchmark.ipynb`
-- [ ] `02_PyTorch_Algorithms/61_Model_Architecture_Exploration.ipynb`
-- [ ] `02_PyTorch_Algorithms/62_Instruction_Fine_Tuning_Project.ipynb`
+- [x] `02_PyTorch_Algorithms/49_Parallelism_Strategy_Selection.ipynb`
+- [x] `02_PyTorch_Algorithms/50_Preference_Data_and_Evaluation.ipynb`
+- [x] `02_PyTorch_Algorithms/51_Online_DPO.ipynb`
+- [x] `02_PyTorch_Algorithms/52_Quantization_Calibration_and_Error.ipynb`
+- [x] `02_PyTorch_Algorithms/53_Activation_Quantization_and_SmoothQuant.ipynb`
+- [x] `02_PyTorch_Algorithms/54_KV_Cache_Quantization_Strategies.ipynb`
+- [x] `02_PyTorch_Algorithms/55_Training_Update_Dynamics.ipynb`
+- [x] `02_PyTorch_Algorithms/56_Continual_Pretraining_and_Retention.ipynb`
+- [x] `02_PyTorch_Algorithms/57_Reserved_57.ipynb`
+- [x] `02_PyTorch_Algorithms/58_Reserved_58.ipynb`
+- [x] `02_PyTorch_Algorithms/59_Reserved_59.ipynb`
+- [x] `02_PyTorch_Algorithms/60_Decoder_Block_Stability_Benchmark.ipynb`
+- [x] `02_PyTorch_Algorithms/61_Model_Architecture_Exploration.ipynb`
+- [x] `02_PyTorch_Algorithms/62_Instruction_Fine_Tuning_Project.ipynb`
 
 #### 02-6 — Notebooks 63–72 (10 files, 41,526 CJK)
 
@@ -714,6 +714,7 @@ notes. Append `· reviewed`, `· blocked: reason`, or a short note as needed.
 | 2026-11-24 | OpenCode | M3 `02-2` (notebooks 15–25, 11 notebooks) | 11 | Structure diff, AST (docstrings normalized), cell metadata/outputs, comment/docstring CJK scan, `json.tool` + `nbformat.validate` on all 11, mirror check, chapter links | 0 CJK in markdown prose beyond the numbered H1 subtitles and 0 in code comments/docstrings; the only extra markdown CJK is a preserved Chinese anchor in `20` (`#机制实验注册表`); table shapes, list structure, and link/image targets match the baseline (line-count deltas are trailing-newline only); remaining code CJK is `print`/`assert`/`raise`/dict-value literals plus stored outputs, left unchanged; mirrors regenerated for the 11 notebooks only; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by five parallel subagents and independently re-validated |
 | 2026-11-24 | OpenCode | M3 `02-3` (notebooks 26–36, 11 notebooks) | 11 | Structure diff, AST (docstrings normalized), cell metadata/outputs, comment/docstring CJK scan, `json.tool` + `nbformat.validate` on all 11, mirror check, chapter links | 0 CJK in markdown prose beyond the numbered H1 subtitles and 0 in code comments/docstrings; heading levels, table shapes, link/image targets, anchors, and fences match the baseline; remaining code CJK is `print`/`assert`/`raise`/dict-value literals plus stored outputs, left unchanged; no notebook outputs changed; mirrors regenerated for the 11 notebooks only; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by five parallel subagents plus one follow-up for notebook 29 (omitted from the first split) and independently re-validated |
 | 2026-11-24 | OpenCode | M3 `02-4` (notebooks 37–48, 12 notebooks) | 12 | Structure diff, AST (docstrings normalized), heading-token alignment, cell metadata/outputs, comment/docstring CJK scan, `json.tool` + `nbformat.validate` on all 12, mirror check, chapter links | 0 CJK in code comments/docstrings; markdown CJK is limited to the numbered H1 subtitles plus the preserved link anchors `#外部服务准备` in 37/38; heading level sequences and Step/5.x tokens match the baseline; a `---`→`------` separator drift in 40 was corrected and re-validated; remaining code CJK is `print`/`assert`/`raise`/dict-value literals plus stored outputs, left unchanged; no notebook outputs changed; mirrors regenerated for the 12 notebooks only; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by six parallel subagents and independently re-validated |
+| 2026-11-24 | OpenCode | M3 `02-5` (notebooks 49–62, 14 notebooks) | 14 | Structure/AST (docstrings normalized) per cell, heading-level and table-shape alignment, cell ids/metadata/tags/execution_count/outputs integrity, comment/docstring CJK scan, `json.tool` + `nbformat.validate` on all 14, notebook-level metadata and `<a id>` set comparison, mirror CJK/link scan, mirror check, chapter links | 0 CJK in code comments/docstrings; markdown CJK is limited to the numbered H1 subtitles (no inbound Chinese anchors target 49–62, so no compatibility anchors were added and the existing `<a id>` sets match baseline); heading sequences, table shapes, anchors, and fences match the baseline; trailing-newline-only deltas remain in 50/51/53/61/62 and are normalized away by the generator; remaining code CJK is `print`/`assert`/`raise`/dict-value literals, left unchanged; one incident: agent E briefly overwrote four code cells in 60, restored them byte-identically from `570d681`, and the restore was independently re-verified (cells 16/18/20/22 are byte-identical to baseline, AST/structure clean); mirrors regenerated for the 14 notebooks only with no out-of-scope rewrites; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; all 14 mirrors contain CJK only in the H1, the accepted cloud banner, and fenced code strings; translated by six parallel subagents and independently re-validated |
 
 ## Roadblocks and quirks
 
@@ -820,6 +821,18 @@ Add new terms discovered during translation. Later, merge them into
 | 服务分层 | serving tier | `02_PyTorch_Algorithms/39_Hetero_PD_and_Serving_Tiers` | Role split between heterogeneous serving nodes |
 | 热点归因 | hotspot attribution | `02_PyTorch_Algorithms/48_Communication_Hotspots_and_Mitigation` | Assigning a communication hotspot to a cause |
 | 统计桶 | statistics bucket | `02_PyTorch_Algorithms/48_Communication_Hotspots_and_Mitigation` | Grouping key for aggregated communication statistics |
+| 切分对象 | partitioning object | `02_PyTorch_Algorithms/49_Parallelism_Strategy_Selection` | What a parallel strategy actually splits: training state, intra-layer tensor, layers, sequence, experts, or requests |
+| 饱和率 | saturation rate | `02_PyTorch_Algorithms/52_Quantization_Calibration_and_Error` | Share of values clipped by the chosen quantization range |
+| 恢复误差 | recovery error | `02_PyTorch_Algorithms/52_Quantization_Calibration_and_Error` | Dequantization error measured against the full-precision value |
+| 偏好窗口 | preference window | `02_PyTorch_Algorithms/51_Online_DPO` | Fixed set of preference pairs consumed by one DPO update |
+| 版本差 | version gap | `02_PyTorch_Algorithms/51_Online_DPO` | Difference between the generating policy version and the current target policy version |
+| 参数位移 | parameter displacement | `02_PyTorch_Algorithms/55_Training_Update_Dynamics` | Change written into the weights by one effective update |
+| 能力保留 | retention | `02_PyTorch_Algorithms/56_Continual_Pretraining_and_Retention` | Preservation of prior capabilities during continual pretraining |
+| 异轴量化 | axis-specific quantization | `02_PyTorch_Algorithms/54_KV_Cache_Quantization_Strategies` | Key and Value aggregate their ranges along different dimensions |
+| 高精度残留窗口 | high-precision residual window | `02_PyTorch_Algorithms/54_KV_Cache_Quantization_Strategies` | Recent tokens kept in high precision alongside the quantized cache |
+| 量化基段 / 残留段 | quantized base segment / residual segment | `02_PyTorch_Algorithms/54_KV_Cache_Quantization_Strategies` | The low-precision body and the high-precision tail of the KV Cache |
+| 转存 | flush | `02_PyTorch_Algorithms/54_KV_Cache_Quantization_Strategies` | Moving the residual window into the quantized base segment |
+| 恢复尺度 | restoration scale | `02_PyTorch_Algorithms/54_KV_Cache_Quantization_Strategies` | Scale used to restore quantized values before attention |
 
 ## Content issues
 
@@ -868,6 +881,17 @@ Translate it faithfully anyway; do not fix it.
 | `02_PyTorch_Algorithms/46_MoE_Expert_Parallel.ipynb` | A stray markdown cell holds only `---`; Step 5 has no blank line between the table and `#### 5.1` | Preserved to keep structure identical |
 | `02_PyTorch_Algorithms/47_Communication_Profiling_with_NCCL.ipynb` | The estimation helper documents time in units of `startup_latency` but the implicit “ms” relation is only in the test values | Translated as written |
 | `02_PyTorch_Algorithms/48_Communication_Hotspots_and_Mitigation.ipynb` | Reference-answer `reason` dict values are user-visible Chinese strings; the bullet list follows the intro with no blank line | Strings left per policy; formatting preserved |
+| `02_PyTorch_Algorithms/49_Parallelism_Strategy_Selection.ipynb` | Step 3 refers to notebook “49” by bare number; H1 Chinese half is 并行策略选型 while inbound labels elsewhere read 并行策略选择 | Translated as written; H1 preserved per §9 |
+| `02_PyTorch_Algorithms/50_Preference_Data_and_Evaluation.ipynb` | Mixed Chinese/English source vocabulary for the judge (自动评审器 / 判分) | Rendered consistently as “judge” / “judging” |
+| `02_PyTorch_Algorithms/51_Online_DPO.ipynb` | Step 2 defines $v_t$ as the target policy version of round $t$ while the prose speaks of the current policy version; skeleton raises `NotImplementedError` before the final `return` | Translated as written; skeleton preserved |
+| `02_PyTorch_Algorithms/52_Quantization_Calibration_and_Error.ipynb` | H1 English half reads “Quantization Range Calibration and Clipping” while the file name and mirror label read “Quantization Calibration and Error”; the skeleton raises `NotImplementedError` before `delta = …` | H1 and code preserved; mirror not hand-edited |
+| `02_PyTorch_Algorithms/53_Activation_Quantization_and_SmoothQuant.ipynb` | §5.4 cites local v4 figures (NLL ratio, GB, greedy agreement) although the notebook stores no outputs | Translated as written |
+| `02_PyTorch_Algorithms/54_KV_Cache_Quantization_Strategies.ipynb` | Source glosses `Key（键状态，K）` / `Value（值状态，V）`; §5.4 hard-codes `default18` measurements; a stored output keeps Chinese `print` labels | Glosses translated literally; output preserved |
+| `02_PyTorch_Algorithms/57/58/59_Reserved_*.ipynb` | List items use a doubled `- -` marker; the reference answer returns the Chinese literal `'通用预留_extension'` while the prose now says `generic reserve` | Structure and literal preserved |
+| `02_PyTorch_Algorithms/60_Decoder_Block_Stability_Benchmark.ipynb` | Display metadata uses one `**Key:**` per line with trailing hard breaks, unlike 55/56; Step 4 table lists `TODO 1…4` without action text; cell 14 imports `os` unused | Preserved exactly |
+| `02_PyTorch_Algorithms/61_Model_Architecture_Exploration.ipynb` | H1 English half is “Model Architecture Exploration” while the Chinese half is 模型架构审计; §5.1/§5.2 describe a two-checkpoint audit but §5.4–5.6 use semantic IDs and companion records | H1 preserved; translated as written |
+| `02_PyTorch_Algorithms/62_Instruction_Fine_Tuning_Project.ipynb` | §5.2 cites a “historical v2” contract while linking `sft_delivery_v4.json`; v2/v4 and `measurement_version` are used inconsistently; Related Reading label “63 LoRA Variant Selection Project” targets `63_LoRA_Variants_Benchmark.ipynb` | Translated as written; target unchanged |
+| `02_PyTorch_Algorithms/55_Training_Update_Dynamics.ipynb`, `56_Continual_Pretraining_and_Retention.ipynb` | Related Reading labels the same topic page differently (numbered vs unnumbered); 56 §5.1 ends a results row with a bare 峰值 (“peak”) | Labels translated as written without inventing numbers |
 
 ## How to update this file
 
