@@ -1,6 +1,6 @@
 # 11. Gradient Accumulation | 梯度累积
 
-**难度：** Medium | **环境：** [CPU 主线，GPU 可选](#runtime-environment) | **标签：** `训练控制`, `梯度累积`, `有效 batch` | **目标人群：** 训练机制学习者
+**Difficulty:** Medium | **Environment:** [CPU-first, GPU optional](#runtime-environment) | **Tags:** `training control`, `gradient accumulation`, `effective batch` | **Audience:** learners of training mechanisms
 
 > 🚀 **云端运行环境**
 >
@@ -12,80 +12,80 @@
 
 ---
 
-## 本节导读
+## Section Guide
 
-显存不足时，不一定要缩小一次参数更新看到的数据量。梯度累积把一个逻辑批次拆成多个微批次（micro-batch）：每个微批次完成前向和反向，梯度暂时保留；累积完成后再进行一次参数更新。这样降低的是单次计算的激活值峰值，而不是参数、梯度或优化器状态的长期驻留。
+When memory is insufficient, you do not necessarily have to reduce the amount of data seen by one parameter update. Gradient accumulation splits one logical batch into multiple micro-batches: each micro-batch completes a forward pass and a backward pass, and the gradients are retained temporarily; after accumulation completes, one parameter update is performed. What this reduces is the activation peak of a single computation, not the long-term residency of parameters, gradients, or optimizer state.
 
-本节说明微批次、有效批次（effective batch）和一次参数更新的关系，并验证累积更新何时能与完整批次对齐。完成后，你将能区分计算批次与更新批次，并为后续学习率调度和端到端训练建立统一的更新口径。
+This section explains the relationship among micro-batches, the effective batch, and one parameter update, and verifies when an accumulated update can align with a full batch. After completing it, you will be able to distinguish the computation batch from the update batch and establish a unified update convention for subsequent learning-rate scheduling and end-to-end training.
 <a id="runtime-environment"></a>
 
-## 运行环境
+## Runtime Environment
 
-- **基础练习：** 默认使用 [`BASE-CPU`](../guide.md#base-cpu)，运行 [Step 4 的题目与测试](#mechanism-practice)。
-- **框架核对：** 使用 [`TRAIN-CPU`](../topic_discussion/backpropagation_training_mechanism/quickstart.md#train-cpu-quickstart)，完成 Step 4 后运行 [框架一致性核对](#framework-check)。
-- **GPU 实测：** 使用 `TRAIN-CUDA-MECHANISM`，按 [Step 5](#gpu-experiment) 的说明配置并运行。
-
----
-## 前置阅读
-
-**导语：** 先理解优化器如何读取梯度并写回参数，再看多个微批次如何合成一次有效更新。
-- [P0: 11. PyTorch Optimizers and Loss | 优化器与损失](../00_Prerequisites/11_PyTorch_Optimizers_and_Loss.md)
-- [P0: 12. PyTorch Data Interface and Training Lifecycle | 数据接口与训练生命周期](../00_Prerequisites/12_PyTorch_Minimal_Training_Interface.md)
+- **Basic exercises:** Uses [`BASE-CPU`](../guide.md#base-cpu) by default and runs the [Step 4 questions and tests](#mechanism-practice).
+- **Framework check:** Uses [`TRAIN-CPU`](../topic_discussion/backpropagation_training_mechanism/quickstart.md#train-cpu-quickstart); after completing Step 4, run the [framework consistency check](#framework-check).
+- **Real GPU measurement:** Uses `TRAIN-CUDA-MECHANISM`; configure and run it according to the instructions in [Step 5](#gpu-experiment).
 
 ---
-## Step 1：多个微批次何时形成一次参数更新
+## Prerequisite Reading
 
-一个逻辑批次可以被拆成多个微批次。微批次是单次前向和反向的计算单位；有效批次是一次参数更新累计看到的全部样本；只有本轮所需的微批次都贡献梯度后，才形成一次有效更新。
+**Overview:** First understand how the optimizer reads gradients and writes them back to parameters, then see how multiple micro-batches compose one effective update.
+- [P0: 11. PyTorch Optimizers and Loss](../00_Prerequisites/11_PyTorch_Optimizers_and_Loss.md)
+- [P0: 12. PyTorch Data Interface and Training Lifecycle](../00_Prerequisites/12_PyTorch_Minimal_Training_Interface.md)
 
-| 对象 | 它表示什么 | 梯度累积下的关系 |
+---
+## Step 1: When do multiple micro-batches form one parameter update
+
+One logical batch can be split into multiple micro-batches. A micro-batch is the unit of computation for a single forward pass and backward pass; the effective batch is all the samples accumulated by one parameter update; only after all the micro-batches required by this round have contributed gradients is one effective update formed.
+
+| Object | What it represents | Relationship under gradient accumulation |
 |:---|:---|:---|
-| 微批次 | 单次前向与反向处理的样本 | 决定单次激活值峰值 |
-| 累积次数 | 一个逻辑更新包含多少次微批次计算 | 决定梯度汇总次数 |
-| 有效批次 | 一次参数更新看到的样本总量 | 微批次大小 × 累积次数 |
-| 参数更新 | 梯度写回参数的一次事件 | 每个有效批次恰好一次 |
+| Micro-batch | Samples processed by a single forward and backward pass | Determines the activation peak of a single computation |
+| Accumulation count | How many micro-batch computations one logical update contains | Determines the number of gradient summations |
+| Effective batch | Total samples seen by one parameter update | Micro-batch size × accumulation count |
+| Parameter update | One event in which gradients are written back to parameters | Exactly once per effective batch |
 
-![梯度累积总览](../public/02_PyTorch_Algorithms/11_gradient_accumulation_overview.svg)
-## Step 2：梯度累积改变哪一部分显存
+![Gradient accumulation overview](../public/02_PyTorch_Algorithms/11_gradient_accumulation_overview.svg)
+## Step 2: Which part of memory does gradient accumulation change
 
-把一个逻辑批次拆开后，每次只为一个微批次建立激活值，因此单次计算的峰值通常下降。参数、梯度和优化器状态仍跨所有微批次驻留；累积梯度也会一直保留到这次有效更新完成。
+After splitting one logical batch, activations are established for only one micro-batch at a time, so the peak of a single computation usually drops. Parameters, gradients, and optimizer state still remain resident across all micro-batches; the accumulated gradients are also retained until this effective update completes.
 
-| 状态对象 | 在微批次间的行为 | 观察重点 |
+| State object | Behavior across micro-batches | Observation focus |
 |:---|:---|:---|
-| 激活值 | 当前微批次反向完成后可以释放 | 单次计算的激活值峰值 |
-| 参数与优化器状态 | 整次训练持续驻留 | 长期显存占用 |
-| 梯度缓冲区 | 多个微批次间持续累积 | 有效更新前不能提前清空 |
-| 输入与监督目标 | 分批进入模型 | 所有字段必须同步切分 |
-## Step 3：怎样保持与完整批次相同的更新语义
+| Activations | Can be released after the current micro-batch's backward pass completes | Activation peak of a single computation |
+| Parameters and optimizer state | Remain resident throughout the entire training run | Long-term memory occupancy |
+| Gradient buffer | Accumulates continuously across multiple micro-batches | Cannot be cleared early before an effective update |
+| Inputs and supervision targets | Enter the model in batches | All fields must be split synchronously |
+## Step 3: How to keep the same update semantics as a full batch
 
-设完整批次被均分为 $K$ 个微批次，并且每个微批次都计算样本平均损失。为了让累计梯度与完整批次的平均梯度对齐，第 $i$ 个微批次的梯度权重应为 $1/K$。若微批次大小不相等，则权重应改为 $n_i/N$，其中 $n_i$ 是当前微批次样本数，$N$ 是有效批次总样本数。
+Suppose the full batch is evenly divided into $K$ micro-batches, and each micro-batch computes the sample-mean loss. For the accumulated gradients to align with the full batch's mean gradient, the gradient weight of the $i$-th micro-batch should be $1/K$. If the micro-batch sizes are unequal, the weight should instead be $n_i/N$, where $n_i$ is the number of samples in the current micro-batch and $N$ is the total number of samples in the effective batch.
 
 $$
 \nabla L = \sum_{i=1}^{K} \frac{n_i}{N}\nabla L_i,\qquad N=\sum_{i=1}^{K}n_i.
 $$
 
-当所有微批次等长，即 $n_i=N/K$ 时，上式化为 $\nabla L=\frac{1}{K}\sum_{i=1}^{K}\nabla L_i$。这里 $L_i$ 是第 $i$ 个微批次的样本平均损失，$n_i/N$ 才是它在完整批次平均梯度中的权重。
+When all micro-batches are of equal length, i.e. $n_i=N/K$, the above formula reduces to $\nabla L=\frac{1}{K}\sum_{i=1}^{K}\nabla L_i$. Here $L_i$ is the sample-mean loss of the $i$-th micro-batch, and $n_i/N$ is its weight in the full batch's mean gradient.
 
-| 对齐条件 | 做法 | 不满足时的结果 |
+| Alignment condition | Approach | Result when not satisfied |
 |:---|:---|:---|
-| 样本与顺序 | 两条路径使用同一组样本和顺序 | 梯度来源不同，不能比较 |
-| 输入字段 | 输入、掩码与监督目标使用同一切片范围 | 样本与监督目标错位 |
-| 损失口径 | 两条路径都使用相同的求和或平均口径 | 梯度尺度不同 |
-| 梯度权重 | 等长微批次使用 $1/K$；不等长时使用 $n_i/N$ | 累积梯度不能代表完整批次平均梯度 |
-| 更新边界 | 全部微批次贡献梯度后只更新一次 | 参数更新次数发生变化 |
-| 随机与批统计状态 | 两条路径保持可比较的随机状态和批统计语义 | 即使样本相同也可能无法严格等价 |
+| Samples and order | Both paths use the same set of samples and order | Different gradient sources; not comparable |
+| Input fields | Inputs, masks, and supervision targets use the same slice range | Samples and supervision targets are misaligned |
+| Loss convention | Both paths use the same sum or mean convention | Different gradient scales |
+| Gradient weights | Equal-length micro-batches use $1/K$; unequal ones use $n_i/N$ | Accumulated gradients cannot represent the full batch's mean gradient |
+| Update boundary | Update only once after all micro-batches contribute gradients | The number of parameter updates changes |
+| Randomness and batch-statistics state | Both paths maintain comparable random state and batch-statistics semantics | Even with identical samples, strict equivalence may be impossible |
 
-![完整批次与梯度累积的更新等价条件](../public/02_PyTorch_Algorithms/11_gradient_accumulation_equivalence.svg)
+![Update equivalence conditions for a full batch and gradient accumulation](../public/02_PyTorch_Algorithms/11_gradient_accumulation_equivalence.svg)
 <a id="mechanism-practice"></a>
 
-## Step 4：实现累积边界与等价梯度更新
+## Step 4: Implement the accumulation boundary and equivalent gradient update
 
-题目区用固定大小的逻辑批次复现一次累积更新。骨架提供模型、损失计算、反向调用、参数更新和日志聚合；学习者只完成同步切片边界、平均损失缩放和有效更新边界。测试分别检查字段对齐、更新等价、边界判断与非法输入。
+The problem area reproduces one accumulated update with a fixed-size logical batch. The skeleton provides the model, loss computation, backward call, parameter update, and log aggregation; learners only complete the synchronized slice boundaries, the mean-loss scaling, and the effective update boundary. The tests check field alignment, update equivalence, boundary judgment, and invalid inputs respectively.
 
-| TODO / 函数 | 学习者完成的机制 | 必须满足的约束 | 测试证据 |
+| TODO / function | Mechanism the learner completes | Constraint that must be satisfied | Test evidence |
 |:---|:---|:---|:---|
-| TODO 1：同步切分微批次<br>`slice_micro_batch` | 计算当前切片边界并同步切分所有字段 | 切片连续、无重叠，所有字段使用同一范围 | `test_micro_batch_slicing` 检查内容与形状 |
-| TODO 2：缩放平均损失<br>`train_step_with_accumulation` | 将当前微批次损失换算为有效批次中的梯度权重 | 等长微批次使用 $1/K$，记录值仍保持原始损失口径 | `test_accumulated_update_equivalence` 对照完整批次 |
-| TODO 3：识别有效更新边界<br>`is_update_boundary` | 判断已完成的微批次数是否构成一次有效更新 | 只有累积次数的整数倍返回真 | `test_update_boundary` 检查边界与参数更新次数 |
+| TODO 1: Synchronously split the micro-batch<br>`slice_micro_batch` | Compute the current slice boundary and split all fields synchronously | Slices are contiguous and non-overlapping, and all fields use the same range | `test_micro_batch_slicing` checks content and shape |
+| TODO 2: Scale the mean loss<br>`train_step_with_accumulation` | Convert the current micro-batch loss into its gradient weight in the effective batch | Equal-length micro-batches use $1/K$, and the recorded value still keeps the original loss convention | `test_accumulated_update_equivalence` compares against the full batch |
+| TODO 3: Identify the effective update boundary<br>`is_update_boundary` | Judge whether the number of completed micro-batches constitutes one effective update | Only integer multiples of the accumulation count return true | `test_update_boundary` checks the boundary and the number of parameter updates |
 
 ```python
 import copy
@@ -97,7 +97,7 @@ import torch.nn as nn
 
 ```python
 class TinyRegressor(nn.Module):
-    """用于比较 full batch 与梯度累积更新结果的最小回归模型。"""
+    """Minimal regression model for comparing full-batch and gradient-accumulation update results."""
     def __init__(self, in_dim=4, out_dim=2):
         super().__init__()
         self.net = nn.Sequential(
@@ -107,12 +107,12 @@ class TinyRegressor(nn.Module):
         )
 
     def forward(self, x):
-        """接收形状为 `[batch, in_dim]` 的输入并返回预测值。"""
+        """Accept an input of shape `[batch, in_dim]` and return the predictions."""
         return self.net(x)
 
 
 def slice_micro_batch(batch: dict[str, torch.Tensor], idx: int, accum_steps: int):
-    """按 micro-batch 同步切分任意第一维对齐的张量字典。"""
+    """Synchronously split any tensor dictionary aligned on the first dimension by micro-batch."""
     if accum_steps <= 0:
         raise ValueError("accum_steps 必须为正数")
     if idx < 0 or idx >= accum_steps:
@@ -124,19 +124,19 @@ def slice_micro_batch(batch: dict[str, torch.Tensor], idx: int, accum_steps: int
         raise ValueError("batch size 必须能被 accum_steps 整除")
     micro_size = batch_size // accum_steps
     # ==========================================
-    # TODO 1: 同步切分微批次
+    # TODO 1: Synchronously split the micro-batch
     # ==========================================
-    # start = ???  # 当前微批次在逻辑批次中的起始位置
-    # end = ???  # 当前微批次的结束位置，不包含该位置
-    # micro_batch = ???  # 所有字段使用同一 [start:end] 范围
+    # start = ???  # Start position of the current micro-batch in the logical batch
+    # end = ???  # End position of the current micro-batch, exclusive
+    # micro_batch = ???  # All fields use the same [start:end] range
     raise NotImplementedError("TODO 1: 请同步切分当前微批次")
     return micro_batch
 
 
 def train_step_full_batch(model, optimizer, x, y):
-    """使用完整 batch 完成一次参数更新，作为梯度累积的对照基线。
+    """Complete one parameter update using the full batch, as the comparison baseline for gradient accumulation.
 
-    `x` 与 `y` 的第一维必须相同；返回未缩放的 mean loss。
+    The first dimension of `x` and `y` must be the same; returns the unscaled mean loss.
     """
     model.train()
     criterion = nn.MSELoss(reduction='mean')
@@ -149,11 +149,11 @@ def train_step_full_batch(model, optimizer, x, y):
 
 
 def train_step_with_accumulation(model, optimizer, x, y, accum_steps=4):
-    """使用多个 micro-batch 完成一次逻辑更新。
+    """Complete one logical update using multiple micro-batches.
 
-    `x` 与 `y` 的第一维必须一致，且 batch size 可被 `accum_steps` 整除。
-    返回未缩放的 mean loss，便于与 full batch 对照；scheduler 应在本函数外、
-    紧随本次 `optimizer.step()` 推进。
+    The first dimension of `x` and `y` must be consistent, and the batch size must be divisible by `accum_steps`.
+    Returns the unscaled mean loss for comparison with the full batch; the scheduler should advance outside this function,
+    immediately after this `optimizer.step()`.
     """
     if x.size(0) != y.size(0):
         raise ValueError("x 和 y 的 batch 维度必须一致")
@@ -171,9 +171,9 @@ def train_step_with_accumulation(model, optimizer, x, y, accum_steps=4):
         xb, yb = micro_batch["x"], micro_batch["y"]
         micro_loss = criterion(model(xb), yb)
         # ==========================================
-        # TODO 2: 缩放平均损失
+        # TODO 2: Scale the mean loss
         # ==========================================
-        # scaled_loss = ???  # 当前损失在有效批次平均梯度中的权重为 1 / accum_steps
+        # scaled_loss = ???  # Weight of the current loss in the effective batch's mean gradient is 1 / accum_steps
         raise NotImplementedError("TODO 2: 请缩放当前微批次损失")
         scaled_loss.backward()
         total_loss += micro_loss.detach().item() / accum_steps
@@ -186,30 +186,30 @@ def train_step_with_accumulation(model, optimizer, x, y, accum_steps=4):
 
 
 def is_update_boundary(completed_micro_steps: int, accum_steps: int):
-    """判断已完成的微批次数是否构成一次有效更新。"""
+    """Judge whether the number of completed micro-batches constitutes one effective update."""
     if completed_micro_steps <= 0 or accum_steps <= 0:
         raise ValueError("completed_micro_steps 和 accum_steps 必须为正数")
     # ==========================================
-    # TODO 3: 识别有效更新边界
+    # TODO 3: Identify the effective update boundary
     # ==========================================
-    # update_now = ???  # 仅在已完成次数达到累积边界时为 True
+    # update_now = ???  # True only when the completed count reaches the accumulation boundary
     raise NotImplementedError("TODO 3: 请判断有效更新边界")
     return update_now
 
 ```
 
-## 测试
+## Test
 
 ```python
-# 每个测试函数对应 Step 4 的一项机制或输入边界。
+# Each test function corresponds to one mechanism or input boundary in Step 4.
 def _build_accumulation_case():
-    """构造固定随机种子的 full-batch / accumulation 对照输入。"""
+    """Construct full-batch / accumulation comparison inputs with a fixed random seed."""
     torch.manual_seed(42)
     return torch.randn(8, 4), torch.randn(8, 2), TinyRegressor()
 
 
 def test_micro_batch_slicing():
-    """验证 TODO 1：所有字段使用同一连续切片范围。"""
+    """Verify TODO 1: all fields use the same contiguous slice range."""
     batch = {
         "input_ids": torch.arange(24).view(8, 3),
         "attention_mask": torch.ones(8, 3, dtype=torch.long),
@@ -221,13 +221,13 @@ def test_micro_batch_slicing():
 
 
 def test_update_boundary():
-    """验证 TODO 3：只有累积次数的整数倍构成有效更新边界。"""
+    """Verify TODO 3: only integer multiples of the accumulation count form an effective update boundary."""
     observed = [is_update_boundary(step, 4) for step in range(1, 9)]
     assert observed == [False, False, False, True, False, False, False, True]
 
 
 def test_accumulated_update_equivalence():
-    """验证 TODO 2/3：缩放后的累积更新匹配完整批次且只更新一次。"""
+    """Verify TODO 2/3: the scaled accumulated update matches the full batch and occurs only once."""
     x, y, base_model = _build_accumulation_case()
     full_model, accum_model = copy.deepcopy(base_model), copy.deepcopy(base_model)
     full_opt = torch.optim.SGD(full_model.parameters(), lr=0.1)
@@ -251,7 +251,7 @@ def test_accumulated_update_equivalence():
 
 
 def test_gradient_accumulation_input_contract():
-    """验证非法累积次数、错位批次和非法边界会被明确拒绝。"""
+    """Verify that invalid accumulation counts, misaligned batches, and invalid boundaries are explicitly rejected."""
     x, y, base_model = _build_accumulation_case()
     for bad_steps in (0, 3):
         model = copy.deepcopy(base_model)
@@ -288,14 +288,14 @@ print("✅ 微批次切分、梯度尺度和有效更新边界测试通过。")
 
 🛑 **STOP HERE** 🛑
 <br><br><br><br><br><br><br><br><br><br>
-> 请先尝试自己完成代码并跑通测试。<br>
-> 如果你正在 Colab 中运行，并且遇到困难没有思路，可以向下滚动查看参考答案。
+> Try to complete the code yourself and get the tests passing first.<br>
+> If you are running in Colab and get stuck without any idea, you can scroll down to view the reference answer.
 <br><br><br><br><br><br><br><br><br><br>
 
 ---
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 
 ```python
@@ -317,7 +317,7 @@ class TinyRegressor(nn.Module):
 
 
 def slice_micro_batch(batch: dict[str, torch.Tensor], idx: int, accum_steps: int):
-    """按 micro-batch 同步切分任意第一维对齐的张量字典。"""
+    """Synchronously split any tensor dictionary aligned on the first dimension by micro-batch."""
     if accum_steps <= 0:
         raise ValueError("accum_steps 必须为正数")
     if idx < 0 or idx >= accum_steps:
@@ -328,7 +328,7 @@ def slice_micro_batch(batch: dict[str, torch.Tensor], idx: int, accum_steps: int
     if batch_size % accum_steps != 0:
         raise ValueError("batch size 必须能被 accum_steps 整除")
     micro_size = batch_size // accum_steps
-    # TODO 1: 同步切分微批次
+    # TODO 1: Synchronously split the micro-batch
     start = idx * micro_size
     end = (idx + 1) * micro_size
     micro_batch = {key: value[start:end] for key, value in batch.items()}
@@ -336,15 +336,15 @@ def slice_micro_batch(batch: dict[str, torch.Tensor], idx: int, accum_steps: int
 
 
 def train_step_full_batch(model, optimizer, x, y):
-    """使用完整 batch 完成一次参数更新。
+    """Complete one parameter update using the full batch.
 
     Args:
-        model: 待训练模型。
-        optimizer: 与 model 参数绑定的优化器。
-        x, y: 第一维为 batch 的输入和目标张量。
+        model: Model to train.
+        optimizer: Optimizer bound to the model parameters.
+        x, y: Input and target tensors whose first dimension is the batch.
 
     Returns:
-        未缩放的当前 batch loss。
+        Unscaled loss of the current batch.
     """
     model.train()
     criterion = nn.MSELoss(reduction='mean')
@@ -357,7 +357,7 @@ def train_step_full_batch(model, optimizer, x, y):
 
 
 def train_step_with_accumulation(model, optimizer, x, y, accum_steps=4):
-    """使用多个 micro-batch 完成一次逻辑更新并返回未缩放 mean loss。"""
+    """Complete one logical update using multiple micro-batches and return the unscaled mean loss."""
     if x.size(0) != y.size(0):
         raise ValueError("x 和 y 的 batch 维度必须一致")
     if accum_steps <= 0 or x.size(0) % accum_steps != 0:
@@ -374,7 +374,7 @@ def train_step_with_accumulation(model, optimizer, x, y, accum_steps=4):
         xb, yb = micro_batch["x"], micro_batch["y"]
         micro_loss = criterion(model(xb), yb)
 
-        # TODO 2: 缩放平均损失
+        # TODO 2: Scale the mean loss
         scaled_loss = micro_loss / accum_steps
         scaled_loss.backward()
         total_loss += micro_loss.detach().item() / accum_steps
@@ -386,42 +386,42 @@ def train_step_with_accumulation(model, optimizer, x, y, accum_steps=4):
 
 
 def is_update_boundary(completed_micro_steps: int, accum_steps: int):
-    """判断已完成的微批次数是否构成一次有效更新。"""
+    """Judge whether the number of completed micro-batches constitutes one effective update."""
     if completed_micro_steps <= 0 or accum_steps <= 0:
         raise ValueError("completed_micro_steps 和 accum_steps 必须为正数")
-    # TODO 3: 识别有效更新边界
+    # TODO 3: Identify the effective update boundary
     update_now = completed_micro_steps % accum_steps == 0
     return update_now
 
 ```
 
-### 解析
+### Analysis
 
-**TODO 1：同步切分微批次**
+**TODO 1: Synchronously split the micro-batch**
 
-- 每个字段必须使用同一半开区间，才能保持样本、掩码和监督目标对齐。
-- `test_micro_batch_slicing` 核对所有字段的形状与内容是否来自相同范围。
+- Every field must use the same half-open interval so that samples, masks, and supervision targets stay aligned.
+- `test_micro_batch_slicing` checks whether the shapes and contents of all fields come from the same range.
 
-**TODO 2：缩放平均损失**
+**TODO 2: Scale the mean loss**
 
-- 等长微批次的平均损失需要乘以 $1/K$，累计梯度才与完整批次平均梯度同尺度。
-- `test_accumulated_update_equivalence` 对照两条路径的损失、参数和更新后输出。
+- The mean loss of equal-length micro-batches must be multiplied by $1/K$ so that the accumulated gradient has the same scale as the full batch's mean gradient.
+- `test_accumulated_update_equivalence` compares the loss, parameters, and post-update outputs of the two paths.
 
-**TODO 3：识别有效更新边界**
+**TODO 3: Identify the effective update boundary**
 
-- 已完成次数只有达到累积次数的整数倍时，才构成一次有效更新。
-- `test_update_boundary` 检查连续边界序列，等价测试再确认一次逻辑批次只更新一次。
+- Only when the number of completed steps reaches an integer multiple of the accumulation count does it constitute one effective update.
+- `test_update_boundary` checks the continuous boundary sequence, and the equivalence test further confirms that one logical batch updates only once.
 
 <a id="framework-check"></a>
 
-## 框架一致性核对（可选）
+## Framework Consistency Check (Optional)
 
-下面使用 Accelerate 的梯度累积上下文核对更新边界和参数等价性；比较只使用 CPU 上的微型线性层。
+Below, Accelerate's gradient accumulation context is used to check the update boundary and parameter equivalence; the comparison uses only a tiny linear layer on the CPU.
 
-| 核对对象 | 本节实现 | 成熟框架入口 | 通过条件 |
+| Item checked | Implementation in this section | Mature framework entry | Passing condition |
 | --- | --- | --- | --- |
-| 有效更新边界 | `is_update_boundary` | `Accelerator.accumulate` 的 `sync_gradients` | 两个微批次只在末次形成有效更新 |
-| 更新后参数 | 完整批次更新 | Accelerate 累积更新 | 相同初始化、样本和学习率下参数一致 |
+| Effective update boundary | `is_update_boundary` | `sync_gradients` of `Accelerator.accumulate` | The two micro-batches form an effective update only on the last one |
+| Parameters after update | Full-batch update | Accelerate accumulated update | Parameters match under the same initialization, samples, and learning rate |
 
 ```python
 from importlib.metadata import version
@@ -435,7 +435,7 @@ except ImportError:
     }
 else:
     def check_gradient_accumulation_framework_conformance():
-        """核对 Accelerate 的累积边界与完整批次参数更新是否一致。"""
+        """Check whether Accelerate's accumulation boundary and full-batch parameter update are consistent."""
         torch.manual_seed(42)
         x = torch.randn(4, 3)
         y = torch.randn(4, 2)
@@ -486,52 +486,52 @@ framework_check
 
 <a id="gpu-experiment"></a>
 
-## Step 5：可选 GPU 实验——有效批次、显存与时间对照
+## Step 5: Optional GPU experiment — effective batch, memory, and time comparison
 
-CPU 题目确认微批次切分、损失缩放和更新边界；GPU 实验进一步比较同一有效批次下的更新一致性、增量峰值显存和训练 step 时间。
+The CPU problems confirm micro-batch splitting, loss scaling, and the update boundary; the GPU experiment further compares update consistency, incremental peak memory, and training step time under the same effective batch.
 
-| 学习问题 | CPU 已确认 | GPU 要确认与后续使用 |
+| Learning question | Already confirmed on CPU | To confirm on GPU and use later |
 | --- | --- | --- |
-| 梯度累积能否在保持同一次有效更新的同时降低训练峰值 | 切片顺序、损失缩放和一次更新的边界 | 参数与输出是否一致，以及 1 / 2 / 4 次累积的显存—时间交换；结果可进入训练策略复测 |
+| Can gradient accumulation reduce the training peak while keeping the same effective update | Slice order, loss scaling, and the boundary of one update | Whether parameters and outputs match, and the memory–time trade-off of 1 / 2 / 4 accumulations; the results can feed into training-strategy re-measurement |
 
-#### 5.1 环境与固定工作负载
+#### 5.1 Environment and fixed workload
 
-本实验使用 `TRAIN-CUDA-MECHANISM`。首次运行先完成[专题 Quickstart](../topic_discussion/backpropagation_training_mechanism/quickstart.md#train-cuda-mechanism-quickstart)，已有环境需先通过同名 Profile 预检。本页下载固定的 Qwen2.5-0.5B checkpoint，以固定文本构造训练批次，不下载外部数据集。
+This experiment uses `TRAIN-CUDA-MECHANISM`. On the first run, complete the [topic Quickstart](../topic_discussion/backpropagation_training_mechanism/quickstart.md#train-cuda-mechanism-quickstart) first; an existing environment must first pass the pre-check of the same-named Profile. This page downloads a fixed Qwen2.5-0.5B checkpoint and builds training batches from fixed text; it does not download external datasets.
 
-| 配置层 | 本节固定口径 | 修改规则 |
+| Configuration layer | Fixed convention in this section | Modification rule |
 | --- | --- | --- |
-| 运行环境 | 单张 CUDA GPU；`TRAIN-CUDA-MECHANISM` | Profile 预检未返回 `status=ok` 时停止实验 |
-| 资源档位 | 默认矩阵推荐至少 8 GiB；RTX 5070 Ti 的序列 128 / 256 对照实测最高 `max_memory_allocated` 约 6.48 GB | 显存不足时先将序列长度降为 64；仍不足时缩小有效批次并同步调整累积候选 |
-| 工作负载 | `Qwen/Qwen2.5-0.5B`；有效批次 4；序列长度 128 | 改变模型、commit、有效批次或长度后使用新的运行标签 |
-| 配对变量 | 每次更新使用 1 / 2 / 4 个微批次 | 共用模型初值、样本顺序、学习率、有效批次和更新次数 |
-| 测量方法 | 参数/输出差异、step median/P95、增量峰值显存 | 先过更新一致性，再解释容量与时间 |
-| 结果资产 | `benchmarks/results/train_gradient_accumulation/<semantic_id>_<run_label>.json` | 正式复测使用唯一标签并保留旧结果 |
+| Runtime environment | A single CUDA GPU; `TRAIN-CUDA-MECHANISM` | Stop the experiment when the Profile pre-check does not return `status=ok` |
+| Resource tier | The default matrix recommends at least 8 GiB; on an RTX 5070 Ti, the 128 / 256 sequence comparison measured a maximum `max_memory_allocated` of about 6.48 GB | When memory is insufficient, first reduce the sequence length to 64; if it is still insufficient, shrink the effective batch and adjust the accumulation candidates accordingly |
+| Workload | `Qwen/Qwen2.5-0.5B`; effective batch 4; sequence length 128 | After changing the model, commit, effective batch, or length, use a new run label |
+| Paired variable | Each update uses 1 / 2 / 4 micro-batches | Share the model initial values, sample order, learning rate, effective batch, and number of updates |
+| Measurement method | Parameter/output differences, step median/P95, incremental peak memory | First pass update consistency, then interpret capacity and time |
+| Result asset | `benchmarks/results/train_gradient_accumulation/<semantic_id>_<run_label>.json` | Formal re-measurements use a unique label and keep old results |
 
 ```python
-RUN_MODE = "dry_run"  # 默认值 dry_run：只核对配置；改为 real_gpu 执行真实 GPU 矩阵。
-RUN_LABEL = "default"  # 默认值 default；正式复测改为唯一标签，避免覆盖旧结果。
-PROFILE_ID = "TRAIN-CUDA-MECHANISM"  # 默认环境 Profile；本节不支持与其他专题环境混装。
-SEMANTIC_ID = "TRAIN-GRADIENT-ACCUMULATION"  # 默认稳定机制 ID；结果聚合与跨页引用均使用该值。
-MODEL_ID = "Qwen/Qwen2.5-0.5B"  # 默认真实模型；四节共用同一 checkpoint。
-MODEL_REVISION = "main"  # 默认请求主分支；5.2 会解析并记录不可变 commit。
-LOCAL_FILES_ONLY = False  # 默认允许首次下载；完成缓存后可改为 True 做离线复测。
+RUN_MODE = "dry_run"  # Default dry_run: only checks the configuration; change to real_gpu to execute the real GPU matrix.
+RUN_LABEL = "default"  # Default default; formal re-measurements use a unique label to avoid overwriting old results.
+PROFILE_ID = "TRAIN-CUDA-MECHANISM"  # Default environment Profile; this section does not support mixing with other topic environments.
+SEMANTIC_ID = "TRAIN-GRADIENT-ACCUMULATION"  # Default stable mechanism ID; used for result aggregation and cross-page references.
+MODEL_ID = "Qwen/Qwen2.5-0.5B"  # Default real model; the four sections share the same checkpoint.
+MODEL_REVISION = "main"  # Default requests the main branch; 5.2 resolves and records the immutable commit.
+LOCAL_FILES_ONLY = False  # Default allows the first download; after caching, it can be set to True for offline re-measurement.
 GPU_CONFIG = {
-    "parameter_dtype": "float32",  # 默认 FP32 参数；隔离微批次切分造成的差异。
-    "effective_batch": 4,        # 默认 4；所有候选一次更新看到的样本数保持不变。
-    "micro_batch_counts": [1, 2, 4],  # 默认比较完整批次、2 次累积和 4 次累积。
-    "seq_len": 128,              # 默认 128 Token；增大会提高激活显存。
-    "warmup_steps": 1,           # 默认 1；预热结果不计入统计。
-    "repeat_steps": 20,          # 默认 20；用于稳定比较 median 与 P95。
-    "learning_rate": 1e-4,       # 默认 1e-4；所有路径共用，并确保参数更新可观测。
-    "seed": 42,                  # 默认 42；固定模型初值与输入。
-    "prompts": ["Explain gradient accumulation.", "Compare micro-batch and effective batch."],  # 固定文本循环填充有效批次。
+    "parameter_dtype": "float32",  # Default FP32 parameters; isolates differences caused by micro-batch splitting.
+    "effective_batch": 4,        # Default 4; the number of samples seen by one update stays the same for all candidates.
+    "micro_batch_counts": [1, 2, 4],  # Default compares the full batch, 2 accumulations, and 4 accumulations.
+    "seq_len": 128,              # Default 128 tokens; increasing it raises activation memory.
+    "warmup_steps": 1,           # Default 1; warm-up results are not included in the statistics.
+    "repeat_steps": 20,          # Default 20; used to compare median and P95 stably.
+    "learning_rate": 1e-4,       # Default 1e-4; shared by all paths and ensures that parameter updates are observable.
+    "seed": 42,                  # Default 42; fixes the model initial values and inputs.
+    "prompts": ["Explain gradient accumulation.", "Compare micro-batch and effective batch."],  # Fixed text fills the effective batch cyclically.
 }
-RESULTS_RELATIVE_DIR = "benchmarks/results/train_gradient_accumulation"  # 默认结果目录；正式结果按 RUN_LABEL 分文件保存。
+RESULTS_RELATIVE_DIR = "benchmarks/results/train_gradient_accumulation"  # Default result directory; formal results are saved per RUN_LABEL.
 ```
 
-#### 5.2 执行并保存 JSON
+#### 5.2 Execute and save the JSON
 
-下方单元将模型 revision 解析为同一不可变 commit，再分别执行 1、2、4 次微批次累积。不同长度样本按有效监督 Token 数还原同一个全局损失分母；每条路径重新加载相同 checkpoint，并完成相同次数的有效更新。
+The cell below resolves the model revision to the same immutable commit, then executes 1, 2, and 4 micro-batch accumulations respectively. Samples of different lengths restore the same global loss denominator according to the number of valid supervision tokens; each path reloads the same checkpoint and completes the same number of effective updates.
 
 ```python
 from pathlib import Path
@@ -679,9 +679,9 @@ else:
     print('GPU 实验默认关闭；完成 Profile 预检后设置 RUN_MODE="real_gpu"。')
 ```
 
-#### 5.3 读取结果
+#### 5.3 Read the results
 
-读取同一 `RUN_LABEL` 的结果文件，不重新执行训练。先核对更新一致性，再比较累积次数增加后峰值显存是否下降、step 时间是否上升。
+Read the result file of the same `RUN_LABEL` without re-running training. First check update consistency, then compare whether peak memory drops and whether step time rises as the accumulation count increases.
 
 ```python
 if RUN_MODE == "real_gpu":
@@ -701,23 +701,23 @@ else:
     print("dry_run：没有读取 GPU 结果。")
 ```
 
-#### 5.4 解释证据与决策
+#### 5.4 Interpret the evidence and the decision
 
-先检查 `failure`、Profile 和有效批次口径，再确认不同累积次数得到同一次更新，最后比较绝对峰值、增量峰值与 step 时间。
+First check `failure`, the Profile, and the effective-batch convention, then confirm that different accumulation counts produce the same update, and finally compare the absolute peak, incremental peak, and step time.
 
-RTX 5070 Ti 上的两组结果均通过更新一致性：序列 128 时梯度驻留重叠高于 activation 节省，峰值没有下降；序列 256 时 2 / 4 次累积分别降低约 6.7% / 17.3% 峰值，但 median 增加约 21.4% / 33.5%。因此梯度累积是受序列长度与状态占比约束的容量—时间交换，不是无条件显存优化。
+Both result sets on the RTX 5070 Ti pass update consistency: at sequence 128, gradient residency overlap is higher than the activation savings, so the peak does not drop; at sequence 256, 2 / 4 accumulations reduce the peak by about 6.7% / 17.3% respectively, but the median increases by about 21.4% / 33.5%. Gradient accumulation is therefore a capacity–time trade-off constrained by sequence length and the share of persistent state, not an unconditional memory optimization.
 
-| 观察项 | 读取字段 | 当前结果 | 解释与动作 |
+| Observation item | Field read | Current result | Interpretation and action |
 | --- | --- | --- | --- |
-| 运行与口径 | `failure`、`profile_id`、`workload` | `default12` / `seq256_default1`；有效批次 4；20 次复测 | 两组只改变序列长度，模型、commit、样本和更新次数保持一致 |
-| 机制与路径 | `accumulation_count`、`micro_batch_size` | 1 / 2 / 4 次累积，对应微批次 4 / 2 / 1 | 三条路径均完成同一次逻辑更新 |
-| 正确性 | `parameter_max_abs_diff`、`loss_abs_diff` | 两组参数探针差异均为 0；loss 最大差异 `6e-6` | 远低于 `2e-4` 容差，机制一致性通过 |
-| 资源与性能 | `peak_allocated_mb`、`median_step_ms`、`p95_step_ms` | 序列 128：峰值不降；序列 256：峰值最多降 17.3%，median 最多增 33.5% | activation 压力上升后出现容量收益，同时保留串行执行代价 |
-| 证据与决策 | `evidence_level`、`decision` | 序列 128 为 `tune`；序列 256 为 `accept` | 按目标序列长度选择最小必要累积次数，并在项目 workload 中复测 |
-## 相关阅读
+| Run and convention | `failure`, `profile_id`, `workload` | `default12` / `seq256_default1`; effective batch 4; 20 repeated measurements | The two sets change only the sequence length; the model, commit, samples, and number of updates stay the same |
+| Mechanism and path | `accumulation_count`, `micro_batch_size` | 1 / 2 / 4 accumulations, corresponding to micro-batches 4 / 2 / 1 | All three paths complete the same logical update |
+| Correctness | `parameter_max_abs_diff`, `loss_abs_diff` | Both sets have a parameter-probe difference of 0; the maximum loss difference is `6e-6` | Far below the `2e-4` tolerance; mechanism consistency passes |
+| Resources and performance | `peak_allocated_mb`, `median_step_ms`, `p95_step_ms` | Sequence 128: peak does not drop; sequence 256: peak drops by at most 17.3%, median increases by at most 33.5% | Capacity gains appear after activation pressure rises, while the serial execution cost remains |
+| Evidence and decision | `evidence_level`, `decision` | Sequence 128 is `tune`; sequence 256 is `accept` | Choose the minimum necessary accumulation count for the target sequence length and re-measure in the project workload |
+## Related Reading
 
-完成本节后，可以继续学习调度时钟，或在端到端微调中复用相同的有效批次口径。
+After completing this section, you can continue with the scheduling clock, or reuse the same effective-batch convention in end-to-end fine-tuning.
 
-- [12. Optimizer Updates and Learning Rate Scheduling | 优化器更新与学习率调度](../02_PyTorch_Algorithms/12_Optimizer_Updates_and_Learning_Rate_Scheduling.md)
-- [Hugging Face Accelerate：梯度累积指南](https://huggingface.co/docs/accelerate/usage_guides/gradient_accumulation)
-- [15. End-to-End Fine-Tuning Experiment | 端到端微调实验](../02_PyTorch_Algorithms/15_End_to_End_Fine_Tuning_Experiment.md)
+- [12. Optimizer Updates and Learning Rate Scheduling](../02_PyTorch_Algorithms/12_Optimizer_Updates_and_Learning_Rate_Scheduling.md)
+- [Hugging Face Accelerate: Gradient Accumulation Guide](https://huggingface.co/docs/accelerate/usage_guides/gradient_accumulation)
+- [15. End-to-End Fine-Tuning Experiment](../02_PyTorch_Algorithms/15_End_to_End_Fine_Tuning_Experiment.md)

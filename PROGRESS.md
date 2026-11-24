@@ -1,8 +1,8 @@
 # PROGRESS.md — English Translation Progress
 
 > **Last updated:** 2026-11-24  
-> **Overall:** 78 / 472 source files translated (16.5%)  
-> **Current focus:** M3 Part 02 batch `02-P` is complete; next is batch `02-1` (notebooks 00–14)
+> **Overall:** 93 / 472 source files translated (19.7%)  
+> **Current focus:** M3 Part 02 batch `02-1` (notebooks 00–14) is complete; next is batch `02-2` (notebooks 15–25)
 
 This file is the single source of truth for translation status. Update it
 after every file and every batch. Do not delete completed rows.
@@ -25,7 +25,7 @@ after every file and every batch. Do not delete completed rows.
 | M0 | Bootstrap and dry run | 0 | 0 | 0 | 0 | 0 | ✅ |
 | M1 | Part 00 — Prerequisites | 26 | 26 | 0 | 0 | 0 | 100% |
 | M2 | Part 01 — Hardware, Math, and Systems | 41 | 41 | 0 | 0 | 0 | 100% |
-| M3 | Part 02 — PyTorch Algorithms | 136 | 11 | 0 | 0 | 125 | 8.1% |
+| M3 | Part 02 — PyTorch Algorithms | 136 | 26 | 0 | 0 | 110 | 19.1% |
 | M4 | Part 03 — Triton Kernels | 26 | 0 | 0 | 0 | 26 | 0% |
 | M5 | Part 04 — CUDA and System Optimization | 25 | 0 | 0 | 0 | 25 | 0% |
 | M6 | Part 05 — Integrated Projects and Decisions | 13 | 0 | 0 | 0 | 13 | 0% |
@@ -34,7 +34,7 @@ after every file and every batch. Do not delete completed rows.
 | M9 | Docs-only pages | 14 | 0 | 0 | 0 | 14 | 0% |
 | M10 | Ancillary development and environment docs (optional) | 5 | 0 | 0 | 0 | 5 | 0% |
 | M11 | Regeneration and final QA | 0 | 0 | 0 | 0 | 0 | — |
-| **Total** | | **472** | **78** | **0** | **0** | **394** | **16.5%** |
+| **Total** | | **472** | **93** | **0** | **0** | **379** | **19.7%** |
 
 Update the counts as you go. A file counts as “Translated” only when it
 meets the definition of done in `AGENTS.md` §13. “Reviewed” means a second
@@ -42,11 +42,11 @@ agent checked it and confirmed the same criteria.
 
 ## Current focus
 
-**M3 Part 02 batch `02-P` is complete.** The Part 02 `intro.md` and the ten group pages `2_1.md`–`2_10.md` are translated, mirrored, and checked.
+**M3 Part 02 batch `02-1` is complete.** Notebooks 00–14 are translated, mirrored, and checked.
 
 Next focus:
 
-- Proceed through the Part 02 notebook batches, starting with `02-1` (notebooks 00–14).
+- Proceed to batch `02-2` (notebooks 15–25).
 - The group pages already point at those notebooks, so each notebook batch also completes the reading paths described by `2_1.md`–`2_10.md`.
 
 ### M0 dry-run notes
@@ -180,21 +180,21 @@ notes. Append `· reviewed`, `· blocked: reason`, or a short note as needed.
 
 #### 02-1 — Notebooks 00–14 (15 files, 37,146 CJK)
 
-- [ ] `02_PyTorch_Algorithms/00_PyTorch_Warmup.ipynb`
-- [ ] `02_PyTorch_Algorithms/01_RMSNorm_Tutorial.ipynb`
-- [ ] `02_PyTorch_Algorithms/02_SwiGLU_Activation.ipynb`
-- [ ] `02_PyTorch_Algorithms/03_RoPE_Tutorial.ipynb`
-- [ ] `02_PyTorch_Algorithms/04_Attention_MHA_GQA.ipynb`
-- [ ] `02_PyTorch_Algorithms/05_LLaMA3_Block_Tutorial.ipynb`
-- [ ] `02_PyTorch_Algorithms/06_MoE_Router.ipynb`
-- [ ] `02_PyTorch_Algorithms/07_MoE_Load_Balancing_Loss.ipynb`
-- [ ] `02_PyTorch_Algorithms/08_Architecture_Tricks.ipynb`
-- [ ] `02_PyTorch_Algorithms/09_Activation_and_Loss_Backward.ipynb`
-- [ ] `02_PyTorch_Algorithms/10_Attention_Backward_and_Custom_Autograd.ipynb`
-- [ ] `02_PyTorch_Algorithms/11_Gradient_Accumulation.ipynb`
-- [ ] `02_PyTorch_Algorithms/12_Optimizer_Updates_and_Learning_Rate_Scheduling.ipynb`
-- [ ] `02_PyTorch_Algorithms/13_SFT_Training_Loop.ipynb`
-- [ ] `02_PyTorch_Algorithms/14_LoRA_Tutorial.ipynb`
+- [x] `02_PyTorch_Algorithms/00_PyTorch_Warmup.ipynb`
+- [x] `02_PyTorch_Algorithms/01_RMSNorm_Tutorial.ipynb`
+- [x] `02_PyTorch_Algorithms/02_SwiGLU_Activation.ipynb`
+- [x] `02_PyTorch_Algorithms/03_RoPE_Tutorial.ipynb`
+- [x] `02_PyTorch_Algorithms/04_Attention_MHA_GQA.ipynb`
+- [x] `02_PyTorch_Algorithms/05_LLaMA3_Block_Tutorial.ipynb`
+- [x] `02_PyTorch_Algorithms/06_MoE_Router.ipynb`
+- [x] `02_PyTorch_Algorithms/07_MoE_Load_Balancing_Loss.ipynb`
+- [x] `02_PyTorch_Algorithms/08_Architecture_Tricks.ipynb`
+- [x] `02_PyTorch_Algorithms/09_Activation_and_Loss_Backward.ipynb`
+- [x] `02_PyTorch_Algorithms/10_Attention_Backward_and_Custom_Autograd.ipynb`
+- [x] `02_PyTorch_Algorithms/11_Gradient_Accumulation.ipynb`
+- [x] `02_PyTorch_Algorithms/12_Optimizer_Updates_and_Learning_Rate_Scheduling.ipynb`
+- [x] `02_PyTorch_Algorithms/13_SFT_Training_Loop.ipynb`
+- [x] `02_PyTorch_Algorithms/14_LoRA_Tutorial.ipynb`
 
 #### 02-2 — Notebooks 15–25 (11 files, 39,978 CJK)
 
@@ -710,6 +710,7 @@ notes. Append `· reviewed`, `· blocked: reason`, or a short note as needed.
 | 2026-11-24 | OpenCode | M2 `01-B` (groups 1C + 1D, 13 notebooks) | 13 | Structure diff, AST (docstrings normalized), cell metadata/outputs, comment/docstring CJK scan, `json.tool` + `nbformat.validate` on all 13, mirror check, chapter links | 0 CJK in markdown prose beyond the numbered H1 subtitles and 0 in code comments/docstrings; heading levels, table column counts, and link/image targets match the baseline; remaining code CJK is print/assert/trade-off label strings plus expert-case names, left unchanged per the string-literal policy; no notebook outputs changed; mirrors rebuilt for the 13 notebooks; mirror rebuild also rewrote three untranslated mirrors (31/33/34) with generator-only whitespace noise, which was reverted |
 | 2026-11-24 | OpenCode | M2 `01-C` (groups 1E + 1F, 8 notebooks) + M2 close-out | 8 | Structure diff, AST (docstrings normalized), cell metadata/outputs, comment/docstring CJK scan, `json.tool` + `nbformat.validate` on all 8, full Part 01 mirror rebuild, mirror and chapter-link checks | 0 CJK in markdown prose beyond the numbered H1 subtitles and 0 in code comments/docstrings; heading levels, table column counts, and link/image targets match the baseline; remaining code CJK is `raise ValueError`/`print` string literals plus dict values, left unchanged per the string-literal policy; no notebook outputs changed; `convert_notebook.py --dir` + `sync_docs_navigation.py --part` regenerated only the 8 changed mirrors; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; M2 closed at 41/41 |
 | 2026-11-24 | OpenCode | M3 `02-P` (intro, 2_1–2_10, 11 pages) | 11 | Structure diff, residual-CJK scan, mirror check, chapter links | 0 CJK in prose or headings; the only residual CJK is one compatibility anchor on `2_10.md` (`#project-chains-and-stable-ids--项目链与稳定身份`), preserved for an inbound link from `docs/part02_result_assets.md`; heading levels, table shapes, link/image targets, blank lines, and fences match the baseline; mirrors regenerated for the 11 pages only; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; `check_docs_links.py` could not build (no `vitepress`), and its internal rebuild rewrote 54 out-of-scope Part 02 notebook mirrors with whitespace-only noise, which was reverted |
+| 2026-11-24 | OpenCode | M3 `02-1` (notebooks 00–14, 15 notebooks) | 15 | Structure diff, AST (docstrings normalized), cell metadata/outputs, comment/docstring CJK scan, `json.tool` + `nbformat.validate` on all 15, mirror check, chapter links | 0 CJK in markdown prose beyond the numbered H1 subtitles and 0 in code comments/docstrings; heading levels, table shapes, list structure, link/image targets, and line counts match the baseline; remaining code CJK is `print`/`assert`/`raise` string literals plus dict values, left unchanged; no notebook outputs changed; mirrors regenerated for the 15 notebooks only; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; batch translated by four parallel subagents and independently re-validated |
 
 ## Roadblocks and quirks
 
@@ -770,6 +771,9 @@ Add new terms discovered during translation. Later, merge them into
 | 语义编号 / 语义 ID | semantic ID | `02_PyTorch_Algorithms/2_8.md`, `2_10.md` | Stable project identifier that survives file renumbering |
 | 候选拓扑 | candidate topology | `02_PyTorch_Algorithms/2_6.md` | Draft structure of a speculative generation scheme |
 | 训练状态驻留 | training-state residency | `02_PyTorch_Algorithms/2_3.md`, `2_9.md` | Where optimizer state, gradients, and parameters reside |
+| CPU 主线 | CPU mainline | `02_PyTorch_Algorithms/00–14` notebooks | CPU-first execution path; `CPU-first` is kept when it appears as a display metadata value |
+| 题目区 | problem area | `02_PyTorch_Algorithms/02`, `08`, `11`, `14` | Exercise section that learners complete before the reference answer |
+| 硬件倍数对齐 | hardware multiple alignment | `02_PyTorch_Algorithms/02_SwiGLU_Activation` | Rounding an intermediate width up to a hardware-friendly multiple |
 
 ## Content issues
 
@@ -782,6 +786,12 @@ Translate it faithfully anyway; do not fix it.
 | `01_Hardware_Math_and_Systems/32_TVM_MLIR_Deep_Practice.ipynb` | Notebook H1 English half is “TVM / MLIR Compilation Pipeline”, while the generated docs mirror uses “TVM MLIR Deep Practice” (derived from the file name) | Left both as generated; no hand edit of mirrors |
 | `02_PyTorch_Algorithms/intro.md` | The group table maps 2.3→SFT/LoRA (09–13), 2.4→preference optimization (14–16), 2.5→backpropagation (17–19), 2.6→inference intuition (20–22), but the actual group pages are 2.3 backpropagation/training control, 2.4 SFT/adaptation, 2.5 preference optimization, 2.6 inference execution | Translated both sides as-is; numbering mismatch left unfixed |
 | `02_PyTorch_Algorithms/2_10.md` | “Primary owner” links for 62/64/65 point to 2.3, 84/85/86 to 2.4, and 73/74/75/76 to 2.5, following the older group numbering used in `intro.md` | Translated as-is; mismatch left unfixed |
+| `02_PyTorch_Algorithms/14_LoRA_Tutorial.ipynb` | Stored stdout in cell 20 references `...lora_targets_v2.json`, while cell 22 and §5.4 use `...v3` | Outputs preserved; mismatch left unfixed |
+| `02_PyTorch_Algorithms/13_SFT_Training_Loop.ipynb` | Section Guide points to “Section 15” for checking gradient accumulation; the dedicated page is notebook 11 | Translated literally; numbering left unfixed |
+| `02_PyTorch_Algorithms/11_Gradient_Accumulation.ipynb` | §5.1 cites a maximum `max_memory_allocated` of about 6.48 GB while the §5.4 table reports 4844.4 MB at seq 128 | Read as the seq-256 figure; translated as-is |
+| `02_PyTorch_Algorithms/05_LLaMA3_Block_Tutorial.ipynb` | `LlamaMLP` docstring differs between the exercise skeleton and the reference answer | Both translated as written |
+| `02_PyTorch_Algorithms/01_RMSNorm_Tutorial.ipynb`, `02_SwiGLU_Activation.ipynb` | Related-reading links use a redundant `../02_PyTorch_Algorithms/` hop from inside the same directory | Targets preserved |
+| `02_PyTorch_Algorithms/04_Attention_MHA_GQA.ipynb` | “P1: performance analysis and bottleneck localization” points to notebook 13 rather than the P1 page used by the label elsewhere | Target left unchanged |
 | `02_PyTorch_Algorithms/2_8.md`, `2_9.md`, `2_10.md` | Links target files that do not exist: `75_Memory_Budget_Compression_Project.ipynb`, `87_Model_Internal_Parallel_Benchmark.ipynb`, `41_FP8_and_KV_Cache_Quantization.ipynb`, and `../topic_discussion/operator_optimization/05_cost_model_and_profiling.md` | Link targets left unchanged; broken-link list recorded here |
 
 ## How to update this file

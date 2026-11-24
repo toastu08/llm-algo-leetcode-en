@@ -1,6 +1,6 @@
 # 06. MoE Router | MoE 路由器
 
-**难度：** Medium | **环境：** CPU-first | **标签：** `模型结构`, `MoE`, `Router` | **目标人群：** 模型结构学习者
+**Difficulty:** Medium | **Environment:** CPU-first | **Tags:** `model structure`, `MoE`, `Router` | **Audience:** learners of model structure
 
 > 🚀 **云端运行环境**
 >
@@ -12,72 +12,72 @@
 
 ---
 
-## 本节导读
+## Section Guide
 
-普通 Transformer Block 里的 MLP 是稠密计算：每个 token 都要经过同一组参数。模型越大，计算量也越大；但很多时候，一个 token 并不需要动用全部专家能力，只需要被送到最合适的少数分支。
+The MLP in an ordinary Transformer Block is dense computation: every token passes through the same set of parameters. The larger the model, the larger the computation; but in many cases a token does not need to use the full capacity of all experts and only needs to be sent to the most suitable few branches.
 
-MoE 的核心是把 MLP 拆成多个专家，再由路由器（Router）为每个 token 选择少数分支。本节沿着路由概率、Top-K 选择、专家容量、分发与合并建立完整机制链，帮助你理解稀疏激活如何换取更大的参数容量，以及路由集中为何会转化为容量溢出和执行长尾。
+The core of MoE is to split the MLP into multiple experts and then let the router (Router) select a few branches for each token. This section builds a complete mechanism chain along routing probabilities, Top-K selection, expert capacity, dispatch, and merging, helping you understand how sparse activation trades for a larger parameter capacity, and why routing concentration turns into capacity overflow and execution long tails.
 
-**关键词：** `MoE`, `路由器`, `Top-K`, `专家容量`
+**Keywords:** `MoE`, `Router`, `Top-K`, `expert capacity`
 
 ---
-## 前置阅读
+## Prerequisite Reading
 
-**导语：** 先理解解码器块中稠密 MLP 的位置，再观察 MoE 如何让路由器为每个 token 选择少数专家，并把专家输出写回原来的通道接口。
+**Overview:** First understand the position of the dense MLP in the decoder block, then observe how MoE lets the router select a few experts for each token and writes the expert output back to the original channel interface.
 
-- [05. LLaMA3 Block Tutorial | LLaMA3 Block 教程](../02_PyTorch_Algorithms/05_LLaMA3_Block_Tutorial.md)
-- 可选回看：[P0: 09. PyTorch nn.Module Basics | PyTorch nn.Module 基础](../00_Prerequisites/09_PyTorch_nn_Module_Basics.md)（不熟悉 `ModuleList` 与模块参数时使用）
+- [05. LLaMA3 Block Tutorial](../02_PyTorch_Algorithms/05_LLaMA3_Block_Tutorial.md)
+- Optional review: [P0: 09. PyTorch nn.Module Basics](../00_Prerequisites/09_PyTorch_nn_Module_Basics.md) (use when you are not familiar with `ModuleList` and module parameters)
 
-### Step 1：从稠密 MLP 到稀疏专家容量
+### Step 1: From a dense MLP to sparse expert capacity
 
-稠密 Transformer 块中，每个 token 都经过同一组 MLP 参数。MoE 把通道变换拆成多个专家，再由路由器为每个 token 选择少数分支，使总参数容量可以增长，而每个 token 的激活计算仍由 Top-K 控制。
+In a dense Transformer block, every token passes through the same set of MLP parameters. MoE splits the channel transformation into multiple experts and then lets the router select a few branches for each token, so that the total parameter capacity can grow while the activation computation per token is still controlled by Top-K.
 
-专家也可以进一步细分：细粒度专家把相同总容量拆成更多、更小的分支；共享专家为所有 token 提供共同路径，路由专家承担差异化能力。这些设计改变参数容量和路由空间，但都会受到专家容量与执行布局约束。
+Experts can also be further subdivided: fine-grained experts split the same total capacity into more, smaller branches; shared experts provide a common path for all tokens, while routed experts carry differentiated capabilities. These designs change the parameter capacity and the routing space, but all of them are subject to expert capacity and execution layout constraints.
 
-| 结构 | 每个 token 经过什么 | 扩容方式 | 新约束 |
+| Structure | What each token passes through | How capacity scales | New constraint |
 |---|---|---|---|
-| 稠密 MLP | 一组固定参数 | 扩大中间维 | 所有参数都参与计算 |
-| Top-K MoE | 少数路由专家 | 增加专家数 | 路由、专家容量与分发 |
-| 共享 + 路由专家 | 共享路径和少数专用路径 | 分离共同与专用容量 | 共享计算与稀疏计算同时存在 |
-| 细粒度专家 | 更多、更小的专家 | 提高组合选择空间 | 路由和跨设备调度更复杂 |
+| Dense MLP | One fixed set of parameters | Expand the intermediate dimension | All parameters participate in computation |
+| Top-K MoE | A few routed experts | Increase the number of experts | Routing, expert capacity, and dispatch |
+| Shared + routed experts | A shared path and a few dedicated paths | Separate shared and dedicated capacity | Shared computation and sparse computation coexist |
+| Fine-grained experts | More, smaller experts | Increase the space of combination choices | Routing and cross-device scheduling become more complex |
 
-![稠密 FFN 与 MoE FFN 的完整执行链对照](../public/02_PyTorch_Algorithms/06_moe_router.svg)
+![Full execution chain comparison of the dense FFN and the MoE FFN](../public/02_PyTorch_Algorithms/06_moe_router.svg)
 
-### Step 2：路由概率、Top-K 与稀疏组合
+### Step 2: Routing probabilities, Top-K, and sparse combination
 
-路由器先产生对全部专家的路由分数和概率，再保留 Top-K 专家。完整概率描述训练时的全局偏好，Top-K 索引决定实际分发目标，截取后的权重经过重归一化后用于组合专家输出；三者不能互相替代。Top-K 只形成候选分配，容量门控、专家执行与输出合并共同决定最终路径。
+The router first produces routing scores and probabilities for all experts, then retains the Top-K experts. The full probabilities describe the global preference during training, the Top-K indices determine the actual dispatch targets, and the truncated weights are renormalized and used to combine the expert outputs; the three cannot substitute for one another. Top-K only forms a candidate assignment, and capacity gating, expert execution, and output merging jointly determine the final path.
 
-| 中间量 | 形状 | 机制职责 |
+| Intermediate quantity | Shape | Mechanism responsibility |
 |---|---|---|
-| 路由分数 | `[B,T,E]` | token 对全部专家的原始打分 |
-| 完整概率 | `[B,T,E]` | 保留训练统计和全局偏好 |
-| Top-K 编号与权重 | `[B,T,K]` | 决定稀疏执行路径与组合系数 |
-| 重归一化权重 | `[B,T,K]` | 保证选中专家的组合权重和为 1，并用于加权恢复 token 输出 |
+| Routing scores | `[B,T,E]` | Raw scores of a token against all experts |
+| Full probabilities | `[B,T,E]` | Retain training statistics and global preference |
+| Top-K indices and weights | `[B,T,K]` | Determine the sparse execution path and the combination coefficients |
+| Renormalized weights | `[B,T,K]` | Ensure the combination weights of the selected experts sum to 1, and are used to recover the token output by weighting |
 
-### Step 3：从路由偏好到容量、分发与合并
+### Step 3: From routing preference to capacity, dispatch, and merging
 
-设每个专家本轮最多接收固定数量的 token。被选中次数超过专家容量时，系统必须丢弃、重路由、排队或启用备用路径；因此路由概率正确并不足以保证 MoE 可执行。共享专家和细粒度专家也必须进入同一份容量账本。
+Assume each expert can accept at most a fixed number of tokens in this round. When the number of times an expert is selected exceeds its capacity, the system must drop, reroute, queue, or enable a fallback path; therefore, correct routing probabilities alone are not enough to guarantee that MoE can execute. Shared experts and fine-grained experts must also enter the same capacity ledger.
 
-| 阶段 | 输入 | 输出 | 需要观察的风险 |
+| Stage | Input | Output | Risk to observe |
 |---|---|---|---|
-| Top-K 选择 | 全部专家概率 | 专家编号与权重 | 路由是否过度集中 |
-| 容量门控 | token 去向与专家容量 | 已接纳与溢出 token | 丢弃、重路由与长尾 |
-| 分发 | 已接纳 token 与目标专家 | 按专家分组的批次 | 跨卡通信载荷与负载不均 |
-| 专家计算 | 专家批次 | 专家输出 | 最慢专家决定同步点 |
-| 合并 | 专家输出、原位置与权重 | 恢复 token 顺序的主状态 | 顺序、权重与形状必须守恒 |
+| Top-K selection | Probabilities of all experts | Expert indices and weights | Whether routing is overly concentrated |
+| Capacity gating | Token destinations and expert capacity | Accepted and overflow tokens | Dropping, rerouting, and long tails |
+| Dispatch | Accepted tokens and target experts | Batches grouped by expert | Cross-GPU communication payload and load imbalance |
+| Expert computation | Expert batches | Expert outputs | The slowest expert determines the synchronization point |
+| Merging | Expert outputs, original positions, and weights | Main state with the token order restored | Order, weights, and shapes must be conserved |
 
-![MoE 路由器：从概率偏好到分发与合并](../public/02_PyTorch_Algorithms/06_router_to_dispatch.svg)
+![MoE router: from probability preference to dispatch and merging](../public/02_PyTorch_Algorithms/06_router_to_dispatch.svg)
 
-### Step 4：代码设计与 Top-K 路由器
+### Step 4: Code design and the Top-K router
 
-本题先构造完整概率、Top-K 选择和重归一化权重，再把离散分配映射为容量计划。专家计算与合并骨架保持完整，学习者只补全会改变 token 去向的四处机制。
+This problem first constructs the full probabilities, the Top-K selection, and the renormalized weights, then maps the discrete assignment to a capacity plan. The expert computation and merging skeleton remains complete, and the learner only completes the four mechanisms that change where tokens go.
 
-| TODO / 函数 | 学习者完成的机制 | 必须满足的约束 | 测试证据 |
+| TODO / Function | Mechanism the learner completes | Constraint that must be satisfied | Test evidence |
 |---|---|---|---|
-| TODO 1 · `TopKRouter.forward` | 在专家维计算完整 Softmax 概率 | 每个 token 覆盖全部 `E` 个专家 | 每行概率和为 1 |
-| TODO 2 · `TopKRouter.forward` | 获取 Top-K 权重与专家索引 | 形状为 `[tokens, K]`；索引位于 `[0, E)` | 选中数量、形状、范围与去重正确 |
-| TODO 3 · `TopKRouter.forward` | 对保留权重重归一化 | 每个 token 的稀疏组合权重和为 1 | 与完整概率选中项一致 |
-| TODO 4 · `build_capacity_plan` | 将离散分配映射到专家容量 | 每个专家按稳定顺序接收前 `capacity` 个分配 | 接纳掩码、容量溢出与专家负载可核对 |
+| TODO 1 · `TopKRouter.forward` | Compute the full Softmax probabilities along the expert dimension | Each token covers all `E` experts | Each row of probabilities sums to 1 |
+| TODO 2 · `TopKRouter.forward` | Obtain the Top-K weights and expert indices | Shape is `[tokens, K]`; indices lie in `[0, E)` | Selected count, shape, range, and deduplication are correct |
+| TODO 3 · `TopKRouter.forward` | Renormalize the retained weights | The sparse combination weights of each token sum to 1 | Consistent with the selected entries of the full probabilities |
+| TODO 4 · `build_capacity_plan` | Map the discrete assignment to expert capacity | Each expert accepts the first `capacity` assignments in a stable order | Acceptance mask, capacity overflow, and expert load can be checked |
 
 ```python
 import torch
@@ -88,7 +88,7 @@ import torch.nn.functional as F
 
 ```python
 class TopKRouter(nn.Module):
-    """将每个 token 路由到少数专家，并保留完整概率用于批次统计。"""
+    """Route each token to a few experts and retain the full probabilities for batch statistics."""
 
     def __init__(self, hidden_size: int, num_experts: int, top_k: int):
         super().__init__()
@@ -99,7 +99,7 @@ class TopKRouter(nn.Module):
         self.gate = nn.Linear(hidden_size, num_experts, bias=False)
 
     def forward(self, hidden_states: torch.Tensor):
-        """返回完整概率、Top-K 重归一化权重和选中专家索引。"""
+        """Return the full probabilities, the Top-K renormalized weights, and the selected expert indices."""
         if hidden_states.ndim != 3:
             raise ValueError('hidden_states 必须是 [batch, seq_len, hidden_size]')
         _, _, hidden_size = hidden_states.shape
@@ -107,20 +107,20 @@ class TopKRouter(nn.Module):
         router_logits = self.gate(flat_hidden_states)
 
         # ==========================================
-        # TODO 1：计算全部专家的路由概率。
+        # TODO 1: Compute the routing probabilities for all experts.
         # ==========================================
-        # routing_probs = ???  # 在 expert 维度归一化，并用 FP32 保存统计口径
+        # routing_probs = ???  # normalize along the expert dimension and keep the statistics in FP32
         raise NotImplementedError('TODO 1：请计算完整 Router 概率')
 
         # ==========================================
-        # TODO 2：选择每个 token 的 Top-K 专家。
+        # TODO 2: Select the Top-K experts for each token.
         # ==========================================
         # routing_weights = ???
         # selected_experts = ???
         raise NotImplementedError('TODO 2：请选择 Top-K 权重与索引')
 
         # ==========================================
-        # TODO 3：让每个 token 的保留权重重新和为 1。
+        # TODO 3: Make the retained weights of each token sum to 1 again.
         # ==========================================
         # routing_weights = ???
         raise NotImplementedError('TODO 3：请重归一化 Top-K 权重')
@@ -130,7 +130,7 @@ class TopKRouter(nn.Module):
 def build_capacity_plan(
     selected_experts: torch.Tensor, num_experts: int, capacity: int
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    """返回分配接受掩码、专家负载与各专家 overflow 数。"""
+    """Return the assignment acceptance mask, the expert load, and the overflow count for each expert."""
     if selected_experts.ndim != 2 or selected_experts.dtype != torch.long:
         raise ValueError('selected_experts 必须是二维 torch.long 张量')
     if num_experts <= 0 or capacity <= 0:
@@ -142,7 +142,7 @@ def build_capacity_plan(
     accepted_mask = torch.zeros_like(selected_experts, dtype=torch.bool)
     for expert_idx in range(num_experts):
         # ==========================================
-        # TODO 4：找到当前专家的分配位置，并截取容量范围内的分配。
+        # TODO 4: Find the assignment positions of the current expert and keep the assignments within capacity.
         # ==========================================
         # expert_positions = ???
         # accepted_positions = ???
@@ -154,7 +154,7 @@ def build_capacity_plan(
 
 
 class SparseMoEBlock(nn.Module):
-    """用 Top-K Router 的结果按专家聚合 token 更新。"""
+    """Aggregate token updates by expert using the results of the Top-K Router."""
 
     def __init__(self, hidden_size: int, num_experts: int, top_k: int):
         super().__init__()
@@ -164,7 +164,7 @@ class SparseMoEBlock(nn.Module):
         )
 
     def forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
-        """返回与输入同形状的稀疏专家聚合结果。"""
+        """Return the sparse expert aggregation result with the same shape as the input."""
         batch_size, seq_len, hidden_size = hidden_states.shape
         _, routing_weights, selected_experts = self.router(hidden_states)
         flat_hidden_states = hidden_states.reshape(-1, hidden_size)
@@ -181,12 +181,12 @@ class SparseMoEBlock(nn.Module):
 
 
 ```python
-# 测试设计：分别验证全量概率、Top-K 契约、重归一化和专家聚合。
-# 每个测试只对应一项 Router 责任，便于定位未完成的 TODO。
+# Test design: verify the full probabilities, the Top-K contract, renormalization, and expert aggregation separately.
+# Each test corresponds to exactly one Router responsibility, making it easy to locate unfinished TODOs.
 
 
 def test_full_probability_distribution():
-    """完整概率应覆盖全部专家，并在专家维归一化。"""
+    """The full probabilities should cover all experts and be normalized along the expert dimension."""
     router = TopKRouter(hidden_size=4, num_experts=5, top_k=2)
     x = torch.randn(2, 3, 4)
     probs, _, _ = router(x)
@@ -196,7 +196,7 @@ def test_full_probability_distribution():
 
 
 def test_topk_contract_and_bounds():
-    """Top-K 结果应保持固定形状、合法索引和互异专家。"""
+    """The Top-K result should keep a fixed shape, valid indices, and distinct experts."""
     router = TopKRouter(hidden_size=4, num_experts=5, top_k=2)
     _, weights, indices = router(torch.randn(2, 3, 4))
     assert weights.shape == indices.shape == (6, 2)
@@ -205,7 +205,7 @@ def test_topk_contract_and_bounds():
 
 
 def test_renormalized_weights_match_selected_probability():
-    """稀疏权重应等于选中概率的重新归一化结果。"""
+    """The sparse weights should equal the renormalized result of the selected probabilities."""
     router = TopKRouter(hidden_size=4, num_experts=5, top_k=2)
     probs, weights, indices = router(torch.randn(2, 3, 4))
     selected_probs = probs.gather(dim=-1, index=indices)
@@ -215,7 +215,7 @@ def test_renormalized_weights_match_selected_probability():
 
 
 def test_capacity_plan_tracks_acceptance_and_overflow():
-    """容量计划应保留稳定分配顺序，并显式记录 overflow。"""
+    """The capacity plan should preserve a stable assignment order and explicitly record overflow."""
     selected = torch.tensor([[0, 1], [0, 1], [0, 2]], dtype=torch.long)
     accepted, load, overflow = build_capacity_plan(selected, num_experts=3, capacity=2)
     assert torch.equal(load, torch.tensor([3, 2, 1]))
@@ -225,7 +225,7 @@ def test_capacity_plan_tracks_acceptance_and_overflow():
 
 
 def test_sparse_aggregation_uses_router_weights():
-    """恒等专家经路由加权合并后应恢复原 token 状态。"""
+    """Identity experts merged with routing weights should restore the original token state."""
     moe = SparseMoEBlock(hidden_size=4, num_experts=5, top_k=2)
     with torch.no_grad():
         for expert in moe.experts:
@@ -236,7 +236,7 @@ def test_sparse_aggregation_uses_router_weights():
 
 
 def test_router_config_contract():
-    """非法 Top-K 配置必须在构造阶段被拒绝。"""
+    """Invalid Top-K configurations must be rejected at construction time."""
     for top_k in (0, 6):
         try:
             TopKRouter(hidden_size=4, num_experts=5, top_k=top_k)
@@ -246,7 +246,7 @@ def test_router_config_contract():
 
 
 def run_topk_router_tests():
-    """运行 Router、容量计划与合并路径的全部测试。"""
+    """Run all tests for the Router, the capacity plan, and the merging path."""
     test_full_probability_distribution()
     test_topk_contract_and_bounds()
     test_renormalized_weights_match_selected_probability()
@@ -265,14 +265,14 @@ except NotImplementedError:
 
 🛑 **STOP HERE** 🛑
 
-请先独立完成 TODO 1–4 并通过测试，再展开参考代码与解析。
-## 参考代码与解析
+Please complete TODO 1–4 independently and pass the tests, then expand the reference code and explanation.
+## Reference Code and Explanation
 
-### 代码
+### Code
 
 ```python
 class TopKRouter(nn.Module):
-    """将每个 token 路由到少数专家，并保留完整概率用于批次统计。"""
+    """Route each token to a few experts and retain the full probabilities for batch statistics."""
 
     def __init__(self, hidden_size: int, num_experts: int, top_k: int):
         super().__init__()
@@ -283,7 +283,7 @@ class TopKRouter(nn.Module):
         self.gate = nn.Linear(hidden_size, num_experts, bias=False)
 
     def forward(self, hidden_states: torch.Tensor):
-        """返回完整概率、Top-K 重归一化权重和选中专家索引。"""
+        """Return the full probabilities, the Top-K renormalized weights, and the selected expert indices."""
         if hidden_states.ndim != 3:
             raise ValueError('hidden_states 必须是 [batch, seq_len, hidden_size]')
         _, _, hidden_size = hidden_states.shape
@@ -291,20 +291,20 @@ class TopKRouter(nn.Module):
         router_logits = self.gate(flat_hidden_states)
 
         # ==========================================
-        # TODO 1：计算全部专家的路由概率。
+        # TODO 1: Compute the routing probabilities for all experts.
         # ==========================================
-        # routing_probs = ???  # 在 expert 维度归一化，并用 FP32 保存统计口径
+        # routing_probs = ???  # normalize along the expert dimension and keep the statistics in FP32
         routing_probs = F.softmax(router_logits.float(), dim=-1)
 
         # ==========================================
-        # TODO 2：选择每个 token 的 Top-K 专家。
+        # TODO 2: Select the Top-K experts for each token.
         # ==========================================
         # routing_weights = ???
         # selected_experts = ???
         routing_weights, selected_experts = torch.topk(routing_probs, self.top_k, dim=-1)
 
         # ==========================================
-        # TODO 3：让每个 token 的保留权重重新和为 1。
+        # TODO 3: Make the retained weights of each token sum to 1 again.
         # ==========================================
         # routing_weights = ???
         routing_weights = routing_weights / routing_weights.sum(dim=-1, keepdim=True)
@@ -314,7 +314,7 @@ class TopKRouter(nn.Module):
 def build_capacity_plan(
     selected_experts: torch.Tensor, num_experts: int, capacity: int
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    """返回分配接受掩码、专家负载与各专家 overflow 数。"""
+    """Return the assignment acceptance mask, the expert load, and the overflow count for each expert."""
     if selected_experts.ndim != 2 or selected_experts.dtype != torch.long:
         raise ValueError('selected_experts 必须是二维 torch.long 张量')
     if num_experts <= 0 or capacity <= 0:
@@ -326,7 +326,7 @@ def build_capacity_plan(
     accepted_mask = torch.zeros_like(selected_experts, dtype=torch.bool)
     for expert_idx in range(num_experts):
         # ==========================================
-        # TODO 4：找到当前专家的分配位置，并截取容量范围内的分配。
+        # TODO 4: Find the assignment positions of the current expert and keep the assignments within capacity.
         # ==========================================
         # expert_positions = ???
         # accepted_positions = ???
@@ -339,7 +339,7 @@ def build_capacity_plan(
 
 
 class SparseMoEBlock(nn.Module):
-    """用 Top-K Router 的结果按专家聚合 token 更新。"""
+    """Aggregate token updates by expert using the results of the Top-K Router."""
 
     def __init__(self, hidden_size: int, num_experts: int, top_k: int):
         super().__init__()
@@ -349,7 +349,7 @@ class SparseMoEBlock(nn.Module):
         )
 
     def forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
-        """返回与输入同形状的稀疏专家聚合结果。"""
+        """Return the sparse expert aggregation result with the same shape as the input."""
         batch_size, seq_len, hidden_size = hidden_states.shape
         _, routing_weights, selected_experts = self.router(hidden_states)
         flat_hidden_states = hidden_states.reshape(-1, hidden_size)
@@ -364,34 +364,34 @@ class SparseMoEBlock(nn.Module):
         return final_hidden_states.reshape(batch_size, seq_len, hidden_size)
 ```
 
-### 解析
+### Explanation
 
-#### TODO 1：保留完整专家概率
+#### TODO 1: Retain the full expert probabilities
 
-- 判断依据：每个 token 在专家维的概率和必须为 1，且统计使用 FP32。
-- 实现动作：对路由分数做专家维 Softmax；`test_full_probability_distribution` 检查形状、精度和归一化。
+- Criterion: the probabilities of each token along the expert dimension must sum to 1, and the statistics use FP32.
+- Implementation action: apply a Softmax along the expert dimension to the routing scores; `test_full_probability_distribution` checks the shape, precision, and normalization.
 
-#### TODO 2：选择 Top-K 专家
+#### TODO 2: Select the Top-K experts
 
-- 判断依据：每个 token 恰好选择 K 个不同且合法的专家。
-- 实现动作：同时取得选中概率与专家索引；`test_topk_contract_and_bounds` 检查数量、范围和去重。
+- Criterion: each token selects exactly K distinct and valid experts.
+- Implementation action: obtain the selected probabilities and the expert indices at the same time; `test_topk_contract_and_bounds` checks the count, range, and deduplication.
 
-#### TODO 3：重归一化稀疏权重
+#### TODO 3: Renormalize the sparse weights
 
-- 判断依据：截取后的 K 个权重必须重新和为 1。
-- 实现动作：用选中概率之和归一化；`test_renormalized_weights_match_selected_probability` 核对数值。
+- Criterion: the K truncated weights must sum to 1 again.
+- Implementation action: normalize by the sum of the selected probabilities; `test_renormalized_weights_match_selected_probability` checks the values.
 
-#### TODO 4：建立容量接纳计划
+#### TODO 4: Build the capacity acceptance plan
 
-- 判断依据：每个专家最多接纳 `capacity` 个分配，需求、接纳与溢出必须可分别核对。
-- 实现动作：按稳定顺序截取当前专家的位置；`test_capacity_plan_tracks_acceptance_and_overflow` 检查接纳掩码和溢出计数。
+- Criterion: each expert accepts at most `capacity` assignments, and demand, acceptance, and overflow must be checkable separately.
+- Implementation action: truncate the positions of the current expert in a stable order; `test_capacity_plan_tracks_acceptance_and_overflow` checks the acceptance mask and the overflow count.
 
-## 相关阅读
+## Related Reading
 
-完成 Top-K 路由后，可从代表性模型确认路由器的实现，再沿着负载均衡和专家并行观察 token 去向如何转化为系统代价。
+After completing Top-K routing, you can confirm the router implementation from representative models, then follow load balancing and expert parallelism to observe how token destinations turn into system cost.
 
-- [Switch Transformers 原论文](https://arxiv.org/abs/2101.03961)
-- [Mixtral 模型实现说明](https://huggingface.co/docs/transformers/main/en/model_doc/mixtral)
-- [07. MoE 负载均衡损失](../02_PyTorch_Algorithms/07_MoE_Load_Balancing_Loss.md)
-- [80. MoE 专家并行基准](../02_PyTorch_Algorithms/80_MoE_Expert_Parallel_Benchmark.md)
-- [P1: 通信拓扑与分布式基石](../01_Hardware_Math_and_Systems/05_Communication_Topologies.md)
+- [Switch Transformers original paper](https://arxiv.org/abs/2101.03961)
+- [Mixtral model implementation documentation](https://huggingface.co/docs/transformers/main/en/model_doc/mixtral)
+- [07. MoE Load Balancing Loss](../02_PyTorch_Algorithms/07_MoE_Load_Balancing_Loss.md)
+- [80. MoE Expert Parallel Benchmark](../02_PyTorch_Algorithms/80_MoE_Expert_Parallel_Benchmark.md)
+- [P1: Communication Topologies and Distributed Foundations](../01_Hardware_Math_and_Systems/05_Communication_Topologies.md)

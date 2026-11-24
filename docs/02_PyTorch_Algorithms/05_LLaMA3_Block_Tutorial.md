@@ -1,6 +1,6 @@
 # 05. LLaMA3 Block Tutorial | LLaMA3 Block 教程
 
-**难度：** Medium | **环境：** [CPU 主线](#runtime-environment) | **标签：** `模型结构`, `Transformer`, `LLaMA Block` | **目标人群：** 熟悉注意力与前馈网络的学习者
+**Difficulty:** Medium | **Environment:** [CPU mainline](#runtime-environment) | **Tags:** `model structure`, `Transformer`, `LLaMA Block` | **Audience:** learners familiar with attention and feed-forward networks
 
 > 🚀 **云端运行环境**
 >
@@ -12,81 +12,81 @@
 
 ---
 
-## 本节导读
+## Section Guide
 
-前面的 RMSNorm、SwiGLU、RoPE 和 GQA 分别处理尺度、非线性、位置和上下文；进入模型结构后，它们需要在同一个解码器层中协同工作。理解这个组合顺序，才能读懂现代仅解码器模型如何逐层更新主状态。
+The preceding RMSNorm, SwiGLU, RoPE, and GQA handle scale, nonlinearity, position, and context respectively; once we move into model structure, they must work together in the same decoder layer. Only by understanding this combination order can you read how modern decoder-only models update the main state layer by layer.
 
-本节沿着 LLaMA 类解码器层跟踪组件的组合顺序：两次前置归一化（Pre-Norm）、两条变换分支和两次残差更新。学习后应能沿着“主状态 → 注意力更新 → MLP 更新”追踪每一步的输入、输出与形状，并判断改动某个组件会影响哪条路径。
+This section tracks the component combination order along a LLaMA-style decoder layer: two pre-normalizations (Pre-Norm), two transformation branches, and two residual updates. After studying it, you should be able to trace the input, output, and shape of each step along "main state → attention update → MLP update", and judge which path a change to a component would affect.
 
-**关键词：** `LLaMA3`, `Transformer Block`, `Decoder Layer`
+**Keywords:** `LLaMA3`, `Transformer Block`, `Decoder Layer`
 
 ---
 <a id="runtime-environment"></a>
 
-## 运行环境
+## Runtime Environment
 
-基础练习使用 [BASE-CPU](../guide.md#base-cpu)，不需要 GPU。
+The basic exercises use [BASE-CPU](../guide.md#base-cpu) and do not require a GPU.
 
-## 前置阅读
+## Prerequisite Reading
 
-进入本节前，先能指出 RMSNorm、RoPE、GQA 和 SwiGLU 在解码器层中分别承担什么作用，再把它们按执行顺序组合起来。
+Before entering this section, first be able to point out what role RMSNorm, RoPE, GQA, and SwiGLU each play in the decoder layer, then combine them in execution order.
 
-- [01. RMSNorm Tutorial | RMSNorm 教程](../02_PyTorch_Algorithms/01_RMSNorm_Tutorial.md)
-- [02. SwiGLU Activation | SwiGLU 激活](../02_PyTorch_Algorithms/02_SwiGLU_Activation.md)
-- [04. Attention MHA GQA | 多头注意力](../02_PyTorch_Algorithms/04_Attention_MHA_GQA.md)
+- [01. RMSNorm Tutorial](../02_PyTorch_Algorithms/01_RMSNorm_Tutorial.md)
+- [02. SwiGLU Activation](../02_PyTorch_Algorithms/02_SwiGLU_Activation.md)
+- [04. Attention MHA GQA](../02_PyTorch_Algorithms/04_Attention_MHA_GQA.md)
 
 
 ---
-## Step 1：解码器块的组成、状态流与层堆叠
+## Step 1: Composition, state flow, and layer stacking of the decoder block
 
-主状态是每个词元当前的隐藏向量；残差流是它在各层间持续传递并接收增量的路径。仅解码器模型先把 token（词元）转成主状态，再让多个解码器块依次更新同一条残差流。单个块包含两类变换：注意力在 token 之间交换信息，前馈网络（MLP）在每个 token 内重组通道；归一化控制子层输入尺度，残差连接保留主状态并接收增量更新。
+The main state is the current hidden vector of each token; the residual stream is the path along which it is continuously passed between layers and receives increments. A decoder-only model first converts a token into the main state, then lets multiple decoder blocks update the same residual stream in sequence. A single block contains two kinds of transformations: attention exchanges information between tokens, and the feed-forward network (MLP) reorganizes channels within each token; normalization controls the input scale of the sublayers, and the residual connection preserves the main state and receives incremental updates.
 
-| 组件 | 读取什么 | 写回什么 | 跨多个块的意义 |
+| Component | What it reads | What it writes back | Significance across multiple blocks |
 |---|---|---|---|
-| 前置归一化 | 当前主状态 | 尺度受控的子层输入 | 防止每层直接接收失控尺度 |
-| 注意力 | 当前 token 与可见上下文 | 上下文更新量 | 逐层扩大和重组 token 间信息 |
-| MLP / SwiGLU | 单个 token 的通道 | 通道更新量 | 增加逐 token 的非线性容量 |
-| 残差主干 | 块输入与两个更新量 | 下一块的主状态 | 为深层网络保留连续的信息与梯度路径 |
+| Pre-normalization | The current main state | Scale-controlled sublayer input | Prevents each layer from directly receiving an uncontrolled scale |
+| Attention | The current token and the visible context | Context update | Expands and reorganizes information between tokens layer by layer |
+| MLP / SwiGLU | The channels of a single token | Channel update | Adds per-token nonlinear capacity |
+| Residual backbone | The block input and the two updates | The main state for the next block | Preserves a continuous information and gradient path for deep networks |
 
-![LLaMA3 Decoder Block 与多层残差主干](../public/02_PyTorch_Algorithms/05_llama_block.svg)
+![LLaMA3 Decoder Block and the multi-layer residual backbone](../public/02_PyTorch_Algorithms/05_llama_block.svg)
 
-## Step 2：两次前置归一化残差更新
+## Step 2: The two pre-normalization residual updates
 
-设块输入 $h$ 的形状为 $[B,S,C]$，其中 $B$ 是批量大小、$S$ 是词元数、$C$ 是隐藏宽度；$h'$ 是第一次残差更新后的状态，$h_{next}$ 是块输出。一个块依次执行两次“归一化 → 子层变换 → 残差相加”。注意力和 MLP 解决的问题不同，因此不能把两条更新合并成一次无序求和；第二次前置归一化必须读取已经包含注意力更新的状态。
+Let the block input $h$ have shape $[B,S,C]$, where $B$ is the batch size, $S$ is the number of tokens, and $C$ is the hidden width; $h'$ is the state after the first residual update, and $h_{next}$ is the block output. A block performs "normalization → sublayer transformation → residual addition" twice in sequence. Attention and the MLP solve different problems, so the two updates cannot be merged into one unordered sum; the second pre-normalization must read the state that already includes the attention update.
 
 $$
 h' = h + \operatorname{Attention}(\operatorname{Norm}_1(h)),\qquad
 h_{next}=h' + \operatorname{MLP}(\operatorname{Norm}_2(h')).
 $$
 
-| 路径 | 输入状态 | 更新来源 | 需要保持的不变量 |
+| Path | Input state | Update source | Invariant that must be preserved |
 |---|---|---|---|
-| 注意力更新 | `h` | token 间上下文 | 输出形状与 `h` 一致 |
-| MLP 更新 | `h'` | token 内通道变换 | 必须读取第一次残差后的状态 |
-| 块输出 | 两次残差后的状态 | 主干与增量共同构成 | 可直接作为下一块输入 |
+| Attention update | `h` | Context between tokens | The output shape matches `h` |
+| MLP update | `h'` | Channel transformation within a token | Must read the state after the first residual |
+| Block output | The state after both residuals | Composed of the backbone and the increments | Can be used directly as input to the next block |
 
-![两次 Pre-Norm 残差更新](../public/02_PyTorch_Algorithms/05_prenorm_residual_updates.svg)
+![The two Pre-Norm residual updates](../public/02_PyTorch_Algorithms/05_prenorm_residual_updates.svg)
 
-## Step 3：组件替换如何保持输入输出与残差接口
+## Step 3: How component replacement preserves the input/output and residual interfaces
 
-多头注意力（MHA）、分组查询注意力（GQA）和潜在注意力（MLA）采用不同的头组织或历史状态表示；混合专家（MoE）则按词元选择前馈分支。架构演进经常替换注意力、归一化或 MLP，但块外部仍要维持主状态的形状、数据类型和残差接口。局部组件能够产生同形状输出，只说明接口可连接；深度增加还会放大初始化、残差尺度、归一化位置和梯度传播之间的相互作用。
+Multi-head attention (MHA), grouped-query attention (GQA), and latent attention (MLA) use different head organizations or historical state representations; mixture of experts (MoE) instead selects feed-forward branches per token. Architecture evolution frequently replaces attention, normalization, or the MLP, but outside the block the shape, data type, and residual interface of the main state must still be maintained. A local component being able to produce a same-shaped output only shows that the interface can be connected; increasing depth also amplifies the interactions among initialization, residual scale, normalization placement, and gradient propagation.
 
-| 结构改动 | 块内必须保持 | 堆叠后需要观察 |
+| Structural change | What must be preserved inside the block | What to observe after stacking |
 |---|---|---|
-| MHA → GQA / MLA | 注意力输出仍回到隐藏宽度 | 状态容量、质量和执行后端路径 |
-| 稠密 MLP → MoE | token 输出仍回到原位置与通道 | 路由集中、容量溢出与通信 |
-| LayerNorm → RMSNorm | 归一化输入输出形状不变 | 激活尺度、梯度尺度与收敛 |
-| 残差缩放或初始化变化 | 两次更新顺序不变 | 深层激活增长、梯度衰减或爆炸 |
+| MHA → GQA / MLA | The attention output still returns to the hidden width | State capacity, quality, and execution backend path |
+| Dense MLP → MoE | The token output still returns to the original position and channel | Routing concentration, capacity overflow, and communication |
+| LayerNorm → RMSNorm | The normalized input and output shapes are unchanged | Activation scale, gradient scale, and convergence |
+| Residual scaling or initialization changes | The order of the two updates is unchanged | Deep activation growth, gradient decay, or explosion |
 
-## Step 4：代码设计与解码器块组装
+## Step 4: Code design and decoder block assembly
 
-本题用 `StructureNormStub` 的逐通道缩放和 `AttentionUpdateStub` 的线性映射作为结构替身，分别提供同形状输出；它们不是 RMSNorm 或真实注意力。SwiGLU 保留门控前馈计算。题目关注解码器块的组合责任：依次写回两次残差更新，并让多个块顺序更新同一条主状态。
+This problem uses the per-channel scaling of `StructureNormStub` and the linear mapping of `AttentionUpdateStub` as structural stand-ins, each providing a same-shaped output; they are not RMSNorm or real attention. SwiGLU retains the gated feed-forward computation. The problem focuses on the composition responsibilities of the decoder block: write back the two residual updates in sequence, and let multiple blocks update the same main state in order.
 
-| TODO / 函数 | 学习者完成的机制 | 必须满足的约束 | 测试证据 |
+| TODO / Function | Mechanism the learner completes | Constraint that must be satisfied | Test evidence |
 |---|---|---|---|
-| TODO 1 · `LlamaDecoderLayer.forward` | 写回注意力残差更新 | 先前置归一化，再把上下文增量加回主状态 | MLP 接收第一次更新后的状态 |
-| TODO 2 · `LlamaDecoderLayer.forward` | 写回 MLP 残差更新 | 必须读取第一次更新后的状态 | 输出形状、调用顺序与梯度连通性正确 |
-| TODO 3 · `DecoderStack.forward` | 让多个块顺序更新主状态 | 后一层读取前一层输出，不得并行覆盖 | 固定增量按层累积，最终形状不变 |
+| TODO 1 · `LlamaDecoderLayer.forward` | Write back the attention residual update | Normalize first, then add the context increment back to the main state | The MLP receives the state after the first update |
+| TODO 2 · `LlamaDecoderLayer.forward` | Write back the MLP residual update | Must read the state after the first update | Output shape, call order, and gradient connectivity are correct |
+| TODO 3 · `DecoderStack.forward` | Let multiple blocks update the main state in order | The later layer reads the output of the previous layer and must not overwrite it in parallel | Constant increments accumulate layer by layer, and the final shape is unchanged |
 
 ```python
 import torch
@@ -97,10 +97,10 @@ import torch.nn.functional as F
 
 ```python
 class StructureNormStub(nn.Module):
-    """记录 Pre-Norm 调用位置的结构替身。
+    """Structural stand-in that records where Pre-Norm is called.
 
-    它只保留形状与可训练缩放接口，不实现 RMSNorm 的均方根统计；
-    RMSNorm 的数值机制由第 01 节验证。
+    It keeps only the shape and a trainable scaling interface, and does not implement RMSNorm's root-mean-square statistics;
+    the numerical mechanism of RMSNorm is verified in section 01.
     """
 
     def __init__(self, dim: int):
@@ -114,9 +114,9 @@ class StructureNormStub(nn.Module):
 
 
 class AttentionUpdateStub(nn.Module):
-    """产生同形状的上下文更新，用于验证 Block 组装。
+    """Produce a same-shaped context update, used to verify Block assembly.
 
-    不实现 causal mask、RoPE、MHA 或 GQA；这些机制分别由第 03、04 节验证。
+    Does not implement the causal mask, RoPE, MHA, or GQA; those mechanisms are verified in sections 03 and 04 respectively.
     """
 
     def __init__(self, dim: int):
@@ -130,7 +130,7 @@ class AttentionUpdateStub(nn.Module):
 
 
 class LlamaMLP(nn.Module):
-    """作为固定依赖提供最小 SwiGLU 通道更新。"""
+    """Provide a minimal SwiGLU channel update as a fixed dependency."""
 
     def __init__(self, hidden_size: int, intermediate_size: int):
         super().__init__()
@@ -145,7 +145,7 @@ class LlamaMLP(nn.Module):
 
 
 class LlamaDecoderLayer(nn.Module):
-    """组装最小 Pre-Norm Decoder Block，验证两次残差更新顺序。"""
+    """Assemble a minimal Pre-Norm Decoder Block to verify the order of the two residual updates."""
 
     def __init__(self, hidden_size: int, intermediate_size: int):
         super().__init__()
@@ -155,28 +155,28 @@ class LlamaDecoderLayer(nn.Module):
         self.mlp = LlamaMLP(hidden_size, intermediate_size)
 
     def forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
-        """返回与输入同形状的 Decoder Block 输出。
+        """Return a Decoder Block output with the same shape as the input.
 
         Args:
-            hidden_states: `[batch, seq_len, hidden_size]` 的主状态。
+            hidden_states: The main state of shape `[batch, seq_len, hidden_size]`.
         """
         # ==========================================
-        # TODO 1：写回 Attention 残差更新。
+        # TODO 1: Write back the Attention residual update.
         # ==========================================
-        # attention_delta = ???  # 归一化后产生的同形状上下文更新
-        # hidden_states = ???     # 原主状态加上上下文更新
+        # attention_delta = ???  # a same-shaped context update produced after normalization
+        # hidden_states = ???     # the original main state plus the context update
         raise NotImplementedError("请先完成 TODO 1：Attention 残差更新。")
 
         # ==========================================
-        # TODO 2：写回 MLP 残差更新。
+        # TODO 2: Write back the MLP residual update.
         # ==========================================
-        # mlp_delta = ???       # 基于第一次更新后的状态产生通道更新
-        # hidden_states = ???   # 当前主状态加上通道更新
+        # mlp_delta = ???       # produce a channel update based on the state after the first update
+        # hidden_states = ???   # the current main state plus the channel update
         # return ???
 
 
 class DecoderStack(nn.Module):
-    """让多个 Decoder Block 顺序更新同一条隐藏状态。"""
+    """Let multiple Decoder Blocks update the same hidden state in sequence."""
 
     def __init__(self, hidden_size: int, intermediate_size: int, num_layers: int):
         super().__init__()
@@ -187,27 +187,27 @@ class DecoderStack(nn.Module):
         )
 
     def forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
-        """按层顺序返回最终隐藏状态。"""
+        """Return the final hidden state in layer order."""
         # ==========================================
-        # TODO 3：让每层读取上一层的输出。
+        # TODO 3: Make each layer read the output of the previous layer.
         # ==========================================
         # for layer in ???:
-        #     hidden_states = ???  # 当前层读取上一层输出
+        #     hidden_states = ???  # the current layer reads the output of the previous layer
         # return hidden_states
         raise NotImplementedError("请先完成 TODO 3：Decoder Block 顺序堆叠。")
 
 ```
 
-## 测试
+## Tests
 
-用记录输入的结构替身核对两次残差的读取顺序，再检查梯度连通性和多层累积。
+Structural stand-ins that record their inputs are used to check the read order of the two residuals, then gradient connectivity and multi-layer accumulation are checked.
 
 ```python
-# 测试设计：分别验证两次残差顺序、梯度连通性与多层堆叠。
+# Test design: verify the order of the two residuals, gradient connectivity, and multi-layer stacking separately.
 
 
 class ConstantUpdate(nn.Module):
-    """为残差顺序测试提供可辨识、同形状的固定更新。"""
+    """Provide an identifiable, same-shaped constant update for the residual order test."""
 
     def __init__(self, value: float):
         super().__init__()
@@ -220,7 +220,7 @@ class ConstantUpdate(nn.Module):
 
 
 def test_residual_update_order():
-    """验证 MLP 读取 Attention 更新后的状态，并按顺序累加两次更新。"""
+    """Verify that the MLP reads the state after the Attention update and that the two updates accumulate in order."""
     layer = LlamaDecoderLayer(hidden_size=4, intermediate_size=6)
     layer.norm_1 = nn.Identity()
     layer.attention_update = ConstantUpdate(2.0)
@@ -235,7 +235,7 @@ def test_residual_update_order():
 
 
 def test_block_shape_calls_and_gradients():
-    """验证单个 Block 的形状、组件调用次数和参数梯度。"""
+    """Verify the shape, component call counts, and parameter gradients of a single Block."""
     torch.manual_seed(1)
     layer = LlamaDecoderLayer(hidden_size=8, intermediate_size=12)
     x = torch.randn(2, 3, 8, requires_grad=True)
@@ -248,7 +248,7 @@ def test_block_shape_calls_and_gradients():
 
 
 class AdditiveBlock(nn.Module):
-    """为层堆叠测试提供可辨识的固定增量。"""
+    """Provide an identifiable constant increment for the layer stacking test."""
 
     def __init__(self, value: float):
         super().__init__()
@@ -259,7 +259,7 @@ class AdditiveBlock(nn.Module):
 
 
 def test_decoder_stack_order():
-    """验证多个 Block 的输出按层传递，而不是并行覆盖。"""
+    """Verify that the outputs of multiple Blocks are passed layer by layer rather than overwritten in parallel."""
     stack = DecoderStack(hidden_size=4, intermediate_size=6, num_layers=3)
     stack.layers = nn.ModuleList([AdditiveBlock(1.0), AdditiveBlock(2.0), AdditiveBlock(3.0)])
     x = torch.zeros(1, 2, 4)
@@ -267,7 +267,7 @@ def test_decoder_stack_order():
 
 
 def run_tests():
-    """运行 Decoder Block 组装与层堆叠测试。"""
+    """Run the Decoder Block assembly and layer stacking tests."""
     test_residual_update_order()
     test_block_shape_calls_and_gradients()
     test_decoder_stack_order()
@@ -284,17 +284,17 @@ except NotImplementedError:
 
 🛑 **STOP HERE** 🛑
 
-请先完成题目区并通过测试，再继续查看参考代码与解析。
-## 参考代码与解析
+Please finish the problem area and pass the tests before continuing to the reference code and explanation.
+## Reference Code and Explanation
 
-### 代码
+### Code
 
 ```python
 class StructureNormStub(nn.Module):
-    """记录 Pre-Norm 调用位置的结构替身。
+    """Structural stand-in that records where Pre-Norm is called.
 
-    它只保留形状与可训练缩放接口，不实现 RMSNorm 的均方根统计；
-    RMSNorm 的数值机制由第 01 节验证。
+    It keeps only the shape and a trainable scaling interface, and does not implement RMSNorm's root-mean-square statistics;
+    the numerical mechanism of RMSNorm is verified in section 01.
     """
 
     def __init__(self, dim: int):
@@ -308,9 +308,9 @@ class StructureNormStub(nn.Module):
 
 
 class AttentionUpdateStub(nn.Module):
-    """产生同形状的上下文更新，用于验证 Block 组装。
+    """Produce a same-shaped context update, used to verify Block assembly.
 
-    不实现 causal mask、RoPE、MHA 或 GQA；这些机制分别由第 03、04 节验证。
+    Does not implement the causal mask, RoPE, MHA, or GQA; those mechanisms are verified in sections 03 and 04 respectively.
     """
 
     def __init__(self, dim: int):
@@ -324,24 +324,24 @@ class AttentionUpdateStub(nn.Module):
 
 
 class LlamaMLP(nn.Module):
-    """保留真实 SwiGLU 门控计算的最小 MLP。"""
+    """A minimal MLP that retains the real SwiGLU gated computation."""
 
     def __init__(self, hidden_size: int, intermediate_size: int):
         super().__init__()
-        # 固定依赖：SwiGLU 的三个无 bias 投影。
+        # Fixed dependency: the three bias-free projections of SwiGLU.
         self.gate_proj = nn.Linear(hidden_size, intermediate_size, bias=False)
         self.up_proj = nn.Linear(hidden_size, intermediate_size, bias=False)
         self.down_proj = nn.Linear(intermediate_size, hidden_size, bias=False)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        # 固定依赖：先计算门控通道更新，再回到 hidden_size。
+        # Fixed dependency: compute the gated channel update first, then return to hidden_size.
         gate = F.silu(self.gate_proj(x))
         up = self.up_proj(x)
         return self.down_proj(gate * up)
 
 
 class LlamaDecoderLayer(nn.Module):
-    """组装最小 Pre-Norm Decoder Block，验证两次残差更新顺序。"""
+    """Assemble a minimal Pre-Norm Decoder Block to verify the order of the two residual updates."""
 
     def __init__(self, hidden_size: int, intermediate_size: int):
         super().__init__()
@@ -351,23 +351,23 @@ class LlamaDecoderLayer(nn.Module):
         self.mlp = LlamaMLP(hidden_size, intermediate_size)
 
     def forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
-        """返回与输入同形状的 Decoder Block 输出。
+        """Return a Decoder Block output with the same shape as the input.
 
         Args:
-            hidden_states: `[batch, seq_len, hidden_size]` 的主状态。
+            hidden_states: The main state of shape `[batch, seq_len, hidden_size]`.
         """
-        # TODO 1：先计算 Attention 更新，并将其写回原始 hidden_states。
+        # TODO 1: Compute the Attention update first, and write it back to the original hidden_states.
         attention_delta = self.attention_update(self.norm_1(hidden_states))
         hidden_states = hidden_states + attention_delta
 
-        # TODO 2：基于第一次更新后的 hidden_states 计算 MLP 更新并写回。
+        # TODO 2: Compute the MLP update based on hidden_states after the first update, and write it back.
         mlp_delta = self.mlp(self.norm_2(hidden_states))
         hidden_states = hidden_states + mlp_delta
         return hidden_states
 
 
 class DecoderStack(nn.Module):
-    """让多个 Decoder Block 顺序更新同一条隐藏状态。"""
+    """Let multiple Decoder Blocks update the same hidden state in sequence."""
 
     def __init__(self, hidden_size: int, intermediate_size: int, num_layers: int):
         super().__init__()
@@ -378,56 +378,56 @@ class DecoderStack(nn.Module):
         )
 
     def forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
-        """按层顺序返回最终隐藏状态。"""
-        # TODO 3：让每层读取上一层的输出。
+        """Return the final hidden state in layer order."""
+        # TODO 3: Make each layer read the output of the previous layer.
         for layer in self.layers:
             hidden_states = layer(hidden_states)
         return hidden_states
 
 ```
 
-### 解析
+### Explanation
 
-#### TODO 1：写回注意力残差更新
+#### TODO 1: Write back the attention residual update
 
-- 上下文分支读取归一化后的输入，但更新必须加回原始主状态。
-- 生成同形状注意力增量并完成第一次相加；顺序测试记录 MLP 实际看到的输入。
+- The context branch reads the normalized input, but the update must be added back to the original main state.
+- Generate a same-shaped attention increment and complete the first addition; the order test records the input that the MLP actually sees.
 
-#### TODO 2：写回 MLP 残差更新
+#### TODO 2: Write back the MLP residual update
 
-- 第二次前置归一化必须读取已包含注意力更新的中间状态。
-- 生成通道增量并完成第二次相加；测试核对输出形状、调用次数和梯度连通性。
+- The second pre-normalization must read the intermediate state that already includes the attention update.
+- Generate a channel increment and complete the second addition; the tests check the output shape, call counts, and gradient connectivity.
 
-#### TODO 3：顺序堆叠多个块
+#### TODO 3: Stack multiple blocks in sequence
 
-- 第 $l+1$ 层的输入必须是第 $l$ 层的完整输出。
-- 逐层覆盖当前隐藏状态；固定增量测试检查所有层按顺序累积。
-## 可选 CPU 延伸：把一个块接到最小语言模型
+- The input of layer $l+1$ must be the complete output of layer $l$.
+- Overwrite the current hidden state layer by layer; the constant increment test checks that all layers accumulate in order.
+## Optional CPU Extension: Connect one block to a minimal language model
 
-词元编号先经嵌入层（Embedding）变成隐藏向量，经过解码器块后，语言模型输出层（LM Head）为词表中每个词元生成分数（logits），再与目标词元计算损失（loss）。下面用随机权重在 CPU 上检查这条数据流和梯度是否连通。
+Token ids first become hidden vectors through the embedding layer (Embedding); after passing through the decoder block, the language model output layer (LM Head) produces a score (logits) for each token in the vocabulary, which is then used to compute the loss with the target token. Below, random weights are used on the CPU to check whether this dataflow and the gradients are connected.
 
 ```python
 from typing import Optional
 class TinyLlamaLM(nn.Module):
     """
-        最小 LLaMA 语言模型，仅用于验证 DecoderLayer 结构正确性。
+        Minimal LLaMA language model, used only to verify the structural correctness of DecoderLayer.
 
-        结构：Embedding → 1 × DecoderLayer → LM Head
-        注意：此实现仅为教学验证用途，非生产级模型。
+        Structure: Embedding → 1 × DecoderLayer → LM Head
+        Note: this implementation is for teaching verification only and is not a production-grade model.
     """
     def __init__(self, vocab_size: int, hidden_size: int, intermediate_size: int):
         super().__init__()
-        # 最小 LM 只保留三层：Embedding -> Decoder Layer -> LM Head
+        # The minimal LM keeps only three layers: Embedding -> Decoder Layer -> LM Head
         self.embed_tokens = nn.Embedding(vocab_size, hidden_size)
         self.decoder = LlamaDecoderLayer(hidden_size, intermediate_size)
         self.lm_head = nn.Linear(hidden_size, vocab_size, bias=False)
 
     def forward(self, input_ids: torch.Tensor) -> torch.Tensor:
-        # 1) 把 token id 映射成 hidden states
+        # 1) Map token ids to hidden states
         hidden_states = self.embed_tokens(input_ids)
-        # 2) 经过前面已经组装好的 LLaMA-3 Decoder Layer
+        # 2) Pass through the LLaMA-3 Decoder Layer assembled earlier
         hidden_states = self.decoder(hidden_states)
-        # 3) 投影到词表维度，得到 next-token logits
+        # 3) Project to the vocabulary dimension to obtain next-token logits
         logits = self.lm_head(hidden_states)
         return logits
 
@@ -439,57 +439,57 @@ def build_toy_batch(
     device: torch.device = None,
     ):
     """
-    构造一个 toy batch，用于最小训练闭环验证。
+    Build a toy batch for minimal training-loop verification.
 
     Args:
-        batch_size: 批次大小
-        seq_len: 序列长度
-        vocab_size: 词表大小，生成的 token id 在 [0, vocab_size-1] 范围内
-        device: 张量所在设备
+        batch_size: Batch size
+        seq_len: Sequence length
+        vocab_size: Vocabulary size; the generated token ids fall within [0, vocab_size-1]
+        device: Device where the tensors reside
 
     Returns:
         input_ids: [batch_size, seq_len]
         labels: [batch_size, seq_len]
     """
-    # 一个极小的 next-token toy batch，用来演示最小训练闭环。
-    # input_ids 是模型输入
+    # A tiny next-token toy batch used to demonstrate the minimal training loop.
+    # input_ids are the model inputs
     input_ids = torch.randint(0, vocab_size, (batch_size, seq_len), device=device)
-    # labels 是 input_ids 的简单右移版本
+    # labels are a simple right-shifted version of input_ids
     labels = torch.roll(input_ids, shifts=-1, dims=1)
-    # 将最后一个位置的标签设为 0（避免越界，实际训练中会 mask 掉）
+    # Set the label at the last position to 0 (to avoid out-of-range; real training would mask it out)
     labels[:, -1] = 0
     return input_ids, labels
 
 
 def train_one_step(
-    model: nn.Module,
+    model: nn.Module, 
     batch: tuple[torch.Tensor, torch.Tensor],
     optimizer: torch.optim.Optimizer,
     )-> tuple[torch.Tensor, torch.Tensor]:
     """
-    执行一步训练。
+    Perform one training step.
 
     Args:
-        model: 要训练的模型
+        model: The model to train
         batch: (input_ids, labels)
-        optimizer: 优化器
+        optimizer: The optimizer
 
     Returns:
-        loss: 当前步的 loss
-        logits: 模型输出 logits
+        loss: The loss of the current step
+        logits: The model output logits
     """
     input_ids, labels = batch
-    # 前向：得到每个位置上的 next-token logits
+    # Forward: obtain the next-token logits at each position
     logits = model(input_ids)
 
-    # 预测 t+1 token（因果语言建模）
+    # Predict the t+1 token (causal language modeling)
     shift_logits = logits[:, :-1].reshape(-1, logits.size(-1))
     shift_labels = labels[:, 1:].reshape(-1)
 
-    # 只保留 next-token 监督关系：预测 t+1 的 token
+    # Keep only the next-token supervision relation: predict the token at t+1
     loss = F.cross_entropy(shift_logits, shift_labels)
 
-    # 标准训练三连：清梯度 -> 反传 -> 更新参数
+    # The standard three training steps: clear gradients -> backward pass -> update parameters
     optimizer.zero_grad()
     loss.backward()
     optimizer.step()
@@ -507,17 +507,17 @@ def run_minimal_validation(
     device: Optional[torch.device] = None,
 ) -> None:
     """
-    运行最小训练闭环验证。
+    Run the minimal training-loop verification.
 
     Args:
-        vocab_size: 词表大小
-        hidden_size: 隐藏层维度
-        intermediate_size: SwiGLU 中间层维度
-        batch_size: 批次大小
-        seq_len: 序列长度
-        num_steps: 训练步数
-        lr: 学习率
-        device: 张量所在设备
+        vocab_size: Vocabulary size
+        hidden_size: Hidden layer dimension
+        intermediate_size: SwiGLU intermediate layer dimension
+        batch_size: Batch size
+        seq_len: Sequence length
+        num_steps: Number of training steps
+        lr: Learning rate
+        device: Device where the tensors reside
     """
     print("=== 最小训练闭环验证 ===")
     print(f"配置: vocab_size={vocab_size}, hidden_size={hidden_size}, "
@@ -538,12 +538,12 @@ def run_minimal_validation(
         if step % 2 == 0 or step == num_steps - 1:
             print(f"  Step {step+1:2d}: loss = {loss.item():.6f}")
 
-    # 验证
+    # Verification
     assert logits.shape == (batch_size, seq_len, vocab_size), \
         f"Expected logits shape {(batch_size, seq_len, vocab_size)}, got {logits.shape}"
     assert torch.isfinite(loss), f"Loss is not finite: {loss.item()}"
 
-    # 验证 loss 在下降
+    # Verify that the loss is decreasing
     if losses[0] > losses[-1]:
         print(f"✅ Loss 下降: {losses[0]:.6f} → {losses[-1]:.6f}")
     else:
@@ -552,16 +552,17 @@ def run_minimal_validation(
     print("✅ 最小数据逻辑与训练循环通过\n")
 
 if __name__ == "__main__":
-    # 运行验证
+    # Run verification
     run_minimal_validation()
+
 ```
 
-## 相关阅读
+## Related Reading
 
-完成最小块组装后，可先对照真实模型实现，再沿着残差主路径与 MoE 扩展理解哪些组件会被替换、哪些接口保持不变。
+After completing the minimal block assembly, you can first compare with a real model implementation, then follow the residual main path and MoE extensions to understand which components get replaced and which interfaces stay unchanged.
 
-- [Transformers 中的 LLaMA 模型实现](https://github.com/huggingface/transformers/blob/main/src/transformers/models/llama/modeling_llama.py)
-- [LLaMA 原论文：LLaMA](https://arxiv.org/abs/2302.13971)
-- [Block 与残差路径：架构专题](../topic_discussion/llm_architecture_evolution/06_block_residual_path.md)
-- [06. MoE 路由器](../02_PyTorch_Algorithms/06_MoE_Router.md)
-- [08. 架构技巧](../02_PyTorch_Algorithms/08_Architecture_Tricks.md)
+- [LLaMA model implementation in Transformers](https://github.com/huggingface/transformers/blob/main/src/transformers/models/llama/modeling_llama.py)
+- [LLaMA original paper: LLaMA](https://arxiv.org/abs/2302.13971)
+- [Block and residual path: architecture topic](../topic_discussion/llm_architecture_evolution/06_block_residual_path.md)
+- [06. MoE Router](../02_PyTorch_Algorithms/06_MoE_Router.md)
+- [08. Architecture Tricks](../02_PyTorch_Algorithms/08_Architecture_Tricks.md)

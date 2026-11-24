@@ -1,6 +1,6 @@
 # 02. SwiGLU Activation | SwiGLU 激活
 
-**难度：** Easy | **环境：** CPU-first | **标签：** `基础实现`, `激活函数`, `SwiGLU` | **目标人群：** 基础实现学习者
+**Difficulty:** Easy | **Environment:** CPU-first | **Tags:** `basic implementation`, `activation function`, `SwiGLU` | **Audience:** learners of basic implementation
 
 > 🚀 **云端运行环境**
 >
@@ -12,64 +12,64 @@
 
 ---
 
-## 本节导读
+## Section Guide
 
-Transformer 的 MLP 不只是把向量升维、过激活函数、再降维这么简单。大模型需要在每个 token 的特征里学会“哪些信息该放大，哪些信息该压住”，普通 ReLU/GELU 的单路激活很难显式表达这种选择过程。
+The MLP of a Transformer is not simply about projecting a vector to a higher dimension, passing it through an activation function, and then projecting it down. Large models need to learn, within the features of each token, "which information should be amplified and which information should be suppressed"; the single-path activation of ordinary ReLU/GELU can hardly express this selection process explicitly.
 
-SwiGLU 用两条并行分支做门控：一条提供候选特征，另一条决定通过多少。本节沿着单路前馈网络、双路门控和容量对齐展开，帮助你判断门控结构改变了什么，以及为什么中间维需要重新分配。
+SwiGLU uses two parallel branches for gating: one provides candidate features, and the other decides how much passes through. This section unfolds along the single-path feed-forward network, dual-path gating, and capacity alignment, helping you judge what the gated structure changes and why the intermediate dimension needs to be reallocated.
 
-**关键词：** `SwiGLU`, `GLU`, `gating`
-
----
-## 前置阅读
-
-**导语：** 先能读出逐元素激活、矩阵投影和归一化的位置，再比较 MLP 的单路激活与 SwiGLU 的双路门控。
-
-- [P0: 05. PyTorch Tensor Fundamentals | PyTorch 张量基础操作](../00_Prerequisites/05_PyTorch_Tensor_Fundamentals.md)
-- [P0: 14. Activation Functions | 激活函数](../00_Prerequisites/14_Activation_Functions.md)
-- [P0: 15. Normalization Techniques | 归一化技术](../00_Prerequisites/15_Normalization_Techniques.md)
+**Keywords:** `SwiGLU`, `GLU`, `gating`
 
 ---
-### Step 1：从单路 FFN 到双路门控
+## Prerequisite Reading
 
-普通 FFN 只有一条非线性变换路径；GLU 增加门控分支，让一组特征控制另一组候选内容；SwiGLU 再把有界的 Sigmoid 门替换为平滑的 SiLU 门，使每个中间特征获得独立的选择强度。
+**Overview:** First be able to read out the positions of the element-wise activation, the matrix projection, and the normalization, then compare the single-path activation of the MLP with the dual-path gating of SwiGLU.
 
-| 结构 | 中间路径 | 选择机制 |
+- [P0: 05. PyTorch Tensor Fundamentals](../00_Prerequisites/05_PyTorch_Tensor_Fundamentals.md)
+- [P0: 14. Activation Functions](../00_Prerequisites/14_Activation_Functions.md)
+- [P0: 15. Normalization Techniques](../00_Prerequisites/15_Normalization_Techniques.md)
+
+---
+### Step 1: From the single-path FFN to dual-path gating
+
+A normal FFN has only one nonlinear transformation path; GLU adds a gating branch, letting one set of features control another set of candidate content; SwiGLU then replaces the bounded Sigmoid gate with a smooth SiLU gate, so that each intermediate feature obtains an independent selection strength.
+
+| Structure | Intermediate path | Selection mechanism |
 | --- | --- | --- |
-| FFN | `up → activation → down` | 所有中间维一起经过同一种激活 |
-| GLU | `content × sigmoid(gate) → down` | Sigmoid 门控制候选特征 |
-| SwiGLU | `up × SiLU(gate) → down` | SiLU 门保留平滑、可学习的选择 |
+| FFN | `up → activation → down` | All intermediate dimensions pass through the same activation together |
+| GLU | `content × sigmoid(gate) → down` | The Sigmoid gate controls the candidate features |
+| SwiGLU | `up × SiLU(gate) → down` | The SiLU gate keeps a smooth, learnable selection |
 
-![SwiGLU 的 gate / up / down 三条线](../public/02_PyTorch_Algorithms/02_swiglu_gate.svg)
-### Step 2：门控容量为什么需要重新对齐
+![The gate / up / down three lines of SwiGLU](../public/02_PyTorch_Algorithms/02_swiglu_gate.svg)
+### Step 2: Why the gated capacity needs to be realigned
 
-SwiGLU 比单路 FFN 多出一条中间分支。如果仍沿用标准 FFN 的中间宽度，参数量与计算量都会明显增加，因此比较两类结构时要先固定容量口径。常见的 $8d/3$ 中间维来自三次映射与标准 FFN 两次映射之间的参数预算平衡。
+SwiGLU has one more intermediate branch than the single-path FFN. If the intermediate width of the standard FFN is still used, both the parameter count and the computation amount increase noticeably, so the capacity basis must be fixed first when comparing the two types of structure. The common $8d/3$ intermediate dimension comes from the parameter budget balance between the three mappings and the two mappings of a standard FFN.
 
-| 结构 | 投影数 | 参数量近似 | 与标准 `4d` FFN 对齐时的中间维 |
+| Structure | Number of projections | Approximate parameter count | Intermediate dimension when aligned with the standard `4d` FFN |
 | --- | ---: | ---: | --- |
-| 标准 FFN | 2 | `2dh` | `h = 4d`，约 `8d²` |
-| SwiGLU | 3 | `3dh` | `h ≈ 8d/3`，约 `8d²` |
+| Standard FFN | 2 | `2dh` | `h = 4d`, about `8d²` |
+| SwiGLU | 3 | `3dh` | `h ≈ 8d/3`, about `8d²` |
 
-![标准 FFN 与 SwiGLU 的容量对齐](../public/02_PyTorch_Algorithms/02_swiglu_capacity.svg)
-### Step 3：门控语义与模型块接口
+![Capacity alignment of the standard FFN and SwiGLU](../public/02_PyTorch_Algorithms/02_swiglu_capacity.svg)
+### Step 3: Gating semantics and the model block interface
 
-SwiGLU 的门控值来自 SiLU，因此它不是限制在 0 到 1 之间的概率，也不是简单的开关。门控分支与候选分支必须在同一个中间特征空间逐元素对应；相乘后的结果再回到模型隐藏维，才能继续进入残差路径。
+The gate values of SwiGLU come from SiLU, so they are not probabilities constrained between 0 and 1, nor a simple switch. The gate branch and the candidate branch must correspond element by element in the same intermediate feature space; the multiplied result then returns to the model hidden dimension before it can continue into the residual path.
 
-| 机制关系 | 必须保持的约束 | 容易误解之处 |
+| Mechanism relationship | Constraint that must be maintained | Easy to misunderstand |
 | --- | --- | --- |
-| 门控值 | 由 SiLU 产生，可为负且不受 1 限制 | 不能解释成概率或二值掩码 |
-| 两条中间分支 | 特征宽度和逐元素位置必须一致 | 不是两组可以任意配对的特征 |
-| MLP 输出 | 恢复为模型隐藏维 | 残差相加与归一化属于模型块的外层关系 |
-### Step 4：代码设计与 SwiGLU MLP 契约
+| Gate value | Produced by SiLU, can be negative, and is not limited to 1 | Cannot be interpreted as a probability or a binary mask |
+| The two intermediate branches | Feature width and element-wise positions must be consistent | Not two sets of features that can be paired arbitrarily |
+| MLP output | Restored to the model hidden dimension | Residual addition and normalization belong to the outer relations of the model block |
+### Step 4: Code design and the SwiGLU MLP contract
 
-题目区依次连接容量推导、硬件倍数对齐、双分支投影和门控回投。固定骨架保留模块接口；学习者补全影响形状与数值结果的四处变量。
+The exercise area connects capacity derivation, hardware multiple alignment, dual-branch projection, and gated projection back in sequence. The fixed skeleton keeps the module interface; the learner fills in the four variables that affect the shape and the numerical results.
 
-| TODO / 函数 | 学习者完成的机制 | 必须满足的约束 | 测试证据 |
+| TODO / Function | Mechanism completed by the learner | Constraint that must be satisfied | Test evidence |
 |---|---|---|---|
-| TODO 1 · `calculate_intermediate_size` | 计算 SwiGLU 理论中间维 | 使用 $8/3 \times hidden\_size$ 的容量关系 | 理论维度符合预期 |
-| TODO 2 · `calculate_intermediate_size` | 将中间维向上对齐到 `multiple_of` | 对齐后不小于理论维度且是指定倍数 | `4096 → 11008` 等配置正确 |
-| TODO 3 · `SwiGLU_MLP.__init__` | 定义融合 gate/up 投影与 down 投影 | 融合投影输出为 `2 × intermediate_size`；均无 bias | 两条分支与回投维度正确 |
-| TODO 4 · `SwiGLU_MLP.forward` | 完成 SiLU 门控、逐元素乘法和回投 | `SiLU(gate) * up` 后投回隐藏维 | 输出形状正确，门控与升维分支都影响输出 |
+| TODO 1 · `calculate_intermediate_size` | Compute the theoretical intermediate dimension of SwiGLU | Use the capacity relation of $8/3 \times hidden\_size$ | The theoretical dimension matches expectations |
+| TODO 2 · `calculate_intermediate_size` | Round the intermediate dimension up to a multiple of `multiple_of` | After alignment it is not smaller than the theoretical dimension and is the specified multiple | Configurations such as `4096 → 11008` are correct |
+| TODO 3 · `SwiGLU_MLP.__init__` | Define the fused gate/up projection and the down projection | The fused projection output is `2 × intermediate_size`; neither has a bias | The two branches and the projection-back dimension are correct |
+| TODO 4 · `SwiGLU_MLP.forward` | Complete the SiLU gating, the element-wise multiplication, and the projection back | After `SiLU(gate) * up`, project back to the hidden dimension | The output shape is correct, and both the gate and the up branch affect the output |
 
 ```python
 import torch
@@ -79,39 +79,39 @@ import torch.nn as nn
 
 ```python
 def calculate_intermediate_size(hidden_size: int, multiple_of: int = 256) -> int:
-    """计算 LLaMA 风格 SwiGLU 的对齐中间维。"""
+    """Compute the aligned intermediate dimension of a LLaMA-style SwiGLU."""
     if hidden_size <= 0 or multiple_of <= 0:
         raise ValueError('hidden_size 和 multiple_of 必须为正数')
     # ==========================================
-    # TODO 1：按 8/3 容量关系计算理论中间维。
+    # TODO 1: Compute the theoretical intermediate dimension by the 8/3 capacity relation.
     # ==========================================
     # theoretical_size = ???
 
     # ==========================================
-    # TODO 2：向上对齐到 multiple_of 的倍数。
+    # TODO 2: Round up to a multiple of multiple_of.
     # ==========================================
     # aligned_size = ???
     raise NotImplementedError('TODO 1/2：请完成中间维推导与对齐')
 
 
 class SwiGLU_MLP(nn.Module):
-    """使用融合 gate/up 投影的 SwiGLU 前馈层。"""
+    """SwiGLU feed-forward layer using a fused gate/up projection."""
 
     def __init__(self, hidden_size: int, intermediate_size: int):
         super().__init__()
         if hidden_size <= 0 or intermediate_size <= 0:
             raise ValueError('hidden_size 和 intermediate_size 必须为正数')
         # ==========================================
-        # TODO 3：构造无 bias 的融合 gate/up 投影和 down 投影。
+        # TODO 3: Construct the bias-free fused gate/up projection and down projection.
         # ==========================================
         # self.gate_up_proj = ???
         # self.down_proj = ???
         raise NotImplementedError('TODO 3：请定义 SwiGLU 投影层')
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """执行 gate/up 切分、SiLU 门控和 down 投影。"""
+        """Perform the gate/up split, the SiLU gating, and the down projection."""
         # ==========================================
-        # TODO 4：完成门控前向。
+        # TODO 4: Complete the gated forward pass.
         # ==========================================
         # gate_up = ???
         # gate, up = ???
@@ -122,10 +122,10 @@ class SwiGLU_MLP(nn.Module):
 
 
 ```python
-# 测试设计：分别验证容量推导、投影契约与门控前向，而非只检查最终形状。
+# Test design: verify capacity derivation, the projection contract, and the gated forward pass separately, rather than checking only the final shape.
 
 def test_swiglu_intermediate_size():
-    """验证理论中间维、倍数对齐和非法输入拒绝。"""
+    """Verify the theoretical intermediate dimension, the multiple alignment, and the rejection of illegal input."""
     assert calculate_intermediate_size(4096, multiple_of=256) == 11008
     assert calculate_intermediate_size(64, multiple_of=16) == 176
     for hidden_size, multiple_of in ((0, 16), (64, 0)):
@@ -137,7 +137,7 @@ def test_swiglu_intermediate_size():
 
 
 def test_swiglu_projection_contract():
-    """验证融合投影与回投影的形状和 bias 契约。"""
+    """Verify the shape and bias contract of the fused projection and the projection back."""
     mlp = SwiGLU_MLP(hidden_size=8, intermediate_size=16)
     assert mlp.gate_up_proj.in_features == 8
     assert mlp.gate_up_proj.out_features == 32
@@ -147,7 +147,7 @@ def test_swiglu_projection_contract():
 
 
 def test_swiglu_gated_forward():
-    """验证门控前向数值、输出形状和梯度连通性。"""
+    """Verify the gated forward values, the output shape, and the gradient connectivity."""
     torch.manual_seed(7)
     mlp = SwiGLU_MLP(hidden_size=4, intermediate_size=6)
     x = torch.randn(2, 3, 4, requires_grad=True)
@@ -161,7 +161,7 @@ def test_swiglu_gated_forward():
 
 
 def run_swiglu_tests():
-    """运行 SwiGLU 的机制测试集合。"""
+    """Run the mechanism test set of SwiGLU."""
     test_swiglu_intermediate_size()
     test_swiglu_projection_contract()
     test_swiglu_gated_forward()
@@ -174,37 +174,37 @@ run_swiglu_tests()
 
 🛑 **STOP HERE** 🛑
 
-请先完成题目区并通过测试，再继续查看参考代码与解析。
-## 参考代码与解析
+First complete the exercise area and pass the tests, then continue to view the reference code and analysis.
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 ```python
 def calculate_intermediate_size(hidden_size: int, multiple_of: int = 256) -> int:
-    """计算 LLaMA 风格 SwiGLU 的对齐中间维。"""
+    """Compute the aligned intermediate dimension of a LLaMA-style SwiGLU."""
     if hidden_size <= 0 or multiple_of <= 0:
         raise ValueError('hidden_size 和 multiple_of 必须为正数')
-    # TODO 1：按 8/3 容量关系计算理论中间维。
+    # TODO 1: Compute the theoretical intermediate dimension by the 8/3 capacity relation.
     theoretical_size = int(hidden_size * 8 / 3)
-    # TODO 2：向上对齐到 multiple_of 的倍数。
+    # TODO 2: Round up to a multiple of multiple_of.
     aligned_size = ((theoretical_size + multiple_of - 1) // multiple_of) * multiple_of
     return aligned_size
 
 
 class SwiGLU_MLP(nn.Module):
-    """使用融合 gate/up 投影的 SwiGLU 前馈层。"""
+    """SwiGLU feed-forward layer using a fused gate/up projection."""
 
     def __init__(self, hidden_size: int, intermediate_size: int):
         super().__init__()
         if hidden_size <= 0 or intermediate_size <= 0:
             raise ValueError('hidden_size 和 intermediate_size 必须为正数')
-        # TODO 3：构造无 bias 的融合 gate/up 投影和 down 投影。
+        # TODO 3: Construct the bias-free fused gate/up projection and down projection.
         self.gate_up_proj = nn.Linear(hidden_size, 2 * intermediate_size, bias=False)
         self.down_proj = nn.Linear(intermediate_size, hidden_size, bias=False)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """执行 gate/up 切分、SiLU 门控和 down 投影。"""
-        # TODO 4：完成门控前向。
+        """Perform the gate/up split, the SiLU gating, and the down projection."""
+        # TODO 4: Complete the gated forward pass.
         gate_up = self.gate_up_proj(x)
         gate, up = torch.chunk(gate_up, 2, dim=-1)
         gated = torch.nn.functional.silu(gate) * up
@@ -212,34 +212,34 @@ class SwiGLU_MLP(nn.Module):
 
 ```
 
-### 解析
+### Analysis
 
-#### TODO 1：推导理论中间维
+#### TODO 1: Derive the theoretical intermediate dimension
 
-- 判断依据：SwiGLU 有 gate、up、down 三个投影，需要在相近参数预算下与标准 `4D` FFN 比较。
-- 实现与证据：按 $8/3 \times hidden\_size$ 得到理论宽度，测试检查已知配置。
+- Basis for judgment: SwiGLU has three projections, gate, up, and down, and needs to be compared with a standard `4D` FFN under a similar parameter budget.
+- Implementation and evidence: the theoretical width is obtained as $8/3 \times hidden\_size$, and the test checks known configurations.
 
-#### TODO 2：执行倍数对齐
+#### TODO 2: Perform the multiple alignment
 
-- 判断依据：对齐值必须不小于理论宽度，并能被 `multiple_of` 整除。
-- 实现与证据：使用向上取整而非四舍五入，测试覆盖常见维度和非法参数。
+- Basis for judgment: the aligned value must not be smaller than the theoretical width and must be divisible by `multiple_of`.
+- Implementation and evidence: rounding up is used instead of rounding to nearest, and the test covers common dimensions and illegal parameters.
 
-#### TODO 3：建立三投影契约
+#### TODO 3: Establish the three-projection contract
 
-- 判断依据：融合投影一次产生等宽的 gate/up 两支，down 投影再回到模型隐藏维。
-- 实现与证据：测试核对输入输出维度及无 bias 约束。
+- Basis for judgment: the fused projection produces the two equal-width gate/up branches at once, and the down projection then returns to the model hidden dimension.
+- Implementation and evidence: the test checks the input and output dimensions and the no-bias constraint.
 
-#### TODO 4：完成门控数据流
+#### TODO 4: Complete the gated data flow
 
-- 判断依据：候选内容必须经过 `SiLU(gate) * up` 选择后才能回投。
-- 实现与证据：测试同时核对参考数值、输出形状和反向梯度。
-## 相关阅读
+- Basis for judgment: the candidate content must be selected by `SiLU(gate) * up` before it can be projected back.
+- Implementation and evidence: the test checks the reference values, the output shape, and the backward gradients at the same time.
+## Related Reading
 
-本节的门控激活可以继续沿两条线阅读：一条是 GLU 家族的原始设计，另一条是 LLaMA 实现中 gate / up / down 三个投影如何落地。
+The gated activation in this section can be read further along two lines: one is the original design of the GLU family, and the other is how the three projections gate / up / down are realized in the LLaMA implementation.
 
-- [GLU 家族原论文：GLU Variants Improve Transformer](https://arxiv.org/abs/2002.05202)
-- [Transformers 中的 LLaMA 模型实现](https://github.com/huggingface/transformers/blob/main/src/transformers/models/llama/modeling_llama.py)
-- [03. RoPE 旋转位置编码](../02_PyTorch_Algorithms/03_RoPE_Tutorial.md)
-- [04. 多头注意力与 GQA](../02_PyTorch_Algorithms/04_Attention_MHA_GQA.md)
-- [P1: Tensor Core 与混合精度](../01_Hardware_Math_and_Systems/12_TensorCore_and_Mixed_Precision.md)
-- [P1: 算子融合导论](../01_Hardware_Math_and_Systems/19_Operator_Fusion_Introduction.md)
+- [GLU family original paper: GLU Variants Improve Transformer](https://arxiv.org/abs/2002.05202)
+- [LLaMA model implementation in Transformers](https://github.com/huggingface/transformers/blob/main/src/transformers/models/llama/modeling_llama.py)
+- [03. RoPE Rotary Position Embedding](../02_PyTorch_Algorithms/03_RoPE_Tutorial.md)
+- [04. Multi-Head Attention and GQA](../02_PyTorch_Algorithms/04_Attention_MHA_GQA.md)
+- [P1: Tensor Core and Mixed Precision](../01_Hardware_Math_and_Systems/12_TensorCore_and_Mixed_Precision.md)
+- [P1: Operator Fusion Introduction](../01_Hardware_Math_and_Systems/19_Operator_Fusion_Introduction.md)

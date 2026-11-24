@@ -1,6 +1,6 @@
 # 08. Architecture Tricks | 模型配置与参数归属
 
-**难度：** Easy | **环境：** CPU-first | **标签：** `模型结构`, `架构技巧`, `Transformer` | **目标人群：** 模型结构学习者
+**Difficulty:** Easy | **Environment:** CPU-first | **Tags:** `model structure`, `architecture tricks`, `Transformer` | **Audience:** model structure learners
 
 > 🚀 **云端运行环境**
 >
@@ -12,69 +12,69 @@
 
 ---
 
-## 本节导读
+## Section Guide
 
-本节聚焦配置层面的两个局部选择：输入词嵌入与语言模型输出头（LM Head）是否共享参数，以及 RMSNorm 的缩放参数如何初始化。它们不改变解码器块的主路径，却会影响参数账本、梯度归属和训练初期的数值行为。
+This section focuses on two local choices at the configuration level: whether the input token embedding and the language model output head (LM Head) share parameters, and how the scaling parameter of RMSNorm is initialized. They do not change the main path of the decoder block, but they do affect the parameter ledger, gradient ownership, and the numerical behavior in the early stage of training.
 
-**关键词：** `Qwen`, `Gemma`, `Tie Embeddings`
+**Keywords:** `Qwen`, `Gemma`, `Tie Embeddings`
 
 ---
-## 前置阅读
+## Prerequisite Reading
 
-**导语：** 先理解 RMSNorm 在解码器块中的缩放位置，以及词嵌入、LM Head 与残差主路径在解码器层中各自承担什么角色；随后再把局部配置对应到参数归属和审计字段。
+**Overview:** First understand where RMSNorm scales inside the decoder block, and what roles the token embedding, the LM Head, and the residual main path each play in a decoder layer; then map the local configuration to parameter ownership and audit fields.
 
-- [01. RMSNorm Tutorial | RMSNorm 教程](../02_PyTorch_Algorithms/01_RMSNorm_Tutorial.md)
-- [05. LLaMA3 Block Tutorial | LLaMA3 Block 教程](../02_PyTorch_Algorithms/05_LLaMA3_Block_Tutorial.md)
-- 可选回看：[P0: 09. PyTorch nn.Module Basics | PyTorch nn.Module 基础](../00_Prerequisites/09_PyTorch_nn_Module_Basics.md)（理解 `Parameter` 与模块属性时使用）
+- [01. RMSNorm Tutorial](../02_PyTorch_Algorithms/01_RMSNorm_Tutorial.md)
+- [05. LLaMA3 Block Tutorial](../02_PyTorch_Algorithms/05_LLaMA3_Block_Tutorial.md)
+- Optional review: [P0: 09. PyTorch nn.Module Basics](../00_Prerequisites/09_PyTorch_nn_Module_Basics.md) (use it when you need to understand `Parameter` and module attributes)
 
-### Step 1：配置选择如何落在模型结构上
+### Step 1: How configuration choices land on the model structure
 
-模型配置不仅记录层数和隐藏宽度，还决定参数由谁持有、残差如何缩放、哪些层使用不同组件，以及检查点能否按预期加载。读取真实模型时，应把配置声明映射到模块对象、参数账本和状态接口，而不是只摘录一个字段名。
+A model configuration records not only the layer count and hidden width but also who holds the parameters, how the residual is scaled, which layers use different components, and whether a checkpoint can be loaded as expected. When reading a real model, you should map the configuration declarations to module objects, the parameter ledger, and the state interface, instead of just extracting a field name.
 
-| 配置类别 | 代表选择 | 需要核对的实际对象 | 直接后果 |
+| Configuration category | Representative choice | Actual object to verify | Direct consequence |
 |---|---|---|---|
-| 参数归属 | 词嵌入 / LM Head 是否共享 | 参数身份与梯度归属 | 参数量、更新路径与检查点语义 |
-| 数值约定 | 归一化类型、`eps`、缩放初始化 | 每个块的归一化模块 | 初始尺度与加载兼容性 |
-| 残差与深度 | 残差缩放、层级模式 | 块更新和层索引 | 深层激活与梯度稳定性 |
-| 注意力 / MLP | KV 头、潜在状态、稠密/MoE | 投影、路由器与专家模块 | 状态容量、路由和执行路径 |
+| Parameter ownership | Whether the token embedding / LM Head are shared | Parameter identity and gradient ownership | Parameter count, update path, and checkpoint semantics |
+| Numerical convention | Normalization type, `eps`, scale initialization | Normalization module in each block | Initial scale and loading compatibility |
+| Residual and depth | Residual scaling, layer pattern | Block update and layer index | Deep activation and gradient stability |
+| Attention / MLP | KV heads, latent state, dense/MoE | Projection, router, and expert modules | State capacity, routing, and execution path |
 
-![架构配置：从声明追踪到模块与系统后果](../public/02_PyTorch_Algorithms/08_architecture_tricks.svg)
+![Architecture configuration: tracing from declarations to modules and system consequences](../public/02_PyTorch_Algorithms/08_architecture_tricks.svg)
 
-### Step 2：权重绑定的参数账本与梯度路径
+### Step 2: Parameter ledger and gradient path of weight tying
 
-权重绑定（weight tying）让输入词嵌入和输出 LM Head 共享同一份 $W\in\mathbb{R}^{V\times d}$。输入侧通过 $W$ 查表，输出侧使用同一参数把主状态投影回词表；反向传播会把两条路径的梯度累积到同一份参数。数值相同的两份拷贝不等于参数共享。
+Weight tying makes the input token embedding and the output LM Head share the same $W\in\mathbb{R}^{V\times d}$. The input side looks up the table through $W$, while the output side uses the same parameter to project the main state back to the vocabulary; the backward pass accumulates the gradients of both paths into the same parameter. Two copies with identical values do not equal parameter sharing.
 
-| 检查项 | 绑定（tied） | 不绑定（untied） |
+| Check item | Tied | Untied |
 |---|---|---|
-| 参数存储 | 两个模块指向同一矩阵 | 两个独立矩阵 |
-| 参数账本 | 一份 `V × D` | 两份 `V × D` |
-| 梯度归属 | 两条路径更新同一参数 | 两条路径分别更新 |
-| 身份关系 | 两个位置引用同一份参数 | 两个位置各自持有参数 |
+| Parameter storage | Both modules point to the same matrix | Two independent matrices |
+| Parameter ledger | One `V × D` copy | Two `V × D` copies |
+| Gradient ownership | Both paths update the same parameter | The two paths update separately |
+| Identity relation | Both locations reference the same parameter | Each location holds its own parameter |
 
-![Weight tying：参数归属与梯度路径](../public/02_PyTorch_Algorithms/08_parameter_ownership.svg)
+![Weight tying: parameter ownership and gradient path](../public/02_PyTorch_Algorithms/08_parameter_ownership.svg)
 
-### Step 3：从局部字段到可复查的结构审计
+### Step 3: From local fields to a reviewable structure audit
 
-结构审计要回答三件事：配置声称采用什么结构，模型实际采用什么结构，这个选择会改变哪些参数、状态或执行条件。局部字段只有进入这条证据链后，才能用于比较模型架构。本节选择权重共享和归一化缩放作为两个可运行例子，其他结构沿用同一审计方法进入对应机制页和项目页。
+A structure audit has to answer three things: what structure the configuration claims, what structure the model actually uses, and which parameters, states, or execution conditions this choice changes. Only after a local field enters this evidence chain can it be used to compare model architectures. This section chooses weight sharing and normalization scaling as two runnable examples; other structures follow the same audit method and move on to the corresponding mechanism pages and project pages.
 
-| 审计对象 | 配置声明 | 结构事实 | 结构后果与后续验证 |
+| Audit object | Configuration declaration | Structural fact | Structural consequence and follow-up verification |
 |---|---|---|---|
-| 权重共享 | 输入与输出是否共享 | 参数身份与梯度归属 | 词表参数账本、加载语义 |
-| 归一化变体 | 类、`eps`、初始化 | 块中的归一化模块 | 尺度路径与深层稳定性 |
-| 残差策略 | 缩放、层模式 | 块更新公式 | 激活/梯度随深度变化 |
-| 注意力表示 | 查询头、KV 头、潜在状态字段 | Q/K/V 投影与缓存接口 | 表示容量、重建和执行后端条件 |
-| 稠密 / MoE | 专家、Top-K、共享专家 | 路由器与专家模块 | 激活容量、容量溢出与通信 |
-| 层级混合 | 层类型排列 | 每层实际模块类型 | 注意力 / SSM 等记忆职责分配 |
+| Weight sharing | Whether input and output are shared | Parameter identity and gradient ownership | Vocabulary parameter ledger, loading semantics |
+| Normalization variant | Class, `eps`, initialization | Normalization module in the block | Scale path and deep-layer stability |
+| Residual policy | Scaling, layer pattern | Block update formula | Activation/gradient behavior with depth |
+| Attention representation | Query heads, KV heads, latent state fields | Q/K/V projections and cache interface | Representation capacity, reconstruction, and backend execution conditions |
+| Dense / MoE | Experts, Top-K, shared experts | Router and expert modules | Activation capacity, capacity overflow, and communication |
+| Layer hybridization | Layer type arrangement | Actual module type of each layer | Allocation of memory responsibilities such as attention / SSM |
 
-### Step 4：代码设计与结构配置审计
+### Step 4: Code design and structure configuration audit
 
-本题用小型 RMSNorm、词嵌入和 LM Head 复现配置如何改变真实模块。骨架已提供模块接口、输入检查和配置审计；学习者补全缩放、参数绑定与参数账本。测试分别覆盖初值与数据类型、参数和梯度身份、合法与非法账本，以及配置声明不一致。
+This exercise uses a small RMSNorm, token embedding, and LM Head to reproduce how configuration changes real modules. The skeleton already provides the module interfaces, input checks, and configuration audit; learners complete the scaling, parameter tying, and parameter ledger. The tests cover initial values and data types, parameter and gradient identity, valid and invalid ledgers, and inconsistent configuration declarations.
 
-| TODO / 函数 | 学习者完成的机制 | 必须满足的约束 | 测试证据 |
+| TODO / function | Mechanism the learner completes | Constraint that must hold | Test evidence |
 |---|---|---|---|
-| TODO 1：应用 Gemma 缩放<br>`GemmaRMSNorm.forward` | 将归一化状态乘以可学习的 `1 + weight` | 输出形状和 dtype 与输入一致；零初始化不改变归一化结果 | `test_gemma_rmsnorm_scale` 覆盖零/非零缩放与 FP16 输出 |
-| TODO 2：绑定共享参数<br>`QwenTieEmbeddings.__init__` | 让 LM Head 与词嵌入引用同一参数 | 两个模块共享同一 `Parameter`，更新与梯度同步 | `test_tied_parameter_identity_and_gradient` 覆盖参数、更新和梯度身份 |
-| TODO 3：计算词表参数账本<br>`summarize_parameter_layout` | 计算绑定与不绑定配置的参数数量 | 词嵌入为 `V × D`；不绑定时 LM Head 额外持有一份 | `test_parameter_layout` 覆盖两种配置与非法维度 |
+| TODO 1: Apply Gemma scaling<br>`GemmaRMSNorm.forward` | Multiply the normalized state by the learnable `1 + weight` | Output shape and dtype match the input; zero initialization does not change the normalized result | `test_gemma_rmsnorm_scale` covers zero/non-zero scaling and FP16 output |
+| TODO 2: Tie shared parameters<br>`QwenTieEmbeddings.__init__` | Make the LM Head and the token embedding reference the same parameter | Both modules share the same `Parameter`, with synchronized updates and gradients | `test_tied_parameter_identity_and_gradient` covers parameter, update, and gradient identity |
+| TODO 3: Compute the vocabulary parameter ledger<br>`summarize_parameter_layout` | Compute the parameter count for tied and untied configurations | The token embedding is `V × D`; when untied, the LM Head holds one additional copy | `test_parameter_layout` covers both configurations and invalid dimensions |
 
 ```python
 import torch
@@ -84,7 +84,7 @@ import torch.nn as nn
 
 ```python
 class GemmaRMSNorm(nn.Module):
-    """用 `1 + weight` 作为通道缩放的最小 RMSNorm。"""
+    """A minimal RMSNorm that uses `1 + weight` as the channel scaling."""
 
     def __init__(self, hidden_size: int, eps: float = 1e-6):
         super().__init__()
@@ -92,21 +92,21 @@ class GemmaRMSNorm(nn.Module):
         self.weight = nn.Parameter(torch.zeros(hidden_size))
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """保持输入形状与 dtype；内部以 FP32 计算 RMS。"""
+        """Preserve the input shape and dtype; compute the RMS in FP32 internally."""
         x_f32 = x.float()
         variance = x_f32.pow(2).mean(-1, keepdim=True)
         x_norm = x_f32 * torch.rsqrt(variance + self.eps)
 
         # ==========================================
-        # TODO 1：应用 Gemma 缩放
-        # output = ???  # 与 x_norm 同形；应用逐通道 `1 + weight` 后保持有限
+        # TODO 1: Apply Gemma scaling
+        # output = ???  # Same shape as x_norm; stays finite after applying the per-channel `1 + weight`
         # ==========================================
         raise NotImplementedError("TODO 1：请应用 Gemma 缩放")
         return output.type_as(x)
 
 
 class QwenTieEmbeddings(nn.Module):
-    """构造词表 embedding 与 LM Head，并在 TODO 中绑定同一参数。"""
+    """Build the vocabulary embedding and the LM Head, and tie the same parameter in the TODO."""
 
     def __init__(self, vocab_size: int, hidden_size: int):
         super().__init__()
@@ -114,8 +114,8 @@ class QwenTieEmbeddings(nn.Module):
         self.lm_head = nn.Linear(hidden_size, vocab_size, bias=False)
 
         # ==========================================
-        # TODO 2：绑定共享参数
-        # shared_weight = ???  # 必须是 embed_tokens 当前持有的 Parameter，而不是数值副本
+        # TODO 2: Tie shared parameters
+        # shared_weight = ???  # Must be the Parameter currently held by embed_tokens, not a numeric copy
         # ==========================================
         raise NotImplementedError("TODO 2：请绑定共享参数")
         self.lm_head.weight = shared_weight
@@ -128,14 +128,14 @@ class QwenTieEmbeddings(nn.Module):
 
 
 def summarize_parameter_layout(vocab_size: int, hidden_size: int, tied: bool) -> dict:
-    """返回 embedding、LM Head、总计与节省的词表参数数量。"""
+    """Return the embedding, LM Head, total, and saved vocabulary parameter counts."""
     if vocab_size <= 0 or hidden_size <= 0:
         raise ValueError("vocab_size 和 hidden_size 必须为正数")
 
     # ==========================================
-    # TODO 3：计算词表参数账本
-    # embedding_params = ???  # 一份 [vocab_size, hidden_size] 词表矩阵的参数数
-    # lm_head_params = ???  # 绑定时为 0；不绑定时为一份独立词表矩阵
+    # TODO 3: Compute the vocabulary parameter ledger
+    # embedding_params = ???  # Parameter count of one [vocab_size, hidden_size] vocabulary matrix
+    # lm_head_params = ???  # 0 when tied; one independent vocabulary matrix when untied
     # ==========================================
     raise NotImplementedError("TODO 3：请计算词表参数账本")
     return {
@@ -147,7 +147,7 @@ def summarize_parameter_layout(vocab_size: int, hidden_size: int, tied: bool) ->
 
 
 def audit_model_config(model: nn.Module, config: dict) -> dict:
-    """由固定骨架比较配置声明与模块实际状态。"""
+    """Compare the configuration declarations with the actual module state using the fixed skeleton."""
     declared_tied = config.get('tie_word_embeddings')
     actual_tied = model.embed_tokens.weight.data_ptr() == model.lm_head.weight.data_ptr()
     norm_scale_init = config.get('norm_scale_init')
@@ -167,12 +167,12 @@ def audit_model_config(model: nn.Module, config: dict) -> dict:
 
 
 ```python
-# 测试设计：分别验证缩放语义、共享 Parameter、参数账本和配置审计。
-# 每个测试只对应一项结构选择，便于定位未完成或错误的 TODO。
+# Test design: separately verify the scaling semantics, shared Parameter, parameter ledger, and configuration audit.
+# Each test corresponds to a single structure choice, which makes an unfinished or wrong TODO easy to locate.
 
 
 def test_gemma_rmsnorm_scale():
-    """验证 Gemma 风格缩放的初值、非零权重和输出数据类型。"""
+    """Verify the initial value, non-zero weight, and output dtype of the Gemma-style scaling."""
     hidden_size = 16
     norm = GemmaRMSNorm(hidden_size)
     x = torch.randn(2, 3, hidden_size)
@@ -186,7 +186,7 @@ def test_gemma_rmsnorm_scale():
 
 
 def test_tied_parameter_identity_and_gradient():
-    """验证词嵌入与 LM Head 共享参数存储和梯度。"""
+    """Verify that the token embedding and the LM Head share parameter storage and gradients."""
     model = QwenTieEmbeddings(vocab_size=32, hidden_size=8)
     assert model.embed_tokens.weight.data_ptr() == model.lm_head.weight.data_ptr()
 
@@ -203,7 +203,7 @@ def test_tied_parameter_identity_and_gradient():
 
 
 def test_parameter_layout():
-    """验证绑定与不绑定配置的词表参数账本。"""
+    """Verify the vocabulary parameter ledger for tied and untied configurations."""
     tied = summarize_parameter_layout(vocab_size=1000, hidden_size=64, tied=True)
     untied = summarize_parameter_layout(vocab_size=1000, hidden_size=64, tied=False)
     assert tied == {
@@ -223,7 +223,7 @@ def test_parameter_layout():
 
 
 def test_config_audit():
-    """验证配置声明与模块实际共享状态的一致性分类。"""
+    """Verify the consistency classification between configuration declarations and the actual shared state of the modules."""
     model = QwenTieEmbeddings(vocab_size=32, hidden_size=8)
     consistent = audit_model_config(model, {'tie_word_embeddings': True, 'norm_scale_init': 0.0})
     mismatch = audit_model_config(model, {'tie_word_embeddings': False, 'norm_scale_init': 0.0})
@@ -234,7 +234,7 @@ def test_config_audit():
 
 
 def run_architecture_trick_tests():
-    """依次运行三个 TODO 与固定配置审计的机制测试。"""
+    """Run the mechanism tests for the three TODOs and the fixed configuration audit in order."""
     test_gemma_rmsnorm_scale()
     test_tied_parameter_identity_and_gradient()
     test_parameter_layout()
@@ -253,17 +253,17 @@ except NotImplementedError:
 
 🛑 **STOP HERE** 🛑
 
-请先完成题目区并通过测试，再继续查看参考代码与解析。
+Please finish the exercise section and pass the tests before continuing to the reference code and explanation.
 
 ---
-## 参考代码与解析
+## Reference Code and Explanation
 
-### 代码
+### Code
 
 
 ```python
 class GemmaRMSNorm(nn.Module):
-    """用 `1 + weight` 作为通道缩放的最小 RMSNorm。"""
+    """A minimal RMSNorm that uses `1 + weight` as the channel scaling."""
 
     def __init__(self, hidden_size: int, eps: float = 1e-6):
         super().__init__()
@@ -271,25 +271,25 @@ class GemmaRMSNorm(nn.Module):
         self.weight = nn.Parameter(torch.zeros(hidden_size))
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """保持输入形状与 dtype；内部以 FP32 计算 RMS。"""
+        """Preserve the input shape and dtype; compute the RMS in FP32 internally."""
         x_f32 = x.float()
         variance = x_f32.pow(2).mean(-1, keepdim=True)
         x_norm = x_f32 * torch.rsqrt(variance + self.eps)
 
-        # TODO 1：应用 Gemma 缩放
+        # TODO 1: Apply Gemma scaling
         output = x_norm * (1 + self.weight)
         return output.type_as(x)
 
 
 class QwenTieEmbeddings(nn.Module):
-    """构造词表 embedding 与 LM Head，并在 TODO 中绑定同一参数。"""
+    """Build the vocabulary embedding and the LM Head, and tie the same parameter in the TODO."""
 
     def __init__(self, vocab_size: int, hidden_size: int):
         super().__init__()
         self.embed_tokens = nn.Embedding(vocab_size, hidden_size)
         self.lm_head = nn.Linear(hidden_size, vocab_size, bias=False)
 
-        # TODO 2：绑定共享参数
+        # TODO 2: Tie shared parameters
         shared_weight = self.embed_tokens.weight
         self.lm_head.weight = shared_weight
 
@@ -301,11 +301,11 @@ class QwenTieEmbeddings(nn.Module):
 
 
 def summarize_parameter_layout(vocab_size: int, hidden_size: int, tied: bool) -> dict:
-    """返回 embedding、LM Head、总计与节省的词表参数数量。"""
+    """Return the embedding, LM Head, total, and saved vocabulary parameter counts."""
     if vocab_size <= 0 or hidden_size <= 0:
         raise ValueError("vocab_size 和 hidden_size 必须为正数")
 
-    # TODO 3：计算词表参数账本
+    # TODO 3: Compute the vocabulary parameter ledger
     embedding_params = vocab_size * hidden_size
     lm_head_params = 0 if tied else embedding_params
     return {
@@ -317,7 +317,7 @@ def summarize_parameter_layout(vocab_size: int, hidden_size: int, tied: bool) ->
 
 
 def audit_model_config(model: nn.Module, config: dict) -> dict:
-    """由固定骨架比较配置声明与模块实际状态。"""
+    """Compare the configuration declarations with the actual module state using the fixed skeleton."""
     declared_tied = config.get('tie_word_embeddings')
     actual_tied = model.embed_tokens.weight.data_ptr() == model.lm_head.weight.data_ptr()
     norm_scale_init = config.get('norm_scale_init')
@@ -335,34 +335,34 @@ def audit_model_config(model: nn.Module, config: dict) -> dict:
     }
 ```
 
-### 解析
+### Explanation
 
-#### TODO 1：应用 Gemma 缩放
+#### TODO 1: Apply Gemma scaling
 
-- 先以 FP32 计算 RMS，再让 `x_norm` 乘以 `1 + weight`，最后恢复输入 dtype。
-- 因此 `weight=0` 时输出就是未额外缩放的 RMS 归一化结果；非零权重才产生逐通道调整。
+- Compute the RMS in FP32 first, then multiply `x_norm` by `1 + weight`, and finally restore the input dtype.
+- Therefore, with `weight=0` the output is exactly the RMS-normalized result without extra scaling; only a non-zero weight produces a per-channel adjustment.
 
-#### TODO 2：绑定共享参数
+#### TODO 2: Tie shared parameters
 
-- 两个模块必须引用同一 `Parameter`，而不是复制一份数值相同的张量。
-- `data_ptr()` 与梯度指针共同验证存储和反向传播确实共享。
+- Both modules must reference the same `Parameter`, not copy a tensor with identical values.
+- `data_ptr()` together with the gradient pointer verifies that both storage and the backward pass are genuinely shared.
 
-#### TODO 3：计算词表参数账本
+#### TODO 3: Compute the vocabulary parameter ledger
 
-- 词嵌入始终持有一份 `V × D` 词表矩阵；不绑定时 LM Head 再增加一份同样大小的矩阵。
-- 因而绑定方案的 `saved_params` 正好是一份 `V × D`；参数账本测试同时核对两种配置与非法维度。
+- The token embedding always holds one `V × D` vocabulary matrix; when untied, the LM Head adds another matrix of the same size.
+- Thus `saved_params` for the tied scheme is exactly one `V × D`; the parameter ledger test checks both configurations and invalid dimensions.
 
-#### 固定审计函数：对照声明与实际对象
+#### Fixed audit function: compare declarations with actual objects
 
-- `audit_model_config` 同时返回配置声明、参数指针关系和审计状态。
-- 当配置缺字段时返回 `needs_checkpoint_review`；声明与实际共享关系相反时返回 `config_mismatch`。
-## 相关阅读
+- `audit_model_config` returns the configuration declarations, the parameter pointer relationship, and the audit status together.
+- When the configuration is missing a field, it returns `needs_checkpoint_review`; when the declaration contradicts the actual sharing relationship, it returns `config_mismatch`.
+## Related Reading
 
-完成本节后，可对照真实模型的配置与模块对象，再把这些字段带入架构审计项目。
+After completing this section, you can compare the configuration and module objects of real models, and then bring these fields into the architecture audit project.
 
-- [Transformers 中的 LLaMA 模型实现](https://github.com/huggingface/transformers/blob/main/src/transformers/models/llama/modeling_llama.py)
-- [Qwen3 开源仓库](https://github.com/QwenLM/Qwen3)
-- [Gemma 开源仓库](https://github.com/google-deepmind/gemma)
-- [61. 模型架构探索](../02_PyTorch_Algorithms/61_Model_Architecture_Exploration.md)
-- [归一化演进：架构专题](../topic_discussion/llm_architecture_evolution/03_norm_evolution.md)
-- [代表模型：架构专题](../topic_discussion/llm_architecture_evolution/08_representative_models.md)
+- [LLaMA model implementation in Transformers](https://github.com/huggingface/transformers/blob/main/src/transformers/models/llama/modeling_llama.py)
+- [Qwen3 open-source repository](https://github.com/QwenLM/Qwen3)
+- [Gemma open-source repository](https://github.com/google-deepmind/gemma)
+- [61. Model Architecture Exploration](../02_PyTorch_Algorithms/61_Model_Architecture_Exploration.md)
+- [Norm Evolution: Architecture Topic](../topic_discussion/llm_architecture_evolution/03_norm_evolution.md)
+- [Representative Models: Architecture Topic](../topic_discussion/llm_architecture_evolution/08_representative_models.md)

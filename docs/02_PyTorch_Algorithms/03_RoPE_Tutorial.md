@@ -1,6 +1,6 @@
 # 03. RoPE Tutorial | 旋转位置编码教程
 
-**难度：** Medium | **环境：** CPU-first | **标签：** `基础实现`, `位置编码`, `RoPE` | **目标人群：** 基础实现学习者
+**Difficulty:** Medium | **Environment:** CPU-first | **Tags:** `basic implementation`, `position encoding`, `RoPE` | **Audience:** learners of basic implementation
 
 > 🚀 **云端运行环境**
 >
@@ -12,68 +12,68 @@
 
 ---
 
-## 本节导读
+## Section Guide
 
-注意力本身只看 token 之间的相似度，并不知道谁在前、谁在后。没有位置编码，模型看到的更像一袋 token；但如果位置处理得太死，模型又很难泛化到更长的上下文。
+Attention itself only looks at the similarity between tokens and does not know who comes first and who comes later. Without position encoding, what the model sees is more like a bag of tokens; but if positions are handled too rigidly, the model can hardly generalize to longer contexts.
 
-RoPE 的做法不是给 token 额外加一个位置向量，而是把位置信息写进查询（Query，Q）和键（Key，K）的旋转里，让注意力点积感知相对距离。本节沿着成对维度、位置频率、相对相位和长度外推展开，帮助你判断位置配置改变了哪一层表示。
+RoPE does not add an extra position vector to the token; instead, it writes position information into the rotation of the Query (Q) and the Key (K), so that the attention dot product perceives relative distance. This section unfolds along paired dimensions, position frequencies, relative phase, and length extrapolation, helping you judge which layer of representation the position configuration changes.
 
-**关键词：** `RoPE`, `位置编码`, `复数张量`
-
----
-## 前置阅读
-
-**导语：** 先确认 Q/K 的形状和注意力点积如何计算，再观察旋转角度和位置频率如何改变相对位置信息。
-
-- [P0: 05. PyTorch Tensor Fundamentals | PyTorch 张量基础操作](../00_Prerequisites/05_PyTorch_Tensor_Fundamentals.md)
-- [P0: 16. Attention Mechanism Intro | 注意力机制导论](../00_Prerequisites/16_Attention_Mechanism_Intro.md)
+**Keywords:** `RoPE`, `position encoding`, `complex tensor`
 
 ---
-### Step 1：让注意力感知相对位置
+## Prerequisite Reading
 
-注意力的 Q/K 相似度本身不知道 token 的顺序。RoPE 将位置写成二维通道对上的旋转：位置越远，旋转相位差越大；两个位置的内积因而能够表达相对距离。旋转只作用于 Q/K，不直接改写 V，也不改变因果掩码决定的可见范围。
+**Overview:** First confirm the shapes of Q/K and how the attention dot product is computed, then observe how the rotation angles and position frequencies change the relative position information.
 
-| 对象 | RoPE 改变什么 | RoPE 不负责什么 |
+- [P0: 05. PyTorch Tensor Fundamentals](../00_Prerequisites/05_PyTorch_Tensor_Fundamentals.md)
+- [P0: 16. Attention Mechanism Intro](../00_Prerequisites/16_Attention_Mechanism_Intro.md)
+
+---
+### Step 1: Let attention perceive relative position
+
+The Q/K similarity of attention itself does not know the order of the tokens. RoPE writes position as a rotation on two-dimensional channel pairs: the farther the positions, the larger the rotation phase difference; the inner product of two positions can therefore express the relative distance. The rotation acts only on Q/K, does not directly rewrite V, and does not change the visible range determined by the causal mask.
+
+| Object | What RoPE changes | What RoPE is not responsible for |
 |---|---|---|
-| Q/K 表示 | 按位置旋转成对通道 | 不决定哪些历史位置可见 |
-| 相似度 | 让内积携带相对相位差 | 不替代注意力的内容匹配 |
-| 长度配置 | 决定频率覆盖和外推条件 | 不保证训练长度外的任务质量 |
+| Q/K representation | Rotates paired channels according to position | Does not decide which historical positions are visible |
+| Similarity | Makes the inner product carry the relative phase difference | Does not replace the content matching of attention |
+| Length configuration | Determines the frequency coverage and extrapolation conditions | Does not guarantee task quality beyond the training length |
 
-![RoPE：把位置信息写入 Q/K 旋转](../public/02_PyTorch_Algorithms/03_rope_rotation.svg)
+![RoPE: writing position information into the Q/K rotation](../public/02_PyTorch_Algorithms/03_rope_rotation.svg)
 
-### Step 2：成对维度如何表示旋转
+### Step 2: How paired dimensions represent rotation
 
-隐藏通道两两组成二维平面。第 $i$ 个通道对使用频率 $\omega_i$，位置 $m$ 对应角度 $m\omega_i$；同一旋转同时作用于 Q 和 K，因此两者的内积主要由位置差而不是绝对位置决定。维度必须为偶数，频率表长度必须覆盖当前序列位置。
+Hidden channels form two-dimensional planes in pairs. The $i$-th channel pair uses frequency $\omega_i$, and position $m$ corresponds to angle $m\omega_i$; the same rotation acts on Q and K at the same time, so their inner product is mainly determined by the position difference rather than the absolute position. The dimension must be even, and the length of the frequency table must cover the current sequence position.
 
-| 中间量 | 形状或约束 | 机制含义 |
+| Intermediate quantity | Shape or constraint | Mechanism meaning |
 |---|---|---|
-| 通道对 | `D/2` 组 | 每组构成一个二维旋转平面 |
-| 频率 | 高频到低频 | 分别感知短距离变化和较慢位置变化 |
-| 复数旋转因子 | `[S, D/2]` | 用单位模复数统一表达旋转 |
-| 广播关系 | 同一位置覆盖所有批次与注意力头 | 不改变批次、序列、注意力头的轴语义 |
+| Channel pair | `D/2` groups | Each group forms a two-dimensional rotation plane |
+| Frequency | High frequency to low frequency | Perceive short-distance changes and slower position changes respectively |
+| Complex rotation factor | `[S, D/2]` | Express the rotation uniformly with unit-modulus complex numbers |
+| Broadcasting relation | The same position covers all batches and attention heads | Does not change the axis semantics of batch, sequence, and attention head |
 
-### Step 3：频率尺度、长度扩展与验证证据
+### Step 3: Frequency scale, length extension, and verification evidence
 
-RoPE 为不同维度对分配不同频率。训练长度之外继续使用原频率时，模型会遇到训练中没有充分覆盖的相位组合；仅把 `max_position_embeddings` 调大并不会自动获得可靠的长上下文能力。扩展方案本质上在调整“位置如何映射到旋转角度”，但调整对象和副作用不同。
+RoPE assigns different frequencies to different dimension pairs. When the original frequencies are still used beyond the training length, the model encounters phase combinations that were not sufficiently covered during training; merely increasing `max_position_embeddings` does not automatically give reliable long-context capability. Extension schemes essentially adjust "how positions are mapped to rotation angles", but the object being adjusted and the side effects differ.
 
-| 方案类型 | 改变什么 | 主要风险 | 必须补充的证据 |
+| Scheme type | What it changes | Main risk | Evidence that must be added |
 |---|---|---|---|
-| 调整基频 `theta` | 改变各通道对的旋转速度 | 短距离位置分辨率发生变化 | 训练长度内回归、目标长度质量 |
-| 位置插值 | 将更长位置压回训练位置范围 | 相邻位置被压缩 | 短文本质量、长距离检索 |
-| 频率相关缩放 | 对不同频率采用不同缩放 | 配置与模型训练方式强相关 | 配置来源、长度阶梯和失败样例 |
-| 重新训练或继续训练 | 让模型适应新的位置分布 | 需要额外数据与训练预算 | 训练曲线、目标任务和成本 |
+| Adjusting the base frequency `theta` | Changes the rotation speed of each channel pair | The short-distance position resolution changes | Regression within the training length, quality at the target length |
+| Position interpolation | Compresses longer positions back into the training position range | Adjacent positions are compressed | Short-text quality, long-distance retrieval |
+| Frequency-dependent scaling | Uses different scaling for different frequencies | The configuration is strongly tied to the way the model is trained | Configuration source, length ladder, and failure samples |
+| Retraining or continued training | Lets the model adapt to the new position distribution | Requires extra data and training budget | Training curve, target task, and cost |
 
-![RoPE 的频率与长度外推](../public/02_PyTorch_Algorithms/03_rope_length_scaling.svg)
+![Frequency and length extrapolation of RoPE](../public/02_PyTorch_Algorithms/03_rope_length_scaling.svg)
 
-### Step 4：代码设计与 RoPE 旋转验证
+### Step 4: Code design and RoPE rotation verification
 
-题目区验证基础旋转不变量：频率表由位置与通道对共同确定，Q/K 经过同一位置旋转后保持形状、数据类型和模长。长上下文扩展仍需在固定模型和任务上独立评测。
+The exercise area verifies the basic rotation invariants: the frequency table is jointly determined by positions and channel pairs, and Q/K keep their shape, data type, and norm after the same position rotation. Long-context extension still needs to be evaluated independently on a fixed model and task.
 
-| TODO / 函数 | 学习者完成的机制 | 必须满足的约束 | 测试证据 |
+| TODO / Function | Mechanism completed by the learner | Constraint that must be satisfied | Test evidence |
 |---|---|---|---|
-| TODO 1 · `precompute_freqs_cis` | 生成位置与成对维对应的复数旋转因子 | `head_dim` 为偶数；频率表为 `[S, D/2]` | 首位置不旋转，频率表形状正确 |
-| TODO 2 · `apply_rotary_emb` | 将 Q/K 成对实数维转换为复数表示 | 保留批次、序列与注意力头轴 | 成对维形状与 dtype 正确 |
-| TODO 3 · `apply_rotary_emb` | 旋转并还原为实数张量 | Q/K 输出与输入形状一致 | 旋转生效，模长与输入 dtype 保持 |
+| TODO 1 · `precompute_freqs_cis` | Generate the complex rotation factors corresponding to positions and paired dimensions | `head_dim` is even; the frequency table is `[S, D/2]` | The first position is not rotated, and the frequency table shape is correct |
+| TODO 2 · `apply_rotary_emb` | Convert the paired real dimensions of Q/K into a complex representation | Keep the batch, sequence, and attention head axes | The paired-dimension shape and dtype are correct |
+| TODO 3 · `apply_rotary_emb` | Rotate and restore to a real tensor | The Q/K output has the same shape as the input | The rotation takes effect, and the norm and input dtype are preserved |
 
 ```python
 import torch
@@ -82,11 +82,11 @@ import torch
 
 ```python
 def precompute_freqs_cis(dim: int, end: int, theta: float = 10000.0) -> torch.Tensor:
-    """生成 `[sequence_length, head_dim // 2]` 的复数旋转因子。"""
+    """Generate complex rotation factors of shape `[sequence_length, head_dim // 2]`."""
     if dim <= 0 or dim % 2 != 0 or end <= 0 or theta <= 0:
         raise ValueError('dim 必须为正偶数，end 和 theta 必须为正数')
     # ==========================================
-    # TODO 1：构造成对维的逆频率、位置角度和单位复数旋转因子。
+    # TODO 1: Construct the inverse frequencies of the paired dimensions, the position angles, and the unit complex rotation factors.
     # ==========================================
     # pair_indices = ???
     # inv_freq = ???
@@ -96,7 +96,7 @@ def precompute_freqs_cis(dim: int, end: int, theta: float = 10000.0) -> torch.Te
 
 
 def reshape_for_broadcast(freqs_cis: torch.Tensor, x: torch.Tensor) -> torch.Tensor:
-    """将 `[S, D/2]` 频率表扩展到 `[1, S, 1, D/2]`。"""
+    """Expand the `[S, D/2]` frequency table to `[1, S, 1, D/2]`."""
     if x.ndim != 4:
         raise ValueError('复数 Q/K 必须是 [B, S, H, D/2]')
     if freqs_cis.shape != (x.shape[1], x.shape[-1]):
@@ -109,11 +109,11 @@ def apply_rotary_emb(
     xk: torch.Tensor,
     freqs_cis: torch.Tensor,
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """将同一位置旋转应用到 Query 与 Key。"""
+    """Apply the same position rotation to the Query and the Key."""
     if xq.shape != xk.shape or xq.ndim != 4 or xq.shape[-1] % 2 != 0:
         raise ValueError('xq/xk 必须是形状相同且最后一维为偶数的四维张量')
     # ==========================================
-    # TODO 2：将成对实数维转为 FP32 复数表示。
+    # TODO 2: Convert the paired real dimensions into an FP32 complex representation.
     # ==========================================
     # xq_complex = ???
     # xk_complex = ???
@@ -121,7 +121,7 @@ def apply_rotary_emb(
 
     freqs = reshape_for_broadcast(freqs_cis, xq_complex).to(xq_complex.dtype)
     # ==========================================
-    # TODO 3：复数旋转后还原为输入 dtype 的实数张量。
+    # TODO 3: After the complex rotation, restore to a real tensor of the input dtype.
     # ==========================================
     # xq_out = ???
     # xk_out = ???
@@ -131,10 +131,10 @@ def apply_rotary_emb(
 
 
 ```python
-# 测试设计：分别验证频率表、成对旋转性质和输入契约。
+# Test design: verify the frequency table, the paired rotation properties, and the input contract separately.
 
 def test_rope_frequency_table():
-    """验证频率表形状、零位置旋转与非法配置拒绝。"""
+    """Verify the frequency table shape, the zero-position rotation, and the rejection of illegal configurations."""
     freqs = precompute_freqs_cis(dim=8, end=5)
     assert freqs.shape == (5, 4)
     assert torch.allclose(freqs[0], torch.ones(4, dtype=freqs.dtype))
@@ -147,7 +147,7 @@ def test_rope_frequency_table():
 
 
 def test_rope_rotation_contract():
-    """验证旋转前后的形状与向量模长不变量。"""
+    """Verify the shapes and the vector norm invariants before and after the rotation."""
     xq = torch.randn(2, 4, 3, 8)
     xk = torch.randn(2, 4, 3, 8)
     freqs = precompute_freqs_cis(dim=8, end=4)
@@ -158,7 +158,7 @@ def test_rope_rotation_contract():
 
 
 def test_rope_position_and_dtype_contract():
-    """验证位置差异、输入数据类型和奇数维拒绝。"""
+    """Verify the position difference, the input data type, and the rejection of odd dimensions."""
     repeated = torch.ones(1, 3, 1, 4, dtype=torch.float16)
     freqs = precompute_freqs_cis(dim=4, end=3)
     rotated, _ = apply_rotary_emb(repeated, repeated, freqs)
@@ -174,7 +174,7 @@ def test_rope_position_and_dtype_contract():
 
 
 def run_rope_tests():
-    """运行 RoPE 的机制测试集合。"""
+    """Run the mechanism test set of RoPE."""
     test_rope_frequency_table()
     test_rope_rotation_contract()
     test_rope_position_and_dtype_contract()
@@ -187,17 +187,17 @@ run_rope_tests()
 
 🛑 **STOP HERE** 🛑
 
-请先完成题目区并通过测试，再继续查看参考代码与解析。
-## 参考代码与解析
+First complete the exercise area and pass the tests, then continue to view the reference code and analysis.
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 ```python
 def precompute_freqs_cis(dim: int, end: int, theta: float = 10000.0) -> torch.Tensor:
-    """生成 `[sequence_length, head_dim // 2]` 的复数旋转因子。"""
+    """Generate complex rotation factors of shape `[sequence_length, head_dim // 2]`."""
     if dim <= 0 or dim % 2 != 0 or end <= 0 or theta <= 0:
         raise ValueError('dim 必须为正偶数，end 和 theta 必须为正数')
-    # TODO 1：构造成对维的逆频率、位置角度和单位复数旋转因子。
+    # TODO 1: Construct the inverse frequencies of the paired dimensions, the position angles, and the unit complex rotation factors.
     pair_indices = torch.arange(0, dim, 2, dtype=torch.float32)
     inv_freq = 1.0 / (theta ** (pair_indices / dim))
     positions = torch.arange(end, dtype=torch.float32)
@@ -206,7 +206,7 @@ def precompute_freqs_cis(dim: int, end: int, theta: float = 10000.0) -> torch.Te
 
 
 def reshape_for_broadcast(freqs_cis: torch.Tensor, x: torch.Tensor) -> torch.Tensor:
-    """将 `[S, D/2]` 频率表扩展到 `[1, S, 1, D/2]`。"""
+    """Expand the `[S, D/2]` frequency table to `[1, S, 1, D/2]`."""
     if x.ndim != 4:
         raise ValueError('复数 Q/K 必须是 [B, S, H, D/2]')
     if freqs_cis.shape != (x.shape[1], x.shape[-1]):
@@ -219,43 +219,43 @@ def apply_rotary_emb(
     xk: torch.Tensor,
     freqs_cis: torch.Tensor,
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """将同一位置旋转应用到 Query 与 Key。"""
+    """Apply the same position rotation to the Query and the Key."""
     if xq.shape != xk.shape or xq.ndim != 4 or xq.shape[-1] % 2 != 0:
         raise ValueError('xq/xk 必须是形状相同且最后一维为偶数的四维张量')
-    # TODO 2：将成对实数维转为 FP32 复数表示。
+    # TODO 2: Convert the paired real dimensions into an FP32 complex representation.
     xq_complex = torch.view_as_complex(xq.float().reshape(*xq.shape[:-1], -1, 2))
     xk_complex = torch.view_as_complex(xk.float().reshape(*xk.shape[:-1], -1, 2))
 
     freqs = reshape_for_broadcast(freqs_cis, xq_complex).to(xq_complex.dtype)
-    # TODO 3：复数旋转后还原为输入 dtype 的实数张量。
+    # TODO 3: After the complex rotation, restore to a real tensor of the input dtype.
     xq_out = torch.view_as_real(xq_complex * freqs).flatten(-2).to(xq.dtype)
     xk_out = torch.view_as_real(xk_complex * freqs).flatten(-2).to(xk.dtype)
     return xq_out, xk_out
 
 ```
 
-### 解析
+### Analysis
 
-#### TODO 1：生成位置频率表
+#### TODO 1: Generate the position frequency table
 
-- 判断依据：每个通道对有独立逆频率，位置与逆频率的外积给出旋转角。
-- 实现与证据：构造单位模复数因子；测试检查 `[S, D/2]` 形状和位置 0 不旋转。
+- Basis for judgment: each channel pair has an independent inverse frequency, and the outer product of positions and inverse frequencies gives the rotation angle.
+- Implementation and evidence: construct the unit-modulus complex factors; the test checks the `[S, D/2]` shape and that position 0 is not rotated.
 
-#### TODO 2：建立成对维表示
+#### TODO 2: Establish the paired-dimension representation
 
-- 判断依据：最后一维的相邻两个分量共同构成一个二维旋转平面。
-- 实现与证据：先转为 FP32 复数表示，同时保留批次、序列与注意力头轴。
+- Basis for judgment: two adjacent components of the last dimension together form one two-dimensional rotation plane.
+- Implementation and evidence: first convert to an FP32 complex representation, while keeping the batch, sequence, and attention head axes.
 
-#### TODO 3：旋转并还原实数张量
+#### TODO 3: Rotate and restore to a real tensor
 
-- 判断依据：单位复数乘法改变方向但保持每个二维通道对的模长。
-- 实现与证据：Q/K 使用相同位置因子后还原为输入数据类型；测试核对形状、模长和位置差异。
-## 相关阅读
+- Basis for judgment: multiplication by a unit complex number changes the direction but preserves the norm of each two-dimensional channel pair.
+- Implementation and evidence: Q/K use the same position factors and are then restored to the input data type; the test checks the shape, the norm, and the position difference.
+## Related Reading
 
-RoPE 解释位置如何写入 Q/K；若继续研究长上下文，应接着比较访问范围如何限制或传播远程信息。
+RoPE explains how positions are written into Q/K; if you continue to study long context, you should next compare how the access range limits or propagates long-range information.
 
-- [RoFormer 原论文：Enhanced Transformer with Rotary Position Embedding](https://arxiv.org/abs/2104.09864)
-- [Transformers 中的 LLaMA 模型实现](https://github.com/huggingface/transformers/blob/main/src/transformers/models/llama/modeling_llama.py)
-- [04. 多头注意力与 GQA](../02_PyTorch_Algorithms/04_Attention_MHA_GQA.md)
-- [44. 局部、滑动窗口与稀疏 Attention](../02_PyTorch_Algorithms/44_Local_Sliding_and_Sparse_Attention.md)
-- [大模型架构 · RoPE 与位置编码](../topic_discussion/llm_architecture_evolution/05_rope_position_encoding.md)
+- [RoFormer original paper: Enhanced Transformer with Rotary Position Embedding](https://arxiv.org/abs/2104.09864)
+- [LLaMA model implementation in Transformers](https://github.com/huggingface/transformers/blob/main/src/transformers/models/llama/modeling_llama.py)
+- [04. Multi-Head Attention and GQA](../02_PyTorch_Algorithms/04_Attention_MHA_GQA.md)
+- [44. Local, Sliding Window and Sparse Attention](../02_PyTorch_Algorithms/44_Local_Sliding_and_Sparse_Attention.md)
+- [LLM Architecture Evolution · RoPE and position encoding](../topic_discussion/llm_architecture_evolution/05_rope_position_encoding.md)

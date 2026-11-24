@@ -1,6 +1,6 @@
 # 14. LoRA Tutorial | 低秩适配教程
 
-**难度：** Medium | **环境：** [CPU 主线，GPU 可选](#runtime-environment) | **标签：** `训练微调`, `LoRA`, `PEFT` | **目标人群：** 训练机制学习者
+**Difficulty:** Medium | **Environment:** [CPU-first, GPU optional](#runtime-environment) | **Tags:** `training fine-tuning`, `LoRA`, `PEFT` | **Audience:** learners of training mechanisms
 
 > 🚀 **云端运行环境**
 >
@@ -12,96 +12,96 @@
 
 ---
 
-## 本节导读
+## Section Guide
 
-大模型微调最直接的做法是更新全部参数，但这会把显存压力迅速放大：除了模型权重，还要保存梯度和优化器状态。很多场景里，我们真正需要的不是重写整个模型，而是在已有能力上做小幅适配。
+The most direct way to fine-tune a large model is to update all parameters, but this rapidly amplifies memory pressure: besides the model weights, gradients and optimizer state must also be stored. In many scenarios, what we really need is not to rewrite the entire model, but to make a small adaptation on top of the existing capabilities.
 
-参数高效微调（parameter-efficient fine-tuning，PEFT）通过只训练部分参数或新增少量参数来适配模型。低秩适配（Low-Rank Adaptation，LoRA）是其中一种方法：冻结原始权重，增加一条可训练的低秩旁路。
+Parameter-efficient fine-tuning (PEFT) adapts the model by training only some parameters or adding a small number of new parameters. Low-Rank Adaptation (LoRA) is one such method: freeze the original weights and add a trainable low-rank bypass.
 
-SFT的标签和损失决定模型学什么，LoRA决定训练时更新哪些参数。适配器（adapter）在这里指新增的可训练低秩分支，挂载位置就是接入该分支的目标线性层。本节先选择要修改的线性层，再计算低秩分支的输出，最后将增量合并回基座；据此可以算出新增多少参数、检查首步梯度，并比较合并前后的推理输出。
+The labels and loss of SFT determine what the model learns, and LoRA determines which parameters are updated during training. Here, an adapter refers to the newly added trainable low-rank branch, and its mounting position is the target linear layer into which that branch is connected. This section first selects the linear layers to modify, then computes the output of the low-rank branch, and finally merges the increment back into the base model; from this you can compute how many parameters are added, check the first-step gradients, and compare the inference output before and after merging.
 
-**关键词：** `LoRA`, `PEFT`, `adapter`, `target modules`
+**Keywords:** `LoRA`, `PEFT`, `adapter`, `target modules`
 
 ---
 <a id="runtime-environment"></a>
 
-## 运行环境
+## Runtime Environment
 
-- **基础练习：** 默认使用 [`BASE-CPU`](../guide.md#base-cpu)，运行 [Step 4 的题目与测试](#mechanism-practice)。
-- **框架核对：** 如需核对 PEFT 的 LoRA 注入与合并行为，使用 [`PT-CPU`](../topic_discussion/post_training_optimization/quickstart.md#pt-cpu-quickstart)；该环境已包含基础练习依赖，可在完成 Step 4 后直接运行 [框架一致性核对](#framework-check)。
-- **GPU 实测：** 如需验证真实模型的目标模块命中、更新资源与合并误差，阅读 [Step 5](#gpu-experiment)；实验环境与固定工作负载见其中 5.1。
-
----
-## 前置阅读
-
-**导语：** 先理解模块参数和 SFT 监督契约，再看 LoRA 如何限制可训练路径。
-- [P0: 09. PyTorch nn.Module Basics | nn.Module 基础](../00_Prerequisites/09_PyTorch_nn_Module_Basics.md)
-- [13. SFT Supervision and Loss | SFT 监督边界与损失](../02_PyTorch_Algorithms/13_SFT_Training_Loop.md)
+- **Basic exercises:** Uses [`BASE-CPU`](../guide.md#base-cpu) by default and runs the [Step 4 questions and tests](#mechanism-practice).
+- **Framework check:** To check PEFT's LoRA injection and merge behavior, use [`PT-CPU`](../topic_discussion/post_training_optimization/quickstart.md#pt-cpu-quickstart); this environment already contains the basic-exercise dependencies, so you can run the [framework consistency check](#framework-check) directly after completing Step 4.
+- **Real GPU measurement:** To verify the target-module hit rate, update resources, and merge error on a real model, read [Step 5](#gpu-experiment); the experiment environment and fixed workload are described in 5.1.
 
 ---
-## Step 1：LoRA 如何选择更新路径并贯穿训练与部署
+## Prerequisite Reading
 
-全参微调会更新模型中的全部可训练权重。LoRA 保持基座线性变换冻结，只在选定线性层旁增加低秩分支；注意力投影负责查询、内容读取等信息交互，前馈网络（MLP）投影负责逐词元的通道变换；选择哪些层挂载适配器，就决定在哪里加入可训练增量，并可在部署前合并回基座权重。
+**Overview:** First understand module parameters and the SFT supervision contract, then see how LoRA restricts the trainable path.
+- [P0: 09. PyTorch nn.Module Basics](../00_Prerequisites/09_PyTorch_nn_Module_Basics.md)
+- [13. SFT Supervision and Loss](../02_PyTorch_Algorithms/13_SFT_Training_Loop.md)
 
-| 位置 | 可适配的投影范围 | 改变的表示路径 | 适合的起点 |
+---
+## Step 1: How LoRA selects the update path and carries it through training and deployment
+
+Full-parameter fine-tuning updates all trainable weights in the model. LoRA keeps the base linear transformations frozen and adds a low-rank branch beside selected linear layers only; the attention projections handle information interaction such as queries and content reading, and the feed-forward network (MLP) projections handle per-Token channel transformations; choosing which layers carry the adapter determines where the trainable increment is added, and it can be merged back into the base weights before deployment.
+
+| Location | Adaptable projection range | Representation path changed | Suitable starting point |
 | --- | --- | --- | --- |
-| 注意力 | 查询与值投影 | 查询和内容聚合路径 | 参数预算很紧时的基础选择 |
-| 注意力 | 查询、键、值与输出投影 | 更完整的注意力表示 | 需要提高注意力适配容量时 |
-| 前馈网络 | 门控、扩展与回投影 | 逐词元前馈表示 | 需要提高前馈适配容量时 |
+| Attention | Query and value projections | Query and content aggregation path | Basic choice when the parameter budget is very tight |
+| Attention | Query, key, value, and output projections | A more complete attention representation | When more attention adaptation capacity is needed |
+| Feed-forward network | Gate, expansion, and back-projection | Per-Token feed-forward representation | When more feed-forward adaptation capacity is needed |
 
-![LoRA 训练旁路与部署合并图](../public/02_PyTorch_Algorithms/14_lora_adapter.svg)
+![LoRA training bypass and deployment merge diagram](../public/02_PyTorch_Algorithms/14_lora_adapter.svg)
 
-## Step 2：低秩参数、缩放与零初始化如何确定训练起点
+## Step 2: How low-rank parameters, scaling, and zero initialization determine the training starting point
 
-挂载位置确定后，还需要回答三个问题：低秩旁路能否保持原层的输入输出维度、训练开始时是否扰动冻结基座，以及不同秩下怎样控制增量幅度。矩阵的秩可理解为独立方向的数量；LoRA用较少方向描述权重变化，配置的秩给出增量秩的上限。下面先由维度确定A/B的形状，再引入缩放与零初始化。
+Once the mounting positions are fixed, three questions remain to be answered: whether the low-rank bypass can preserve the input and output dimensions of the original layer, whether it perturbs the frozen base at the start of training, and how to control the increment magnitude under different ranks. The rank of a matrix can be understood as the number of independent directions; LoRA uses fewer directions to describe the weight change, and the configured rank gives the upper bound of the increment rank. Below, the shapes of A/B are first determined from the dimensions, and then scaling and zero initialization are introduced.
 
-设层输入为 $x\in\mathbb{R}^{d_{in}}$，层输出为 $h\in\mathbb{R}^{d_{out}}$，冻结权重为 $W_0\in\mathbb{R}^{d_{out}\times d_{in}}$。LoRA 在主变换旁并联两个小矩阵：$A$ 将输入映射到秩 $r$，$B$ 再映射回输出空间；$\Delta W$ 表示低秩权重增量，$\alpha$ 是控制增量幅度的缩放超参数。标准缩放取 $s=\alpha/r$，因此权重增量与前向输出分别为：
+Let the layer input be $x\in\mathbb{R}^{d_{in}}$, the layer output be $h\in\mathbb{R}^{d_{out}}$, and the frozen weight be $W_0\in\mathbb{R}^{d_{out}\times d_{in}}$. LoRA connects two small matrices in parallel beside the main transformation: $A$ maps the input to rank $r$, and $B$ maps it back to the output space; $\Delta W$ denotes the low-rank weight increment, and $\alpha$ is the scaling hyperparameter that controls the increment magnitude. The standard scaling takes $s=\alpha/r$, so the weight increment and the forward output are respectively:
 
 $$\Delta W=sBA, \qquad h=W_0x+\Delta Wx=W_0x+\frac{\alpha}{r}BAx$$
 
-单个线性层新增的可训练参数量为：
+The number of trainable parameters added by a single linear layer is:
 
 $$N_{\mathrm{LoRA}}=r d_{in}+d_{out}r=r(d_{in}+d_{out})$$
 
-训练开始时令 $B=0$，因此 $\Delta W=0$，模块输出与冻结基座一致。此时 $B$ 可以在第一个反向传播步骤获得梯度，而 $A$ 的梯度因乘有 $B$ 暂时为零；当 $B$ 离开零点后，$A$ 才开始接收非零梯度。这是零初始化带来的预期更新顺序，不代表梯度链路断开。旁路还可使用随机失活（Dropout）：训练时随机屏蔽部分输入特征以减轻过拟合，评估与合并核对时关闭。
+At the start of training, set $B=0$, so $\Delta W=0$ and the module output matches the frozen base. At this point $B$ can obtain gradients in the first backward pass, while the gradient of $A$ is temporarily zero because it is multiplied by $B$; only after $B$ leaves zero does $A$ begin to receive non-zero gradients. This is the expected update order brought by zero initialization and does not mean that the gradient path is disconnected. The bypass can also use Dropout: randomly mask some input features during training to reduce overfitting, and disable it during evaluation and merge checks.
 
-| 对象 | 形状或定义 | 训练时的作用 |
+| Object | Shape or definition | Role during training |
 | --- | --- | --- |
-| 基座权重 $W_0$ | $d_{out} \times d_{in}$ | 冻结并保留原始能力 |
-| 降维矩阵 $A$ | $r \times d_{in}$ | 将输入压到低秩空间 |
-| 升维矩阵 $B$ | $d_{out} \times r$ | 恢复输出维度；初始为零 |
-| 秩 $r$ | 低秩空间宽度 | 控制旁路容量与参数量 |
-| 缩放系数 $s$ | 标准 LoRA 中为 $\alpha/r$ | 控制旁路相对基座的更新幅度 |
-| 随机失活 | 只作用于旁路输入 | 减少小数据适配时的过拟合 |
+| Base weight $W_0$ | $d_{out} \times d_{in}$ | Frozen; preserves the original capability |
+| Down-projection matrix $A$ | $r \times d_{in}$ | Compresses the input into the low-rank space |
+| Up-projection matrix $B$ | $d_{out} \times r$ | Restores the output dimension; initialized to zero |
+| Rank $r$ | Width of the low-rank space | Controls the bypass capacity and parameter count |
+| Scaling coefficient $s$ | $\alpha/r$ in standard LoRA | Controls the update magnitude of the bypass relative to the base |
+| Dropout | Applies only to the bypass input | Reduces overfitting when adapting on small data |
 
-![LoRA 零初始化与梯度启动顺序](../public/02_PyTorch_Algorithms/14_lora_gradient_start.svg)
+![LoRA zero initialization and the gradient start order](../public/02_PyTorch_Algorithms/14_lora_gradient_start.svg)
 
-## Step 3：前向增量如何在部署时合并
+## Step 3: How the forward increment is merged at deployment
 
-未合并时，输入同时经过冻结主分支与低秩旁路。部署前可把增量写回主权重：
+When not merged, the input passes through both the frozen main branch and the low-rank bypass. Before deployment, the increment can be written back into the main weight:
 
 $$W_{\mathrm{merged}}=W_0+\frac{\alpha}{r}BA, \qquad W_{\mathrm{merged}}x=W_0x+\frac{\alpha}{r}BAx$$
 
-这样部署时不再额外执行两次旁路矩阵乘法。合并等价性应在评估模式或旁路随机失活关闭时核对；训练模式下的随机失活会使逐次输出不同，不能直接作为合并误差。实现还必须保证同一增量只写回一次。
+This way, deployment no longer performs the two extra bypass matrix multiplications. Merge equivalence should be checked in evaluation mode or with the bypass Dropout disabled; Dropout in training mode makes outputs differ from run to run and cannot be used directly as the merge error. The implementation must also ensure that the same increment is written back only once.
 
-| 路径 | 计算 | 需要验证的事实 |
+| Path | Computation | Fact that needs verification |
 | --- | --- | --- |
-| 训练 / 未合并 | 主分支输出与低秩增量相加 | 更新只发生在低秩旁路 |
-| 初始状态 | 升维矩阵为零 | 输出等于冻结基座输出 |
-| 合并后推理 | 主权重已经吸收低秩增量 | 输出与未合并推理路径一致 |
-| 重复合并 | 不再改变主权重 | 同一增量只能写回一次 |
+| Training / unmerged | Adds the main-branch output and the low-rank increment | Updates occur only in the low-rank bypass |
+| Initial state | The up-projection matrix is zero | The output equals the frozen base output |
+| Inference after merge | The main weight has absorbed the low-rank increment | The output matches the unmerged inference path |
+| Repeated merge | No longer changes the main weight | The same increment can be written back only once |
 
 <a id="mechanism-practice"></a>
 
-## Step 4：实现低秩旁路与合并不变量
+## Step 4: Implement the low-rank bypass and the merge invariant
 
-题目区实现一个最小 `LoRALinear`：先建立冻结基座与可训练 A/B 参数，再实现主分支与低秩旁路相加，最后把同一增量一次性写回基座。初始化规则由骨架提供，使注意力集中在会改变 LoRA 行为的三个机制。
+The problem area implements a minimal `LoRALinear`: first establish the frozen base and the trainable A/B parameters, then implement the addition of the main branch and the low-rank bypass, and finally write the same increment back into the base in one go. The initialization rules are provided by the skeleton so that attention stays on the three mechanisms that change LoRA behavior.
 
-| TODO / 函数 | 学习者完成的机制 | 必须满足的约束 | 测试证据 |
+| TODO / function | Mechanism the learner completes | Constraint that must be satisfied | Test evidence |
 | --- | --- | --- | --- |
-| TODO 1：建立低秩参数路径<br>`LoRALinear.__init__` | 创建冻结基座与可训练 A/B 参数 | 参数形状匹配 rank，$\alpha/r$ 缩放明确，基座冻结且 A/B 可训练 | 检查基座冻结、A/B 形状、可训练参数量以及初始权重增量为零 |
-| TODO 2：计算旁路增量<br>`LoRALinear.forward` | 在未合并状态叠加低秩旁路 | 主分支与旁路使用同一输入，缩放规则一致 | 检查旁路公式数值一致，并验证首步梯度沿预期路径进入 A/B |
-| TODO 3：生成合并增量<br>`LoRALinear.merge_weights` | 根据 A/B 和缩放得到待写回权重 | 增量形状与基座一致，只在未合并状态写回 | 检查合并增量正确、合并前后输出一致，且重复合并不再改变权重 |
+| TODO 1: Establish the low-rank parameter path<br>`LoRALinear.__init__` | Create the frozen base and the trainable A/B parameters | The parameter shapes match rank, the $\alpha/r$ scaling is explicit, the base is frozen, and A/B are trainable | Check that the base is frozen, the A/B shapes, the trainable parameter count, and that the initial weight increment is zero |
+| TODO 2: Compute the bypass increment<br>`LoRALinear.forward` | Superimpose the low-rank bypass in the unmerged state | The main branch and the bypass use the same input and the same scaling rule | Check that the bypass formula matches numerically and verify that the first-step gradients enter A/B along the expected path |
+| TODO 3: Generate the merge increment<br>`LoRALinear.merge_weights` | Obtain the weight to be written back from A/B and the scaling | The increment shape matches the base, and it is written back only in the unmerged state | Check that the merge increment is correct, the outputs before and after merging agree, and repeated merging no longer changes the weight |
 
 
 ```python
@@ -113,27 +113,27 @@ import math
 
 ```python
 def count_trainable_parameters(module: nn.Module) -> int:
-    """统计模块中 requires_grad=True 的参数数量。"""
+    """Count the parameters with requires_grad=True in the module."""
     return sum(p.numel() for p in module.parameters() if p.requires_grad)
 
 
 class LoRALinear(nn.Module):
-    """在线性层旁路中加入可训练低秩增量的 LoRA 模块。
+    """LoRA module that adds a trainable low-rank increment beside a linear layer.
 
-    主线性层被冻结；`lora_A` 和 `lora_B` 学习增量，`merged` 记录增量是否已经写回主权重。
+    The main linear layer is frozen; `lora_A` and `lora_B` learn the increment, and `merged` records whether the increment has been written back to the main weight.
 
     Args:
-        in_features: 输入特征维度。
-        out_features: 输出特征维度。
-        r: LoRA 低秩维度，必须为正数。
-        lora_alpha: 控制旁路增量的缩放系数。
-        lora_dropout: 仅作用于未合并 LoRA 分支输入的 dropout 概率。
+        in_features: Input feature dimension.
+        out_features: Output feature dimension.
+        r: LoRA low-rank dimension, must be positive.
+        lora_alpha: Scaling coefficient that controls the bypass increment.
+        lora_dropout: Dropout probability applied only to the input of the unmerged LoRA branch.
 
     Note:
-        `merged=False` 时执行主分支与 LoRA 旁路；`merged=True` 时只执行已更新的主分支。
+        When `merged=False`, the main branch and the LoRA bypass are executed; when `merged=True`, only the updated main branch is executed.
     """
     def __init__(self, in_features: int, out_features: int, r: int = 8, lora_alpha: int = 16, lora_dropout: float = 0.0):
-        """冻结基础线性层，只训练低秩 LoRA 旁路。"""
+        """Freeze the base linear layer and train only the low-rank LoRA bypass."""
         super().__init__()
         if any(type(value) is not int or value <= 0 for value in (in_features, out_features)):
             raise ValueError('in_features 和 out_features 必须为正数')
@@ -147,49 +147,49 @@ class LoRALinear(nn.Module):
         self.lora_alpha = lora_alpha
         self.scaling = self.lora_alpha / self.r
         self.lora_dropout = nn.Dropout(lora_dropout)
-        self.merged = False  # 记录 LoRA 增量是否已合并到主权重
-
+        self.merged = False  # Records whether the LoRA increment has been merged into the main weight
+        
         # ==========================================
-        # TODO 1：建立冻结基座与可训练低秩旁路
+        # TODO 1: Establish the frozen base and the trainable low-rank bypass
         # ==========================================
-        # self.linear = ???  # 无 bias 的基础线性层
-        # self.linear.weight.requires_grad = ???  # 是否允许基座权重接收梯度
-        # self.lora_A = ???  # [r, in_features]，先降维
-        # self.lora_B = ???  # [out_features, r]，再升维
+        # self.linear = ???  # Base linear layer without bias
+        # self.linear.weight.requires_grad = ???  # Whether the base weight may receive gradients
+        # self.lora_A = ???  # [r, in_features], reduces the dimension first
+        # self.lora_B = ???  # [out_features, r], then increases the dimension
         raise NotImplementedError("TODO 1：建立冻结基座与 LoRA 低秩参数")
         self.reset_parameters()
 
     def reset_parameters(self):
-        """按基础层和 LoRA 旁路各自的规则初始化参数。"""
-        # 骨架初始化：B 为零，保证训练开始时 ΔW = BA = 0。
+        """Initialize the parameters according to the rules of the base layer and the LoRA bypass respectively."""
+        # Skeleton initialization: B is zero, ensuring that ΔW = BA = 0 at the start of training.
         nn.init.kaiming_uniform_(self.linear.weight, a=math.sqrt(5))
         nn.init.kaiming_uniform_(self.lora_A, a=math.sqrt(5))
         nn.init.zeros_(self.lora_B)
-
+        
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """计算基础线性层输出，并在未 merge 时叠加 LoRA 增量。"""
+        """Compute the base linear-layer output and superimpose the LoRA increment when not merged."""
         result = self.linear(x)
         if self.merged:
             return result
 
         # ==========================================
-        # TODO 2：计算未合并状态的低秩旁路增量
+        # TODO 2: Compute the low-rank bypass increment in the unmerged state
         # ==========================================
-        # adapter_input = ???  # 只对旁路输入应用 dropout。
-        # adapter_delta = ???  # 经过 A/B 并应用 scaling 的输出增量。
+        # adapter_input = ???  # Apply dropout only to the bypass input.
+        # adapter_delta = ???  # Output increment after passing through A/B and applying the scaling.
         raise NotImplementedError("TODO 2：实现 LoRA 旁路前向")
         return result + adapter_delta
 
     def merge_weights(self):
-        """将 LoRA 增量合并到基础权重，并保证重复调用安全。"""
+        """Merge the LoRA increment into the base weight and make repeated calls safe."""
         if self.merged:
             return
 
         # ==========================================
-        # TODO 3：生成与基座同形状的合并增量
+        # TODO 3: Generate a merge increment with the same shape as the base
         # ==========================================
-        # delta_weight = ???  # 由 A/B 与 scaling 得到，不修改 A/B。
+        # delta_weight = ???  # Obtained from A/B and the scaling, without modifying A/B.
         raise NotImplementedError("TODO 3：生成 LoRA 合并增量")
         with torch.no_grad():
             self.linear.weight.add_(delta_weight)
@@ -197,13 +197,13 @@ class LoRALinear(nn.Module):
 
 ```
 
-## 测试
+## Test
 
-运行下方 CPU 机制测试，检查参数冻结、低秩矩阵形状、梯度路径、旁路前向公式和合并不变量。
+Run the CPU mechanism test below to check parameter freezing, low-rank matrix shapes, the gradient path, the bypass forward formula, and the merge invariant.
 
 ```python
 def _build_lora_test_case():
-    """构造固定尺寸的 CPU-first LoRA 测试样本。"""
+    """Construct a fixed-size CPU-first LoRA test sample."""
     torch.manual_seed(42)
     in_dim, out_dim = 128, 256
     layer = LoRALinear(in_dim, out_dim, r=8, lora_alpha=16, lora_dropout=0.0)
@@ -211,14 +211,14 @@ def _build_lora_test_case():
     return layer, x, in_dim, out_dim
 
 def _assert_parameter_contract(layer, in_dim, out_dim):
-    """验证冻结主权重、LoRA 形状和可训练参数量。"""
+    """Verify the frozen main weight, the LoRA shapes, and the trainable parameter count."""
     assert not layer.linear.weight.requires_grad, "主权重应该被冻结"
     assert count_trainable_parameters(layer) == 8 * (in_dim + out_dim), "LoRA 可训练参数量统计错误"
     assert layer.lora_A.shape == (8, in_dim), "lora_A 形状错误"
     assert layer.lora_B.shape == (out_dim, 8), "lora_B 形状错误"
 
 def _assert_gradient_route(layer, x):
-    """验证零初始化时的梯度顺序，以及基座始终冻结。"""
+    """Verify the gradient order under zero initialization and that the base stays frozen."""
     layer(x).sum().backward()
     assert layer.lora_B.grad is not None and torch.any(layer.lora_B.grad != 0), "零初始化时 B 应先获得非零梯度"
     assert layer.lora_A.grad is not None and torch.all(layer.lora_A.grad == 0), "B 为零时 A 的首步梯度应为零"
@@ -235,7 +235,7 @@ def _assert_gradient_route(layer, x):
         layer.lora_B.zero_()
 
 def _assert_forward_and_merge(layer, x):
-    """验证 LoRA 前向公式以及 merge 前后的等价性。"""
+    """Verify the LoRA forward formula and the equivalence before and after merge."""
     with torch.no_grad():
         out_base = layer.linear(x)
         out_initial = layer(x)
@@ -254,7 +254,7 @@ def _assert_forward_and_merge(layer, x):
         assert torch.allclose(layer.linear.weight, merged_weight), "重复 merge 改变了主权重"
 
 def _assert_lora_boundaries(in_dim, out_dim, x):
-    """验证非法参数和 dropout 的训练/评估行为。"""
+    """Verify invalid arguments and the training/evaluation behavior of dropout."""
     for kwargs in ({'r': 0}, {'r': 1.5}, {'r': True}, {'lora_alpha': 0}, {'lora_alpha': float('inf')}, {'lora_alpha': float('nan')}, {'lora_dropout': 1.1}):
         try:
             LoRALinear(in_dim, out_dim, **kwargs)
@@ -272,7 +272,7 @@ def _assert_lora_boundaries(in_dim, out_dim, x):
 
 
 def _assert_frozen_base_input_gradient():
-    """基座参数冻结后，输入激活仍通过基座变换接收梯度。"""
+    """After the base parameters are frozen, input activations still receive gradients through the base transformation."""
     layer = LoRALinear(4, 3, r=2)
     x = torch.randn(2, 4, requires_grad=True)
     layer(x).sum().backward()
@@ -282,7 +282,7 @@ def _assert_frozen_base_input_gradient():
 
 
 def test_lora():
-    """核对冻结、初始化梯度、前向及幂等合并。"""
+    """Check freezing, initialization gradients, the forward pass, and idempotent merging."""
     layer, x, in_dim, out_dim = _build_lora_test_case()
     _assert_parameter_contract(layer, in_dim, out_dim)
     _assert_gradient_route(layer, x)
@@ -301,39 +301,39 @@ test_lora()
 
 🛑 **STOP HERE** 🛑
 <br><br><br><br><br><br><br><br><br><br>
-> 请先尝试自己完成代码并跑通测试。<br>
-> 如果你正在 Colab 中运行，并且遇到困难没有思路，可以向下滚动查看参考答案。
+> Try to complete the code yourself and get the tests passing first.<br>
+> If you are running in Colab and get stuck without any idea, you can scroll down to view the reference answer.
 <br><br><br><br><br><br><br><br><br><br>
 
 ---
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 
 ```python
 def count_trainable_parameters(module: nn.Module) -> int:
-    """统计模块中 requires_grad=True 的参数数量。"""
+    """Count the parameters with requires_grad=True in the module."""
     return sum(p.numel() for p in module.parameters() if p.requires_grad)
 
 
 class LoRALinear(nn.Module):
-    """在线性层旁路中加入可训练低秩增量的 LoRA 模块。
+    """LoRA module that adds a trainable low-rank increment beside a linear layer.
 
-    主线性层被冻结；`lora_A` 和 `lora_B` 学习增量，`merged` 记录增量是否已经写回主权重。
+    The main linear layer is frozen; `lora_A` and `lora_B` learn the increment, and `merged` records whether the increment has been written back to the main weight.
 
     Args:
-        in_features: 输入特征维度。
-        out_features: 输出特征维度。
-        r: LoRA 低秩维度，必须为正数。
-        lora_alpha: 控制旁路增量的缩放系数。
-        lora_dropout: 仅作用于未合并 LoRA 分支输入的 dropout 概率。
+        in_features: Input feature dimension.
+        out_features: Output feature dimension.
+        r: LoRA low-rank dimension, must be positive.
+        lora_alpha: Scaling coefficient that controls the bypass increment.
+        lora_dropout: Dropout probability applied only to the input of the unmerged LoRA branch.
 
     Note:
-        `merged=False` 时执行主分支与 LoRA 旁路；`merged=True` 时只执行已更新的主分支。
+        When `merged=False`, the main branch and the LoRA bypass are executed; when `merged=True`, only the updated main branch is executed.
     """
     def __init__(self, in_features: int, out_features: int, r: int = 8, lora_alpha: int = 16, lora_dropout: float = 0.0):
-        """冻结基础线性层，只训练低秩 LoRA 旁路。"""
+        """Freeze the base linear layer and train only the low-rank LoRA bypass."""
         super().__init__()
         if any(type(value) is not int or value <= 0 for value in (in_features, out_features)):
             raise ValueError('in_features 和 out_features 必须为正数')
@@ -347,9 +347,9 @@ class LoRALinear(nn.Module):
         self.lora_alpha = lora_alpha
         self.scaling = self.lora_alpha / self.r
         self.lora_dropout = nn.Dropout(lora_dropout)
-        self.merged = False  # 记录 LoRA 增量是否已合并到主权重
-
-        # TODO 1：建立冻结基座与可训练低秩旁路
+        self.merged = False  # Records whether the LoRA increment has been merged into the main weight
+        
+        # TODO 1: Establish the frozen base and the trainable low-rank bypass
         self.linear = nn.Linear(in_features, out_features, bias=False)
         self.linear.weight.requires_grad = False
         self.lora_A = nn.Parameter(torch.empty(r, in_features))
@@ -357,30 +357,30 @@ class LoRALinear(nn.Module):
         self.reset_parameters()
 
     def reset_parameters(self):
-        """按基础层和 LoRA 旁路各自的规则初始化参数。"""
-        # 骨架初始化：B 为零，保证训练开始时 ΔW = BA = 0。
+        """Initialize the parameters according to the rules of the base layer and the LoRA bypass respectively."""
+        # Skeleton initialization: B is zero, ensuring that ΔW = BA = 0 at the start of training.
         nn.init.kaiming_uniform_(self.linear.weight, a=math.sqrt(5))
         nn.init.kaiming_uniform_(self.lora_A, a=math.sqrt(5))
         nn.init.zeros_(self.lora_B)
-
+        
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """计算基础线性层输出，并在未 merge 时叠加 LoRA 增量。"""
+        """Compute the base linear-layer output and superimpose the LoRA increment when not merged."""
         result = self.linear(x)
         if self.merged:
             return result
 
-        # TODO 2：计算未合并状态的低秩旁路增量
+        # TODO 2: Compute the low-rank bypass increment in the unmerged state
         adapter_input = self.lora_dropout(x)
         adapter_delta = (adapter_input @ self.lora_A.T) @ self.lora_B.T * self.scaling
         return result + adapter_delta
 
     def merge_weights(self):
-        """将 LoRA 增量合并到基础权重，并保证重复调用安全。"""
+        """Merge the LoRA increment into the base weight and make repeated calls safe."""
         if self.merged:
             return
 
-        # TODO 3：生成与基座同形状的合并增量
+        # TODO 3: Generate a merge increment with the same shape as the base
         delta_weight = (self.lora_B @ self.lora_A) * self.scaling
         with torch.no_grad():
             self.linear.weight.add_(delta_weight)
@@ -388,33 +388,33 @@ class LoRALinear(nn.Module):
 
 ```
 
-### 解析
+### Analysis
 
-#### TODO 1：建立冻结基座与低秩参数
+#### TODO 1: Establish the frozen base and the low-rank parameters
 
-- A把输入映射到秩空间，B映射回输出空间，因此形状分别为 `[r, in_features]` 与 `[out_features, r]`。基座权重冻结，新增两组矩阵才计入可训练参数。
-- 答案分别创建冻结线性层和可训练参数。参数契约测试核对形状及数量；零初始化测试确认起始输出保持基座结果，B先获得非零梯度，随后A才开始更新。
+- A maps the input into the rank space, and B maps it back to the output space, so their shapes are `[r, in_features]` and `[out_features, r]` respectively. The base weight is frozen, and only the two newly added matrices count toward the trainable parameters.
+- The answer creates the frozen linear layer and the trainable parameters separately. The parameter-contract test checks the shapes and the count; the zero-initialization test confirms that the initial output keeps the base result, that B obtains non-zero gradients first, and that A starts updating only afterwards.
 
-#### TODO 2：计算低秩旁路
+#### TODO 2: Compute the low-rank bypass
 
-- 旁路对输入依次应用随机失活、A、B及缩放，再与主分支相加。冻结权重只阻止该权重更新，仍要保留对输入激活的梯度。
-- 答案保持两条分支共享输入；显式参考式核对数值，梯度测试核对A/B启动顺序与输入梯度，随机失活测试分别检查训练和评估模式。
+- The bypass applies dropout, A, B, and the scaling to the input in sequence, and then adds the result to the main branch. Freezing a weight only prevents that weight from updating; the gradient with respect to the input activations must still be preserved.
+- The answer keeps both branches sharing the input; an explicit reference formula checks the numerics, the gradient test checks the A/B start order and the input gradients, and the dropout test checks training and evaluation mode respectively.
 
-#### TODO 3：合并权重
+#### TODO 3: Merge the weights
 
-- 部署时将缩放后的低秩增量写回基座，可以去掉额外旁路计算。合并与未合并输出的比较使用评估模式，排除随机失活。
-- 答案生成与基座同形状的增量，由骨架完成一次写回并记录状态。前向与合并测试同时比较输出和第二次调用后的权重，防止重复叠加。
+- At deployment, writing the scaled low-rank increment back into the base can remove the extra bypass computation. The comparison between merged and unmerged outputs uses evaluation mode to exclude dropout.
+- The answer generates an increment with the same shape as the base, and the skeleton performs the single write-back and records the state. The forward and merge test compares both the output and the weight after the second call to prevent repeated accumulation.
 <a id="framework-check"></a>
 
-## 框架一致性核对（可选）
+## Framework Consistency Check (Optional)
 
-使用相同的基座权重、A/B 参数、秩和缩放，比较 Step 4 教学实现与 PEFT LoRA 的参数状态、旁路输出和合并结果。
+Using the same base weights, A/B parameters, rank, and scaling, compare the parameter state, bypass output, and merge results of the Step 4 teaching implementation and PEFT LoRA.
 
-| 核对对象 | Step 4 教学实现 | 成熟框架 CPU 路径 | 共同输入与通过条件 |
+| Item checked | Step 4 teaching implementation | Mature framework CPU path | Shared input and passing condition |
 | --- | --- | --- | --- |
-| 注入与冻结 | 冻结 `linear.weight`，训练 A/B | `get_peft_model` 注入目标线性层 | 基座冻结，A/B 形状、缩放与可训练参数量一致 |
-| 旁路计算 | $W_0x+(\alpha/r)BAx$ | 相同 rank、alpha 与 A/B 权重 | 初始输出和受控 A/B 下的旁路输出分别一致 |
-| 部署合并 | 一次写回 $(\alpha/r)BA$ | `merge_and_unload` | 合并输出与合并后的主权重均符合本节公式 |
+| Injection and freezing | Freeze `linear.weight` and train A/B | `get_peft_model` injects the target linear layers | The base is frozen, and the A/B shapes, scaling, and trainable parameter count agree |
+| Bypass computation | $W_0x+(\alpha/r)BAx$ | Same rank, alpha, and A/B weights | The initial output and the bypass output under controlled A/B agree respectively |
+| Deployment merge | One write-back of $(\alpha/r)BA$ | `merge_and_unload` | The merged output and the merged main weight both follow the formula in this section |
 
 
 ```python
@@ -437,7 +437,7 @@ else:
             return self.proj(x)
 
     def check_lora_framework_conformance():
-        """核对最小 LoRA 实现与 PEFT 的参数、旁路和合并契约。"""
+        """Check the parameter, bypass, and merge contracts of the minimal LoRA implementation and PEFT."""
         torch.manual_seed(42)
         rank, alpha = 2, 4
         local_layer = LoRALinear(4, 3, r=rank, lora_alpha=alpha, lora_dropout=0.0).eval()
@@ -448,7 +448,7 @@ else:
             r=rank, lora_alpha=alpha, lora_dropout=0.0,
             target_modules=["proj"], bias="none",
         )).eval()
-        # 直接读取已注入层，才能比较 PEFT 为默认 adapter 保存的 A/B 与缩放。
+        # Read the injected layer directly so that the A/B and scaling saved by PEFT for the default adapter can be compared.
         peft_layer = peft_model.base_model.model.proj
         inputs = torch.randn(5, 4)
 
@@ -462,7 +462,7 @@ else:
             controlled_B = torch.tensor([
                 [0.2, -0.1], [-0.4, 0.3], [0.1, 0.25],
             ])
-            # 两条路径写入同一组受控参数，避免随机初始化掩盖前向公式差异。
+            # Both paths write the same set of controlled parameters to avoid random initialization hiding differences in the forward formula.
             local_layer.lora_A.copy_(controlled_A)
             local_layer.lora_B.copy_(controlled_B)
             peft_layer.lora_A["default"].weight.copy_(controlled_A)
@@ -528,58 +528,58 @@ framework_check
 
 <a id="gpu-experiment"></a>
 
-## Step 5：可选 GPU 实验——真实模型 LoRA 注入与合并
+## Step 5: Optional GPU experiment — LoRA injection and merging on a real model
 
-CPU 题目确认低秩旁路的公式、梯度路径和合并不变量；GPU 实验使用 PEFT 在真实模型上扫描三种目标模块集合，检查实际匹配范围、可训练参数、更新资源和合并等价性。
+The CPU problems confirm the low-rank bypass formula, the gradient path, and the merge invariant; the GPU experiment uses PEFT to scan three target-module sets on a real model and checks the actual matching range, the trainable parameters, the update resources, and the merge equivalence.
 
-| 学习问题 | CPU 已确认 | GPU 要确认与后续使用 |
+| Learning question | Already confirmed on CPU | To confirm on GPU and use later |
 | --- | --- | --- |
-| 扩大 LoRA 挂载范围会改变什么 | 单个线性层的低秩增量、冻结与 merge | 真实模块是否命中、可训练参数和资源如何变化、PEFT merge 是否保持输出；结果交给 LoRA 变体项目复测 |
+| What changes when the LoRA mounting range is expanded | The low-rank increment, freezing, and merge of a single linear layer | Whether real modules are matched, how the trainable parameters and resources change, and whether the PEFT merge preserves the output; the results go to the LoRA variant project for re-measurement |
 
 <a id="gpu-experiment-setup"></a>
 
-### 5.1 环境与固定工作负载
+### 5.1 Environment and fixed workload
 
-本实验使用 [`PT-SFT-CUDA`](../gpu_environment_assets.md#pt-sft-cuda)。首次运行先完成[后训练实验 Quickstart](../topic_discussion/post_training_optimization/quickstart.md#pt-sft-cuda-quickstart)；已有环境只需通过 Profile 预检，并从同一解释器启动 JupyterLab。页面、工作负载和结果状态见[后训练优化实验资产表](../topic_discussion/post_training_optimization/experiment_assets.md)。
+This experiment uses [`PT-SFT-CUDA`](../gpu_environment_assets.md#pt-sft-cuda). On the first run, complete the [post-training experiment Quickstart](../topic_discussion/post_training_optimization/quickstart.md#pt-sft-cuda-quickstart) first; an existing environment only needs to pass the Profile pre-check and start JupyterLab from the same interpreter. For the page, workload, and result status, see the [post-training optimization experiment asset table](../topic_discussion/post_training_optimization/experiment_assets.md).
 
-| 配置层 | 本节固定口径 | 修改规则 |
+| Configuration layer | Fixed convention in this section | Modification rule |
 | --- | --- | --- |
-| 运行环境 | `PT-SFT-CUDA`；单张 NVIDIA GPU；参考显存 8 GiB | 预检失败时停止实验，不向环境追加量化或 Serving 依赖 |
-| 模型 / 数据来源 | `Qwen/Qwen2.5-0.5B`；两条内置指令样本 | 5.2 自动固定模型 commit；本实验不下载数据集 |
-| 工作负载 | 长度 128；rank 8；3 次更新；三种目标模块集合 | 改变候选、rank、长度或更新次数后递增 workload version |
-| 配对变量 | 查询 / 值投影 → 全注意力投影 → 注意力与 MLP 投影 | 模型、输入、dtype、随机种子和测量方法保持一致 |
-| 测量方法 | 模块命中、可训练参数、初始等价、梯度、更新时间、峰值显存与 merge 误差 | 不用单步损失下降代替独立任务质量 |
-| 结果资产 | `benchmarks/results/pt_lora_targets/pt-lora-targets_<run_label>.json` | 正式复测使用唯一标签并保留旧结果 |
+| Runtime environment | `PT-SFT-CUDA`; a single NVIDIA GPU; reference memory 8 GiB | Stop the experiment when the pre-check fails; do not add quantization or Serving dependencies to the environment |
+| Model / data source | `Qwen/Qwen2.5-0.5B`; two built-in instruction samples | 5.2 automatically fixes the model commit; this experiment does not download datasets |
+| Workload | Length 128; rank 8; 3 updates; three target-module sets | After changing the candidates, rank, length, or number of updates, increment the workload version |
+| Paired variable | Query / value projections → all attention projections → attention and MLP projections | Keep the model, inputs, dtype, random seed, and measurement method consistent |
+| Measurement method | Module hits, trainable parameters, initial equivalence, gradients, update time, peak memory, and merge error | Do not substitute a single-step loss drop for independent task quality |
+| Result asset | `benchmarks/results/pt_lora_targets/pt-lora-targets_<run_label>.json` | Formal re-measurements use a unique label and keep old results |
 
 ```python
-RUN_MODE = "dry_run"  # 默认值 dry_run：只登记计划；改为 real_gpu 执行真实 LoRA 候选矩阵。
-RUN_LABEL = "default"  # 默认值 default；正式复测改为唯一标签，避免覆盖旧结果。
-ENVIRONMENT_PROFILE = "PT-SFT-CUDA"  # 默认值 PT-SFT-CUDA；运行前必须通过同名 Profile 预检。
-MODEL_ID = "Qwen/Qwen2.5-0.5B"  # 默认基础模型；更换模型后不得与旧结果直接合并。
-MODEL_REVISION = "main"  # 默认 main；5.2 自动解析并记录实际模型 commit。
-WORKLOAD_ID = "pt-lora-targets"  # 稳定工作负载身份；不随运行标签变化。
-WORKLOAD_VERSION = "v3"  # v3 分离训练机制准入、BF16 合并准入及两类峰值显存。
-MAX_LENGTH = 128  # 默认值 128 token；增大会提高激活占用和更新时间。
-LORA_RANK = 8  # 默认值 8；增大会提高适配容量与可训练参数量。
-LORA_ALPHA = 16  # 默认值 16；与 rank 共同决定旁路缩放。
-UPDATE_STEPS = 3  # 默认值 3 次；只用于形成可观测 adapter 增量，不代表模型收敛。
-LEARNING_RATE = 1e-3  # 默认值 1e-3；用于短程机制更新，不作为正式训练配方。
-MIN_MERGE_COSINE = 0.999  # 默认值 0.999；约束合并前后完整 logits 的方向一致性。
-MIN_MERGE_TOP1_AGREEMENT = 0.98  # 默认值 0.98；约束合并前后的逐位置贪心预测一致率。
-MAX_MERGE_LOSS_DIFF = 0.02  # 默认值 0.02；约束同一监督批次上的 loss 绝对差。
-SEED = 42  # 默认值 42；固定初始化、输入顺序和候选对照。
-LOCAL_FILES_ONLY = False  # 默认值 False；已缓存相同 commit 且离线运行时改为 True。
+RUN_MODE = "dry_run"  # Default dry_run: only registers the plan; change to real_gpu to execute the real LoRA candidate matrix.
+RUN_LABEL = "default"  # Default default; formal re-measurements use a unique label to avoid overwriting old results.
+ENVIRONMENT_PROFILE = "PT-SFT-CUDA"  # Default PT-SFT-CUDA; the same-named Profile pre-check must pass before running.
+MODEL_ID = "Qwen/Qwen2.5-0.5B"  # Default base model; after changing the model, do not merge directly with old results.
+MODEL_REVISION = "main"  # Default main; 5.2 automatically resolves and records the actual model commit.
+WORKLOAD_ID = "pt-lora-targets"  # Stable workload identity; does not change with the run label.
+WORKLOAD_VERSION = "v3"  # v3 separates training-mechanism admission, BF16 merge admission, and the two kinds of peak memory.
+MAX_LENGTH = 128  # Default 128 tokens; increasing it raises activation occupancy and update time.
+LORA_RANK = 8  # Default 8; increasing it raises the adaptation capacity and the trainable parameter count.
+LORA_ALPHA = 16  # Default 16; together with rank, determines the bypass scaling.
+UPDATE_STEPS = 3  # Default 3; only used to form an observable adapter increment and does not mean the model has converged.
+LEARNING_RATE = 1e-3  # Default 1e-3; used for short-range mechanism updates and not as a formal training recipe.
+MIN_MERGE_COSINE = 0.999  # Default 0.999; constrains the directional consistency of the full logits before and after merging.
+MIN_MERGE_TOP1_AGREEMENT = 0.98  # Default 0.98; constrains the per-position greedy prediction agreement rate before and after merging.
+MAX_MERGE_LOSS_DIFF = 0.02  # Default 0.02; constrains the absolute loss difference on the same supervision batch.
+SEED = 42  # Default 42; fixes initialization, input order, and candidate comparison.
+LOCAL_FILES_ONLY = False  # Default False; when the same commit is already cached and running offline, change to True.
 TARGET_MODULE_SETS = {
     "attention_qv": ["q_proj", "v_proj"],
     "attention_all": ["q_proj", "k_proj", "v_proj", "o_proj"],
     "attention_mlp": ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"],
-}  # 默认三档挂载范围；修改键或模块集合后递增 WORKLOAD_VERSION。
-OUTPUT_RELATIVE_PATH = f"benchmarks/results/pt_lora_targets/{WORKLOAD_ID}_{RUN_LABEL}.json"  # 由运行标签派生的仓库相对路径。
+}  # Default three mounting ranges; after changing the keys or module sets, increment WORKLOAD_VERSION.
+OUTPUT_RELATIVE_PATH = f"benchmarks/results/pt_lora_targets/{WORKLOAD_ID}_{RUN_LABEL}.json"  # Repository-relative path derived from the run label.
 ```
 
-### 5.2 执行并保存 JSON
+### 5.2 Execute and save the JSON
 
-5.2 只消费 5.1 的配置。三种候选分别从同一模型 commit 重新加载，在同一批监督输入上完成短程更新，再比较 PEFT 注入前后与 merge 前后的输出。
+5.2 consumes only the configuration from 5.1. The three candidates are reloaded from the same model commit respectively, complete short-range updates on the same batch of supervision inputs, and then the outputs before and after PEFT injection and before and after merge are compared.
 
 ```python
 import gc
@@ -719,9 +719,9 @@ print(OUTPUT_PATH)
 print(result["decision"], result["merge_decision"], result["failure"])
 ```
 
-### 5.3 读取候选矩阵
+### 5.3 Read the candidate matrix
 
-先检查失败阶段和模型 commit，再比较三种候选的训练机制决策、合并产物决策、更新时间，以及训练与合并两类峰值显存。
+First check the failure stage and the model commit, then compare the training-mechanism decision, the merged-artifact decision, the update time, and the two kinds of peak memory for training and merging across the three candidates.
 
 ```python
 import json
@@ -735,23 +735,23 @@ else:
         print({key: candidate.get(key) for key in ("name", "matched_module_count", "trainable_params", "trainable_ratio", "base_frozen", "initial_max_abs_diff", "median_update_ms", "p95_update_ms", "training_peak_allocated_bytes", "training_check_passed", "merge_agreement", "merge_loss_abs_diff", "merge_peak_allocated_bytes", "merge_check_passed")})
 ```
 
-### 5.4 解释注入、更新与合并证据
+### 5.4 Interpret the injection, update, and merge evidence
 
-先检查 `failure` 与模型 commit；口径可比后，分别读取训练机制和合并产物两层决策。RTX 5070 Ti 的 `rtx5070ti_lora_targets_v3` 实测已完成：三条训练路径通过，`attention_qv` 的 BF16 合并仍保留为待调候选。
+First check `failure` and the model commit; once the conventions are comparable, read the two layers of decisions for the training mechanism and the merged artifact separately. The `rtx5070ti_lora_targets_v3` measurement on the RTX 5070 Ti has completed: the three training paths pass, and the BF16 merge of `attention_qv` remains a candidate pending tuning.
 
-| 观察项 | 读取字段 | 当前结果 | 解释与动作 |
+| Observation item | Field read | Current result | Interpretation and action |
 | --- | --- | --- | --- |
-| 运行与口径 | `failure`、model commit、target module sets | 无失败；三候选复用固定 commit 与输入 | 当前候选矩阵可配对比较 |
-| 机制与路径 | `matched_module_count`、`base_frozen`、`training_check_passed` | 命中 48 / 96 / 168 层；基座均冻结；三候选全部通过 | LoRA 注入、更新和初始等价机制成立 |
-| 正确性或质量 | `merge_agreement`、`merge_loss_abs_diff`、`merge_check_passed` | `attention_all` 与 `attention_mlp` 通过；`attention_qv` loss 差 0.0228，未过 0.02 门槛 | 不放宽门槛；`attention_qv` 保留未合并 adapter，交付前再复测合并精度 |
-| 资源与性能 | 两类峰值显存、更新时间 | 训练峰值约 1.67 / 1.70 / 1.82 GiB；合并峰值约 1.97 / 1.98 / 2.02 GiB；中位更新 35.2 / 39.2 / 58.7 ms | 挂载范围扩大增加训练参数和时间；三次更新时间只作方向性证据 |
-| 证据与决策 | `decision`、`merge_decision` | `accept_mechanism`；`tune` | 接受训练机制证据，同时保留独立的合并风险 |
-## 相关阅读
+| Run and convention | `failure`, model commit, target module sets | No failure; the three candidates reuse a fixed commit and inputs | The current candidate matrix can be compared in pairs |
+| Mechanism and path | `matched_module_count`, `base_frozen`, `training_check_passed` | 48 / 96 / 168 layers matched; the base is frozen in all cases; all three candidates pass | The LoRA injection, update, and initial-equivalence mechanisms hold |
+| Correctness or quality | `merge_agreement`, `merge_loss_abs_diff`, `merge_check_passed` | `attention_all` and `attention_mlp` pass; the loss difference of `attention_qv` is 0.0228, not passing the 0.02 threshold | Do not relax the threshold; keep the unmerged adapter for `attention_qv` and re-measure the merge accuracy before delivery |
+| Resources and performance | Both kinds of peak memory, update time | Training peak about 1.67 / 1.70 / 1.82 GiB; merge peak about 1.97 / 1.98 / 2.02 GiB; median update 35.2 / 39.2 / 58.7 ms | Expanding the mounting range increases the training parameters and time; the three update times serve only as directional evidence |
+| Evidence and decision | `decision`, `merge_decision` | `accept_mechanism`; `tune` | Accept the training-mechanism evidence while keeping the separate merge risk |
+## Related Reading
 
-先将旁路接入有效更新，再比较变体与量化基座；项目实验进一步核对适配器交付和任务质量。
+First connect the bypass to the effective update, then compare variants and quantized bases; the project experiments further check adapter delivery and task quality.
 
-- [15. SFT 有效更新与训练闭环](./15_End_to_End_Fine_Tuning_Experiment.md)：保留监督词元权重，核对更新与评估状态。
-- [31. LoRA 变体缩放与预算](./31_LoRA_Variants_Theory.md)：区分秩、缩放与幅值参数。
-- [26. QLoRA 与4-bit量化](./26_QLoRA_and_4bit_Quantization.md)：观察冻结基座改变存储表示后的训练路径。
-- [63. LoRA 变体基准对比](./63_LoRA_Variants_Benchmark.md)：在相同任务与预算下比较候选。
-- [LoRA 原论文](https://arxiv.org/abs/2106.09685)与[PEFT LoRA文档](https://huggingface.co/docs/peft/en/developer_guides/lora)：对照低秩参数化、注入与合并实现。
+- [15. SFT Effective Updates and the Training Loop](./15_End_to_End_Fine_Tuning_Experiment.md): keep the supervision Token weights and check the update and evaluation state.
+- [31. LoRA Variant Scaling and Budget](./31_LoRA_Variants_Theory.md): distinguish rank, scaling, and magnitude parameters.
+- [26. QLoRA and 4-bit Quantization](./26_QLoRA_and_4bit_Quantization.md): observe the training path after the frozen base changes its storage representation.
+- [63. LoRA Variant Benchmark Comparison](./63_LoRA_Variants_Benchmark.md): compare candidates under the same task and budget.
+- [The original LoRA paper](https://arxiv.org/abs/2106.09685) and [PEFT LoRA documentation](https://huggingface.co/docs/peft/en/developer_guides/lora): compare the low-rank parameterization, injection, and merge implementations.

@@ -1,6 +1,6 @@
 # 12. Optimizer Updates and Learning Rate Scheduling | 优化器更新与学习率调度
 
-**难度：** Medium | **环境：** [CPU 主线](#runtime-environment) | **标签：** `训练控制`, `优化器更新`, `学习率调度` | **目标人群：** 训练与微调学习者
+**Difficulty:** Medium | **Environment:** [CPU mainline](#runtime-environment) | **Tags:** `training control`, `optimizer update`, `learning rate scheduling` | **Audience:** training and fine-tuning learners
 
 > 🚀 **云端运行环境**
 >
@@ -12,42 +12,42 @@
 
 ---
 
-## 本节导读
+## Section Guide
 
-优化器决定“怎样沿梯度更新参数”，学习率调度决定“每次更新走多大一步”。训练初期的统计量和参数方向尚不稳定；主训练阶段需要保持足够的更新幅度；接近训练终点时，又要逐步降低步幅以便收敛。WSD（Warmup–Stable–Decay）把这三个需求组织成同一条学习率曲线。
+The optimizer decides "how to update the parameters along the gradient," and the learning-rate scheduler decides "how large a step each update takes." In the early stage of training, the statistics and parameter directions are not yet stable; the main training stage needs to keep a sufficient update magnitude; and as training approaches its end, the step size has to be reduced gradually so that convergence is possible. WSD (Warmup–Stable–Decay) organizes these three requirements into a single learning-rate curve.
 
-本节聚焦有效参数更新的节奏：学习率阶段只随成功的参数更新推进。梯度累积负责把多个微批次合成一次有效更新；监督微调训练循环再把数据、损失、优化器和评估连接起来。
+This section focuses on the rhythm of effective parameter updates: the learning-rate stage advances only with successful parameter updates. Gradient accumulation combines several micro-batches into one effective update; the supervised fine-tuning training loop then connects the data, the loss, the optimizer, and the evaluation.
 <a id="runtime-environment"></a>
 
-## 运行环境
+## Runtime Environment
 
-- **基础练习：** 默认使用 [`BASE-CPU`](../guide.md#base-cpu)，运行 [Step 4 的题目与测试](#mechanism-practice)。
-- **框架核对：** 使用 [`TRAIN-CPU`](../topic_discussion/backpropagation_training_mechanism/quickstart.md#train-cpu-quickstart)，完成 Step 4 后运行 [框架一致性核对](#framework-check)。
-
----
-## 前置阅读
-
-**导语：** 如果已经理解损失如何产生梯度，但不清楚参数何时真正更新，可先回看优化器和最小训练循环；随后再把更新次数与学习率阶段对应起来。
-
-- [P0: 11. PyTorch Optimizers and Loss | 优化器与损失](../00_Prerequisites/11_PyTorch_Optimizers_and_Loss.md)
-- [P0: 12. PyTorch Data Interface and Training Lifecycle | 数据接口与训练生命周期](../00_Prerequisites/12_PyTorch_Minimal_Training_Interface.md)
+- **Basic exercises:** Use [`BASE-CPU`](../guide.md#base-cpu) by default, and run the [Step 4 problems and tests](#mechanism-practice).
+- **Framework check:** Use [`TRAIN-CPU`](../topic_discussion/backpropagation_training_mechanism/quickstart.md#train-cpu-quickstart), and run the [framework conformance check](#framework-check) after completing Step 4.
 
 ---
-## Step 1：参数更新如何形成调度时钟
+## Prerequisite Reading
 
-一次训练更新包含梯度形成、有效性判断、参数写回和下一步学习率准备。调度时钟不按前向或反向次数推进，而按成功的参数变化事件推进；这样梯度累积和跳步都不会让学习率提前消耗。
+**Overview:** If you already understand how the loss produces gradients but are not clear about when the parameters actually update, you can first review the optimizer and the minimal training loop; then map the update count to the learning-rate stage.
 
-| 事件 | 参数是否变化 | 调度时钟 | 作用 |
+- [P0: 11. PyTorch Optimizers and Loss](../00_Prerequisites/11_PyTorch_Optimizers_and_Loss.md)
+- [P0: 12. PyTorch Data Interface and Training Lifecycle](../00_Prerequisites/12_PyTorch_Minimal_Training_Interface.md)
+
+---
+## Step 1: How parameter updates form the scheduling clock
+
+One training update consists of gradient formation, the validity check, writing the parameters back, and preparing the learning rate for the next step. The scheduling clock does not advance by the number of forward or backward passes but by successful parameter-change events; in this way neither gradient accumulation nor a skipped step makes the learning rate run out ahead of time.
+
+| Event | Do the parameters change? | Scheduling clock | Role |
 |:---|:---|:---|:---|
-| 梯度形成 | 否 | 不推进 | 为一次候选更新汇总方向 |
-| 有效性判断 | 否 | 不推进 | 决定本轮是否允许写回参数 |
-| 成功参数更新 | 是 | 推进一步 | 消耗当前学习率并进入下一更新步 |
-| 跳过更新 | 否 | 保持不变 | 避免学习率进度领先于真实参数状态 |
+| Gradient formation | No | Does not advance | Aggregate the direction for one candidate update |
+| Validity check | No | Does not advance | Decide whether this round may write the parameters back |
+| Successful parameter update | Yes | Advances one step | Consume the current learning rate and move to the next update step |
+| Skipped update | No | Stays unchanged | Keep the learning-rate progress from running ahead of the real parameter state |
 
-![学习率调度总览](../public/02_PyTorch_Algorithms/12_scheduler_overview.svg)
-## Step 2：Warmup、Stable 与 Decay 如何组成 WSD 曲线
+![Learning-rate scheduling overview](../public/02_PyTorch_Algorithms/12_scheduler_overview.svg)
+## Step 2: How Warmup, Stable, and Decay form the WSD curve
 
-WSD 的阶段长度以有效参数更新计数。设基础学习率为 $\eta_{max}$，最小比例为 $r$，Warmup、Stable、Decay 的更新数分别为 $T_w,T_s,T_d$，当前成功更新编号为 $t$。一种端点对齐的离散 WSD 写法是：
+The stage lengths of WSD are counted in effective parameter updates. Let the base learning rate be $\eta_{max}$, the minimum ratio be $r$, the update counts of Warmup, Stable, and Decay be $T_w,T_s,T_d$ respectively, and the index of the current successful update be $t$. One endpoint-aligned discrete form of WSD is:
 
 $$
 \eta_t=
@@ -58,35 +58,35 @@ r\eta_{max}+(1-r)\eta_{max}\dfrac{1+\cos(\pi u_t)}{2}, & T_w+T_s\le t<T_w+T_s+T_
 \end{cases}
 $$
 
-其中 $u_t=\dfrac{t-T_w-T_s}{T_d-1}$ 是 Decay 阶段进度；单步阶段需单独定义端点，避免分母为零。该公式把起步、稳定训练和收敛阶段映射到同一条只由成功更新驱动的曲线。
+where $u_t=\dfrac{t-T_w-T_s}{T_d-1}$ is the progress within the Decay stage; a single-step stage needs its endpoints defined separately to avoid a zero denominator. This formula maps the startup, stable-training, and convergence stages onto the same curve, which is driven only by successful updates.
 
-| 阶段 | 输入 | 学习率行为 | 需要验证的边界 |
+| Phase | Input | Learning-rate behavior | Boundary to verify |
 |:---|:---|:---|:---|
-| Warmup | 当前有效更新步 | 线性从 0 升至基础学习率 | 起点为 0，末步达到基础学习率 |
-| Stable | 当前有效更新步 | 保持基础学习率 | 每一步均不改变学习率 |
-| Cosine Decay | 衰减阶段内进度 | 余弦下降至最小比例 | 首步衔接基础学习率，末步达到最小学习率 |
+| Warmup | Current effective update step | Increases linearly from 0 to the base learning rate | Starts at 0 and reaches the base learning rate at the last step |
+| Stable | Current effective update step | Keeps the base learning rate | The learning rate does not change at any step |
+| Cosine Decay | Progress within the decay stage | Decreases by cosine to the minimum ratio | The first step joins the base learning rate and the last step reaches the minimum learning rate |
 
-![WSD 阶段判断](../public/02_PyTorch_Algorithms/12_scheduler_phase_logic.svg)
-## Step 3：为什么只有成功更新才能推进调度
+![WSD phase determination](../public/02_PyTorch_Algorithms/12_scheduler_phase_logic.svg)
+## Step 3: Why only successful updates may advance the schedule
 
-令 $u$ 表示尝试更新次数，$s(u)=\sum_{j=1}^{u}\mathbf 1[\text{第 }j\text{ 次更新成功}]$ 表示成功更新计数。调度器读取的是 $s(u)$，而不是 $u$。一个微批次只贡献一次前向、损失和反向；只有累积完成且梯度通过有效性检查，参数才真正改变。调度器应与成功的参数变化事件绑定，否则梯度累积或混合精度溢出会让学习率曲线比实际参数更新更快走完。混合精度下的缩放、有限值检查和跳步顺序可继续阅读 [TRAIN-MIXED-PRECISION-BACKWARD](./TRAIN-MIXED-PRECISION-BACKWARD_Mixed_Precision_Backward.md)。
+Let $u$ denote the number of attempted updates, and $s(u)=\sum_{j=1}^{u}\mathbf 1[\text{update }j\text{ succeeded}]$ the count of successful updates. The scheduler reads $s(u)$, not $u$. A micro-batch contributes only one forward pass, one loss, and one backward pass; the parameters actually change only after accumulation is complete and the gradient passes the validity check. The scheduler should be bound to successful parameter-change events; otherwise gradient accumulation or mixed-precision overflow makes the learning-rate curve finish faster than the actual parameter updates. For the scaling, finite-value checks, and step-skipping order under mixed precision, continue reading [TRAIN-MIXED-PRECISION-BACKWARD](./TRAIN-MIXED-PRECISION-BACKWARD_Mixed_Precision_Backward.md).
 
-| 对象 | 发生频率 | 作用 | 是否推进 WSD 阶段 |
+| Object | Frequency | Role | Advances the WSD phase? |
 |:---|:---|:---|:---|
-| 微批次 | 每个计算批次 | 前向、损失、反向并累积梯度 | 否 |
-| 有效批次完成 | 若干微批次后 | 形成一次候选更新所需的梯度 | 否 |
-| 成功参数更新 | 梯度有效且允许写回时 | 改变参数，并为下一步准备学习率 | 是 |
-| 溢出或跳步 | 梯度无效时 | 保持参数与学习率阶段不变 | 否 |
+| Micro-batch | Every compute batch | Forward pass, loss, backward pass, and gradient accumulation | No |
+| Effective batch completion | After several micro-batches | Form the gradient needed for one candidate update | No |
+| Successful parameter update | When the gradient is valid and a write-back is allowed | Change the parameters and prepare the learning rate for the next step | Yes |
+| Overflow or skipped step | When the gradient is invalid | Keep the parameters and the learning-rate phase unchanged | No |
 <a id="mechanism-practice"></a>
 
-## Step 4：实现 WSD Scheduler 并验证更新语义
+## Step 4: Implement the WSD Scheduler and verify the update semantics
 
-题目区提供 WSD 的配置校验、阶段判断和稳定阶段路径。学习者只计算 Warmup 的线性进度与 Decay 的余弦系数；测试覆盖阶段边界、单步阶段、配置契约，以及调度时钟是否只随有效更新推进。
+The exercise section provides the configuration validation, phase determination, and stable-phase path of WSD. Learners only compute the linear Warmup progress and the cosine coefficient of Decay; the tests cover phase boundaries, single-step stages, the configuration contract, and whether the scheduling clock advances only with effective updates.
 
-| TODO / 函数 | 学习者完成的机制 | 必须满足的约束 | 测试证据 |
+| TODO / function | Mechanism the learner completes | Constraint that must hold | Test evidence |
 |:---|:---|:---|:---|
-| TODO 1：计算 Warmup 进度<br>`WSD_Scheduler._lr_for_step` | 将阶段内更新步映射到线性进度 | 多步阶段从 0 到 1；单步阶段直接使用基础学习率 | `test_warmup_and_stable` 检查起点、终点和稳定阶段 |
-| TODO 2：计算余弦衰减<br>`WSD_Scheduler._lr_for_step` | 将衰减阶段进度转换为学习率系数 | 多步阶段从基础学习率到最小比例；单步阶段直接到最小值 | `test_cosine_decay` 检查边界、单调性和单步阶段 |
+| TODO 1: Compute the Warmup progress<br>`WSD_Scheduler._lr_for_step` | Map the update step within the phase to a linear progress | A multi-step phase goes from 0 to 1; a single-step phase uses the base learning rate directly | `test_warmup_and_stable` checks the start point, the end point, and the stable phase |
+| TODO 2: Compute the cosine decay<br>`WSD_Scheduler._lr_for_step` | Convert the decay-phase progress into a learning-rate coefficient | A multi-step phase goes from the base learning rate to the minimum ratio; a single-step phase goes directly to the minimum | `test_cosine_decay` checks the boundaries, monotonicity, and the single-step phase |
 
 ```python
 import math
@@ -96,21 +96,21 @@ from torch.optim.lr_scheduler import LRScheduler
 
 
 ```python
-# 题目设计：在给定配置契约和阶段骨架中补全 WSD 的两段变化曲线。
-# step 始终表示成功的参数更新次数，不表示微批次次数。
+# Exercise design: complete the two varying segments of the WSD curve within the given configuration contract and phase skeleton.
+# step always denotes the number of successful parameter updates, not the number of micro-batches.
 class WSD_Scheduler(LRScheduler):
-    """按有效参数更新执行 Warmup-Stable-Decay 学习率调度。
+    """Run Warmup-Stable-Decay learning-rate scheduling by effective parameter updates.
 
     Args:
-        optimizer: 承载参数和基础学习率的优化器。
-        num_warmup_steps: Warmup 的有效更新次数，可以为 0。
-        num_stable_steps: Stable 的有效更新次数，可以为 0。
-        num_decay_steps: Cosine Decay 的有效更新次数，可以为 0。
-        min_lr_ratio: 最后学习率相对基础学习率的比例，取值在 [0, 1]。
+        optimizer: the optimizer that holds the parameters and the base learning rate.
+        num_warmup_steps: the number of effective Warmup updates, which may be 0.
+        num_stable_steps: the number of effective Stable updates, which may be 0.
+        num_decay_steps: the number of effective Cosine Decay updates, which may be 0.
+        min_lr_ratio: the ratio of the final learning rate to the base learning rate, in [0, 1].
 
     Note:
-        外部训练循环应在一次有效更新后依次调用
-        `optimizer.step()` 与 `scheduler.step()`；梯度累积的 micro-batch 不单独推进调度器。
+        An external training loop should call
+        `optimizer.step()` and `scheduler.step()` in sequence after one effective update; micro-batches of gradient accumulation do not advance the scheduler separately.
     """
     def __init__(
         self,
@@ -137,14 +137,14 @@ class WSD_Scheduler(LRScheduler):
         super().__init__(optimizer, last_epoch)
 
     def _lr_for_step(self, base_lr, step):
-        """返回一个基础学习率在指定有效更新步上的 WSD 值。"""
+        """Return the WSD value of one base learning rate at the given effective update step."""
         if step < self.num_warmup_steps:
             if self.num_warmup_steps == 1:
                 return base_lr
             # ==========================================
-            # TODO 1: 计算 Warmup 进度
+            # TODO 1: Compute the Warmup progress
             # ==========================================
-            # warmup_progress = ???  # 阶段首步为 0，末步为 1
+            # warmup_progress = ???  # The first step of the phase is 0 and the last step is 1
             raise NotImplementedError("TODO 1: 请计算 Warmup 进度")
             return base_lr * warmup_progress
 
@@ -160,10 +160,10 @@ class WSD_Scheduler(LRScheduler):
             return min_lr
         decay_step = min(step - stable_end, self.num_decay_steps - 1)
         # ==========================================
-        # TODO 2: 计算余弦衰减
+        # TODO 2: Compute the cosine decay
         # ==========================================
-        # decay_progress = ???  # 衰减阶段首步为 0，末步为 1
-        # cosine_factor = ???  # 从 1 单调下降到 0
+        # decay_progress = ???  # The first step of the decay phase is 0 and the last step is 1
+        # cosine_factor = ???  # Decreases monotonically from 1 to 0
         raise NotImplementedError("TODO 2: 请计算余弦衰减系数")
         return min_lr + (base_lr - min_lr) * cosine_factor
 
@@ -172,12 +172,12 @@ class WSD_Scheduler(LRScheduler):
         return [self._lr_for_step(base_lr, step) for base_lr in self.base_lrs]
 ```
 
-## 测试
+## Test
 
 ```python
-# 每个测试函数分别验证 WSD 数值机制、配置边界或调度时钟。
+# Each test function verifies the WSD numerical mechanism, a configuration boundary, or the scheduling clock.
 def _collect_wsd_lrs(warmup, stable, decay, max_lr=3e-4, min_lr_ratio=0.1):
-    """按有效 optimizer update 推进 scheduler，并收集每次更新前使用的学习率。"""
+    """Advance the scheduler by effective optimizer updates and collect the learning rate used before each update."""
     model = torch.nn.Linear(2, 2)
     optimizer = torch.optim.AdamW(model.parameters(), lr=max_lr)
     scheduler = WSD_Scheduler(
@@ -196,7 +196,7 @@ def _collect_wsd_lrs(warmup, stable, decay, max_lr=3e-4, min_lr_ratio=0.1):
 
 
 def test_wsd_input_contract():
-    """非法阶段长度、空 schedule 和非法最小比例必须被拒绝。"""
+    """Invalid phase lengths, an empty schedule, and an invalid minimum ratio must be rejected."""
     model = torch.nn.Linear(2, 2)
     optimizer = torch.optim.SGD(model.parameters(), lr=1e-3)
     invalid_configs = [(-1, 1, 1, 0.1), (0, 0, 0, 0.1), (1, 1, 1, 1.2)]
@@ -209,7 +209,7 @@ def test_wsd_input_contract():
 
 
 def test_warmup_and_stable():
-    """验证 TODO 1：多步和单步 Warmup，以及 Stable 保持基础学习率。"""
+    """Verify TODO 1: multi-step and single-step Warmup, and Stable keeping the base learning rate."""
     warmup, stable, max_lr = 3, 4, 3e-4
     lrs = _collect_wsd_lrs(warmup, stable, 0, max_lr=max_lr)
     assert lrs[0] == 0.0, "warmup 的第一个 update 应从 0 开始"
@@ -220,7 +220,7 @@ def test_warmup_and_stable():
 
 
 def test_cosine_decay():
-    """验证 TODO 2：余弦衰减的首尾、单调性和单步边界。"""
+    """Verify TODO 2: the endpoints, monotonicity, and single-step boundary of the cosine decay."""
     warmup, stable, decay = 2, 2, 3
     max_lr, min_lr_ratio = 3e-4, 0.1
     lrs = _collect_wsd_lrs(warmup, stable, decay, max_lr, min_lr_ratio)
@@ -233,7 +233,7 @@ def test_cosine_decay():
 
 
 def test_scheduler_update_clock():
-    """验证微批次反向不推进调度器，成功参数更新才推进一次。"""
+    """Verify that micro-batch backward passes do not advance the scheduler and that one successful parameter update advances it once."""
     model = torch.nn.Linear(2, 1)
     optimizer = torch.optim.SGD(model.parameters(), lr=1.0)
     scheduler = WSD_Scheduler(optimizer, 2, 1, 1, min_lr_ratio=0.1)
@@ -258,20 +258,20 @@ print("✅ WSD 配置、阶段边界和有效更新计数通过。")
 
 🛑 **STOP HERE** 🛑
 <br><br><br><br><br><br><br><br><br><br>
-> 请先尝试自己完成代码并跑通测试。<br>
-> 如果你正在 Colab 中运行，并且遇到困难没有思路，可以向下滚动查看参考答案。
+> Please first try to complete the code yourself and get the tests passing.<br>
+> If you are running in Colab and are stuck without an idea, you can scroll down to view the reference answer.
 <br><br><br><br><br><br><br><br><br><br>
 
 ---
-## 参考代码与解析
+## Reference Code and Explanation
 
-### 代码
+### Code
 
 
 ```python
-# 参考实现：与题目区保持同一类、参数、方法和 TODO 位置，只补全机制规则。
+# Reference implementation: keep the same class, parameters, methods, and TODO locations as the exercise section, and only complete the mechanism rules.
 class WSD_Scheduler(LRScheduler):
-    """按有效参数更新执行 Warmup-Stable-Decay 学习率调度。"""
+    """Run Warmup-Stable-Decay learning-rate scheduling by effective parameter updates."""
     def __init__(
         self,
         optimizer,
@@ -287,7 +287,7 @@ class WSD_Scheduler(LRScheduler):
         self.min_lr_ratio = min_lr_ratio
         self.total_steps = num_warmup_steps + num_stable_steps + num_decay_steps
 
-        # 配置契约由骨架提供，确保阶段长度和最小学习率比例可解释。
+        # The configuration contract is provided by the skeleton to keep the phase lengths and the minimum learning-rate ratio interpretable.
         invalid_lengths = any(
             not isinstance(value, int) or isinstance(value, bool) or value < 0
             for value in (num_warmup_steps, num_stable_steps, num_decay_steps)
@@ -298,9 +298,9 @@ class WSD_Scheduler(LRScheduler):
         super().__init__(optimizer, last_epoch)
 
     def _lr_for_step(self, base_lr, step):
-        """返回一个基础学习率在指定有效更新步上的 WSD 值。"""
+        """Return the WSD value of one base learning rate at the given effective update step."""
         if step < self.num_warmup_steps:
-            # TODO 1: 计算 Warmup 进度
+            # TODO 1: Compute the Warmup progress
             if self.num_warmup_steps == 1:
                 return base_lr
             warmup_progress = step / (self.num_warmup_steps - 1)
@@ -313,7 +313,7 @@ class WSD_Scheduler(LRScheduler):
         if self.num_decay_steps == 0:
             return base_lr * self.min_lr_ratio
 
-        # TODO 2: 计算余弦衰减
+        # TODO 2: Compute the cosine decay
         min_lr = base_lr * self.min_lr_ratio
         if self.num_decay_steps == 1:
             return min_lr
@@ -327,34 +327,34 @@ class WSD_Scheduler(LRScheduler):
         return [self._lr_for_step(base_lr, step) for base_lr in self.base_lrs]
 ```
 
-### 解析
+### Explanation
 
-**TODO 1：计算 Warmup 进度**
+**TODO 1: Compute the Warmup progress**
 
-- 多步 Warmup 将阶段首尾映射到 0 和 1；单步阶段没有中间进度，直接使用基础学习率。
-- `test_warmup_and_stable` 同时检查多步边界、单步边界和稳定阶段。
+- Multi-step Warmup maps the first and last steps of the phase to 0 and 1; a single-step phase has no intermediate progress and uses the base learning rate directly.
+- `test_warmup_and_stable` checks the multi-step boundaries, the single-step boundary, and the stable phase at the same time.
 
-**TODO 2：计算余弦衰减**
+**TODO 2: Compute the cosine decay**
 
-- 衰减进度先从全局更新步转换为阶段内比例，再用余弦系数从 1 平滑降到 0。
-- `test_cosine_decay` 检查首尾、单调性和单步直接到最小学习率的约定。
+- The decay progress is first converted from the global update step into a within-phase ratio, and then the cosine coefficient smoothly decreases from 1 to 0.
+- `test_cosine_decay` checks the endpoints, monotonicity, and the convention that a single step goes directly to the minimum learning rate.
 <a id="framework-check"></a>
 
-## 框架一致性核对（可选）
+## Framework Conformance Check (Optional)
 
-下面用 PyTorch `LambdaLR` 表达同一条 WSD 曲线，并只在成功参数更新后推进两个调度器。
+The check below expresses the same WSD curve with PyTorch `LambdaLR` and advances both schedulers only after a successful parameter update.
 
-| 核对对象 | 本节实现 | 成熟框架入口 | 通过条件 |
+| Check item | Implementation in this section | Mature framework entry | Pass condition |
 | --- | --- | --- | --- |
-| WSD 学习率序列 | `WSD_Scheduler` | PyTorch `LambdaLR` | 相同阶段配置下每个成功更新步的学习率一致 |
-| 调度时钟 | 成功更新计数 | `optimizer.step` 后调用 `scheduler.step` | 跳步保持学习率，时钟只累计成功更新 |
+| WSD learning-rate sequence | `WSD_Scheduler` | PyTorch `LambdaLR` | Under the same phase configuration, the learning rate matches at every successful update step |
+| Scheduling clock | Successful update count | Call `scheduler.step` after `optimizer.step` | A skipped step keeps the learning rate, and the clock counts only successful updates |
 
 ```python
 from importlib.metadata import version
 
 
 def check_scheduler_framework_conformance():
-    """核对 WSD 曲线与 PyTorch LambdaLR，并验证跳步不推进调度时钟。"""
+    """Check the WSD curve against PyTorch LambdaLR and verify that a skipped step does not advance the scheduling clock."""
     warmup, stable, decay, min_ratio = 2, 2, 3, 0.1
 
     def factor(step):
@@ -409,8 +409,8 @@ framework_check = check_scheduler_framework_conformance()
 framework_check
 ```
 
-## 相关阅读
+## Related Reading
 
-- [11. Gradient Accumulation | 梯度累积](./11_Gradient_Accumulation.md)
-- [PyTorch LRScheduler 文档](https://pytorch.org/docs/stable/optim.html#how-to-adjust-learning-rate)
+- [11. Gradient Accumulation](./11_Gradient_Accumulation.md)
+- [PyTorch LRScheduler documentation](https://pytorch.org/docs/stable/optim.html#how-to-adjust-learning-rate)
 - [Hugging Face Transformers Scheduler API](https://huggingface.co/docs/transformers/main_classes/optimizer_schedules)

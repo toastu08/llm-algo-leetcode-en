@@ -1,6 +1,6 @@
 # 13. SFT Training Loop | SFT 监督边界与损失
 
-**难度：** Medium | **环境：** [CPU 主线](#runtime-environment) | **标签：** `训练微调`, `SFT`, `训练循环` | **目标人群：** 训练机制学习者
+**Difficulty:** Medium | **Environment:** [CPU-first](#runtime-environment) | **Tags:** `training fine-tuning`, `SFT`, `training loop` | **Audience:** learners of training mechanisms
 
 > 🚀 **云端运行环境**
 >
@@ -12,104 +12,104 @@
 
 ---
 
-## 本节导读
+## Section Guide
 
-把模型结构写出来以后，下一步就是让它按监督数据学习回答。微调（fine-tuning）是继续训练预训练模型以适应下游任务的总称，监督微调（supervised fine-tuning，SFT）使用提示（prompt）与回答（response）组成的标注数据。提示给出任务和上下文，回答提供期望生成的内容。
+Once the model architecture is written out, the next step is to let it learn to answer from supervision data. Fine-tuning is the general term for continuing to train a pretrained model to adapt to a downstream task; supervised fine-tuning (SFT) uses labeled data consisting of prompts and responses. The prompt gives the task and context, and the response provides the content expected to be generated.
 
-分词器（tokenizer）把文本转换为词元（Token）序列；词元可以是词、子词或符号，边界取决于所用分词器。SFT首先需要确定哪些位置提供监督、预测与标签如何错开一位，以及损失应除以多少个有效监督词元：提示和回答共同构成输入，但本例只把回答范围作为学习目标。
+The tokenizer converts text into a Token sequence; a Token can be a word, a subword, or a symbol, and the boundaries depend on the tokenizer used. SFT first needs to determine which positions provide supervision, how predictions and labels are offset by one position, and how many effective supervision Tokens the loss should be divided by: the prompt and the response together form the input, but this example uses only the response range as the learning target.
 
-本节用一条样本跟踪词元、标签和预测如何进入损失计算，再比较不同长度样本合成一批后的平均损失。算清这些位置与分母后，继续在第15节检查梯度累积怎样得到相同的参数更新。
+This section follows one sample to trace how Tokens, labels, and predictions enter the loss computation, and then compares the mean loss after samples of different lengths are combined into one batch. After clarifying these positions and the denominator, continue to Section 15 to check how gradient accumulation obtains the same parameter update.
 
-**关键词：** `SFT`, `chat template`, `label masking`, `next-token prediction`, `effective tokens`
+**Keywords:** `SFT`, `chat template`, `label masking`, `next-token prediction`, `effective tokens`
 
 ---
 <a id="runtime-environment"></a>
 
-## 运行环境
+## Runtime Environment
 
-- **基础练习：** 默认使用 [`BASE-CPU`](../guide.md#base-cpu)，运行 [Step 4 的题目与测试](#mechanism-practice)。
-- **框架核对：** 如需核对成熟框架行为，使用 [`PT-CPU`](../topic_discussion/post_training_optimization/quickstart.md#pt-cpu-quickstart)；该环境已包含基础练习依赖，可在完成 Step 4 后直接运行 [框架一致性核对](#framework-check)。
-
----
-## 前置阅读
-
-**导语：** 先确认样本已经通过数据契约与泄漏审计，再结合损失函数和最小训练生命周期观察 SFT 如何限定监督位置。
-
-- [32. SFT Dataset Contract and Leakage Audit | SFT 数据契约与泄漏审计](./32_Data_Engineering_for_SFT.md)
-- [P0: 11. PyTorch Optimizers and Loss | PyTorch 优化器与损失](../00_Prerequisites/11_PyTorch_Optimizers_and_Loss.md)
-- [P0: 12. PyTorch Data Interface and Training Lifecycle | 数据接口与训练生命周期](../00_Prerequisites/12_PyTorch_Minimal_Training_Interface.md)
+- **Basic exercises:** Uses [`BASE-CPU`](../guide.md#base-cpu) by default and runs the [Step 4 questions and tests](#mechanism-practice).
+- **Framework check:** To check the behavior of mature frameworks, use [`PT-CPU`](../topic_discussion/post_training_optimization/quickstart.md#pt-cpu-quickstart); this environment already contains the basic-exercise dependencies, so you can run the [framework consistency check](#framework-check) directly after completing Step 4.
 
 ---
-## Step 1：一条 SFT 样本如何形成下一词元预测目标
+## Prerequisite Reading
 
-SFT 用“输入—回答”样本继续训练预训练模型。它与语言模型预训练共享下一词元预测和反向传播链路，但两者的数据来源、监督范围与训练目标并不相同。对话模板（chat template）将角色、消息和分隔标记排列成模型约定的序列：训练序列包含助手（assistant）的回答，推理输入则停在助手回答的起始提示处。结束标记（EOS）标识回答结束，填充（padding）用于补齐批内不同样本的长度。对话模板、分词器配置和监督边界必须属于同一个模型版本，否则监督位置可能发生偏移。
+**Overview:** First confirm that the samples have passed the data contract and leakage audit, then combine the loss function and the minimal training lifecycle to observe how SFT restricts the supervision positions.
 
-对模板化后的词元序列 $x_{1:T}$，因果语言模型把联合概率分解为逐位置条件概率。这里，$T$ 是序列长度，$t$ 是当前预测位置，$\theta$ 表示模型参数。模型在位置 $t$ 的输出用于预测 $x_{t+1}$；SFT 沿用这条概率链，但只选择回答范围内的目标计算损失。
+- [32. SFT Dataset Contract and Leakage Audit](./32_Data_Engineering_for_SFT.md)
+- [P0: 11. PyTorch Optimizers and Loss](../00_Prerequisites/11_PyTorch_Optimizers_and_Loss.md)
+- [P0: 12. PyTorch Data Interface and Training Lifecycle](../00_Prerequisites/12_PyTorch_Minimal_Training_Interface.md)
+
+---
+## Step 1: How one SFT sample forms the next-token prediction target
+
+SFT continues training a pretrained model with input–response samples. It shares the next-token prediction and backward propagation chain with language-model pretraining, but the data sources, supervision scope, and training objectives of the two differ. The chat template arranges roles, messages, and separator markers into the sequence expected by the model: the training sequence contains the assistant's response, whereas the inference input stops at the starting prompt of the assistant's response. The end-of-sequence marker (EOS) marks the end of the response, and padding is used to pad different samples in a batch to the same length. The chat template, tokenizer configuration, and supervision boundary must belong to the same model version; otherwise the supervision positions may shift.
+
+For the templated Token sequence $x_{1:T}$, the causal language model decomposes the joint probability into per-position conditional probabilities. Here, $T$ is the sequence length, $t$ is the current prediction position, and $\theta$ denotes the model parameters. The output of the model at position $t$ is used to predict $x_{t+1}$; SFT follows this probability chain but computes the loss only on the targets within the response range.
 
 $$
 p_\theta(x_{1:T})=\prod_{t=0}^{T-1}p_\theta(x_{t+1}\mid x_{\le t})
 $$
 
-| 对比项 | 语言模型预训练 | 监督微调（SFT） |
+| Aspect | Language-model pretraining | Supervised fine-tuning (SFT) |
 | --- | --- | --- |
-| 常见起点 | 随机初始化或中间检查点 | 预训练模型 |
-| 数据形态 | 连续文本或文档语料 | 提示—回答／对话样本 |
-| 训练目标 | 学习通用语言分布 | 学习指令遵循与回答行为 |
-| 监督范围 | 通常覆盖全部非填充词元 | 通常只覆盖回答与可选结束标记 |
-| 有效监督位置 | 正文中的非填充位置 | 回答与可选结束标记所在位置 |
-| 共同机制 | 下一词元交叉熵、反向传播和参数更新 | 下一词元交叉熵、反向传播和参数更新 |
+| Common starting point | Random initialization or an intermediate checkpoint | Pretrained model |
+| Data form | Continuous text or a document corpus | Prompt–response / dialogue samples |
+| Training objective | Learn the general language distribution | Learn instruction following and response behavior |
+| Supervision scope | Usually covers all non-padding Tokens | Usually covers only the response and the optional end-of-sequence marker |
+| Effective supervision positions | Non-padding positions in the body text | Positions of the response and the optional end-of-sequence marker |
+| Shared mechanism | Next-token cross-entropy, backward propagation, and parameter update | Next-token cross-entropy, backward propagation, and parameter update |
 
-![SFT 训练序列与预测目标](../public/02_PyTorch_Algorithms/13_sft_example_flow.svg)
+![SFT training sequence and prediction targets](../public/02_PyTorch_Algorithms/13_sft_example_flow.svg)
 
-## Step 2：上下文、回答与填充位置承担什么角色
+## Step 2: What roles do context, response, and padding positions play
 
-模板化序列同时包含上下文、回答、可选结束标记和填充位置。上下文帮助模型理解任务，但通常不作为 SFT 的目标；回答和结束标记提供监督；填充只负责让不同长度样本组成一批数据。助手回答的起点必须从模板化序列中确定，不能用固定字符长度猜测。
+The templated sequence contains context, response, the optional end-of-sequence marker, and padding positions at the same time. The context helps the model understand the task but is usually not an SFT target; the response and the end-of-sequence marker provide supervision; padding only serves to group samples of different lengths into one batch. The starting point of the assistant's response must be determined from the templated sequence and cannot be guessed from a fixed character length.
 
-令 $b$ 表示样本索引，$j$ 表示目标词元位置，$\mathbf{1}[\cdot]$ 表示指示函数，$\text{attention}_{b,j}$ 表示注意力掩码。掩码（mask）是逐位置的选择标记：注意力掩码区分真实输入与填充，监督掩码决定哪些目标计入损失。监督掩码 $m_{b,j}$ 表示该位置是否参与监督：回答与可选结束标记取 1，提示和填充位置取 0。目标位置 $j$ 对应模型位置 $j-1$ 的预测；因此标签的有效位置必须在完成下一词元位移后与预测对齐。
+Let $b$ denote the sample index, $j$ the target Token position, $\mathbf{1}[\cdot]$ the indicator function, and $\text{attention}_{b,j}$ the attention mask. A mask is a per-position selection marker: the attention mask distinguishes real inputs from padding, and the supervision mask decides which targets count toward the loss. The supervision mask $m_{b,j}$ indicates whether the position participates in supervision: the response and the optional end-of-sequence marker take 1, while prompt and padding positions take 0. The target position $j$ corresponds to the prediction at model position $j-1$; therefore the valid positions of the labels must be aligned with the predictions after completing the next-token shift.
 
 $$
 m_{b,j}=\mathbf{1}[j\in\text{response/EOS}]\,\mathbf{1}[\text{attention}_{b,j}=1]
 $$
 
-| 位置 | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+| Position | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
 |:---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| 语义 | 提示 | 提示 | 提示 | 回答 | 回答 | 回答 | 回答 | EOS | 填充 |
-| 是否提供上下文 | 是 | 是 | 是 | 是 | 是 | 是 | 是 | 是 | 否 |
-| 是否提供监督 | 否 | 否 | 否 | 是 | 是 | 是 | 是 | 是 | 否 |
+| Semantics | Prompt | Prompt | Prompt | Response | Response | Response | Response | EOS | Padding |
+| Provides context | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes | No |
+| Provides supervision | No | No | No | Yes | Yes | Yes | Yes | Yes | No |
 
-## Step 3：如何从监督位置得到有效词元平均损失
+## Step 3: How to obtain the effective-Token mean loss from the supervision positions
 
-模型在位置 $t$ 根据当前及更早的上下文预测位置 $t+1$。SFT 只从回答和可选结束标记对应的预测中收集损失；上下文与填充位置不贡献监督。归约（reduction）是把多个位置的损失汇总为一个标量；这里先求和，再除以参与监督的目标总数。一个批次的损失应先累加全部有效监督位置，再除以有效监督词元数，而不是让长短样本或微批次获得不受控制的权重。
+The model at position $t$ predicts position $t+1$ from the current and earlier context. SFT collects the loss only from the predictions corresponding to the response and the optional end-of-sequence marker; context and padding positions contribute no supervision. Reduction is the aggregation of losses from multiple positions into a scalar; here we first sum and then divide by the total number of supervised targets. The loss of a batch should first accumulate all effective supervision positions and then divide by the number of effective supervision Tokens, rather than letting short and long samples or micro-batches receive uncontrolled weights.
 
 $$
 \ell_{b,j}=-\log p_\theta(x_{b,j}\mid x_{b,<j}), \qquad L_{\mathrm{SFT}}=\frac{\sum_{b,j}m_{b,j}\ell_{b,j}}{\sum_{b,j}m_{b,j}}
 $$
 
-逻辑批次指共同形成一次参数更新的全部样本；微批次是其中一次送入模型计算的子集。若逻辑批次被拆成多个微批次，第 $k$ 个微批次分别产生损失总和 $S_k$ 和有效目标数 $N_k$，精确聚合仍是总分子除以总分母；直接平均各微批次均值会让短回答和长回答获得错误权重。
+A logical batch refers to all the samples that together form one parameter update; a micro-batch is a subset of them that is fed to the model for one computation. If the logical batch is split into multiple micro-batches, the $k$-th micro-batch produces a loss sum $S_k$ and an effective target count $N_k$ respectively, and exact aggregation is still the total numerator divided by the total denominator; directly averaging the micro-batch means would give short and long responses the wrong weights.
 
 $$
 L_{\mathrm{logical\ batch}}=\frac{\sum_k S_k}{\sum_k N_k}, \qquad S_k=\sum_{(b,j)\in k}m_{b,j}\ell_{b,j}, \quad N_k=\sum_{(b,j)\in k}m_{b,j}
 $$
 
-| 预测位置 | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+| Prediction position | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
 |:---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| 下一词元角色 | 提示 | 提示 | 回答 | 回答 | 回答 | 回答 | EOS | 填充 |
-| 是否计入损失 | 否 | 否 | 是 | 是 | 是 | 是 | 是 | 否 |
+| Next-token role | Prompt | Prompt | Response | Response | Response | Response | EOS | Padding |
+| Counted in the loss | No | No | Yes | Yes | Yes | Yes | Yes | No |
 
-![SFT 数据与损失对齐](../public/02_PyTorch_Algorithms/13_sft_alignment.svg)
+![SFT data and loss alignment](../public/02_PyTorch_Algorithms/13_sft_alignment.svg)
 
 <a id="mechanism-practice"></a>
 
-## Step 4：实现监督边界与 token 加权损失
+## Step 4: Implement the supervision boundary and token-weighted loss
 
-给定对话模板与分词器确定的提示、回答 Token 边界后，`build_sft_data` 构造输入、有效位置和监督标签，`compute_sft_loss_terms` 计算损失总和与有效 Token 数，`compute_sft_loss` 再得到批次平均损失。模板由分词器生成，代码负责监督边界、下一 Token 对齐和变长样本的损失分母。
+Given the prompt and response Token boundaries determined by the chat template and the tokenizer, `build_sft_data` constructs the inputs, valid positions, and supervision labels, `compute_sft_loss_terms` computes the loss sum and the number of valid Tokens, and `compute_sft_loss` then obtains the batch mean loss. The template is generated by the tokenizer, and the code is responsible for the supervision boundary, the next-Token alignment, and the loss denominator for variable-length samples.
 
-| TODO / 函数 | 学习者完成的机制 | 必须满足的约束 | 测试证据 |
+| TODO / function | Mechanism the learner completes | Constraint that must be satisfied | Test evidence |
 | --- | --- | --- | --- |
-| TODO 1：建立监督边界<br>`build_sft_data` | 构造 $m_{b,j}$ 对应的监督标签并统计有效监督量 | prompt 为 `-100`，response / EOS 保留；监督量不足时拒绝样本 | 检查提示屏蔽、回答与 EOS 保留、有效监督数，以及截断后监督不足时拒绝样本 |
-| TODO 2：同步右侧填充<br>`build_sft_data` | 将 padding 条件写入输入、有效位置和 $m_{b,j}$ 对应的标签 | 三个序列等长，padding 不参与注意力与监督 | 检查三个序列等长、右侧填充值正确，且 padding 同时退出注意力与监督 |
-| TODO 3：对齐预测与目标<br>`compute_sft_loss_terms` | 对齐 $p_\theta(x_{b,j}\mid x_{b,<j})$ 并累加 $\ell_{b,j}$ | 位移后仍保持 batch、序列和词表维度契约 | 检查位移后的张量维度、监督范围与手工交叉熵结果一致 |
-| TODO 4：按有效 Token 归约<br>`compute_sft_loss` | 按 $\sum m\ell / \sum m$ 得到 batch 损失 | 不按样本数或微批次数等权平均 | 检查完整批次与 Token 加权微批次结果一致，并能区分错误的微批次等权平均 |
+| TODO 1: Establish the supervision boundary<br>`build_sft_data` | Construct the supervision labels corresponding to $m_{b,j}$ and count the effective supervision amount | prompt is `-100`, response / EOS are kept; reject the sample when the supervision amount is insufficient | Check prompt masking, response and EOS retention, the effective supervision count, and rejection when supervision is insufficient after truncation |
+| TODO 2: Pad synchronously on the right<br>`build_sft_data` | Write the padding conditions into the inputs, valid positions, and the labels corresponding to $m_{b,j}$ | The three sequences are of equal length, and padding participates in neither attention nor supervision | Check that the three sequences are of equal length, that the right-padding values are correct, and that padding exits both attention and supervision |
+| TODO 3: Align predictions and targets<br>`compute_sft_loss_terms` | Align $p_\theta(x_{b,j}\mid x_{b,<j})$ and accumulate $\ell_{b,j}$ | The batch, sequence, and vocabulary dimension contracts still hold after the shift | Check that the shifted tensor dimensions, supervision scope, and manual cross-entropy results agree |
+| TODO 4: Reduce by valid Tokens<br>`compute_sft_loss` | Obtain the batch loss as $\sum m\ell / \sum m$ | Do not average equally by sample count or micro-batch count | Check that the full batch and the Token-weighted micro-batches agree, and that an incorrect equal-weight micro-batch mean can be distinguished |
 
 
 ```python
@@ -119,8 +119,8 @@ import torch.nn as nn
 
 
 ```python
-# 先确定监督边界，再显式计算有效 Token 的损失总和与分母。
-# 四个 TODO 分别覆盖标签、padding、next-token 对齐和 token 加权聚合。
+# First determine the supervision boundary, then explicitly compute the loss sum and denominator of the valid Tokens.
+# The four TODOs cover labels, padding, next-token alignment, and token-weighted aggregation respectively.
 def build_sft_data(
     prompt_ids: list[int],
     response_ids: list[int],
@@ -129,24 +129,24 @@ def build_sft_data(
     max_len: int = 16,
     min_response_tokens: int = 1,
 ):
-    """构造一条右侧 padding 的 SFT 样本。
+    """Construct one right-padded SFT sample.
 
-    参数：prompt_ids / response_ids 为 token id 列表；pad_id 和 eos_id
-    分别指定 padding 与可选 EOS；max_len 是输出固定长度；
-    min_response_tokens 是截断后必须保留的监督 token 数。
+    Parameters: prompt_ids / response_ids are lists of token ids; pad_id and eos_id
+    specify padding and the optional EOS respectively; max_len is the fixed output length;
+    min_response_tokens is the number of supervision tokens that must be kept after truncation.
 
-    返回三个长度为 max_len 的 torch.long 张量：input_ids、
-    attention_mask 和 labels；labels 中的 -100 不参与交叉熵。
-    截断后有效监督 token 不足时抛出 ValueError。
+    Returns three torch.long tensors of length max_len: input_ids,
+    attention_mask, and labels; -100 in labels does not participate in cross-entropy.
+    Raises ValueError when the effective supervision tokens after truncation are insufficient.
     """
     response_with_eos = response_ids + ([] if eos_id is None else [eos_id])
     input_ids = (prompt_ids + response_with_eos)[:max_len]
 
     # ==========================================
-    # TODO 1：建立截断后的监督边界
+    # TODO 1: Establish the supervision boundary after truncation
     # ==========================================
-    # labels = ???  # 与 input_ids 等长；prompt 忽略，response / EOS 保留目标 token。
-    # valid_supervised = ???  # 截断后仍参与监督的 token 数。
+    # labels = ???  # Same length as input_ids; prompt is ignored, response / EOS keep the target token.
+    # valid_supervised = ???  # Number of tokens that still participate in supervision after truncation.
     raise NotImplementedError("TODO 1：建立监督边界并统计有效监督 token")
     if valid_supervised < min_response_tokens:
         raise ValueError("截断后没有足够的 response token 参与监督")
@@ -154,11 +154,11 @@ def build_sft_data(
     attention_mask = [1] * len(input_ids)
     pad_len = max_len - len(input_ids)
     # ==========================================
-    # TODO 2：同步追加右侧填充值
+    # TODO 2: Synchronously append the right-padding values
     # ==========================================
-    # padded_input_ids = ???  # 真实 token 后追加 pad_id。
-    # padded_attention_mask = ???  # 真实位置为 1，padding 位置为 0。
-    # padded_labels = ???  # padding 位置必须忽略监督。
+    # padded_input_ids = ???  # Append pad_id after the real tokens.
+    # padded_attention_mask = ???  # Real positions are 1, padding positions are 0.
+    # padded_labels = ???  # Padding positions must ignore supervision.
     raise NotImplementedError("TODO 2：同步填充输入、有效位置与监督目标")
 
     return (
@@ -173,17 +173,17 @@ def compute_sft_loss_terms(
     labels: torch.Tensor,
     attention_mask: torch.Tensor | None = None,
 ):
-    """返回有效监督位置的损失总和与 token 数。
+    """Return the loss sum and token count of the effective supervision positions.
 
-    logits 的形状为 [batch_size, seq_len, vocab_size]；labels 和
-    attention_mask 的形状为 [batch_size, seq_len]。没有有效监督
-    token 时抛出 ValueError。
+    logits has shape [batch_size, seq_len, vocab_size]; labels and
+    attention_mask have shape [batch_size, seq_len]. When there are no effective
+    supervision tokens, raises ValueError.
     """
     # ==========================================
-    # TODO 3：完成 next-token 对齐
+    # TODO 3: Complete the next-token alignment
     # ==========================================
-    # shift_logits = ???  # [batch, seq_len-1, vocab]；与后一位置的目标配对。
-    # shift_labels = ???  # [batch, seq_len-1]；每个目标对应前一位置的预测。
+    # shift_logits = ???  # [batch, seq_len-1, vocab]; paired with the target at the next position.
+    # shift_labels = ???  # [batch, seq_len-1]; each target corresponds to the prediction at the previous position.
     raise NotImplementedError("TODO 3：对齐预测与目标")
 
     if attention_mask is not None:
@@ -193,7 +193,7 @@ def compute_sft_loss_terms(
     if valid_token_count.item() == 0:
         raise ValueError("当前 batch 没有有效监督 token")
 
-    # 逐位置交叉熵保留每个有效目标的损失；ignore_index 对应的位置贡献为 0。
+    # Per-position cross-entropy keeps the loss of each effective target; positions corresponding to ignore_index contribute 0.
     token_losses = nn.functional.cross_entropy(
         shift_logits.reshape(-1, shift_logits.size(-1)),
         shift_labels.reshape(-1),
@@ -205,26 +205,26 @@ def compute_sft_loss_terms(
 
 
 def compute_sft_loss(logits: torch.Tensor, labels: torch.Tensor, attention_mask: torch.Tensor | None = None):
-    """按有效监督 token 数归一化并返回 batch 平均损失。"""
+    """Normalize by the number of effective supervision tokens and return the batch mean loss."""
     loss_sum, valid_token_count = compute_sft_loss_terms(logits, labels, attention_mask)
 
     # ==========================================
-    # TODO 4：按有效监督 token 归约损失
+    # TODO 4: Reduce the loss by effective supervision tokens
     # ==========================================
-    # mean_loss = ???  # 有效监督词元等权的标量损失，不按样本数平均。
+    # mean_loss = ???  # Scalar loss with equal weight per effective supervision Token, not averaged by sample count.
     raise NotImplementedError("TODO 4：按有效监督 token 数归一化损失")
     return mean_loss
 
 ```
 
-## 测试
+## Test
 
 
 ```python
-# 分别验证数据契约、监督边界、下一 Token 对齐与有效 Token 分母。
-# 最后一项使用长短样本对照，检查完整 batch 与按 token 加权的分批结果一致。
+# Verify the data contract, supervision boundary, next-Token alignment, and effective-Token denominator respectively.
+# The last item uses a short/long sample comparison to check that the full batch and the token-weighted split agree.
 def _build_sft_test_case():
-    """构造可重复的 CPU-first SFT 测试样本。"""
+    """Construct a reproducible CPU-first SFT test sample."""
     prompt = [10, 20, 30]
     response = [40, 50, 60, 70]
     pad_id, eos_id, max_len = 0, 2, 9
@@ -232,14 +232,14 @@ def _build_sft_test_case():
     return tensors, prompt, pad_id, eos_id, max_len
 
 def _assert_sft_data_contract(tensors):
-    """验证 input_ids、attention_mask 和 labels 的结构契约。"""
+    """Verify the structural contract of input_ids, attention_mask, and labels."""
     input_ids, attention_mask, labels = tensors
     assert input_ids.tolist() == [10, 20, 30, 40, 50, 60, 70, 2, 0], "Input IDs 构造错误！"
     assert attention_mask.tolist() == [1, 1, 1, 1, 1, 1, 1, 1, 0], "attention_mask 构造错误！"
     assert labels.tolist() == [-100, -100, -100, 40, 50, 60, 70, 2, -100], "Labels 构造或 Padding 错误！"
 
 def _assert_truncation_guard(prompt, pad_id, eos_id):
-    """验证截断后不能丢失全部有效 response 监督。"""
+    """Verify that truncation cannot lose all effective response supervision."""
     try:
         build_sft_data(prompt, [40], pad_id=pad_id, eos_id=eos_id, max_len=3)
     except ValueError:
@@ -247,7 +247,7 @@ def _assert_truncation_guard(prompt, pad_id, eos_id):
     raise AssertionError("截断后没有 response token 时应该报错")
 
 def _make_aligned_logits(labels, max_len):
-    """构造一个只在有效 response 位置预测正确的 logits。"""
+    """Construct logits that predict correctly only at effective response positions."""
     torch.manual_seed(42)
     logits = torch.randn(1, max_len, 100)
     for position, target in [(2, 40), (3, 50), (4, 60), (5, 70), (6, 2)]:
@@ -255,7 +255,7 @@ def _make_aligned_logits(labels, max_len):
     return logits
 
 def _assert_loss_alignment(tensors, max_len):
-    """验证 shift 后的 logits、labels 与 attention_mask 对齐。"""
+    """Verify the alignment of the shifted logits, labels, and attention_mask."""
     input_ids, attention_mask, labels = tensors
     logits = _make_aligned_logits(labels, max_len)
     loss = compute_sft_loss(logits, labels.unsqueeze(0), attention_mask.unsqueeze(0))
@@ -263,7 +263,7 @@ def _assert_loss_alignment(tensors, max_len):
     return logits, labels.unsqueeze(0), attention_mask.unsqueeze(0)
 
 def _assert_supervision_scope(logits, labels_batch, attention_batch):
-    """验证 prompt 不监督、response 受监督、padding 被屏蔽。"""
+    """Verify that the prompt is not supervised, the response is supervised, and padding is masked."""
     neutral_logits = torch.zeros_like(logits)
     neutral_loss = compute_sft_loss(neutral_logits, labels_batch, attention_batch)
 
@@ -283,14 +283,14 @@ def _assert_supervision_scope(logits, labels_batch, attention_batch):
     assert torch.allclose(protected_loss, neutral_loss), "padding 目标没有被 attention_mask 屏蔽"
 
 def _assert_effective_token_reduction():
-    """变长样本必须按有效 token 数聚合损失与梯度。"""
+    """Variable-length samples must aggregate loss and gradients by the number of effective tokens."""
     labels = torch.tensor([
         [-100, -100, 1, -100, -100],
         [-100, 2, 3, 4, -100],
     ])
     attention_mask = torch.ones_like(labels)
     base_logits = torch.zeros(2, 5, 7)
-    base_logits[0, 1, 1] = 8.0  # 短样本的唯一监督位置预测较好。
+    base_logits[0, 1, 1] = 8.0  # The only supervision position of the short sample predicts well.
 
     full_logits = base_logits.clone().requires_grad_(True)
     full_loss = compute_sft_loss(full_logits, labels, attention_mask)
@@ -312,7 +312,7 @@ def _assert_effective_token_reduction():
     assert not torch.allclose(full_loss, unweighted_micro_mean), "变长样本不应等权平均 micro-batch mean"
 
 def test_sft_pipeline():
-    """核对监督位置、目标对齐及变长样本的损失和梯度归约。"""
+    """Check the supervision positions, target alignment, and the loss and gradient reduction of variable-length samples."""
     tensors, prompt, pad_id, eos_id, max_len = _build_sft_test_case()
     _assert_sft_data_contract(tensors)
     _assert_truncation_guard(prompt, pad_id, eos_id)
@@ -330,14 +330,14 @@ test_sft_pipeline()
 
 🛑 **STOP HERE** 🛑
 <br><br><br><br><br><br><br><br><br><br>
-> 请先尝试自己完成代码并跑通测试。<br>
-> 如果你正在 Colab 中运行，并且遇到困难没有思路，可以向下滚动查看参考答案。
+> Try to complete the code yourself and get the tests passing first.<br>
+> If you are running in Colab and get stuck without any idea, you can scroll down to view the reference answer.
 <br><br><br><br><br><br><br><br><br><br>
 
 ---
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 
 ```python
@@ -349,25 +349,25 @@ def build_sft_data(
     max_len: int = 16,
     min_response_tokens: int = 1,
 ):
-    """构造一条右侧 padding 的 SFT 样本。
+    """Construct one right-padded SFT sample.
 
-    参数：prompt_ids / response_ids 为 token id 列表；pad_id 和 eos_id
-    指定 padding 与可选 EOS；max_len 是输出固定长度；
-    min_response_tokens 是截断后必须保留的监督 token 数。
+    Parameters: prompt_ids / response_ids are lists of token ids; pad_id and eos_id
+    specify padding and the optional EOS respectively; max_len is the fixed output length;
+    min_response_tokens is the number of supervision tokens that must be kept after truncation.
 
-    返回三个长度为 max_len 的 torch.long 张量；labels 中的 -100 不参与交叉熵。
-    截断后有效监督 token 不足 min_response_tokens 时抛出 ValueError。
+    Returns three torch.long tensors of length max_len; -100 in labels does not participate in cross-entropy.
+    Raises ValueError when the effective supervision tokens after truncation are fewer than min_response_tokens.
     """
     response_with_eos = response_ids + ([] if eos_id is None else [eos_id])
     input_ids = (prompt_ids + response_with_eos)[:max_len]
 
-    # TODO 1：建立截断后的监督边界。
+    # TODO 1: Establish the supervision boundary after truncation.
     labels = ([-100] * len(prompt_ids) + response_with_eos)[:max_len]
     valid_supervised = sum(label != -100 for label in labels)
     if valid_supervised < min_response_tokens:
         raise ValueError("截断后没有足够的 response token 参与监督，请调大 max_len 或过滤该样本。")
 
-    # TODO 2：同步追加右侧填充值。
+    # TODO 2: Synchronously append the right-padding values.
     attention_mask = [1] * len(input_ids)
     pad_len = max_len - len(input_ids)
     padded_input_ids = input_ids + [pad_id] * pad_len
@@ -386,8 +386,8 @@ def compute_sft_loss_terms(
     labels: torch.Tensor,
     attention_mask: torch.Tensor | None = None,
 ):
-    """返回有效监督位置的损失总和与 token 数。"""
-    # TODO 3：完成 next-token 对齐。
+    """Return the loss sum and token count of the effective supervision positions."""
+    # TODO 3: Complete the next-token alignment.
     shift_logits = logits[..., :-1, :].contiguous()
     shift_labels = labels[..., 1:].contiguous()
 
@@ -410,48 +410,48 @@ def compute_sft_loss_terms(
 
 
 def compute_sft_loss(logits: torch.Tensor, labels: torch.Tensor, attention_mask: torch.Tensor | None = None):
-    """按有效监督 token 数归一化并返回 batch 平均损失。"""
+    """Normalize by the number of effective supervision tokens and return the batch mean loss."""
     loss_sum, valid_token_count = compute_sft_loss_terms(logits, labels, attention_mask)
 
-    # TODO 4：按有效监督 token 归约损失。
+    # TODO 4: Reduce the loss by effective supervision tokens.
     mean_loss = loss_sum / valid_token_count
     return mean_loss
 
 ```
 
-### 解析
+### Analysis
 
-#### TODO 1：建立监督边界
+#### TODO 1: Establish the supervision boundary
 
-- 提示提供上下文，回答和可选结束标记提供目标。标签与输入使用相同截断范围，截断后仍须保留足够的有效监督位置。
-- 答案先构造标签再统计保留量；数据契约和截断测试分别验证提示忽略、回答保留及监督不足时拒绝。
+- The prompt provides context, and the response and the optional end-of-sequence marker provide targets. The labels use the same truncation range as the inputs, and enough effective supervision positions must still be kept after truncation.
+- The answer constructs the labels first and then counts the retained amount; the data contract and truncation tests verify prompt ignoring, response retention, and rejection when supervision is insufficient respectively.
 
-#### TODO 2：同步右侧填充
+#### TODO 2: Pad synchronously on the right
 
-- 填充同时改变输入长度、注意力范围与标签范围；三者必须等长，填充标签保持忽略。
-- 同步追加输入填充值、无效注意力标记与忽略标签后，变长样本测试核对完整序列；掩码测试还会故意填入错误目标，确认它被排除。
+- Padding changes the input length, attention range, and label range at the same time; all three must be of equal length, and the padding labels stay ignored.
+- After synchronously appending the input padding values, invalid attention markers, and ignored labels, the variable-length sample test checks the complete sequence; the mask test also deliberately writes an incorrect target to confirm that it is excluded.
 
-#### TODO 3：对齐预测与目标
+#### TODO 3: Align predictions and targets
 
-- 位置 t 的输出预测位置 t+1 的词元；两端错移后，预测、目标和有效位置仍须指向同一个目标词元。
-- 答案对齐预测与标签，再应用注意力范围；对齐测试检查已知预测位置，监督范围测试比较提示、回答和填充处的改变。
+- The output at position t predicts the Token at position t+1; after the two offset shifts, the prediction, target, and valid positions must still point to the same target Token.
+- The answer aligns the predictions with the labels and then applies the attention range; the alignment test checks known prediction positions, and the supervision-scope test compares changes at the prompt, response, and padding.
 
-#### TODO 4：按有效 Token 归约
+#### TODO 4: Reduce by valid Tokens
 
-- 变长微批次包含的目标数不同，应先汇总损失总和与有效目标数，再求整个逻辑批的平均。
-- 答案用有效目标数归约；长短样本测试同时比较完整批次和加权分批的损失、梯度，并确认错误的微批次等权平均会产生不同结果。这个分母随后用于训练控制页的实际梯度累积。
+- Variable-length micro-batches contain different numbers of targets, so the loss sum and the effective target count should first be aggregated, and then the mean over the whole logical batch should be computed.
+- The answer reduces by the effective target count; the short/long sample test compares the loss and gradients of the full batch and the weighted split at the same time, and confirms that an incorrect equal-weight micro-batch mean produces different results. This denominator is then used for the actual gradient accumulation in the training-control page.
 
 <a id="framework-check"></a>
 
-## 框架一致性核对（可选）
+## Framework Consistency Check (Optional)
 
-使用相同的受控样本，比较 Step 4 教学实现、TRL 批处理器与 Transformers 语言模型损失产生的标签、掩码和有效 Token 归约结果。
+Using the same controlled samples, compare the labels, masks, and effective-Token reduction results produced by the Step 4 teaching implementation, the TRL collator, and the Transformers language-model loss.
 
-| 核对对象 | Step 4 教学实现 | 成熟框架 CPU 路径 | 共同输入与通过条件 |
+| Item checked | Step 4 teaching implementation | Mature framework CPU path | Shared input and passing condition |
 | --- | --- | --- | --- |
-| 输入与填充 | `build_sft_data` 构造 Token、标签与掩码 | TRL `DataCollatorForLanguageModeling` | 使用相同样本；Token 顺序、标签、注意力掩码和填充位置一致 |
-| 监督边界 | prompt 与 padding 标为 `-100` | TRL completion-only 标签 | 使用相同 prompt、response 与 EOS；忽略位置和有效 Token 数一致 |
-| 位移与归约 | `compute_sft_loss` 执行位移和有效 Token 平均 | Transformers `AutoModelForCausalLM.loss` | 使用相同 logits 与 labels；两条路径的损失在数值容差内一致 |
+| Inputs and padding | `build_sft_data` constructs the Tokens, labels, and mask | TRL `DataCollatorForLanguageModeling` | Use the same samples; the Token order, labels, attention mask, and padding positions agree |
+| Supervision boundary | prompt and padding are marked `-100` | TRL completion-only labels | Use the same prompt, response, and EOS; the ignored positions and the effective Token count agree |
+| Shift and reduction | `compute_sft_loss` performs the shift and the effective-Token mean | Transformers `AutoModelForCausalLM.loss` | Use the same logits and labels; the losses of the two paths agree within the numerical tolerance |
 
 ```python
 from importlib.metadata import version
@@ -466,7 +466,7 @@ except ImportError:
     }
 else:
     def check_sft_framework_conformance():
-        """核对本地 SFT 监督边界与 TRL、Transformers 的批处理和损失语义。"""
+        """Check the local SFT supervision boundary against the batching and loss semantics of TRL and Transformers."""
         sample_specs = [
             {"prompt": [10, 20, 30], "response": [40, 41]},
             {"prompt": [11], "response": [42, 43]},
@@ -475,7 +475,7 @@ else:
             build_sft_data(spec["prompt"], spec["response"], eos_id=2, max_len=10)
             for spec in sample_specs
         ]
-        # 先移除本地右侧填充，让 TRL 批处理器独立重建批次布局。
+        # First remove the local right padding so that the TRL collator rebuilds the batch layout independently.
         framework_examples = []
         sequence_lengths = []
         for input_ids, attention_mask, labels in source_samples:
@@ -531,7 +531,7 @@ else:
             effective_tokens == expected_effective_tokens
         )
 
-        # 在同一组 logits 和 labels 上比较损失，隔离下一 Token 位移与归约差异。
+        # Compare the loss on the same set of logits and labels to isolate differences in the next-Token shift and reduction.
         torch.manual_seed(42)
         tiny_model = AutoModelForCausalLM.from_config(GPT2Config(
             vocab_size=64, n_positions=16, n_ctx=16, n_embd=24, n_layer=1, n_head=2,
@@ -572,11 +572,11 @@ else:
 framework_check
 ```
 
-## 相关阅读
+## Related Reading
 
-损失与梯度的局部归约确认后，再把相同分母接入参数更新；长样本则继续检查截断后的监督保留量。
+After the local reduction of the loss and gradients is confirmed, connect the same denominator to the parameter update; for long samples, continue by checking the supervision retention after truncation.
 
-- [Part 02 · 15 SFT 有效更新与训练闭环](./15_End_to_End_Fine_Tuning_Experiment.md)：比较完整批次与变长微批次更新。
-- [Part 02 · 30 长上下文微调机制](./30_Long_Context_Fine_Tuning.md)：检查窗口、监督保留与样本边界。
-- [后训练优化公式索引](../topic_discussion/post_training_optimization/formula_reference.md)：回查监督位置和归约分母。
-- [TRL SFTTrainer 文档](https://huggingface.co/docs/trl/sft_trainer)：进一步对照完成部分监督与批处理接口。
+- [Part 02 · 15 SFT Effective Updates and the Training Loop](./15_End_to_End_Fine_Tuning_Experiment.md): compare full-batch and variable-length micro-batch updates.
+- [Part 02 · 30 Long-Context Fine-Tuning Mechanism](./30_Long_Context_Fine_Tuning.md): check the window, supervision retention, and sample boundaries.
+- [Post-training optimization formula index](../topic_discussion/post_training_optimization/formula_reference.md): look up the supervision positions and the reduction denominator again.
+- [TRL SFTTrainer documentation](https://huggingface.co/docs/trl/sft_trainer): further compare completion-only supervision and the batching interface.

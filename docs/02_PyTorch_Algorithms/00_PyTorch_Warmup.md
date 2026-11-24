@@ -1,6 +1,6 @@
 # 00. PyTorch Warmup | PyTorch 热身
 
-**难度：** Easy | **环境：** CPU-first | **标签：** `基础实现`, `PyTorch`, `入门热身` | **目标人群：** 基础实现学习者
+**Difficulty:** Easy | **Environment:** CPU-first | **Tags:** `basic implementation`, `PyTorch`, `introductory warmup` | **Audience:** learners of basic implementation
 
 > 🚀 **云端运行环境**
 >
@@ -12,67 +12,67 @@
 
 ---
 
-## 本节导读
+## Section Guide
 
-Part 02 的解码器组件都从同一份输入状态开始：词元编号先变成连续表示，随后沿模型主干完成前向计算；训练时，损失再把梯度传回参数。张量轴、词表索引和计算图共同约束这条路径。
+Every decoder component in Part 02 starts from the same input state: token IDs first become continuous representations, then complete the forward computation along the model backbone; during training, the loss then passes gradients back to the parameters. Tensor axes, vocabulary indices, and the computation graph together constrain this path.
 
-完成本节后，你能够根据每个维度的含义重排张量，解释 token id 如何选择词表向量，并用保存的前向状态验证局部反向传播。
+After completing this section, you will be able to rearrange tensors according to the meaning of each dimension, explain how a token id selects a vocabulary vector, and verify local backpropagation with the saved forward state.
 
-**关键词：** `reshape`, `Embedding`, `backpropagation`
-
----
-## 前置阅读
-
-**导语：** 下面会直接使用张量重排、Embedding 和 Autograd；如果这些操作还不熟悉，可先用对应页面补齐一个最小例子。
-
-- [P0: 05. PyTorch Tensor Fundamentals | PyTorch 张量基础操作](../00_Prerequisites/05_PyTorch_Tensor_Fundamentals.md)
-- [P0: 07. PyTorch Autograd and Backward | PyTorch 自动求导与反向传播](../00_Prerequisites/07_PyTorch_Autograd_and_Backward.md)
-- [P0: 09. PyTorch nn.Module Basics | PyTorch nn.Module 基础](../00_Prerequisites/09_PyTorch_nn_Module_Basics.md)
+**Keywords:** `reshape`, `Embedding`, `backpropagation`
 
 ---
-### Step 1：把空间特征整理成序列
+## Prerequisite Reading
 
-模型不仅要求元素数量正确，还要求每个轴承担正确语义。二维特征进入序列模型时，空间位置需要按固定顺序展开为 token 轴，通道维则保留为每个 token 的特征；多头表示回到主干状态时，同样必须保持 token 顺序不变。
+**Overview:** The following directly uses tensor rearrangement, Embedding, and Autograd; if you are not yet familiar with these operations, you can first use the corresponding pages to fill in a minimal example.
 
-| 输入 | 目标 | 需要保持的语义 |
+- [P0: 05. PyTorch Tensor Fundamentals](../00_Prerequisites/05_PyTorch_Tensor_Fundamentals.md)
+- [P0: 07. PyTorch Autograd and Backward](../00_Prerequisites/07_PyTorch_Autograd_and_Backward.md)
+- [P0: 09. PyTorch nn.Module Basics](../00_Prerequisites/09_PyTorch_nn_Module_Basics.md)
+
+---
+### Step 1: Organize spatial features into a sequence
+
+The model requires not only the correct number of elements but also that each axis carries the correct semantics. When two-dimensional features enter a sequence model, spatial positions must be unrolled into the token axis in a fixed order, while the channel dimension is kept as the feature of each token; when multi-head representations return to the backbone state, the token order must likewise remain unchanged.
+
+| Input | Target | Semantics to preserve |
 | --- | --- | --- |
-| `[B, C, H, W]` 图像特征 | `[B, H×W, C]` 序列特征 | 每个空间位置仍对应原来的 `C` 个通道值 |
-| 多头表示 `[B, H, S, D]` | `[B, S, H×D]` | 词元顺序不变，只合并注意力头与头维度 |
+| `[B, C, H, W]` image features | `[B, H×W, C]` sequence features | Each spatial position still corresponds to the original `C` channel values |
+| Multi-head representation `[B, H, S, D]` | `[B, S, H×D]` | Token order unchanged; only the attention heads and the head dimension are merged |
 
-![张量形状从基础操作连接到注意力](../public/02_PyTorch_Algorithms/00_tensor_shape_flow.svg)
-### Step 2：从 tokenizer 输出到连续表示
+![Tensor shape flowing from basic operations to attention](../public/02_PyTorch_Algorithms/00_tensor_shape_flow.svg)
+### Step 2: From tokenizer output to a continuous representation
 
-分词器将文本映射为词表编号。每个编号选择词表矩阵中的一行，得到对应词元的连续向量；这些向量保持原输入顺序，组成后续模型块读取的主状态。查表成立的前提是编号具有整数类型、形状符合批次—序列布局，并且取值没有越过词表边界。
+The tokenizer maps text to vocabulary IDs. Each ID selects one row in the vocabulary matrix, producing the continuous vector of the corresponding token; these vectors keep the original input order and form the main state that subsequent model blocks read. Lookup is valid only if the IDs have an integer type, the shape matches the batch–sequence layout, and the values do not cross the vocabulary boundary.
 
-| 对象 | 形状 | 含义 |
+| Object | Shape | Meaning |
 | --- | --- | --- |
-| `input_ids` | `[B, S]`、`torch.long` | tokenizer 输出的词表编号，必须落在 `[0,V)` |
-| 词嵌入权重 | `[V, D]` | `V` 个词元的可训练向量表 |
-| 词嵌入输出 | `[B, S, D]` | 与输入位置逐一对应的连续表示 |
-### Step 3：让梯度沿计算图回到参数
+| `input_ids` | `[B, S]`, `torch.long` | Vocabulary IDs output by the tokenizer; must fall in `[0,V)` |
+| Token embedding weight | `[V, D]` | Trainable vector table for the `V` tokens |
+| Token embedding output | `[B, S, D]` | Continuous representations corresponding one-to-one with the input positions |
+### Step 3: Let gradients return to the parameters along the computation graph
 
-训练不仅需要前向输出，还需要把损失对输出的变化量传回输入和参数。局部线性变换会保存输入和权重，激活函数会保存决定梯度能否通过的状态；反向传播按相反方向消费这些状态并产生对应梯度。保存状态越多，反向越直接，但训练显存占用也越高。
+Training requires not only the forward output but also passing the change of the loss with respect to the output back to the inputs and parameters. A local linear transform saves the input and the weight, and an activation function saves the state that decides whether gradients can pass; backpropagation consumes these states in the reverse direction and produces the corresponding gradients. The more states are saved, the more direct the backward pass, but the higher the training memory footprint.
 
-| 阶段 | 关键状态 | 它在后续计算中的作用 |
+| Stage | Key state | Its role in subsequent computation |
 | --- | --- | --- |
-| 线性变换前向 | 输入、权重 | 决定权重梯度与输入梯度的矩阵关系 |
-| 激活前向 | 激活门控状态 | 决定哪些位置允许梯度继续传递 |
-| 反向传播 | 上游梯度 | 依次形成输入、权重和偏置梯度 |
+| Linear transform forward | Input, weight | Determines the matrix relation between the weight gradient and the input gradient |
+| Activation forward | Activation gating state | Determines which positions allow gradients to continue passing |
+| Backpropagation | Upstream gradient | Successively forms the input, weight, and bias gradients |
 
-![前向传播与反向传播的训练闭环](../public/02_PyTorch_Algorithms/00_forward_backward_flow.svg)
-### Step 4：代码设计与基础契约验证
+![The training loop of forward and backward propagation](../public/02_PyTorch_Algorithms/00_forward_backward_flow.svg)
+### Step 4: Code design and basic contract verification
 
-本题使用已完成的 token id 输入校验作为公共前提。你将补全张量重排、Embedding 查表、前向状态保存和局部反向传播；测试分别检查形状语义、查表等价性、前向数值与梯度一致性。
+This exercise uses the completed token id input validation as a common prerequisite. You will complete tensor rearrangement, Embedding lookup, forward state saving, and local backpropagation; the tests check shape semantics, lookup equivalence, forward values, and gradient consistency respectively.
 
-| TODO / 函数 | 学习者完成的机制 | 必须满足的约束 | 测试证据 |
+| TODO / Function | Mechanism completed by the learner | Constraint that must be satisfied | Test evidence |
 |---|---|---|---|
-| TODO 1：保持位置—通道对应关系的序列重排<br>`tensor_warmup` | 将二维特征整理为序列表示 | 元素数与空间顺序不变，通道成为末维 | 两种重排的形状与数值一致 |
-| TODO 2：验证 Embedding 查表等价性<br>`embedding_warmup` | 用同一词表矩阵生成两条查表结果 | token id 必须选择同一行向量 | 模块输出与直接索引结果一致 |
-| TODO 3：保存局部前向状态<br>`LinearReLUFunction.forward` | 计算线性变换和激活，并保存反向必需状态 | 输出形状正确，门控状态与激活前值一致 | 与 PyTorch 前向结果一致 |
-| TODO 4：按链式法则回传梯度<br>`LinearReLUFunction.backward` | 从上游梯度得到输入、权重和偏置梯度 | 三类梯度形状与对应对象一致 | 与 Autograd 梯度一致 |
+| TODO 1: Sequence rearrangement that preserves the position–channel correspondence<br>`tensor_warmup` | Organize two-dimensional features into a sequence representation | Element count and spatial order unchanged; channels become the last dimension | The shapes and values of both rearrangements match |
+| TODO 2: Verify Embedding lookup equivalence<br>`embedding_warmup` | Generate two lookup results with the same vocabulary matrix | The token id must select the same row vector | The module output matches the direct indexing result |
+| TODO 3: Save local forward state<br>`LinearReLUFunction.forward` | Compute the linear transform and the activation, and save the states required for backward | Output shape correct; gating state matches the pre-activation value | Matches the PyTorch forward result |
+| TODO 4: Pass gradients back by the chain rule<br>`LinearReLUFunction.backward` | Obtain the input, weight, and bias gradients from the upstream gradient | The three gradient shapes match the corresponding objects | Matches the Autograd gradients |
 
 ```python
-# 导入所有必需的库
+# Import all required libraries
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -82,7 +82,7 @@ import einops
 
 ```python
 def validate_token_ids(input_ids: torch.Tensor, vocab_size: int) -> None:
-    """检查 tokenizer 输出能否直接作为 Embedding 的输入。"""
+    """Check whether the tokenizer output can be used directly as the input of an Embedding."""
     is_rank_two = input_ids.ndim == 2
     is_integer_ids = input_ids.dtype == torch.long
     ids_in_vocab = vocab_size > 0 and (input_ids.numel() == 0 or (input_ids.min() >= 0 and input_ids.max() < vocab_size))
@@ -91,43 +91,43 @@ def validate_token_ids(input_ids: torch.Tensor, vocab_size: int) -> None:
 
 
 def tensor_warmup(x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-    """将 `[B, C, H, W]` 图像特征整理为 `[B, H×W, C]` 序列。"""
+    """Organize the `[B, C, H, W]` image features into a `[B, H×W, C]` sequence."""
     if x.ndim != 4:
         raise ValueError('x 必须是 [batch, channels, height, width]')
     # ==========================================
-    # TODO 1：保持位置—通道对应关系的序列重排
+    # TODO 1: Sequence rearrangement that preserves the position–channel correspondence
     # ==========================================
-    # x_native = ???  # [B, H×W, C]；空间位置按原顺序展开。
-    # x_einops = ???  # [B, H×W, C]；必须与原生重排逐元素一致。
+    # x_native = ???  # [B, H×W, C]; spatial positions are unrolled in the original order.
+    # x_einops = ???  # [B, H×W, C]; must match the native rearrangement element by element.
     raise NotImplementedError('TODO 1：请完成空间特征到序列的重排')
     return x_native, x_einops
 
 
 def embedding_warmup(input_ids: torch.Tensor, vocab_size: int, hidden_dim: int):
-    """对照 `nn.Embedding` 与直接权重索引的查表结果。"""
+    """Compare the lookup results of `nn.Embedding` and direct weight indexing."""
     validate_token_ids(input_ids, vocab_size)
     if hidden_dim <= 0:
         raise ValueError('hidden_dim 必须为正数')
     # ==========================================
-    # TODO 2：验证 Embedding 查表等价性
+    # TODO 2: Verify Embedding lookup equivalence
     # ==========================================
-    # emb_layer = ???  # [V, D] 的可训练词表矩阵。
-    # out_official = ???  # [B, S, D]；通过 Embedding 模块查表。
-    # out_manual = ???  # [B, S, D]；从同一权重中直接选择对应行。
+    # emb_layer = ???  # Trainable vocabulary matrix of shape [V, D].
+    # out_official = ???  # [B, S, D]; lookup through the Embedding module.
+    # out_manual = ???  # [B, S, D]; directly select the corresponding rows from the same weight.
     raise NotImplementedError('TODO 2：请完成 Embedding 查表对照')
     return out_official, out_manual
 
 
 class LinearReLUFunction(torch.autograd.Function):
-    """实现 `relu(x @ W^T + b)`，并显式保存 ReLU 反向所需状态。"""
+    """Implement `relu(x @ W^T + b)`, and explicitly save the states required for the ReLU backward pass."""
     @staticmethod
     def forward(ctx, x: torch.Tensor, weight: torch.Tensor, bias: torch.Tensor):
         # ==========================================
-        # TODO 3：保存局部前向状态
+        # TODO 3: Save local forward state
         # ==========================================
-        # z = ???  # [..., out_features]；线性变换的激活前值。
-        # y = ???  # 与 z 同形；负值位置必须被截断。
-        # mask = ???  # bool 张量；True 表示梯度允许通过。
+        # z = ???  # [..., out_features]; pre-activation value of the linear transform.
+        # y = ???  # Same shape as z; negative positions must be clipped.
+        # mask = ???  # bool tensor; True means the gradient is allowed to pass.
         raise NotImplementedError('TODO 3：请实现 Linear → ReLU 前向')
         ctx.save_for_backward(x, weight, mask)
         return y
@@ -136,23 +136,23 @@ class LinearReLUFunction(torch.autograd.Function):
     def backward(ctx, grad_output: torch.Tensor):
         x, weight, mask = ctx.saved_tensors
         # ==========================================
-        # TODO 4：按链式法则回传梯度
+        # TODO 4: Pass gradients back by the chain rule
         # ==========================================
-        # grad_z = ???  # 与 grad_output 同形；激活关闭位置必须为 0。
-        # grad_x = ???  # 与 x 同形。
-        # grad_weight = ???  # 与 weight 同形。
-        # grad_bias = ???  # 与 bias 同形；汇总 batch 维。
+        # grad_z = ???  # Same shape as grad_output; positions where the activation is off must be 0.
+        # grad_x = ???  # Same shape as x.
+        # grad_weight = ???  # Same shape as weight.
+        # grad_bias = ???  # Same shape as bias; sum over the batch dimension.
         raise NotImplementedError('TODO 4：请实现 Linear → ReLU 反向')
         return grad_x, grad_weight, grad_bias
 ```
 
 
 ```python
-# 测试设计：分别验证 token id、张量重排、Embedding 查表和 Linear → ReLU 的前向/反向。
-# 每个测试对应一个机制责任，方便定位未完成的 TODO。
+# Test design: verify token ids, tensor rearrangement, Embedding lookup, and the Linear → ReLU forward/backward separately.
+# Each test corresponds to one mechanism responsibility, making it easy to locate an unfinished TODO.
 
 def test_token_id_contract():
-    """验证合法 token id 可通过，错误形状、类型和越界值会被拒绝。"""
+    """Verify that legal token ids pass, and that wrong shapes, types, and out-of-range values are rejected."""
     validate_token_ids(torch.tensor([[0, 2], [1, 3]], dtype=torch.long), 4)
     for input_ids in (torch.tensor([0, 1]), torch.tensor([[0.0, 1.0]]), torch.tensor([[0, 4]], dtype=torch.long)):
         try: validate_token_ids(input_ids, 4)
@@ -160,7 +160,7 @@ def test_token_id_contract():
         raise AssertionError('不合法的 tokenizer 输出应被拒绝')
 
 def test_spatial_to_sequence_rearrangement():
-    """验证两种重排保持相同的空间顺序与通道语义。"""
+    """Verify that the two rearrangements preserve the same spatial order and channel semantics."""
     x=torch.arange(2*3*4*5,dtype=torch.float32).reshape(2,3,4,5)
     native, semantic=tensor_warmup(x)
     assert native.shape == semantic.shape == (2,20,3)
@@ -170,13 +170,13 @@ def test_spatial_to_sequence_rearrangement():
     else: raise AssertionError('非四维特征应被拒绝')
 
 def test_embedding_lookup_equivalence():
-    """验证 Embedding 模块与同一权重矩阵的直接索引等价。"""
+    """Verify that the Embedding module is equivalent to direct indexing of the same weight matrix."""
     official,manual=embedding_warmup(torch.tensor([[0,3],[2,1]],dtype=torch.long),4,6)
     assert official.shape == manual.shape == (2,2,6)
     assert torch.allclose(official,manual)
 
 def test_linear_relu_forward():
-    """验证自定义前向与 PyTorch 的线性变换加 ReLU 一致。"""
+    """Verify that the custom forward matches the PyTorch linear transform plus ReLU."""
     x=torch.tensor([[1.,-2.],[.5,3.]],requires_grad=True)
     weight=torch.tensor([[1.,1.],[-1.,.5]],requires_grad=True); bias=torch.tensor([0.,-.5],requires_grad=True)
     actual=LinearReLUFunction.apply(x,weight,bias); expected=F.relu(F.linear(x,weight,bias))
@@ -184,7 +184,7 @@ def test_linear_relu_forward():
     assert torch.all(actual[F.linear(x,weight,bias)<0] == 0)
 
 def test_linear_relu_backward():
-    """验证输入、权重和偏置梯度与 Autograd 参考结果一致。"""
+    """Verify that the input, weight, and bias gradients match the Autograd reference results."""
     x=torch.randn(2,4,requires_grad=True); weight=torch.randn(3,4,requires_grad=True); bias=torch.randn(3,requires_grad=True)
     F.relu(F.linear(x,weight,bias)).sum().backward(); expected=(x.grad.clone(),weight.grad.clone(),bias.grad.clone())
     x.grad=weight.grad=bias.grad=None
@@ -192,7 +192,7 @@ def test_linear_relu_backward():
     assert torch.allclose(x.grad,expected[0]) and torch.allclose(weight.grad,expected[1]) and torch.allclose(bias.grad,expected[2])
 
 def run_warmup_tests():
-    """依次运行四项机制练习及其公共输入契约测试。"""
+    """Run the four mechanism exercises and their common input contract test in order."""
     test_token_id_contract(); test_spatial_to_sequence_rearrangement(); test_embedding_lookup_equivalence(); test_linear_relu_forward(); test_linear_relu_backward()
     print('✅ Warmup：输入、重排、查表、前向与反向契约测试通过')
 
@@ -205,19 +205,19 @@ except NotImplementedError:
 
 🛑 **STOP HERE** 🛑
 <br><br><br><br><br><br><br><br><br><br>
-> 请先尝试自己完成代码并跑通测试。<br>
-> 如果遇到困难，可以继续向下查看参考代码。
+> Try to complete the code and pass the tests yourself first.<br>
+> If you get stuck, you can continue downward to view the reference code.
 <br><br><br><br><br><br><br><br><br><br>
 
 ---
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 ```python
 def validate_token_ids(input_ids: torch.Tensor, vocab_size: int) -> None:
-    """检查 tokenizer 输出能否直接作为 Embedding 的输入。"""
-    # 公共输入契约：token id 必须是词表范围内的二维整数张量。
+    """Check whether the tokenizer output can be used directly as the input of an Embedding."""
+    # Common input contract: token ids must be a two-dimensional integer tensor within the vocabulary range.
     is_rank_two = input_ids.ndim == 2
     is_integer_ids = input_ids.dtype == torch.long
     ids_in_vocab = vocab_size > 0 and (input_ids.numel() == 0 or (input_ids.min() >= 0 and input_ids.max() < vocab_size))
@@ -226,21 +226,21 @@ def validate_token_ids(input_ids: torch.Tensor, vocab_size: int) -> None:
 
 
 def tensor_warmup(x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-    """将 `[B, C, H, W]` 图像特征整理为 `[B, H×W, C]` 序列。"""
+    """Organize the `[B, C, H, W]` image features into a `[B, H×W, C]` sequence."""
     if x.ndim != 4:
         raise ValueError('x 必须是 [batch, channels, height, width]')
-    # TODO 1：保持位置—通道对应关系的序列重排
+    # TODO 1: Sequence rearrangement that preserves the position–channel correspondence
     x_native = x.permute(0, 2, 3, 1).reshape(x.shape[0], x.shape[2] * x.shape[3], x.shape[1])
     x_einops = einops.rearrange(x, 'b c h w -> b (h w) c')
     return x_native, x_einops
 
 
 def embedding_warmup(input_ids: torch.Tensor, vocab_size: int, hidden_dim: int):
-    """对照 `nn.Embedding` 与直接权重索引的查表结果。"""
+    """Compare the lookup results of `nn.Embedding` and direct weight indexing."""
     validate_token_ids(input_ids, vocab_size)
     if hidden_dim <= 0:
         raise ValueError('hidden_dim 必须为正数')
-    # TODO 2：验证 Embedding 查表等价性
+    # TODO 2: Verify Embedding lookup equivalence
     emb_layer = nn.Embedding(vocab_size, hidden_dim)
     emb_layer.weight.data.normal_(0, 0.1)
     out_official = emb_layer(input_ids)
@@ -249,10 +249,10 @@ def embedding_warmup(input_ids: torch.Tensor, vocab_size: int, hidden_dim: int):
 
 
 class LinearReLUFunction(torch.autograd.Function):
-    """实现 `relu(x @ W^T + b)`，并显式保存 ReLU 反向所需状态。"""
+    """Implement `relu(x @ W^T + b)`, and explicitly save the states required for the ReLU backward pass."""
     @staticmethod
     def forward(ctx, x: torch.Tensor, weight: torch.Tensor, bias: torch.Tensor):
-        # TODO 3：保存局部前向状态
+        # TODO 3: Save local forward state
         z = F.linear(x, weight, bias)
         y = F.relu(z)
         mask = z > 0
@@ -262,7 +262,7 @@ class LinearReLUFunction(torch.autograd.Function):
     @staticmethod
     def backward(ctx, grad_output: torch.Tensor):
         x, weight, mask = ctx.saved_tensors
-        # TODO 4：按链式法则回传梯度
+        # TODO 4: Pass gradients back by the chain rule
         grad_z = grad_output * mask
         grad_x = grad_z @ weight
         grad_weight = grad_z.transpose(-1, -2) @ x
@@ -270,34 +270,34 @@ class LinearReLUFunction(torch.autograd.Function):
         return grad_x, grad_weight, grad_bias
 ```
 
-### 解析
+### Analysis
 
-#### TODO 1：保持位置—通道对应关系的序列重排
+#### TODO 1: Sequence rearrangement that preserves the position–channel correspondence
 
-- 空间位置组成序列轴，通道组成特征轴；重排前后元素数量和位置对应关系都不能改变。
-- 答案分别使用原生张量操作与语义化重排，测试比较形状、逐元素结果和首个空间位置。
+- Spatial positions form the sequence axis and channels form the feature axis; neither the number of elements nor the position correspondence may change before and after the rearrangement.
+- The answer uses native tensor operations and semantic rearrangement respectively, and the test compares the shapes, the element-wise results, and the first spatial position.
 
-#### TODO 2：验证 Embedding 查表等价性
+#### TODO 2: Verify Embedding lookup equivalence
 
-- token id 的含义是词表行号，因此两条路径必须读取同一份权重。
-- 答案比较模块查表与直接索引，测试验证输出形状和数值完全一致。
+- The meaning of a token id is a vocabulary row number, so both paths must read the same weight.
+- The answer compares the module lookup with direct indexing, and the test verifies that the output shapes and values are exactly the same.
 
-#### TODO 3：保存局部前向状态
+#### TODO 3: Save local forward state
 
-- 激活前值决定 ReLU 的门控状态，输入和权重则用于形成两类矩阵梯度。
-- 答案保存最小必要状态，测试将输出与 PyTorch 参考路径逐元素比较。
+- The pre-activation value determines the gating state of the ReLU, while the input and the weight are used to form the two kinds of matrix gradients.
+- The answer saves the minimal necessary state, and the test compares the output element by element with the PyTorch reference path.
 
-#### TODO 4：按链式法则回传梯度
+#### TODO 4: Pass gradients back by the chain rule
 
-- 上游梯度先经过激活门控，再分别投影到输入、权重和偏置。
-- 答案保持三类梯度与目标对象同形，测试与 Autograd 产生的参考梯度比较。
-## 相关阅读
+- The upstream gradient first passes through the activation gate, and is then projected onto the input, the weight, and the bias respectively.
+- The answer keeps the three kinds of gradients in the same shape as the target objects, and the test compares them with the reference gradients produced by Autograd.
+## Related Reading
 
-本节的基础算子可以沿两个方向继续：先看 PyTorch 的官方张量与自动求导接口，再把这些操作放回 GPU 精度和内存层级。
+The basic operators in this section can be continued in two directions: first look at PyTorch's official tensor and automatic differentiation interfaces, then put these operations back into the GPU precision and memory hierarchy.
 
-- [PyTorch 张量文档](https://pytorch.org/docs/stable/tensors.html)
-- [PyTorch 自动求导文档](https://pytorch.org/docs/stable/autograd.html)
-- [einops 开源仓库](https://github.com/arogozhnikov/einops)
-- [PyTorch 原论文：An Imperative Style, High-Performance Deep Learning Library](https://arxiv.org/abs/1912.01703)
-- [P1: 大模型的数据格式与混合精度](../01_Hardware_Math_and_Systems/01_Data_Types_and_Precision.md)
-- [P1: GPU 物理架构与内存层级](../01_Hardware_Math_and_Systems/03_GPU_Architecture_and_Memory.md)
+- [PyTorch Tensor documentation](https://pytorch.org/docs/stable/tensors.html)
+- [PyTorch Autograd documentation](https://pytorch.org/docs/stable/autograd.html)
+- [einops open-source repository](https://github.com/arogozhnikov/einops)
+- [PyTorch original paper: An Imperative Style, High-Performance Deep Learning Library](https://arxiv.org/abs/1912.01703)
+- [P1: Data Formats and Mixed Precision for Large Models](../01_Hardware_Math_and_Systems/01_Data_Types_and_Precision.md)
+- [P1: GPU Physical Architecture and Memory Hierarchy](../01_Hardware_Math_and_Systems/03_GPU_Architecture_and_Memory.md)
