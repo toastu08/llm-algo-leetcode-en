@@ -1,8 +1,8 @@
 # PROGRESS.md — English Translation Progress
 
 > **Last updated:** 2026-11-29  
-> **Overall:** 467 / 472 source files translated (98.9%)  
-> **Current focus:** M9 — Docs-only pages — **complete (14/14)**. Next: M10 — Ancillary docs (5, optional), then M11 final QA
+> **Overall:** 472 / 472 source files translated (100%)  
+> **Current focus:** M10 — Ancillary docs — **complete (5/5)**. M11 — Regeneration and final QA — **complete**. The English edition is ready for study.
 
 This file is the single source of truth for translation status. Update it
 after every file and every batch. Do not delete completed rows.
@@ -32,9 +32,9 @@ after every file and every batch. Do not delete completed rows.
 | M7 | Topic discussions | 180 | 180 | 0 | 0 | 0 | 100% |
 | M8 | Team study | 6 | 6 | 0 | 0 | 0 | 100% |
 | M9 | Docs-only pages | 14 | 14 | 0 | 0 | 0 | 100% |
-| M10 | Ancillary development and environment docs (optional) | 5 | 0 | 0 | 0 | 5 | 0% |
-| M11 | Regeneration and final QA | 0 | 0 | 0 | 0 | 0 | — |
-| **Total** | | **472** | **467** | **0** | **0** | **5** | **98.9%** |
+| M10 | Ancillary development and environment docs (optional) | 5 | 5 | 0 | 0 | 0 | 100% |
+| M11 | Regeneration and final QA | 0 | 0 | 0 | 0 | 0 | ✅ |
+| **Total** | | **472** | **472** | **0** | **0** | **0** | **100%** |
 
 Update the counts as you go. A file counts as “Translated” only when it
 meets the definition of done in `AGENTS.md` §13. “Reviewed” means a second
@@ -42,12 +42,19 @@ agent checked it and confirmed the same criteria.
 
 ## Current focus
 
-**M4 — Part 03 — is complete (26/26).** **M5 — Part 04 — is complete (25/25).** **M6 — Part 05 — is complete (13/13).** **M7 — Topic discussions — is complete (180/180).** **M8 — Team study — is complete (6/6).** **M9 — Docs-only pages — is complete (14/14).**
+**M4 — Part 03 — is complete (26/26).** **M5 — Part 04 — is complete (25/25).** **M6 — Part 05 — is complete (13/13).** **M7 — Topic discussions — is complete (180/180).** **M8 — Team study — is complete (6/6).** **M9 — Docs-only pages — is complete (14/14).** **M10 — Ancillary docs — is complete (5/5).**
 
-Next focus:
+M11 is complete:
 
-- Translate the remaining **M10 — Ancillary docs** (5 files, optional): `tools/README.md`, `tools/diagram_style_guide.md`, `tools/tests/README.md`, `tools/_scratch/README.md`, `cnb/README.md`.
-- Then run **M11 — Regeneration and final QA**, including the deferred Part 05 sub-page `index.md` and notebook mirrors (`SPEC.md` §6.2).
+- Full docs rebuild run (`convert_notebook.py` no-arg: 218 notebooks + 36 Markdown pages; removed 13 stale `docs/02_PyTorch_Algorithms/` pages with no source counterpart).
+- Navigation sync run, including `topic_discussion` and `team_study`; the five topic mirrors that the no-arg sync regressed were re-synced with `--topic <name> --prune`. Part 05 sub-page mirrors produced once.
+- `check_source_docs_mirror.py` passes; `check_chapter_links.py` passes for both `docs` and `source` scopes.
+- Residual-CJK scan: 0 CJK in code comments/docstrings and 0 in prose-page code fences. The only non-H1 prose CJK is the intentionally preserved `docs/terminology.md` Chinese canonical-term column, the topic `glossary.md` Chinese primary-term columns, and `team_study/part2_l1_202606/intro.md` community handles/squad names.
+- `check_docs_links.py` reports 76 broken local targets; every one traces to the same target string in the pre-translation HEAD source and is a pre-existing missing asset/link (see “Content issues”), not a translation defect.
+- CPU-safe unit tests: 76 run, 8 skipped (“requires the CPU PyTorch foundation environment”), 3 failures all in `tools/tests/test_performance_analysis_docs.py`, which hard-codes Chinese headings — the same known false-positive class as §12.5.
+- Spot review by second agents: one sample file per milestone M1–M10.
+
+No remaining translation work is known. Note that `README.md` / `docs/index.md` remain Chinese by decision (§3.2), and the SVGs under `docs/public/` keep Chinese diagram labels (accepted, §8.4).
 
 ### M0 dry-run notes
 
@@ -691,11 +698,11 @@ notes. Append `· reviewed`, `· blocked: reason`, or a short note as needed.
 
 #### 10-1 — Tooling and environment docs (5 files, 3,487 CJK)
 
-- [ ] `tools/README.md`
-- [ ] `tools/diagram_style_guide.md`
-- [ ] `tools/tests/README.md`
-- [ ] `tools/_scratch/README.md`
-- [ ] `cnb/README.md`
+- [x] `tools/README.md`
+- [x] `tools/diagram_style_guide.md`
+- [x] `tools/tests/README.md`
+- [x] `tools/_scratch/README.md`
+- [x] `cnb/README.md`
 
 ## Session log
 
@@ -746,6 +753,8 @@ notes. Append `· reviewed`, `· blocked: reason`, or a short note as needed.
 | 2026-11-29 | OpenCode | M8 `08-1` (team_study, 6 prose pages) + M8 close-out | 6 | Structure diff vs HEAD (heading level sequences, line/blank counts, blank-line-run distribution, leading-space and trailing-space lines, `·` bullet counts, link target multisets, `<a id>` sets), residual-CJK scan in sources and mirrors, repo-wide fragment-link sweep, mirror check, chapter links, full `--part team_study` sync | 0 CJK in 5 of 6 pages; `part2_l1_202606/intro.md` keeps 67 CJK chars that are community handles and squad names (`吃葡萄不吐葡萄皮`, `三分梦`, `月芽踏浪`, `注意力全押队`, `MoE气氛组`, `新手营`) with one-off English glosses for the three squad names, since they are proper nouns/identifiers; no inbound anchors existed, so none were added and the repo-wide fragment sweep still reports zero broken links; heading sequences, line and blank counts, blank-line-run distributions, `·` bullets and their two-space-indented continuations, the leading-space `## 6. Status` / `Completed` lines, the trailing-space lines, and all link targets match the baseline byte-for-byte; H1s translated as `# Team Study Topic`, `# Top 10 Core Fundamentals of LLM Algorithm Systems`, `# Part 2 L1 202606 Group Study Session Record`, and `# Part 2 L1/L2 202607 Group Study Cycle` (the source `口记录` typo rendered as “Session Record”; `group_topic_2.md` intentionally keeps its `##`-first structure with no H1, its ASCII-vs-full-width colons, and its uneven blank-line runs); renamed the bare `【每日竞答集锦】` label to `Daily Quiz Highlights: <url>` so it no longer parses as a malformed Markdown link; all 6 mirrors regenerated with `sync_docs_navigation.py --part team_study` (no out-of-scope changes); `check_source_docs_mirror.py` and `check_chapter_links.py` pass, `check_docs_links.py` skipped (no vitepress deps); translated by four parallel subagents and independently re-validated; M8 closed at 6/6 |
 | 2026-11-29 | OpenCode | M9 `09-1` (usage guide, contributing, maintenance, page template guidelines, GPU environment assets, CNB history — 6 pages) | 6 | Structure diff vs HEAD (heading count + level sequences, per-table row×column shapes, fence counts/languages and fence bodies, ordered link/image target lists, `<a id>` sets, `---`/line/blank-line/trailing-space counts), inline-code span multisets, residual-CJK scan in all six files, repo-wide inbound-fragment sweep, local-link resolution, `git diff --check`, `check_source_docs_mirror.py`, `check_chapter_links.py` | 0 CJK in prose in all six pages; remaining CJK is only preserved anchors and Chinese link fragments (`contributing` 4, `maintenance` 32, `template_guidelines` 25); added exactly three compatibility anchors in `maintenance.md` (`#同步与验证层级`, `#常用命令`, `#模型评测与跨专题质量门槛`) so inbound links from `template_guidelines.md`, `contributing.md`, and the still-untranslated `docs/part02_result_assets.md` keep resolving — the inbound-fragment sweep reports 0 broken targets; all 20 `gpu_environment_assets.md` anchors (including the ones inside table cells), `guide.md`'s `#base-cpu`, and `template_guidelines.md`'s three anchors are byte-identical; heading levels, table shapes, fence bodies, link targets, inline-code spans, and line counts match the baseline except the three added anchor lines (+3 in `maintenance.md`), with `template_guidelines.md`'s Chinese-numeral heading prefixes rendered as Arabic (`1.`–`9.`); normalized 运行载体 to "runtime carrier" in `guide.md`; `docs/index.md`, `README.md`, the root `cnb/README.md` (M10), and all generated mirrors untouched; these pages have no generated mirror, so no regeneration was run; translated by three parallel subagents and independently re-validated. **M9 at 6/14.** |
 | 2026-11-29 | OpenCode | M9 `09-2` (Part 02 result-asset contract, Part 02 visual-asset audit, cross-topic asset registry, topic visual-asset audit, three verification checklists, terminology table — 8 pages) + M9 close-out | 8 | Structure diff vs HEAD (heading count + level sequences, per-table row×column shapes, alignment rows, fence counts/languages and fence bodies, ordered link/image target lists, `<a id>` sets, `---`/line/blank-line counts), per-row cell-count check on every table, inline-code and schema-name spot checks, residual-CJK scan incl. full-width punctuation, mechanical byte-comparison of the preserved `中文规范名` / `English / 缩写` columns in `terminology.md`, repo-wide inbound-fragment sweep, local-link resolution, `git diff --check`, `check_source_docs_mirror.py`, `check_chapter_links.py` | 0 CJK in six pages; `part02_result_assets.md` keeps only 20 chars in its two preserved link fragments (`#模型评测与跨专题质量门槛`, `#project-chains-and-stable-ids--项目链与稳定身份`); `terminology.md` keeps 420 chars — 394 in the preserved Chinese term column (byte-identical to baseline across all 8 tables, only the 8 header rows translated to `Chinese canonical term \| English / abbreviation \| Recommended usage \| Avoid mixing`) plus 26 in five preserved quoted writing patterns (`中文（English）`, `激活检查点（activation checkpointing）`, `卸载`/`卸载到 CPU / NVMe`, `调用 `backward()` 执行反向传播`, `中文（English / 缩写）`) that describe the Chinese-edition convention; no inbound fragment links target any of the 8 pages, so no compatibility anchors were needed and the pre-existing `maintenance.md#模型评测与跨专题质量门槛` inbound link now resolves to a fully English page; heading sequences, per-table shapes and alignment rows, fence bodies (all `bash`/`python` commands byte-identical; only `text` flow diagrams and one Chinese `#` comment translated), link targets, line/blank counts, and cell counts match the baseline exactly (994 insertions / 994 deletions, 1:1 line replacement); H1s: `Part 02 Result Assets and Evidence Contract`, `Cross-Cutting Topic Assets and Dependency Registry`, `Verification Checklist for Fine-Tuning Projects 60–65` / `Inference Projects 66–72` / `Memory Optimization Projects 73–76`, `Terminology and Chinese–English Writing Conventions`; standardized vocabulary across the four audit/registry pages (teaching diagram, main diagram, text reduction, Chinese localization, reserved page, transition page, structural placeholder diagram, route-closure diagram, responsibility classification, manual visual review) and the topic names to the canonical `topic_discussion` H1s; these pages have no generated mirror, so no regeneration was run; `docs/index.md`, `README.md`, and the root `cnb/README.md` (M10) untouched; translated by four parallel subagents and independently re-validated. **M9 closed at 14/14.** |
+| 2026-11-29 | OpenCode | M10 `10-1` (tooling and environment docs: tools README, diagram style guide, tests README, scratch README, CNB README — 5 pages) + M10 close-out | 5 | Structure diff vs HEAD (heading level sequences, ordered/unordered list counts and indentation, per-table row×column shapes and alignment rows, fence counts/languages and fence bodies, ordered link/image target lists, `<a id>` sets, line/blank-line counts), inline-code span and hex-color multisets, residual-CJK and full-width-punctuation scans, `git diff --check` | 0 CJK and 0 full-width punctuation in all five pages; structure metrics are identical to the baseline (1:1 line replacement, 155 insertions / 155 deletions); translated only human-readable text — CSS comments and the SVG `<title>`/`<desc>` placeholders in `tools/diagram_style_guide.md`, with every selector/property/value, SVG tag/attribute/coordinate, command, path, and identifier byte-identical; the default CJK font stack (`"Noto Sans CJK SC"`, `"Microsoft YaHei"`) was kept because the diagrams remain Chinese; no page has a generated mirror and no generator was run; `Chapter 0 / 1 / 2 / 3` kept as “Chapter” per the source; translated by three parallel subagents and independently re-validated. **M10 closed at 5/5.** |
+| 2026-11-29 | OpenCode | M11 — regeneration and final QA | 0 new translations (28 generated mirrors rebuilt + 13 stale removed) | Full `convert_notebook.py` rebuild, full navigation sync, per-topic re-sync for five regressed topics, one-off Part 05 sub-page mirror build, `json.tool`/`nbformat` not applicable to Markdown, mirror check, chapter-link checks (docs + source), `check_docs_links.py` scan (`--skip-convert --skip-mirror-check --skip-build`), residual-CJK classifier across every in-scope source and mirror, `git diff --check`, `python -m unittest discover -s tools/tests`, second-agent spot review of one file per milestone | Full rebuild converted 218 notebooks and 36 Markdown pages and deleted 13 stale `docs/02_PyTorch_Algorithms/` pages with no source counterpart; no regenerated mirror differed from the committed translation, so the mirrors were already current. The no-arg navigation sync rewrote all topic mirrors with the plain `.ipynb → .md` rewrite, which dropped the extra `../` that `normalize_markdown_links` adds for `benchmarks/` paths; the five affected topics were re-synced with `--topic <name> --prune`, restoring byte-identical `../../../benchmarks/...` targets (recorded as Q16; tools not edited). Part 05: the four notebook mirrors were rebuilt with the standard Markdown-cell/code-cell logic but without `process_first_cell`'s filename-based title reconstruction, so the translated unnumbered H1s stay intact instead of becoming `# Inference. Service Project \| …`; the six `index.md`/`README.md` sub-pages were copied with the `sync_docs_navigation.py` rewrites; remaining CJK is only the accepted cloud banner, code string literals, and the preserved `#小模型-agentic-rl-扩展` anchor. Residual scan: 0 CJK in code comments/docstrings, 0 CJK in prose-page fences; the only non-H1 prose CJK is `docs/terminology.md` (420, preserved Chinese canonical-term column), the twelve topic glossaries (Chinese primary-term columns, 1660 total), and `team_study/part2_l1_202606/intro.md` (67, squad names/handles). `check_source_docs_mirror.py` and both `check_chapter_links.py` scopes pass. `check_docs_links.py` reports 76 broken local targets; an automated trace confirmed every one appears in the same form in the corresponding HEAD (pre-translation) source, so all are pre-existing missing assets/links, not translation regressions. Tests: 76 run, 8 skipped (“requires the CPU PyTorch foundation environment”, no torch/numpy in this interpreter), 3 failures all in `test_performance_analysis_docs.py`, which asserts Chinese headings — a known §12.5-class false positive; the test was not edited. Second-agent spot reviews covered M1–M10 (see the review note below); no translation defects were found. |
 
 ## Roadblocks and quirks
 
@@ -768,6 +777,10 @@ Pre-filled known items; add new ones as they appear.
 | Q13 | `verify.py` side effects | `verify.py` runs `convert_chapter0_1.py` and `convert_notebook.py --dir 03/04`, rewriting `docs/01`, `docs/03`, and `docs/04` mirrors; it also executes notebooks | Run it only as a diagnostic, then revert out-of-scope mirror changes and re-check that notebook outputs are unchanged |
 | Q14 | Local Python env | The default interpreter here has no `numpy`/`torch`, so notebook-executing validators fail at import | Treat these as environment limitations, not translation defects; record the count |
 | Q15 | Stored outputs | Some notebooks keep Chinese text in saved cell outputs; outputs must not be re-run or rewritten | Leave byte-identical and record the file here: 73/74/76 (02-7), 88/INF-EAGLE/INF-ITERATION-BUDGET (02-8), QUANT-QAT/TRAIN-MIXED-PRECISION-BACKWARD (02-9), PT-RL-SYSTEM/PT-ROLLOUT-LIFECYCLE/QUANT-MIXED-BIT (02-10) |
+| Q16 | Navigation sync | The no-argument `sync_docs_navigation.py` rewrites every topic mirror with a plain `.ipynb → .md` replacement, which drops the extra `../` that `--topic` mode adds to `benchmarks/` links | After a full sync, re-run `sync_docs_navigation.py --topic <name> --prune` for the affected topics (inference/operator/performance_analysis/performance_optimization/post_training_optimization); do not edit the tool |
+| Q17 | Broken mirror links | `check_docs_links.py` reports 76 broken local targets in `docs/`: absent benchmark result JSON/log files, the absent `authoring/**` and `asset_registry.md` pages, `87_Model_Internal_Parallel_Benchmark`, the absent `05_Operator_Optimization_Delivery` project, and several pre-existing numbering/target drifts | Every target traces to the same string in the pre-translation HEAD source, so these are not translation regressions; recorded under “Content issues” and left unfixed |
+| Q18 | Tests | `tools/tests/test_performance_analysis_docs.py` asserts the Chinese headings (`1. 选择环境`, `环境与实验入口`, …) and fails after translation (2 failures + 1 IndexError derived from the same expectation) | Same false-positive class as §12.5; do not edit the test |
+| Q19 | Local test env | The interpreter used for M11 has no `numpy`, `torch`, `nbformat`, or VitePress dependencies | CUDA/notebook-executing and VitePress-build checks cannot run here; their 8 unit-test skips and the skipped docs build are recorded as environment limitations |
 
 ## Decisions log
 
@@ -781,6 +794,8 @@ Pre-filled known items; add new ones as they appear.
 | 2026-11-28 | Alphanumeric-prefixed Part 02 H1s stay byte-identical like numbered ones | Keeps the docs generator's `filename title \| Chinese subtitle` mirror title intact and matches the rest of Part 02; the single page whose H1 has no half-width ` \| ` separator (`INF-PARALLEL-DRAFTING`) is translated to English |
 | 2026-11-29 | `docs/terminology.md` keeps its Chinese term column and bilingual term pairs; only explanatory prose is translated | The page is the project's canonical Chinese↔English mapping, so dropping the Chinese column would destroy the reference; matches the topic `glossary.md` precedent |
 | 2026-11-29 | Docs-only pages under `docs/` are translated in place with no generator run | They have no generated mirror; `convert_notebook.py` and `sync_docs_navigation.py` never write them |
+| 2026-11-29 | Part 05 notebook mirrors keep their translated, unnumbered H1; the filename-based title reconstruction is skipped | `process_first_cell` would rewrite `# Inference Service Delivery Project` as `# Inference. Service Project \| …` and re-inject a Chinese subtitle; the one-off M11 conversion applies only link normalization, python code fences, and the accepted cloud banner |
+| 2026-11-29 | A full navigation sync is followed by `--topic … --prune` for the five topics that carry `benchmarks/` links | The no-arg sync path does not apply `normalize_markdown_links`' extra `../` rewrite for `benchmarks/`, so the per-topic run is needed to keep mirror links resolvable (Q16) |
 | bootstrap | No separate manifest | `PROGRESS.md` is the single status source |
 
 ## Glossary additions
@@ -1228,6 +1243,12 @@ Add new terms discovered during translation. Later, merge them into
 | 专题成熟度 | topic maturity | `docs/topic_asset_registry.md` | 1–5 score for how complete a topic's assets are, not for content difficulty |
 | 部署契约 | deployment contract | `docs/topic_asset_registry.md` | Device-compatibility and selection agreement kept as a reusable topic asset |
 | 去污染 | decontamination | `docs/topic_asset_registry.md` | Removing overlap between training and evaluation data |
+| 标题带 | title band | `tools/diagram_style_guide.md` | The fixed title strip inherited across a page's diagram family |
+| 图族规格 | diagram-family specification | `tools/diagram_style_guide.md` | The inherited canvas, margin, font, node, and arrow dimensions shared by same-role diagrams |
+| 验收命令 | acceptance command | `tools/diagram_style_guide.md` | The validation command a diagram-generation or maintenance task must name |
+| 正交连线 | orthogonal connector | `tools/diagram_style_guide.md` | A connector routed only along horizontal and vertical segments |
+| 连线路由 | connector routing | `tools/diagram_style_guide.md` | Choosing the path between a connector's two node-boundary anchors |
+| 存量问题 / 存量图 | existing issue / existing diagram | `tools/diagram_style_guide.md` | Pre-existing layout problems recorded in `svg_layout_baseline.json` |
 
 ## Content issues
 
@@ -1500,6 +1521,15 @@ Translate it faithfully anyway; do not fix it.
 | `docs/verification/inference_projects.md` | §5 ends “版本为 `inference-benchmark/v1`。执行：” and the next paragraph is about historical 66 results, so the “Run:” instruction dangles before the command block; the page title covers 66–72 but project 71 never appears (§4 is titled “67–72” and lists 67, 68, 69, 70, 72) | Order and omission preserved |
 | `docs/verification/memory_projects.md` | §2 lists projects as 73, 76, 75, 74 rather than ascending | Order preserved |
 | `docs/terminology.md` | The usage rules still describe the Chinese-edition convention (first occurrence as `中文（English / 缩写）`, `offload` rendered `卸载`, activation checkpointing rendered `激活检查点（activation checkpointing）`) | Term columns preserved byte-identically and the quoted patterns kept, since this page is the bilingual mapping reference; explanatory prose translated |
+| `tools/README.md` | Says existing commands and imports keep their original paths “for now”, while the classification table presents a target layout that has not been implemented | Translated as written; the “for now” versus target-plan tension is in the source |
+| `tools/diagram_style_guide.md` | The color table gives 计算/机制 and 警告/调整 the same fill `#FEF3C7` (borders differ); the minimal SVG skeleton defines no nodes for the CSS classes it ships; the guide is written for the still-Chinese diagrams | Translated as written; the default CJK font stack and Chinese-diagram assumptions kept |
+| `tools/tests/README.md` | Says the training-semantics tests need “CPU PyTorch” and should “skip explicitly” when it is missing, without naming the skip mechanism | Translated as written; the skip is `unittest.skipUnless` in the test module itself |
+| `cnb/README.md` | Uses `Chapter 0 / 1 / 2 / 3` while the corpus uses `Part 00`–`Part 05`; overlaps the self-declared legacy page `docs/cnb/README.md` and describes some items as future work | Wording preserved as `Chapter`; legacy status and numbering not corrected |
+| `02_PyTorch_Algorithms/79_Distributed_Parallel_Benchmark.ipynb`, `80_MoE_Expert_Parallel_Benchmark.ipynb` | Link targets swap the 46/47 numbering: 79 points at `46_Communication_Profiling_with_NCCL` (the file is 47), and 80 points at both `47_MoE_Expert_Parallel` (the file is 46) and `46_Communication_Profiling_with_NCCL` | Pre-existing target drift; targets preserved, not fixed |
+| `02_PyTorch_Algorithms/87_Reserved_87.ipynb` | Links to `88_Reserved_88.ipynb`, which does not exist (88 is `88_Distilled_Student_Delivery_Project`) | Target preserved; pre-existing broken link |
+| `02_PyTorch_Algorithms/INF-PARALLEL-DRAFTING_DFlash_and_DSpark.ipynb` | Links to `INF-PROPOSAL_Dynamic_Proposal_Budget.ipynb`, while the file is `INF-PROPOSAL_Dynamic_Proposal_and_Verification_Budget.ipynb` | Target preserved; pre-existing broken link |
+| `02_PyTorch_Algorithms/68_Speculative_Decoding_Benchmark.ipynb` | Related links point to five `benchmarks/results/68_*` JSON/log files that are absent from the repository | Targets preserved; pre-existing missing assets recorded by the M11 link scan |
+| `tools/diagram_style_guide.md`, `tools/README.md`, `cnb/README.md`, `tools/tests/README.md`, `tools/_scratch/README.md` | M10 pages have no generated docs mirror and are not part of the VitePress navigation | Translated in place; no regeneration run |
 
 ## How to update this file
 

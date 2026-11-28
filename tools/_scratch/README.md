@@ -1,8 +1,8 @@
-# 临时脚本
+# Scratch Scripts
 
-这里存放一次性排查和迁移草稿。除本说明与 `.gitignore` 外，内容默认不提交；忽略规则不是保密措施，不要在脚本中写入凭据。
+This directory holds one-off investigation and migration drafts. Except for this note and `.gitignore`, its contents are not committed by default; the ignore rules are not a confidentiality measure, so do not write credentials into scripts.
 
-- 从仓库根目录运行，例如 `python tools/_scratch/probe_issue.py`；需要导入 `tools.*` 时使用 `python -m tools._scratch.probe_issue`。
-- 写操作默认先提供只读预览，并明确目标文件，确认后再执行。
-- CI、Notebook 和正式工具不得依赖此目录。需要长期复用的逻辑，应补测试并迁入正式分类。
-- JSON、执行轨迹、图片和模型产物仍放在对应结果或缓存目录，不混入脚本目录。
+- Run from the repository root, for example `python tools/_scratch/probe_issue.py`; when you need to import `tools.*`, use `python -m tools._scratch.probe_issue`.
+- Write operations show a read-only preview first by default, name the target files explicitly, and run only after confirmation.
+- CI, Notebooks, and formal tooling must not depend on this directory. Logic that needs long-term reuse should be covered by tests and moved into a formal category.
+- JSON, execution traces, images, and model artifacts still go in the corresponding results or cache directories and do not mix into the script directory.

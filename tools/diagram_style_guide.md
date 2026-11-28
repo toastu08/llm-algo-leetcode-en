@@ -1,28 +1,28 @@
-# SVG 制图组件与颜色规范
+# SVG Diagram Components and Color Specification
 
-本文件是教程 SVG 的轻量组件参考。它不要求所有图片使用同一套布局，但要求颜色语义、文字层级和箭头行为保持一致。
+This file is a lightweight component reference for the tutorial SVGs. It does not require every image to use the same layout, but it does require color semantics, text hierarchy, and arrow behavior to stay consistent.
 
-## 生成前检查
+## Pre-generation checks
 
-新建或重绘图片时，不能脱离所在页面单独决定画布。开始写 SVG 前依次完成：
+When creating or redrawing an image, do not decide the canvas in isolation from the page it belongs to. Before starting to write SVG, complete the following in order:
 
-1. 读取目标页面及同页已有图片，确认新图承担主图、补充机制图、实验流程图、矩阵还是时间线；先写出这张图要回答的唯一问题。
-2. 若同页已有同角色图片，直接继承其 `width`、`height`、`viewBox`、标题带、外边距、字号、节点高度、线宽和箭头规格，不重新发明一套尺寸。
-3. 同页没有可继承样板时，横向流程图默认使用 `1240 × 600`；矩阵、树和时间线可使用独立比例，但应先记录采用该比例的结构原因。
-4. 先列节点与边：每个节点只承担一个概念，每条边写明数据流、依赖、反馈或可选关系；没有语义关系的并列节点不加箭头。
-5. 预估内容占用边界。左右有效内容通常覆盖画布宽度的 80%–92%，首层和末层留白与同页图片接近；不能因为节点少就放大字号和节点，也不能靠大面积空白缩小主图。
+1. Read the target page and the existing images on the same page, and confirm whether the new image serves as the main diagram, a supplementary mechanism diagram, an experiment flow diagram, a matrix, or a timeline; first write down the single question this image must answer.
+2. If the same page already has an image with the same role, inherit its `width`, `height`, `viewBox`, title band, outer margins, font size, node height, line width, and arrow specifications directly; do not invent a new set of dimensions.
+3. When the same page has no template to inherit from, a horizontal flow diagram uses `1240 × 600` by default; matrices, trees, and timelines may use an independent ratio, but the structural reason for adopting that ratio should be recorded first.
+4. List the nodes and edges first: each node carries only one concept, and each edge states whether it is a data flow, a dependency, feedback, or an optional relation; do not add arrows between parallel nodes that have no semantic relation.
+5. Estimate the content occupancy boundary. Effective content on the left and right usually covers 80%–92% of the canvas width, and the whitespace at the first and last layers is close to that of other images on the same page; do not enlarge the font size and nodes just because there are few nodes, and do not shrink the main diagram by relying on a large area of blank space.
 
-生成提示或维护任务必须包含“目标页面、图片角色、继承的图族规格、节点清单、边语义、例外理由和验收命令”七项。缺少其中任一项时，先补设计信息，不直接生成图片。
+A generation prompt or maintenance task must contain the following seven items: "target page, image role, inherited diagram-family specification, node list, edge semantics, exception rationale, and acceptance command." If any one of them is missing, fill in the design information first instead of generating the image directly.
 
-## 最小画布骨架
+## Minimal canvas skeleton
 
 ```svg
 <svg xmlns="http://www.w3.org/2000/svg"
      width="1240" height="600" viewBox="0 0 1240 600"
      role="img"
      aria-labelledby="title desc">
-  <title id="title">中文图片标题</title>
-  <desc id="desc">用一句话描述图片展示的关系。</desc>
+  <title id="title">Chinese image title</title>
+  <desc id="desc">Describe the relation shown in the image in one sentence.</desc>
   <defs>
     <marker id="arrow" markerWidth="10" markerHeight="10"
             refX="8" refY="3" orient="auto">
@@ -33,16 +33,16 @@
 </svg>
 ```
 
-## 组件约定
+## Component conventions
 
 ```css
-/* 标题、节点标题、节点正文、辅助说明 */
+/* Title, node heading, node body, supporting note */
 .title { font-size: 25px; font-weight: 700; }
 .heading { font-size: 18px; font-weight: 700; }
 .body { font-size: 15px; font-weight: 500; }
 .small { font-size: 14px; font-weight: 500; }
 
-/* 节点和连线 */
+/* Nodes and connectors */
 .node { stroke-width: 2; rx: 14; }
 .flow { stroke: #475569; stroke-width: 2.5; fill: none;
         marker-end: url(#arrow); }
@@ -50,60 +50,60 @@
            stroke-dasharray: 7 6; marker-end: url(#arrow); }
 ```
 
-字体优先使用：
+Prefer the following font:
 
 ```css
 font-family: "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
 ```
 
-## 颜色语义
+## Color semantics
 
-| 语义 | 填充色 | 边框色 |
+| Semantics | Fill color | Border color |
 |:---|:---|:---|
-| 页面背景 | `#F8FAFC` | — |
-| 共同输入 / 前置 | `#DBEAFE` | `#2563EB` |
-| 计算 / 机制 | `#FEF3C7` | `#D97706` |
-| 候选 / 可行 | `#DCFCE7` | `#16A34A` |
-| 观察 / 指标 | `#E0F2FE` | `#0284C7` |
-| 决策 / 交付 | `#EDE9FE` | `#7C3AED` |
-| 警告 / 调整 | `#FEF3C7` | `#F59E0B` |
-| 拒绝 / 失败 | `#FFF1F2` | `#E11D48` |
+| Page background | `#F8FAFC` | — |
+| Shared input / precondition | `#DBEAFE` | `#2563EB` |
+| Computation / mechanism | `#FEF3C7` | `#D97706` |
+| Candidate / feasible | `#DCFCE7` | `#16A34A` |
+| Observation / metric | `#E0F2FE` | `#0284C7` |
+| Decision / delivery | `#EDE9FE` | `#7C3AED` |
+| Warning / adjustment | `#FEF3C7` | `#F59E0B` |
+| Rejection / failure | `#FFF1F2` | `#E11D48` |
 
-## 使用规则
+## Usage rules
 
-1. 主图回答“这些概念如何联系”；第二图回答“如何实验、比较或决策”。
-2. 一个节点尽量只有概念名和一行解释；字段列表、参数和结果放 Markdown 表格。
-3. 采用总分结构，不在图片底部重复增加总结节点。
-4. 连接线不能穿过节点或文字；分支尽量使用直线，必要时扩大节点间距。
-5. SVG 只表达结构关系，不表达未经实测的速度、显存或质量收益。
-6. 修改后至少运行 XML 校验、路径检查和 `git diff --check`。
-7. 同一页面的一组横向图片默认采用相同画布、宽高比、标题带、字号和节点尺度；矩阵或时间线确需例外时保留独立比例，但必须通过页面级尺度审计。
+1. The main diagram answers "how these concepts relate to each other"; the second diagram answers "how to experiment, compare, or decide."
+2. A node should preferably contain only a concept name and one line of explanation; put field lists, parameters, and results in Markdown tables.
+3. Use an overview-then-detail structure, and do not add a redundant summary node at the bottom of the image.
+4. Connectors must not pass through nodes or text; use straight lines for branches where possible, and increase node spacing when necessary.
+5. SVG expresses structural relations only; it does not express speed, memory, or quality gains that have not been measured.
+6. After a modification, at minimum run XML validation, the path check, and `git diff --check`.
+7. A group of horizontal images on the same page uses the same canvas, aspect ratio, title band, font size, and node scale by default; when a matrix or timeline genuinely needs an exception, keep its independent ratio, but it must pass the page-level scale audit.
 
-## 节点、连线与箭头尺度
+## Node, connector, and arrow scale
 
-以下数值以默认 `1240 × 600` 横向画布为基准；其他画布按短边比例缩放。时间线、矩阵或树形图确需突破范围时，必须说明结构原因，并继续满足同页尺度审计。
+The following values are based on the default `1240 × 600` horizontal canvas; other canvases scale in proportion to the short side. When a timeline, matrix, or tree diagram genuinely needs to exceed the range, state the structural reason and continue to satisfy the same-page scale audit.
 
-1. 普通概念节点建议宽 `180–280`、高 `68–96`；只有一个短标签的紧凑节点可缩到宽 `140–180`。单个普通节点不应占画布宽度的 30% 以上。
-2. 同层同角色节点优先使用相同宽高。文字放不下时先缩短文案或增加节点宽度，不通过增大整张图或把节点高度翻倍解决。
-3. 主流程连线默认 `stroke-width: 2.5`，辅助关系默认 `2`；除坐标轴、时间轴或明确强调的主干外，不使用大于 `3` 的线宽。
-4. 普通箭头统一使用 `8–10` 的 `markerWidth/markerHeight`；不得用大于 `12` 的 marker 补偿连线不可见问题。同一张图的同类连线必须共用箭头规格。
-5. 正交连线转折后至少保留 `24px` 或两倍 marker 宽度的直线段，再放置箭头；若空间不足，应移动节点或改变锚点，不让大箭头紧贴转角。
-6. 节点缩放、线宽和箭头必须一起检查。禁止只放大箭头或加粗连线来掩盖悬空、未连接或路由错误。
+1. A regular concept node is recommended to be `180–280` wide and `68–96` high; a compact node with only one short label may shrink to `140–180` wide. A single regular node should not occupy more than 30% of the canvas width.
+2. Nodes at the same layer with the same role should preferably use the same width and height. When the text does not fit, shorten the copy or increase the node width first; do not solve it by enlarging the whole image or doubling the node height.
+3. Main-flow connectors default to `stroke-width: 2.5` and supporting relations to `2`; apart from axes, time axes, or an explicitly emphasized trunk, do not use a line width greater than `3`.
+4. Regular arrows uniformly use `markerWidth/markerHeight` of `8–10`; do not use a marker larger than `12` to compensate for an invisible connector. Connectors of the same kind within one image must share the same arrow specification.
+5. After an orthogonal connector turns, keep a straight segment of at least `24px` or twice the marker width before placing the arrow; if there is not enough space, move the node or change the anchor point instead of letting a large arrow sit tight against the corner.
+6. Node scaling, line width, and arrows must be checked together. Do not enlarge only the arrow or thicken only the connector to hide dangling, unconnected, or misrouted lines.
 
-## 箭头与连线路由规则
+## Arrow and connector routing rules
 
-1. 一条语义关系必须使用一个独立的 `<path>`、`<line>` 或 `<polyline>`；禁止在一个带 `marker-end` 的 `<path>` 中用多个 `M/m` 拼接多条边。不同浏览器可能只在整条 path 的最后一个子路径绘制箭头。
-2. 连线起点和终点使用节点边界的明确锚点（左、右、上、下中点），不得停在节点内部、悬空在边框外，或依赖视觉上“差不多对齐”的坐标。
-3. 主流程优先采用水平或垂直的正交路径。转折发生在节点间留白区域；不得穿过节点、组标题、连线文字或无关分组。
-4. 箭头只放在目标端。普通主流程使用 `markerWidth/markerHeight: 8–10`、`refX` 靠近箭头尖端和 `stroke-width: 2.5`；缩放后的例外仍须遵守上一节的比例与上限，避免箭头不可见或压过节点。
-5. SVG 中先绘制分组背景和连线，再绘制节点时，终点应停在边框外并由 marker 尖端接触边框；若节点先于连线绘制，则连线仍不得伸入节点文字区。
-6. 自动检查只能发现结构错误。提交前还要按文档实际显示宽度检查：箭头可见、确实连接目标节点、路线符合数据流或因果关系。
+1. One semantic relation must use a separate `<path>`, `<line>`, or `<polyline>`; do not concatenate multiple edges with multiple `M/m` commands in one `<path>` that has a `marker-end`. Browsers may draw the arrow only on the last subpath of the whole path.
+2. Connector start and end points use explicit anchor points on the node boundary (middle of the left, right, top, or bottom edge), and must not stop inside a node, dangle outside the border, or rely on coordinates that merely "look roughly aligned."
+3. Main flows should preferably use horizontal or vertical orthogonal paths. Turns happen in the whitespace between nodes; they must not pass through nodes, group titles, connector labels, or unrelated groups.
+4. Place arrows only at the target end. A regular main flow uses `markerWidth/markerHeight: 8–10`, a `refX` close to the arrow tip, and `stroke-width: 2.5`; scaled exceptions must still follow the ratios and limits in the previous section, so that arrows neither become invisible nor overpower the nodes.
+5. When group backgrounds and connectors are drawn before the nodes in the SVG, the end point should stop outside the border and the marker tip should touch the border; if nodes are drawn before the connectors, the connector must still not extend into the node's text area.
+6. Automated checks can only catch structural errors. Before committing, also check at the width the document is actually displayed at: the arrow is visible, it really connects to the target node, and the route matches the data flow or causal relation.
 
-结构检查示例：
+Structural check example:
 
 ```bash
 python tools/check_svg_arrows.py docs/public/02_PyTorch_Algorithms/example.svg
 python tools/check_svg_layout.py
 ```
 
-`check_svg_layout.py` 将缺失 `width/height/viewBox`、画布拉伸和同页尺度异常纳入检查。存量问题记录在 `tools/svg_layout_baseline.json`；修复存量图后应删除相应 baseline 条目，不能用更新 baseline 的方式接纳新回归。
+`check_svg_layout.py` includes missing `width/height/viewBox`, canvas stretching, and same-page scale anomalies in its checks. Existing issues are recorded in `tools/svg_layout_baseline.json`; after fixing an existing diagram, delete the corresponding baseline entry; do not accept a new regression by updating the baseline.

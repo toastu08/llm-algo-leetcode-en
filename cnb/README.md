@@ -1,62 +1,62 @@
-# CNB 环境说明
+# CNB Environment Guide
 
-本目录用于本项目的 CNB 云端统一教学环境。CNB 的角色不是替代本地开发，而是提供一套更一致、可复现、对 GPU 更友好的远程运行入口。
+This directory holds the project's unified CNB cloud teaching environment. The role of CNB is not to replace local development, but to provide a more consistent, reproducible, and more GPU-friendly remote runtime entry point.
 
-可以把 CNB 理解为一个基于容器化的云端统一开发与验证环境：它包含 Git 仓库工作区、平台级流水线、在线编辑与运行能力，并可按需接入 GPU 算力。
+You can think of CNB as a containerized, unified cloud development and validation environment: it includes a Git repository workspace, platform-level pipelines, and online editing and running capabilities, and can attach GPU compute on demand.
 
-## 定位
+## Positioning
 
-- **GitHub**：主源仓库，负责正文、练习、导学和正式发布
-- **本地环境**：适合日常开发、章节编辑和 Notebook 验证
-- **CNB 环境**：适合统一镜像、云端运行和跨平台复现
+- **GitHub**: the main source repository, responsible for the main text, exercises, guides, and official releases
+- **Local environment**: suitable for day-to-day development, chapter editing, and Notebook validation
+- **CNB environment**: suitable for unified images, cloud runs, and cross-platform reproduction
 
-## 初学者怎么选
+## How beginners should choose
 
-如果你第一次接触这个项目，按下面顺序选环境：
+If you are new to this project, choose an environment in the following order:
 
-1. 先看在线站点和 Chapter 0 / 1 导学。
-2. 如果只是入门练习，先用 Colab 或其他在线 Notebook。
-3. 如果要系统学 Chapter 2，优先本地 conda 环境。
-   如果不想手动配置本地环境，Chapter 2 也可以直接用 CNB 作为第二选择。
-4. 如果要做 Chapter 3，再切到本地 GPU 或 CNB GPU 入口。
-5. 如果你想和别人用同一套环境跑，优先 CNB。
+1. Start with the online site and the Chapter 0 / 1 guides.
+2. If you are only doing introductory exercises, start with Colab or another online Notebook.
+3. If you want to study Chapter 2 systematically, prefer a local conda environment.
+   If you do not want to configure a local environment by hand, you can use CNB directly for Chapter 2 as a second choice.
+4. If you are going to work on Chapter 3, switch to a local GPU or the CNB GPU entry point.
+5. If you want to run the same environment as someone else, prefer CNB.
 
-默认原则：
+Default principles:
 
-- **先能看懂，再考虑配置**
-- **先用 CPU 跑通，再考虑 GPU**
-- **先验证 Chapter 0 / 1 / 2，再单独处理 Chapter 3**
+- **First be able to understand the content, then consider configuration**
+- **First get it running on CPU, then consider GPU**
+- **First validate Chapter 0 / 1 / 2, then handle Chapter 3 separately**
 
-## 环境骨架
+## Environment skeleton
 
-- `cnb/environment.yml`：CNB CPU-first Conda 环境入口
-- `cnb/environment-gpu.yml`：CNB GPU Conda 环境入口
-- `environment.yml`：本地主入口环境
+- `cnb/environment.yml`: the CNB CPU-first Conda environment entry point
+- `cnb/environment-gpu.yml`: the CNB GPU Conda environment entry point
+- `environment.yml`: the local main entry environment
 
-CNB 使用两个独立入口：`.ide/Dockerfile` 服务 CPU `vscode`，`.ide/Dockerfile.gpu` 服务 GPU `vscode-gpu`。GPU 镜像只安装用户态 CUDA PyTorch 与 Triton；实际 GPU、驱动和可用 backend 仍以会话预检为准。
+CNB uses two separate entry points: `.ide/Dockerfile` serves the CPU `vscode`, and `.ide/Dockerfile.gpu` serves the GPU `vscode-gpu`. The GPU image installs only user-space CUDA PyTorch and Triton; the actual GPU, driver, and available backend are still determined by the session preflight.
 
-## 为什么需要 `vscode`
+## Why `vscode` is needed
 
-本项目的 CNB 不是只跑流水线的 CI 容器，还需要给读者一个可以直接进入、直接运行、直接调试的交互式工作区。
+The project's CNB is not a CI container that only runs pipelines; it also needs to give readers an interactive workspace they can enter directly, run in directly, and debug in directly.
 
-- `push` / `pull_request`：负责校验、构建、自动合并等流水线任务
-- `vscode`：负责读者打开后的交互开发环境，要求能直接使用 Python、Notebook、PyTorch、Triton 等基础工具链
+- `push` / `pull_request`: handles pipeline tasks such as validation, building, and automatic merging
+- `vscode`: covers the interactive development environment readers get once they open it, and must be able to use basic toolchains such as Python, Notebook, PyTorch, and Triton directly
 
-这样 CNB 才能同时满足两类需求：
+This way CNB can satisfy both kinds of needs at once:
 
-1. 仓库改动的自动化验证
-2. 学习者和维护者的交互式开发与运行
+1. Automated validation of repository changes
+2. Interactive development and running for learners and maintainers
 
-## 当前状态
+## Current status
 
-- CNB 已提供 CPU `vscode` 与 GPU `vscode-gpu` 两个镜像入口。
-- `main.push` 只运行 CPU smoke，不把包导入当作 GPU 验证。
-- GPU 会话需执行预检脚本；GPU 型号、驱动、PyTorch、CUDA 与 Triton 版本应随正式结果写入 runtime 快照。
-- 当前尚未提交固定镜像 digest 或 lock 文件，版本组合仍需要在首次实机验证后冻结。
+- CNB already provides two image entry points: CPU `vscode` and GPU `vscode-gpu`.
+- `main.push` runs only a CPU smoke test and does not count package imports as GPU validation.
+- GPU sessions must run the preflight script; the GPU model, driver, PyTorch, CUDA, and Triton versions should be written into the runtime snapshot along with the formal results.
+- No fixed image digest or lock file has been committed yet, and the version combination still needs to be frozen after the first real-machine validation.
 
-## 在 CNB 里怎么验
+## How to validate in CNB
 
-先激活项目环境，再按章节验证。
+Activate the project environment first, then validate chapter by chapter.
 
 ```bash
 . /opt/conda/etc/profile.d/conda.sh
@@ -69,33 +69,33 @@ python tools/test_chapter0_1_notebooks.py
 python tools/test_notebook_answers.py --all --dir 02_PyTorch_Algorithms --mode both
 ```
 
-如果当前 CNB 实例没有 GPU，`nvidia-smi` 可能不可用，`torch.cuda.is_available()` 也可能是 `False`。这种情况下，Chapter 3 只能验证导学页、链接和非 GPU 路径，不能把 GPU 结果当成最终通过。
+If the current CNB instance has no GPU, `nvidia-smi` may be unavailable and `torch.cuda.is_available()` may also be `False`. In that case, Chapter 3 can only validate the guide pages, links, and non-GPU paths; GPU results cannot be treated as a final pass.
 
-## Chapter 3 GPU 入口
+## Chapter 3 GPU entry
 
-Chapter 3 需要独立的 GPU 会话，不应默认依赖当前这套 CPU 交互环境。
+Chapter 3 requires a separate GPU session and should not depend on this CPU interactive environment by default.
 
-- CPU 交互环境：用于 Chapter 0 / 1 / 2
-- GPU 验证环境：用于 Chapter 3 的内核、显存和通信验证
-- 对应的 CNB 入口名：`vscode-gpu`
-- Conda 环境名：`llm_algo_cnb_gpu`
-- 统一预检脚本：`bash tools/validate_cnb_gpu.sh`
+- CPU interactive environment: for Chapter 0 / 1 / 2
+- GPU validation environment: for Chapter 3 kernel, memory, and communication validation
+- Corresponding CNB entry name: `vscode-gpu`
+- Conda environment name: `llm_algo_cnb_gpu`
+- Unified preflight script: `bash tools/validate_cnb_gpu.sh`
 
-如果平台分配的当前会话没有 GPU，只能把它视为 Chapter 0 / 1 / 2 的统一环境，不要把 Chapter 3 的 GPU 结果当作最终验收。
+If the current session allocated by the platform has no GPU, you can only treat it as the unified environment for Chapter 0 / 1 / 2, and must not treat Chapter 3 GPU results as final acceptance.
 
-从仓库根目录创建 Conda 环境时，可使用：
+To create the Conda environment from the repository root, use:
 
 ```bash
 conda env create -f cnb/environment.yml       # CPU-first
 conda env create -f cnb/environment-gpu.yml   # GPU
 ```
 
-## 适用场景
+## Applicable scenarios
 
-- 希望减少本地系统差异带来的配置成本
-- 希望为 Chapter 3 提供更稳定的 GPU / Triton 实验入口
-- 希望为课程、训练营或团队协作提供统一环境
+- You want to reduce the configuration cost caused by differences between local systems
+- You want to provide a more stable GPU / Triton experiment entry point for Chapter 3
+- You want to provide a unified environment for courses, bootcamps, or team collaboration
 
-## 说明
+## Notes
 
-CNB 的具体镜像、启动方式和预检约定由 `.cnb.yml`、本目录文件与 `docs/guide.md` 共同维护；环境 profile 与运行时字段登记在 `docs/gpu_environment_assets.md`。
+The specific images, startup method, and preflight conventions of CNB are maintained jointly by `.cnb.yml`, the files in this directory, and `docs/guide.md`; the environment profiles and runtime fields are registered in `docs/gpu_environment_assets.md`.
