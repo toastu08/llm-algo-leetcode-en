@@ -1,8 +1,8 @@
 # PROGRESS.md — English Translation Progress
 
 > **Last updated:** 2026-11-28  
-> **Overall:** 245 / 472 source files translated (51.9%)  
-> **Current focus:** M5 — Part 04 — `04-P` (6/6) and `04-1` (10/10) are complete. Next: `04-2` (CUDA notebooks 11–19)
+> **Overall:** 254 / 472 source files translated (53.8%)  
+> **Current focus:** M5 — Part 04 — is complete (25/25). Next: M6 — Part 05 (`05-1`, 13 files)
 
 This file is the single source of truth for translation status. Update it
 after every file and every batch. Do not delete completed rows.
@@ -27,14 +27,14 @@ after every file and every batch. Do not delete completed rows.
 | M2 | Part 01 — Hardware, Math, and Systems | 41 | 41 | 0 | 0 | 0 | 100% |
 | M3 | Part 02 — PyTorch Algorithms | 136 | 136 | 0 | 0 | 0 | 100% |
 | M4 | Part 03 — Triton Kernels | 26 | 26 | 0 | 0 | 0 | 100% |
-| M5 | Part 04 — CUDA and System Optimization | 25 | 16 | 0 | 0 | 9 | 64% |
+| M5 | Part 04 — CUDA and System Optimization | 25 | 25 | 0 | 0 | 0 | 100% |
 | M6 | Part 05 — Integrated Projects and Decisions | 13 | 0 | 0 | 0 | 13 | 0% |
 | M7 | Topic discussions | 180 | 0 | 0 | 0 | 180 | 0% |
 | M8 | Team study | 6 | 0 | 0 | 0 | 6 | 0% |
 | M9 | Docs-only pages | 14 | 0 | 0 | 0 | 14 | 0% |
 | M10 | Ancillary development and environment docs (optional) | 5 | 0 | 0 | 0 | 5 | 0% |
 | M11 | Regeneration and final QA | 0 | 0 | 0 | 0 | 0 | — |
-| **Total** | | **472** | **245** | **0** | **0** | **227** | **51.9%** |
+| **Total** | | **472** | **254** | **0** | **0** | **218** | **53.8%** |
 
 Update the counts as you go. A file counts as “Translated” only when it
 meets the definition of done in `AGENTS.md` §13. “Reviewed” means a second
@@ -42,12 +42,12 @@ agent checked it and confirmed the same criteria.
 
 ## Current focus
 
-**M4 — Part 03 — is complete (26/26).** **M5 — Part 04 — is in progress; `04-P` (6/6) and `04-1` (10/10) are complete.**
+**M4 — Part 03 — is complete (26/26).** **M5 — Part 04 — is complete (25/25).**
 
 Next focus:
 
-- Translate **M5 `04-2`** (CUDA notebooks 11–19) to close Part 04.
-- The Part 04 group pages (`4_1.md`–`4_5.md`) are now English and point at the notebooks; each notebook batch completes the reading paths they describe.
+- Start **M6 — Part 05** (`05-1`, 13 project pages and notebooks).
+- Part 05 has no numbered H1 requirement (§9.2); translate its H1s to English and regenerate its sub-page mirrors during final QA (`SPEC.md` §6).
 
 ### M0 dry-run notes
 
@@ -396,15 +396,15 @@ notes. Append `· reviewed`, `· blocked: reason`, or a short note as needed.
 
 #### 04-2 — Notebooks 11–19 (9 files, 23,810 CJK)
 
-- [ ] `04_CUDA_and_System_Optimization/11_CUDA_Graph_and_JIT_Compile.ipynb`
-- [ ] `04_CUDA_and_System_Optimization/12_Memory_Pool_and_VRAM_Management.ipynb`
-- [ ] `04_CUDA_and_System_Optimization/13_Distributed_Communication_Primitives.ipynb`
-- [ ] `04_CUDA_and_System_Optimization/14_Ring_AllReduce_Deep_Dive.ipynb`
-- [ ] `04_CUDA_and_System_Optimization/15_Communication_Computation_Overlap_Advanced_Scheduling.ipynb`
-- [ ] `04_CUDA_and_System_Optimization/16_DeepSpeed_Zero_Config.ipynb`
-- [ ] `04_CUDA_and_System_Optimization/17_Heterogeneous_Training_CPU_Offload_NVMe_Offload.ipynb`
-- [ ] `04_CUDA_and_System_Optimization/18_CUDA_vs_Triton_vs_PyTorch.ipynb`
-- [ ] `04_CUDA_and_System_Optimization/19_TCO_and_Hardware_Selection.ipynb`
+- [x] `04_CUDA_and_System_Optimization/11_CUDA_Graph_and_JIT_Compile.ipynb`
+- [x] `04_CUDA_and_System_Optimization/12_Memory_Pool_and_VRAM_Management.ipynb`
+- [x] `04_CUDA_and_System_Optimization/13_Distributed_Communication_Primitives.ipynb`
+- [x] `04_CUDA_and_System_Optimization/14_Ring_AllReduce_Deep_Dive.ipynb`
+- [x] `04_CUDA_and_System_Optimization/15_Communication_Computation_Overlap_Advanced_Scheduling.ipynb`
+- [x] `04_CUDA_and_System_Optimization/16_DeepSpeed_Zero_Config.ipynb`
+- [x] `04_CUDA_and_System_Optimization/17_Heterogeneous_Training_CPU_Offload_NVMe_Offload.ipynb`
+- [x] `04_CUDA_and_System_Optimization/18_CUDA_vs_Triton_vs_PyTorch.ipynb`
+- [x] `04_CUDA_and_System_Optimization/19_TCO_and_Hardware_Selection.ipynb`
 
 ### M6 — Part 05 — Integrated Projects and Decisions (13 files, 8,394 CJK)
 
@@ -725,6 +725,7 @@ notes. Append `· reviewed`, `· blocked: reason`, or a short note as needed.
 | 2026-11-28 | OpenCode | M4 `03-2` (Triton notebooks 11–20, 10 notebooks) + M4 close-out | 10 | Structure/AST (docstrings normalized) per cell, non-docstring literal multiset, heading level + Step/TODO/N.M token alignment, table row/column shapes, link/image target and `<a id>` sets, fence count, blank-line and trailing-newline state, cell ids/metadata/tags/execution_count/output equality, `json.tool` + `nbformat.validate` on all 10, in-page anchor and local-link resolution, mirror CJK scan, mirror check, chapter links | 0 CJK in markdown prose beyond the numbered H1 subtitles and 0 in code comments/docstrings; all 10 H1s byte-identical (including the three whose Chinese half names a different aspect than the English half); the only structural deltas are the two `<a id="performance-measurement"></a>` anchors in 13/14 and the `<a id="view-current-compilation-artifact"></a>` anchor in 18, with matching English link targets; remaining code CJK is `tl.static_assert`/`raise`/`print`/`assert`/label literals, left unchanged; no stored outputs; display metadata translated and audience phrases use `learners who …`; mirrors regenerated for the 10 notebooks only with no out-of-scope rewrites; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by four parallel subagents and independently re-validated. **M4 closed at 26/26.** |
 | 2026-11-28 | OpenCode | M5 `04-P` (Part 04 intro + group pages 4_1–4_5, 6 prose pages) | 6 | Structure diff vs HEAD (heading count and level sequence, table row/column shapes, link/image target multiset, fence/`---`/blank-line counts, line counts, `<a id>` set), residual-CJK scan in source and mirrors, local-link resolution in source and mirrors, mirror check, chapter links | 0 CJK in all six pages; every bilingual heading kept its English half and dropped the Chinese half; tables, link/image targets, blank lines, `<a id>` sets, and line counts match the baseline; no inbound Chinese anchors target these pages, so no compatibility anchors were added; normalized three `Part01·NN`/`Part02·NN` labels to the corpus style `Part 01 · NN`/`Part 02 · NN`, standardized `Intra-block Shared Reuse`, and resolved the ambiguous `2／3进程` as `2 or 3 processes` (notebook 13 runs both scales); mirrors regenerated for the six pages only with no out-of-scope rewrites; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by three parallel subagents and independently re-validated; SVG diagrams remain Chinese (accepted) |
 | 2026-11-28 | OpenCode | M5 `04-1` (CUDA notebooks 01–10, 10 notebooks) | 10 | Structure/AST (docstrings normalized) per cell, non-docstring literal multiset, heading level + Step/TODO token alignment, table row/column shapes, link/image target and `<a id>` sets, fence/`---`/line/trailing-newline state, cell ids/metadata/tags/execution_count/output equality, `json.tool` + `nbformat.validate` on all 10, in-page anchor and local-link resolution, mirror CJK scan, mirror check, chapter links | 0 CJK in markdown prose beyond the numbered H1 subtitles and 0 in code comments/docstrings; all 10 H1s byte-identical; heading levels, table shapes, link/image targets, anchors, fences, and line counts match the baseline; the only authoring change is `Part01·16` → `Part 01 · 16` in notebook 05 for corpus style; remaining code CJK is `raise`/`print`/`assert`/`NotImplementedError` literals plus Chinese `//` comments embedded inside the `CUDA_SOURCE` raw string in 05 (string-literal policy), left unchanged; no stored outputs; display metadata translated with `Difficulty`/`Environment`/`Tags`/`Audience`; mirrors regenerated for the 10 notebooks only with no out-of-scope rewrites; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by four parallel subagents and independently re-validated |
+| 2026-11-28 | OpenCode | M5 `04-2` (CUDA notebooks 11–19, 9 notebooks) + M5 close-out | 9 | Structure/AST (docstrings normalized) per cell, non-docstring literal multiset, heading level + Step/TODO/5.x token alignment, table row/column shapes, link/image target and `<a id>` sets, fence/`---`/line/trailing-newline state, cell ids/metadata/tags/execution_count/output equality, `json.tool` + `nbformat.validate` on all 9, in-page anchor and local-link resolution, mirror CJK scan, mirror check, chapter links, full Part 04 mirror rebuild + navigation sync | 0 CJK in markdown prose beyond the numbered H1 subtitles and 0 in code comments/docstrings; all 9 H1s byte-identical; heading levels, table shapes, link/image targets, anchors, fences, and line counts match the baseline; normalized `Part01·NN`/`Part02·NN` link labels to `Part 01 · NN`/`Part 02 · NN` in 14/16/17/19 and translated `\text{每百万合格请求}` inside notebook 19's formula; fixed one ungrammatical sentence in 13 cell 0 (`This section has … exchange` → `In this section, … exchange`); remaining code CJK is `raise`/`print`/`assert`/`NotImplementedError`/`AssertionError` literals plus Chinese printed table headers in 12/17, left unchanged; no stored outputs; display metadata translated with `Difficulty`/`Environment`/`Tags`/`Audience`; full `convert_notebook.py --dir` rebuilt all 19 notebook mirrors and `sync_docs_navigation.py --part` synced the 6 Part 04 pages with no out-of-scope rewrites; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by four parallel subagents and independently re-validated. **M5 closed at 25/25.** |
 
 ## Roadblocks and quirks
 
@@ -970,6 +971,16 @@ Add new terms discovered during translation. Later, merge them into
 | 驻留上界 | residency upper bound | `04_CUDA_and_System_Optimization/05` | Tightest limit on resident blocks after intersecting resource bounds |
 | 可驻留块数 | resident block count | `04_CUDA_and_System_Optimization/05` | Blocks the device can hold concurrently under a resource configuration |
 | 驱动预留共享空间 | driver-reserved shared space | `04_CUDA_and_System_Optimization/05` | Per-block shared-memory overhead reserved by the driver |
+| 提交份额 | submission share | `04_CUDA_and_System_Optimization/11` | Host submission time as a share of the serial completion-time model |
+| 回放候选 | replay candidate | `04_CUDA_and_System_Optimization/11` | Workflow that passes repeatability, buffer-stability, and submission-share screening |
+| 分配器缓存 | allocator cache | `04_CUDA_and_System_Optimization/12` | Reserved-but-free blocks retained by the caching allocator |
+| 就地归约 | in-place reduction | `04_CUDA_and_System_Optimization/13` | Collective that writes the reduced result back into an input buffer |
+| 梯度桶 | gradient bucket | `04_CUDA_and_System_Optimization/15` | Group of gradients whose readiness triggers one communication launch |
+| 暴露通信 | exposed communication | `04_CUDA_and_System_Optimization/15` | Communication time not covered by computation on the critical path |
+| 单腿传输 | single-leg transfer | `04_CUDA_and_System_Optimization/17` | One segment of a multi-hop state transfer (NVMe → host → GPU) |
+| 数据就绪时间 | data-ready time | `04_CUDA_and_System_Optimization/17` | Time at which a consumer can begin using transferred state |
+| 证据适用性 | evidence applicability | `04_CUDA_and_System_Optimization/19` | Whether a recorded measurement applies to the current workload and configuration |
+| 合格请求 | qualified request | `04_CUDA_and_System_Optimization/19` | Request counted in the cost denominator after service and quality screening |
 
 ## Content issues
 
@@ -1118,6 +1129,12 @@ Translate it faithfully anyway; do not fix it.
 | `04_CUDA_and_System_Optimization/06_CUDA_Shared_Memory_Optimization.ipynb` | The `---` separator cell lacks the `🛑 STOP HERE 🛑` marker used by sibling notebooks 07/08 | Translated as written; marker not added |
 | `04_CUDA_and_System_Optimization/07_Tensor_Core_MMA_Programming.ipynb` | Step 4 prose says “four mechanism fragments” while the TODO table lists five TODOs across the CPU plan and CUDA template | Translated as written; count mismatch left unfixed |
 | `04_CUDA_and_System_Optimization/09_CUDA_Async_Copy_Pipeline.ipynb` | Step 3 states the two FP32 buffers occupy `2×128×4 = 1024` bytes, i.e. 1 KiB, which counts both buffers together | Translated literally; arithmetic left unfixed |
+| `04_CUDA_and_System_Optimization/13_Distributed_Communication_Primitives.ipynb` | English H1 half is “Distributed Communication Primitives” while the Chinese half describes verifying collective semantics with local processes | H1 preserved byte-identically per §9.1; mismatch left unfixed |
+| `04_CUDA_and_System_Optimization/16_DeepSpeed_Zero_Config.ipynb` | Heading `## 框架一致性核对（可选）` becomes `## Framework Conformance Check (Optional)`, but `tools/test_framework_conformance.py` looks for the Chinese heading | Known §12.5 validator false positive; heading translated as required |
+| `04_CUDA_and_System_Optimization/17_Heterogeneous_Training_CPU_Offload_NVMe_Offload.ipynb` | Cell 23 summary ratios (`3.387`, `20.676`) are medians of per-round paired ratios and do not equal the ratio of the displayed median times | Translated as written; values not recomputed |
+| `04_CUDA_and_System_Optimization/17_Heterogeneous_Training_CPU_Offload_NVMe_Offload.ipynb` | Cell 21 prints Chinese table headers (`轮次`, `阶段`, …) as string literals | Left unchanged under the string-literal policy |
+| `04_CUDA_and_System_Optimization/18_CUDA_vs_Triton_vs_PyTorch.ipynb` | English H1 half is “PyTorch vs Triton vs CUDA C++” while the Chinese half describes choosing an operator path by workload | H1 preserved byte-identically per §9.1; mismatch left unfixed |
+| `04_CUDA_and_System_Optimization/19_TCO_and_Hardware_Selection.ipynb` | The separator before the reference answer lacks the `🛑 STOP HERE 🛑` marker used by sibling notebooks; `_number`'s docstring says “non-negative” although `positive=True` requires positive values | Translated as written; marker and wording not changed |
 
 ## How to update this file
 

@@ -1,6 +1,6 @@
 # 14. Ring AllReduce Deep Dive | 环形全归约的通信量与步骤
 
-**难度：** 进阶 | **环境：** [CPU 主线](#runtime-environment) | **标签：** `Ring-AllReduce`、`Reduce-Scatter`、`All-Gather` | **目标人群：** 理解集合通信
+**Difficulty:** Advanced | **Environment:** [CPU-first](#runtime-environment) | **Tags:** `Ring-AllReduce`, `Reduce-Scatter`, `All-Gather` | **Audience:** learners who understand collective communication
 
 > 🚀 **云端运行环境**
 >
@@ -10,83 +10,83 @@
 > [![Open In Studio](https://img.shields.io/badge/Open%20In-ModelScope-blueviolet?logo=alibabacloud)](https://modelscope.cn/my/mynotebook) *(国内推荐：魔搭社区免费实例)*
 
 
-## 本节导读
+## Section Guide
 
-All-Reduce 要让每个 rank 获得完整的归约结果，为什么环形算法不需要每次发送整份输入？把输入切成等长分片后，可以先边传边累加，再只传播已经完成的结果分片。
+All-Reduce must give every rank the complete reduction result, so why does the ring algorithm not need to send the entire input every time? After splitting the input into equal-length shards, it can accumulate while passing data along, then propagate only the result shards that are already complete.
 
-本节跟踪四个rank中一个rank的发送与接收，再核算单rank和全系统的发送字节。学完后可以分别回答“发了多少数据”“经过多少轮”，并解释估算完成时间还需要哪些链路与调度信息。
+This section follows the sends and receives of one rank among four, then accounts for the send bytes of a single rank and of the whole system. After finishing, you should be able to answer "how much data was sent" and "how many rounds were used" separately, and explain which link and scheduling information is still needed to estimate the completion time.
 
 <a id="runtime-environment"></a>
 
-## 运行环境
+## Runtime Environment
 
-- **基础练习：** Python 3；在CPU上推导环形算法的通信轮次和字节数。
-- **集合语义核对：** 见[13 集合通信](./13_Distributed_Communication_Primitives.md)，由多个本地进程通过Gloo后端交换CPU张量；Gloo的作用及进程启动方式在该页说明。
+- **Basic exercise:** Python 3; derive the communication rounds and byte counts of the ring algorithm on the CPU.
+- **Collective semantics check:** see [13 Collective Communication](./13_Distributed_Communication_Primitives.md), where multiple local processes exchange CPU tensors through the Gloo backend; that page explains what Gloo does and how the processes are started.
 
-## 前置阅读
+## Prerequisite Reading
 
-先看 [13. Distributed Communication Primitives](./13_Distributed_Communication_Primitives.md) 中 All-Reduce 与 rank 的数据语义，再跟踪同一操作如何拆成 Reduce-Scatter 和 All-Gather。
-## Step 1：分片先归约，再传播完整结果
+First look at the data semantics of All-Reduce and rank in [13. Distributed Communication Primitives](./13_Distributed_Communication_Primitives.md), then follow how the same operation is split into Reduce-Scatter and All-Gather.
+## Step 1: Shards are reduced first, then the complete result is propagated
 
-rank 是进程在通信组中的编号。设组内有 $P$ 个 rank，每个 rank 都持有大小为 $S$ 字节的完整输入，按相同位置切成 $P$ 片，每片 $S/P$ 字节。这里S按单rank统计，输入可均匀划分；全系统则共有P份这样的输入。
+rank is the process's index in the communication group. Suppose the group has $P$ ranks, each rank holds a complete input of $S$ bytes, and the input is split at the same positions into $P$ shards of $S/P$ bytes each. Here S is counted per rank and the input can be divided evenly; the whole system holds P such inputs.
 
-Reduce-Scatter（归约散射）经过 $P-1$ 轮相邻通信，把同位置的分片逐步相加。阶段结束时，每个 rank 只保留一片完整归约结果，各 rank 持有不同分片。All-Gather（全收集）再经过 $P-1$ 轮，把这些结果片传播给其他 rank。前一段完成同位置数据的求和，后一段分发这些和，两段合起来实现All-Reduce。例如 P=4、S=400 字节，每片100字节。下面采用一种结果归属编号：归约散射后 rank0 持有 A 的总和，rank1 持有 B 的总和，依次类推；其他编号约定也可以实现同一语义。
+Reduce-Scatter performs $P-1$ rounds of neighbor communication and adds the shards at the same position step by step. At the end of the phase, each rank keeps only one complete reduction result, and different ranks hold different shards. All-Gather then takes $P-1$ more rounds to propagate these result shards to the other ranks. The first stage sums the data at the same position, the second distributes those sums, and together the two stages implement All-Reduce. For example, with P=4 and S=400 bytes, each shard is 100 bytes. The discussion below uses one result-ownership numbering: after reduce-scatter, rank0 holds the sum of A, rank1 holds the sum of B, and so on; other numbering conventions can also implement the same semantics.
 
-![环形归约的分片归属变化](../public/04_CUDA_and_System_Optimization/ring_shard_ownership.svg)
+![Change of shard ownership in ring reduction](../public/04_CUDA_and_System_Optimization/ring_shard_ownership.svg)
 
-## Step 2：每轮发送一片，怎样得到总字节数
+## Step 2: Each round sends one shard; how do you get the total byte count
 
-每个阶段发送 $P-1$ 次，每次 $S/P$ 字节，所以单 rank 的阶段发送量与两阶段合计分别为：
+Each phase sends $P-1$ times, each time $S/P$ bytes, so the phase send volume of a single rank and the total for both phases are:
 
 $$
 V_{RS}=V_{AG}=\frac{P-1}{P}S,\qquad V_{rank}=2\frac{P-1}{P}S
 $$
 
-P=4、S=400 字节时，每个阶段发送300字节，两阶段共600字节；全系统发送量为 $P V_{rank}=2400$ 字节。在这个均匀环模型里，各rank接收量与发送量相同；统计“发送加接收”时再乘二。因此记录流量时，要同时标明单rank／全系统以及发送／收发。固定S、增加P时，单rank发送量趋近2S，轮次 $2(P-1)$ 则继续增长；更多启动与同步，加上链路带宽、拓扑和通信库的算法选择，共同影响完成时间。
+With P=4 and S=400 bytes, each phase sends 300 bytes and both phases together send 600 bytes; the whole-system send volume is $P V_{rank}=2400$ bytes. In this uniform ring model, each rank receives as much as it sends; counting "send plus receive" multiplies the figure by two again. So when recording traffic, state both the single-rank / whole-system scope and the send / send-receive scope. With S fixed and P increasing, the single-rank send volume approaches 2S while the round count $2(P-1)$ keeps growing; more launches and synchronizations, together with link bandwidth, topology, and the algorithm choice of the communication library, jointly affect the completion time.
 
-## Step 3：四个 rank 中，rank0 怎样逐轮归约
+## Step 3: Among four ranks, how does rank0 reduce round by round
 
-设相邻方向为 rank0→rank1→rank2→rank3→rank0，$A_i$ 表示 rank i 输入中的 A 片。选择第一轮让 rank i 发送编号为 $(i+3)\bmod4$ 的分片，可以让 rank0 最终持有 A 的总和。每一轮发送上一轮已累加的片，接收下一片并加上本地同位置数据。
+Let the neighbor direction be rank0→rank1→rank2→rank3→rank0, and let $A_i$ denote the A shard in the input of rank i. Choosing, in the first round, to have rank i send the shard numbered $(i+3)\bmod4$ lets rank0 end up holding the sum of A. Each round sends the shard accumulated in the previous round, receives the next shard, and adds the local data at the same position.
 
-归约散射结束后，rank0 已有 $A_\Sigma$；全收集时依次收到 $D_\Sigma$、$C_\Sigma$、$B_\Sigma$，不再把它们重复归约。下图只跟踪 rank0 的归约散射，其他 rank 做相应轮换；实际通信库不一定采用这个 Ring 算法或这一编号约定。
+After reduce-scatter ends, rank0 already has $A_\Sigma$; during all-gather it receives $D_\Sigma$, $C_\Sigma$, and $B_\Sigma$ in turn and does not reduce them again. The figure below tracks only the reduce-scatter of rank0; the other ranks rotate accordingly. Real communication libraries do not necessarily use this Ring algorithm or this numbering convention.
 
-![rank0 在三个归约散射轮次中转发部分和](../public/04_CUDA_and_System_Optimization/14_ring_rank0_round_handoff.svg)
+![rank0 forwarding partial sums across three reduce-scatter rounds](../public/04_CUDA_and_System_Optimization/14_ring_rank0_round_handoff.svg)
 
-## Step 4：计算单 rank 的环形发送量
+## Step 4: Compute the ring send volume of a single rank
 
-输入检查已经给出：字节数必须是非负整数，rank 数至少为2，输入大小能均分。补全分片字节、阶段发送量和两阶段总量；只用整数运算，保留大整数精度。该练习不启动通信。
+The input checks are already given: the byte count must be a non-negative integer, the rank count must be at least 2, and the input size must be evenly divisible. Complete the shard bytes, the phase send volume, and the two-phase total; use only integer arithmetic and preserve large-integer precision. This exercise does not start communication.
 
-| TODO / 函数 | 待实现的机制 | 必须满足的约束 | 测试证据 |
+| TODO / function | Mechanism to implement | Constraint that must hold | Test evidence |
 | --- | --- | --- | --- |
-| TODO 1 / `ring_allreduce_send_bytes` | 计算 `shard_bytes` | 是单片字节，不是全部输入 | 多种 rank 数、零输入与大整数 |
-| TODO 2 / `ring_allreduce_send_bytes` | 计算 `per_phase` | 每阶段发送 P−1 片 | 阶段结果及世界规模变化 |
-| TODO 3 / `ring_allreduce_send_bytes` | 计算 `total` | 两个阶段各计一次 | 两阶段相等与整数倍缩放 |
+| TODO 1 / `ring_allreduce_send_bytes` | Compute `shard_bytes` | A single shard's bytes, not the whole input | Various rank counts, zero input, and large integers |
+| TODO 2 / `ring_allreduce_send_bytes` | Compute `per_phase` | Each phase sends P−1 shards | Phase results and world-size changes |
+| TODO 3 / `ring_allreduce_send_bytes` | Compute `total` | Both phases each count once | Equality of the two phases and integer scaling |
 
 
 ```python
-# 本节仅做 CPU 整数字节核算，无需通信后端。
+# This section only does CPU integer byte accounting; no communication backend is needed.
 
 ```
 
 
 ```python
 def ring_allreduce_send_bytes(payload_bytes, world_size):
-    """计算均匀分片 Ring 中单 rank 的阶段与总发送字节。"""
+    """Compute the phase and total send bytes of a single rank in a Ring with uniform sharding."""
     if isinstance(payload_bytes, bool) or not isinstance(payload_bytes, int) or payload_bytes < 0:
         raise ValueError("payload_bytes must be a non-negative integer")
     if isinstance(world_size, bool) or not isinstance(world_size, int) or world_size < 2:
         raise ValueError("world_size must be an integer of at least two")
     if payload_bytes % world_size:
         raise ValueError("payload_bytes must be divisible by world_size")
-    # TODO 1：shard_bytes；输入总字节 payload_bytes，分片数 world_size。
+    # TODO 1: shard_bytes; total input bytes payload_bytes, shard count world_size.
     shard_bytes = None
     if shard_bytes is None:
         raise NotImplementedError("请完成 TODO 1：shard_bytes")
-    # TODO 2：per_phase；每阶段有 world_size - 1 轮，每轮发送一片。
+    # TODO 2: per_phase; each phase has world_size - 1 rounds, sending one shard per round.
     per_phase = None
     if per_phase is None:
         raise NotImplementedError("请完成 TODO 2：per_phase")
-    # TODO 3：total；归约散射和全收集的合计发送量。
+    # TODO 3: total; combined send volume of reduce-scatter and all-gather.
     total = None
     if total is None:
         raise NotImplementedError("请完成 TODO 3：total")
@@ -94,11 +94,11 @@ def ring_allreduce_send_bytes(payload_bytes, world_size):
 
 ```
 
-## 测试
+## Tests
 
 ```python
 def test_ring_allreduce_send_bytes():
-    """核对阶段口径、缩放不变量和非法均分输入。"""
+    """Check the phase convention, scaling invariants, and invalid non-divisible input."""
     assert ring_allreduce_send_bytes(400, 4) == {"reduce_scatter": 300, "all_gather": 300, "total": 600}
     assert ring_allreduce_send_bytes(400, 2) == {"reduce_scatter": 200, "all_gather": 200, "total": 400}
     for ranks in (2, 3, 4, 7, 16):
@@ -129,29 +129,29 @@ test_ring_allreduce_send_bytes()
 
 🛑 **STOP HERE** 🛑
 
-先完成题目区，再查看参考实现。
-## 参考代码与解析
+Complete the exercise area first, then check the reference implementation.
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 ```python
 def ring_allreduce_send_bytes(payload_bytes, world_size):
-    """计算均匀分片 Ring 中单 rank 的阶段与总发送字节。"""
+    """Compute the phase and total send bytes of a single rank in a Ring with uniform sharding."""
     if isinstance(payload_bytes, bool) or not isinstance(payload_bytes, int) or payload_bytes < 0:
         raise ValueError("payload_bytes must be a non-negative integer")
     if isinstance(world_size, bool) or not isinstance(world_size, int) or world_size < 2:
         raise ValueError("world_size must be an integer of at least two")
     if payload_bytes % world_size:
         raise ValueError("payload_bytes must be divisible by world_size")
-    # TODO 1：shard_bytes；输入总字节 payload_bytes，分片数 world_size。
+    # TODO 1: shard_bytes; total input bytes payload_bytes, shard count world_size.
     shard_bytes = payload_bytes // world_size
     if shard_bytes is None:
         raise NotImplementedError("请完成 TODO 1：shard_bytes")
-    # TODO 2：per_phase；每阶段有 world_size - 1 轮，每轮发送一片。
+    # TODO 2: per_phase; each phase has world_size - 1 rounds, sending one shard per round.
     per_phase = shard_bytes * (world_size - 1)
     if per_phase is None:
         raise NotImplementedError("请完成 TODO 2：per_phase")
-    # TODO 3：total；归约散射和全收集的合计发送量。
+    # TODO 3: total; combined send volume of reduce-scatter and all-gather.
     total = 2 * per_phase
     if total is None:
         raise NotImplementedError("请完成 TODO 3：total")
@@ -159,26 +159,26 @@ def ring_allreduce_send_bytes(payload_bytes, world_size):
 
 ```
 
-### 解析
+### Analysis
 
-#### TODO 1：先确定单片大小
+#### TODO 1: Determine the shard size first
 
-- 均分模型中用总字节数整除rank数得到一片；骨架已检查可整除，后续保持整数运算。
-- 零输入与超过浮点精确范围的大整数用例核对结果，防止借助浮点除法后丢失字节精度。
+- In the uniform-sharding model, divide the total byte count by the number of ranks to get one shard; the skeleton has already checked divisibility, so keep using integer arithmetic afterward.
+- The zero-input and large-integer cases beyond the exact floating-point range check the result and prevent losing byte precision through floating-point division.
 
-#### TODO 2：累加一个阶段的发送量
+#### TODO 2: Accumulate the send volume of one phase
 
-- 一个阶段共P−1轮，单rank每轮发送一片，因此将分片大小乘轮数；统计对象不是全系统收发量。
-- 同为400字节时，2个rank每阶段发送200字节，4个rank为300字节；世界规模变化用例可暴露直接返回整份输入的错误。
+- A phase has P−1 rounds, and a single rank sends one shard per round, so multiply the shard size by the round count; the quantity being accounted for is not the whole-system send-receive volume.
+- For the same 400 bytes, 2 ranks send 200 bytes per phase and 4 ranks send 300 bytes; the world-size variation case exposes the error of returning the entire input directly.
 
-#### TODO 3：合并两个阶段
+#### TODO 3: Combine the two phases
 
-- 归约散射与全收集各计一次阶段发送量，两者相加得到单rank总发送量。
-- 测试逐项比较两阶段及总量，并检查输入放大三倍时总量同比放大；这些断言核对均匀分片的字节模型；实际通信延迟由目标后端另行测量。
+- Reduce-scatter and all-gather each count one phase send volume, and adding them gives the single-rank total send volume.
+- The test compares both phases and the total item by item, and checks that the total scales when the input is tripled; these assertions verify the byte model of uniform sharding. Real communication latency is measured separately by the target backend.
 
-## 相关阅读
+## Related Reading
 
-从字节量继续分析何时能隐藏通信等待，或核对实际后端采用的算法。
+Continue from the byte volume to analyze when communication waits can be hidden, or check the algorithm the actual backend uses.
 
-- [15 通信与计算重叠](./15_Communication_Computation_Overlap_Advanced_Scheduling.md)：梯度就绪、重叠区间与暴露等待。
-- [Part01·20 NCCL 与 AllReduce](../01_Hardware_Math_and_Systems/20_NCCL_and_AllReduce_Basics.md)：集合语义、后端和执行条件。
+- [15 Communication and Computation Overlap](./15_Communication_Computation_Overlap_Advanced_Scheduling.md): gradient readiness, overlap intervals, and exposed waits.
+- [Part 01 · 20 NCCL and AllReduce](../01_Hardware_Math_and_Systems/20_NCCL_and_AllReduce_Basics.md): collective semantics, backend, and execution conditions.

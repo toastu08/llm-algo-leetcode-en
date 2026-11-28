@@ -1,6 +1,6 @@
 # 19. TCO and Hardware Selection | 按负载、容量与成本选择硬件
 
-**难度：** 进阶 | **环境：** [CPU 主线](#runtime-environment) | **标签：** `TCO`、`容量规划`、`SLO`、`硬件选型` | **目标人群：** 理解性能与资源约束
+**Difficulty:** Advanced | **Environment:** [CPU-first](#runtime-environment) | **Tags:** `TCO`, `capacity planning`, `SLO`, `hardware selection` | **Audience:** learners who understand performance and resource constraints
 
 > 🚀 **云端运行环境**
 >
@@ -10,70 +10,70 @@
 > [![Open In Studio](https://img.shields.io/badge/Open%20In-ModelScope-blueviolet?logo=alibabacloud)](https://modelscope.cn/my/mynotebook) *(国内推荐：魔搭社区免费实例)*
 
 
-## 本节导读
+## Section Guide
 
-报价最低的设备可能装不下工作集，完成请求最快的设备也可能长期闲置。给定三个候选方案，先检查容量、质量和服务要求，再用同一批业务比较成本；当繁忙时长或请求需求变化时，重新判断选择。本节给出同一观察期内的容量、服务条件与成本，用构造数据比较可行方案，不采用真实设备报价或性能测量。
+The device with the lowest quote may not fit the working set, and the device that completes requests fastest may sit idle for long periods. Given three candidate plans, first check capacity, quality, and service requirements, then compare cost on the same business volume; when busy hours or request demand change, re-evaluate the choice. This section gives capacity, service conditions, and cost within the same observation period, compares feasible plans with constructed data, and does not use real device quotes or performance measurements.
 
 <a id="runtime-environment"></a>
-## 运行环境
+## Runtime Environment
 
-使用[基础CPU环境](../guide.md#base-cpu)，只依赖Python标准库。输入中的容量、P99与合格处理能力由题目给定；代码不运行模型、读取账单或查询设备。
+Use the [base CPU environment](../guide.md#base-cpu); only the Python standard library is required. The capacity, P99, and qualified throughput in the input are given by the problem; the code does not run models, read bills, or query devices.
 
-## 前置阅读
+## Prerequisite Reading
 
-先统一成本与业务产出的口径，再判断哪些方案可以进入比较。
+First unify the basis for cost and business output, then judge which plans can enter the comparison.
 
-- [Part01·33 TCO与成本模型](../01_Hardware_Math_and_Systems/33_TCO_and_Cost_Model.md)：采购、能耗、运维及迁移怎样组成同一观察期的成本。
-- [18 实现方式选型](./18_CUDA_vs_Triton_vs_PyTorch.md)：需要判断是否改写实现时，区分局部收益与完整调用成本。
+- [Part 01 · 33 TCO and Cost Model](../01_Hardware_Math_and_Systems/33_TCO_and_Cost_Model.md): how procurement, energy, operations, and migration make up the cost of the same observation period.
+- [18 Implementation Selection](./18_CUDA_vs_Triton_vs_PyTorch.md): when you need to judge whether to rewrite an implementation, distinguish local gains from the full call cost.
 
-## Step 1：容量与服务条件怎样筛掉候选
+## Step 1: How do capacity and service conditions screen out candidates
 
-先固定模型表示、请求类型与长度分布，再给出服务等级目标（SLO），即希望服务达到的指标阈值；测得的指标要与目标比较，而不是把目标当作已有结果。本例工作集峰值为22 GiB，另留4 GiB给未计入峰值的运行余量；质量检查须通过，P99首次响应时间不超过150 ms，繁忙时实际需求为10请求/秒，每秒请求数简称QPS。P99是首次响应时间的99分位数，用于描述较慢一侧的请求延迟；比较前要固定请求集合、采样窗口与分位数统计方法。容量与峰值须采用同一统计范围，4 GiB只是本例余量。
+First fix the model representation, request type, and length distribution, then give the service-level objective (SLO), that is, the threshold of the metrics the service is expected to reach; measured metrics are compared with the target rather than treating the target as an achieved result. In this example, the working-set peak is 22 GiB, with another 4 GiB reserved for runtime headroom not counted in the peak; the quality check must pass, P99 first-response time must not exceed 150 ms, and the actual demand during busy periods is 10 requests/s, abbreviated as QPS. P99 is the 99th percentile of first-response time, used to describe the request latency on the slower side; before comparison, fix the request set, sampling window, and percentile statistic. Capacity and peak must use the same statistical scope, and the 4 GiB is only headroom for this example.
 
-表中的12／20请求每秒是已验证范围内满足质量与延迟要求的持续服务能力，不是实际业务量。P99上界也属于该有效范围；需求超过能力时，不能继续把旧P99当作该负载下的结果。证据还需匹配模型、表示和请求分布，任一项改变就先标记需复测，不能由旧吞吐推断新条件。为便于比较，本例假设有效范围内的全部实际需求都能合格完成；真实系统须另测合格请求数。
+The 12/20 requests per second in the table are the sustained service capability that meets the quality and latency requirements within the validated range, not the actual business volume. The P99 upper bound also belongs to that valid range; when demand exceeds capability, the old P99 cannot continue to be treated as the result under that load. The evidence must also match the model, representation, and request distribution; if any one changes, first mark it as needing re-measurement, and do not infer new conditions from old throughput. For ease of comparison, this example assumes that all actual demand within the valid range is completed as qualified; a real system must separately measure the number of qualified requests.
 
-| 候选 | 设备容量／扣除余量后 | 质量 | 有效范围内P99上界 | SLO合格能力 | 当前筛选 |
+| Candidate | Device capacity / after reserve deduction | Quality | P99 upper bound within valid range | SLO-qualified capability | Current screening |
 | --- | --- | --- | --- | --- | --- |
-| A | 24／20 GiB | 未测 | 未测 | 未测 | 容量不足，先排除 |
-| B | 32／28 GiB | 通过 | 120 ms | 12请求/秒 | 满足当前要求 |
-| C | 48／44 GiB | 通过 | 100 ms | 20请求/秒 | 满足当前要求 |
+| A | 24/20 GiB | Not measured | Not measured | Not measured | Insufficient capacity; excluded first |
+| B | 32/28 GiB | Passed | 120 ms | 12 requests/s | Meets current requirements |
+| C | 48/44 GiB | Passed | 100 ms | 20 requests/s | Meets current requirements |
 
-![先检查容量与证据适用，再将服务条件通过的候选交给成本比较](../public/04_CUDA_and_System_Optimization/19_tco_feasibility_decision.svg)
+![First check capacity and evidence applicability, then hand candidates that pass the service conditions to the cost comparison](../public/04_CUDA_and_System_Optimization/19_tco_feasibility_decision.svg)
 
-## Step 2：同一批业务怎样换算单位成本
+## Step 2: How does the same business volume convert to unit cost
 
-总拥有成本（Total Cost of Ownership，TCO）包括同一观察期内的硬件使用、主机、能耗、运维与适配等支出。这里沿用已统一口径的简化线性成本，不再逐项计算采购与折旧；固定费用F已包含闲置基线，v为每个繁忙小时新增的成本。H是单方案在30天观察期内的繁忙墙钟小时，范围为0–720，不是多设备累计GPU小时。
+Total Cost of Ownership (TCO) includes hardware use, host, energy, operations, and adaptation expenses within the same observation period. Here we continue with the simplified linear cost whose basis has already been unified, and no longer compute procurement and depreciation item by item; the fixed cost F already includes the idle baseline, and v is the added cost per busy hour. H is the busy wall-clock hours of a single plan within the 30-day observation period, ranging from 0 to 720, not the cumulative GPU hours of multiple devices.
 
 $$
 C(H)=F+vH,\qquad N=qH\times3600,\qquad
-C_{\text{每百万合格请求}}=\frac{C(H)}{N}\times10^6.
+C_{\text{per million qualified requests}}=\frac{C(H)}{N}\times10^6.
 $$
 
-q是实际合格完成的业务请求率，不是设备最大处理能力。本例B的成本为600＋2H，C为300＋5H，使用同一“成本单位”；当H=100、q=10时，两者成本均为800，产出均为360万合格请求，单位成本约为222.22。若用12和20替代同一业务需求，就会把尚未发生的请求计入分母。H或业务量为零时，单位成本没有定义，应保留空值而不是填零；容量或服务筛选未通过时，也不进入此项成本排名。
+q is the business request rate actually completed as qualified, not the device's maximum processing capability. In this example, B costs 600 + 2H and C costs 300 + 5H, using the same "cost unit"; when H=100 and q=10, both cost 800 and both produce 3.6 million qualified requests, for a unit cost of about 222.22. If 12 and 20 are used in place of the same business demand, requests that have not yet occurred are counted in the denominator. When H or the business volume is zero, the unit cost is undefined, so keep an empty value rather than filling in zero; when the capacity or service screening does not pass, the plan does not enter this cost ranking either.
 
-## Step 3：成本曲线交点怎样改变选择
+## Step 3: How does the cost curve intersection change the choice
 
-令两候选成本相等，有600＋2H＝300＋5H，得到H=100小时。忙40小时时C较便宜，忙200小时时B较便宜；100小时时两者并列，成本本身不能替你选出唯一方案。一般交点为 $H^*=(F_C-F_B)/(v_B-v_C)$：斜率相同但固定成本不同的两线平行，成本均相同则整段重合；算出交点后，还要检查它是否落在观察期内。
+Setting the two candidates' costs equal gives 600 + 2H = 300 + 5H, so H=100 hours. At 40 busy hours C is cheaper, and at 200 busy hours B is cheaper; at 100 hours the two tie, and cost alone cannot select a unique plan for you. In general the intersection is $H^*=(F_C-F_B)/(v_B-v_C)$: two lines with the same slope but different fixed costs are parallel, and if the costs are both the same the lines coincide over the whole range; after computing the intersection, also check whether it falls within the observation period.
 
-成本比较始终限定在可行集合中。将需求提高到15请求/秒时，B已有能力12不能覆盖新需求，C的20仍覆盖；这个判断依赖前面声明的证据适用范围，不声称B在15请求/秒时仍有120 ms的P99。如果请求长度、模型或表示改变，两者应先复测。全部候选未通过时保留无可行候选及排除原因；没有业务产出时保留成本但不作单位成本采用判断。
+Cost comparison is always limited to the feasible set. When demand is raised to 15 requests/s, B's existing capability of 12 cannot cover the new demand, while C's 20 still covers it; this judgment depends on the evidence applicability range declared earlier and does not claim that B still has a P99 of 120 ms at 15 requests/s. If the request length, model, or representation changes, both should be re-measured first. When all candidates fail, keep no feasible candidate and the exclusion reasons; when there is no business output, keep the cost but make no unit-cost adoption judgment.
 
-| 繁忙时长 | B：600＋2H | C：300＋5H | 两者均可行时 |
+| Busy hours | B: 600 + 2H | C: 300 + 5H | When both are feasible |
 | --- | --- | --- | --- |
-| 40小时 | 680 | 500 | C成本较低 |
-| 100小时 | 800 | 800 | 并列 |
-| 200小时 | 1000 | 1300 | B成本较低 |
+| 40 hours | 680 | 500 | C costs less |
+| 100 hours | 800 | 800 | Tie |
+| 200 hours | 1000 | 1300 | B costs less |
 
-## Step 4：实现筛选、同业务量成本与情景比较
+## Step 4: Implement screening, same-business-volume cost, and scenario comparison
 
-补全三个函数中的局部机制。输入检查、交点计算和报告组装已经提供；候选中的`evidence_applies`表示记录是否适用于当前模型、表示与请求分布，不是程序自动验证出的事实。`max_slo_qps`是给定服务条件下的合格能力，成本分母使用实际需求；只有筛选通过后，情景比较才调用成本计算。
+Complete the local mechanisms in the three functions. Input validation, intersection computation, and report assembly are already provided; `evidence_applies` in a candidate indicates whether the record applies to the current model, representation, and request distribution, not a fact automatically verified by the program. `max_slo_qps` is the qualified capability under the given service conditions, and the cost denominator uses the actual demand; only after screening passes does the scenario comparison call the cost computation.
 
-测试先逐项制造容量、质量、延迟和能力失败，再检查需复测、成本反转、并列、零业务量与无交点。金额按给定单位计算；并列用相对容差1e-12、绝对容差1e-9处理浮点计算差异，不代表业务上可忽略的报价差。
+The tests first create capacity, quality, latency, and capability failures one by one, then check re-measurement needs, cost reversal, ties, zero business volume, and no intersection. Amounts use the given units; ties are handled with a relative tolerance of 1e-12 and an absolute tolerance of 1e-9 for floating-point computation differences, which does not mean a quote difference that is negligible in business terms.
 
-| TODO / 函数 | 待实现的机制 | 必须满足的约束 | 测试证据 |
+| TODO / Function | Mechanism to implement | Constraint that must hold | Test evidence |
 | --- | --- | --- | --- |
-| TODO 1 / `screen_candidate` | 生成逐项通过条件`checks` | 容量、证据、质量、P99、能力分别判断，包含等号边界 | 单项／多项失败，容量不足时不要求补造性能输入 |
-| TODO 2 / `comparable_cost` | 生成总成本、合格请求数与单位成本 | 同观察期、实际业务量、小时换秒；零产出保留None | 100小时成本相同，能力变化不改变业务分母 |
-| TODO 3 / `compare_scenarios` | 生成`decision` | 仅在可行集合选择，保留全部并列与无解／零产出 | 40／100／200小时、15请求/秒与证据失效 |
+| TODO 1 / `screen_candidate` | Produce the per-item pass conditions `checks` | Capacity, evidence, quality, P99, and capability are judged separately, including equality boundaries | Single/multiple failures; when capacity is insufficient, no fabricated performance input is required |
+| TODO 2 / `comparable_cost` | Produce the total cost, qualified request count, and unit cost | Same observation period, actual business volume, hours to seconds; zero output keeps None | Same cost at 100 hours; a capability change does not change the business denominator |
+| TODO 3 / `compare_scenarios` | Produce `decision` | Select only within the feasible set; keep all ties and no-solution/zero-output cases | 40/100/200 hours, 15 requests/s, and evidence invalidation |
 
 
 ```python
@@ -85,14 +85,14 @@ import math
 
 ```python
 def _number(value, name, *, positive=False):
-    """检查有限非负数，拒绝布尔值与隐式字符串转换。"""
+    """Check for a finite non-negative number; reject booleans and implicit string conversion."""
     if type(value) not in (int, float) or not math.isfinite(value) or value < 0 or (positive and value == 0):
         raise ValueError(f"{name}须为有限{'正' if positive else '非负'}数")
     return value
 
 
 def _validate_candidate(candidate):
-    """检查一个构造方案的资源、成本和证据输入，不替代真实压测。"""
+    """Check the resource, cost, and evidence inputs of a constructed plan; does not replace real stress testing."""
     if not isinstance(candidate, dict) or not isinstance(candidate.get("name"), str) or not candidate["name"]:
         raise ValueError("候选须有非空名称")
     for key in ("capacity_gib", "fixed_cost", "busy_cost_per_hour"):
@@ -110,7 +110,7 @@ def _validate_candidate(candidate):
 
 
 def _validate_requirements(requirements):
-    """统一容量、服务要求与单方案观察期单位。"""
+    """Unify the units of capacity, service requirements, and the single-plan observation period."""
     for key in ("peak_gib", "reserve_gib"):
         _number(requirements[key], key)
     for key in ("max_p99_ms", "demand_qps", "period_hours"):
@@ -118,11 +118,11 @@ def _validate_requirements(requirements):
 
 
 def screen_candidate(candidate, requirements):
-    """先判断容量和证据适用性，再筛质量、延迟与合格服务能力。"""
+    """Judge capacity and evidence applicability first, then screen quality, latency, and qualified service capability."""
     _validate_candidate(candidate)
     _validate_requirements(requirements)
-    # TODO 1：逐项计算通过条件；缺少性能输入时相应条件为False。
-    # checks = ???  # 使用capacity_gib、peak_gib、reserve_gib、evidence_applies及三项服务指标。
+    # TODO 1: Compute the pass conditions item by item; when a performance input is missing, the corresponding condition is False.
+    # checks = ???  # Use capacity_gib, peak_gib, reserve_gib, evidence_applies, and the three service metrics.
     checks = None
     if checks is None:
         raise NotImplementedError("TODO 1：填写 checks")
@@ -135,15 +135,15 @@ def screen_candidate(candidate, requirements):
 
 
 def comparable_cost(candidate, demand_qps, busy_hours, period_hours=720):
-    """计算同观察期成本与实际业务产出；零产出的单位成本返回None。"""
+    """Compute the cost and actual business output for the same observation period; return None for the unit cost at zero output."""
     _validate_candidate(candidate)
     _number(demand_qps, "demand_qps")
     _number(busy_hours, "busy_hours")
     _number(period_hours, "period_hours", positive=True)
     if busy_hours > period_hours:
         raise ValueError("繁忙小时不能超过单方案观察期")
-    # TODO 2：统一观察期与实际业务量，不把max_slo_qps作为请求数。
-    # total_cost、qualified_requests、cost_per_million = ???  # F、v、H、实际需求与3600秒/小时。
+    # TODO 2: Unify the observation period and the actual business volume; do not use max_slo_qps as the request count.
+    # total_cost, qualified_requests, cost_per_million = ???  # F, v, H, actual demand, and 3600 seconds/hour.
     total_cost = None
     qualified_requests = None
     cost_per_million = None
@@ -160,7 +160,7 @@ def comparable_cost(candidate, demand_qps, busy_hours, period_hours=720):
 
 
 def cost_crossover(left, right, period_hours):
-    """给定线性成本求交点；平行、重合及区间外均保留为独立状态。"""
+    """Find the intersection given linear costs; parallel, coincident, and out-of-range cases are each kept as a separate status."""
     _validate_candidate(left)
     _validate_candidate(right)
     _number(period_hours, "period_hours", positive=True)
@@ -175,7 +175,7 @@ def cost_crossover(left, right, period_hours):
 
 
 def compare_scenarios(candidates, requirements, busy_hours):
-    """仅对可行候选比较成本，保留无解、零产出与并列结果。"""
+    """Compare cost only among feasible candidates, keeping no-solution, zero-output, and tie results."""
     _validate_requirements(requirements)
     _number(busy_hours, "busy_hours")
     if busy_hours > requirements["period_hours"]:
@@ -190,8 +190,8 @@ def compare_scenarios(candidates, requirements, busy_hours):
     eligible = [c for c in candidates if screening[c["name"]]["status"] == "eligible"]
     costs = {c["name"]: comparable_cost(c, requirements["demand_qps"], busy_hours,
                                       requirements["period_hours"]) for c in eligible}
-    # TODO 3：处理无可行候选、零产出与成本比较，保留全部并列最优名称。
-    # decision = ???  # 使用eligible、costs、busy_hours；并列按给定数值容差判断。
+    # TODO 3: Handle no feasible candidate, zero output, and cost comparison; keep all tied optimal names.
+    # decision = ???  # Use eligible, costs, and busy_hours; judge ties with the given numerical tolerance.
     decision = None
     if decision is None:
         raise NotImplementedError("TODO 3：填写 decision")
@@ -202,12 +202,12 @@ def compare_scenarios(candidates, requirements, busy_hours):
 
 ```
 
-## 正确性测试
+## Correctness Tests
 
 
 ```python
 def make_tco_case():
-    """每次构造独立字典，示例数值不是设备报价或实测。"""
+    """Construct independent dictionaries each time; the example values are not device quotes or measurements."""
     requirements = {"peak_gib": 22, "reserve_gib": 4, "max_p99_ms": 150,
                     "demand_qps": 10, "period_hours": 720}
     candidates = [
@@ -222,7 +222,7 @@ def make_tco_case():
 
 
 def expect_value_error(call):
-    """非法输入必须在计算前拒绝，不能捕获普通断言冒充通过。"""
+    """Invalid input must be rejected before computation; do not catch ordinary assertions to fake a pass."""
     try:
         call()
     except ValueError:
@@ -231,7 +231,7 @@ def expect_value_error(call):
 
 
 def test_tco_selection():
-    """核对筛选、同业务量成本、反转与证据失效，并检查输入不变。"""
+    """Check screening, same-business-volume cost, reversal, and evidence invalidation, and verify that the inputs are unchanged."""
     candidates, requirements = make_tco_case()
     snapshot = copy.deepcopy((candidates, requirements))
     a, b, c = candidates
@@ -310,23 +310,23 @@ test_tco_selection()
 
 ---
 
-先完成题目并核对测试，再向下查看参考实现。
+Complete the problem and check the tests first, then look down at the reference implementation.
 
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 
 ```python
 def _number(value, name, *, positive=False):
-    """检查有限非负数，拒绝布尔值与隐式字符串转换。"""
+    """Check for a finite non-negative number; reject booleans and implicit string conversion."""
     if type(value) not in (int, float) or not math.isfinite(value) or value < 0 or (positive and value == 0):
         raise ValueError(f"{name}须为有限{'正' if positive else '非负'}数")
     return value
 
 
 def _validate_candidate(candidate):
-    """检查一个构造方案的资源、成本和证据输入，不替代真实压测。"""
+    """Check the resource, cost, and evidence inputs of a constructed plan; does not replace real stress testing."""
     if not isinstance(candidate, dict) or not isinstance(candidate.get("name"), str) or not candidate["name"]:
         raise ValueError("候选须有非空名称")
     for key in ("capacity_gib", "fixed_cost", "busy_cost_per_hour"):
@@ -344,7 +344,7 @@ def _validate_candidate(candidate):
 
 
 def _validate_requirements(requirements):
-    """统一容量、服务要求与单方案观察期单位。"""
+    """Unify the units of capacity, service requirements, and the single-plan observation period."""
     for key in ("peak_gib", "reserve_gib"):
         _number(requirements[key], key)
     for key in ("max_p99_ms", "demand_qps", "period_hours"):
@@ -352,11 +352,11 @@ def _validate_requirements(requirements):
 
 
 def screen_candidate(candidate, requirements):
-    """先判断容量和证据适用性，再筛质量、延迟与合格服务能力。"""
+    """Judge capacity and evidence applicability first, then screen quality, latency, and qualified service capability."""
     _validate_candidate(candidate)
     _validate_requirements(requirements)
-    # TODO 1：逐项计算通过条件；缺少性能输入时相应条件为False。
-    # checks = ???  # 使用capacity_gib、peak_gib、reserve_gib、evidence_applies及三项服务指标。
+    # TODO 1: Compute the pass conditions item by item; when a performance input is missing, the corresponding condition is False.
+    # checks = ???  # Use capacity_gib, peak_gib, reserve_gib, evidence_applies, and the three service metrics.
     checks = {
         "capacity": candidate["capacity_gib"] - requirements["reserve_gib"] >= requirements["peak_gib"],
         "evidence": candidate["evidence_applies"],
@@ -375,15 +375,15 @@ def screen_candidate(candidate, requirements):
 
 
 def comparable_cost(candidate, demand_qps, busy_hours, period_hours=720):
-    """计算同观察期成本与实际业务产出；零产出的单位成本返回None。"""
+    """Compute the cost and actual business output for the same observation period; return None for the unit cost at zero output."""
     _validate_candidate(candidate)
     _number(demand_qps, "demand_qps")
     _number(busy_hours, "busy_hours")
     _number(period_hours, "period_hours", positive=True)
     if busy_hours > period_hours:
         raise ValueError("繁忙小时不能超过单方案观察期")
-    # TODO 2：统一观察期与实际业务量，不把max_slo_qps作为请求数。
-    # total_cost、qualified_requests、cost_per_million = ???  # F、v、H、实际需求与3600秒/小时。
+    # TODO 2: Unify the observation period and the actual business volume; do not use max_slo_qps as the request count.
+    # total_cost, qualified_requests, cost_per_million = ???  # F, v, H, actual demand, and 3600 seconds/hour.
     total_cost = candidate["fixed_cost"] + candidate["busy_cost_per_hour"] * busy_hours
     qualified_requests = demand_qps * busy_hours * 3600
     cost_per_million = total_cost / qualified_requests * 1e6 if qualified_requests > 0 else None
@@ -400,7 +400,7 @@ def comparable_cost(candidate, demand_qps, busy_hours, period_hours=720):
 
 
 def cost_crossover(left, right, period_hours):
-    """给定线性成本求交点；平行、重合及区间外均保留为独立状态。"""
+    """Find the intersection given linear costs; parallel, coincident, and out-of-range cases are each kept as a separate status."""
     _validate_candidate(left)
     _validate_candidate(right)
     _number(period_hours, "period_hours", positive=True)
@@ -415,7 +415,7 @@ def cost_crossover(left, right, period_hours):
 
 
 def compare_scenarios(candidates, requirements, busy_hours):
-    """仅对可行候选比较成本，保留无解、零产出与并列结果。"""
+    """Compare cost only among feasible candidates, keeping no-solution, zero-output, and tie results."""
     _validate_requirements(requirements)
     _number(busy_hours, "busy_hours")
     if busy_hours > requirements["period_hours"]:
@@ -430,8 +430,8 @@ def compare_scenarios(candidates, requirements, busy_hours):
     eligible = [c for c in candidates if screening[c["name"]]["status"] == "eligible"]
     costs = {c["name"]: comparable_cost(c, requirements["demand_qps"], busy_hours,
                                       requirements["period_hours"]) for c in eligible}
-    # TODO 3：处理无可行候选、零产出与成本比较，保留全部并列最优名称。
-    # decision = ???  # 使用eligible、costs、busy_hours；并列按给定数值容差判断。
+    # TODO 3: Handle no feasible candidate, zero output, and cost comparison; keep all tied optimal names.
+    # decision = ???  # Use eligible, costs, and busy_hours; judge ties with the given numerical tolerance.
     if not eligible:
         decision = {"status": "no_feasible", "selected": []}
     elif busy_hours == 0:
@@ -450,27 +450,27 @@ def compare_scenarios(candidates, requirements, busy_hours):
 
 ```
 
-### 解析
+### Analysis
 
-#### TODO 1：将可运行、可复测和可采用分开
+#### TODO 1: Separate runnable, re-measurable, and adoptable
 
-- 容量扣除余量后须覆盖工作集；容量通过后再判断证据适用性，最后检查质量、P99与合格能力，保留服务条件的全部失败原因。
-- 边界样本在26 GiB容量、150 ms P99和10请求/秒时应通过；逐项失败与证据失效用例区分“不可采用”和“需复测”，而不是一律进入成本排名。
+- After deducting the reserve, capacity must cover the working set; after capacity passes, judge evidence applicability, and finally check quality, P99, and qualified capability, keeping all failure reasons for the service conditions.
+- The boundary sample should pass at 26 GiB capacity, 150 ms P99, and 10 requests/s; the per-item failure and evidence-invalidation cases distinguish "not adoptable" from "needs re-measurement," instead of sending everything into the cost ranking.
 
-#### TODO 2：按实际发生的合格请求归一化
+#### TODO 2: Normalize by the qualified requests that actually occur
 
-- 固定成本加繁忙小时的新增成本得到总额，请求数使用实际需求乘繁忙小时再乘3600。能力上限只用于筛选，不是实际业务分母；零产出时单位成本为`None`。
-- 100小时、10请求/秒时，两方案均为800成本、360万请求；将能力上限改为1000仍应得到同一成本结果，能发现用能力代替业务量的错误。
+- Fixed cost plus the added cost of busy hours gives the total, and the request count uses the actual demand multiplied by busy hours and then by 3600. The capability upper bound is used only for screening, not as the actual business denominator; at zero output the unit cost is `None`.
+- At 100 hours and 10 requests/s, both plans have a cost of 800 and 3.6 million requests; changing the capability upper bound to 1000 should still give the same cost result, which can reveal the error of using capability in place of business volume.
 
-#### TODO 3：只在可行集合中比较，并保留未决分支
+#### TODO 3: Compare only within the feasible set and keep undecided branches
 
-- 无可行方案时保留无解，有方案但繁忙小时为零时保留零产出；其余情景比较单位成本，并返回容差内全部并列名称，不按输入顺序任选一个。
-- 40／100／200小时分别选C、并列、选B；需求增为15时只有C可行，证据失效时旧方案被排除。这些构造情景检查筛选与成本比较的衔接，不构成真实设备选型结论。
+- When there is no feasible plan, keep no solution; when there is a plan but zero busy hours, keep zero output; other scenarios compare the unit cost and return all tied names within tolerance, rather than arbitrarily choosing one by input order.
+- 40/100/200 hours select C, a tie, and B respectively; when demand rises to 15 only C is feasible, and when evidence is invalid the old plan is excluded. These constructed scenarios check the connection between screening and cost comparison and do not constitute a real device selection conclusion.
 
 
-## 相关阅读
+## Related Reading
 
-将构造条件替换成真实方案时，分别核对设备支持范围与服务指标的定义。
+When replacing the constructed conditions with real plans, check the device support scope and the definition of the service metrics separately.
 
-- [Part01·34 异构加速器与运行时约束](../01_Hardware_Math_and_Systems/34_Heterogeneous_Accelerators_and_Runtime_Constraints.md)：设备能力、软件路径与迁移条件。
-- [Google SRE：服务等级目标](https://sre.google/sre-book/service-level-objectives/)：区分实际指标与目标阈值，阅读延迟分位数为何不能被平均值代替。
+- [Part 01 · 34 Heterogeneous Accelerators and Runtime Constraints](../01_Hardware_Math_and_Systems/34_Heterogeneous_Accelerators_and_Runtime_Constraints.md): device capabilities, software paths, and migration conditions.
+- [Google SRE: Service Level Objectives](https://sre.google/sre-book/service-level-objectives/): distinguish actual metrics from target thresholds, and read why latency percentiles cannot be replaced by averages.

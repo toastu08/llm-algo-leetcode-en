@@ -1,6 +1,6 @@
 # 16. DeepSpeed Zero Config | ZeRO 分片与卸载配置
 
-**难度：** 进阶 | **环境：** [CPU 主线](#runtime-environment) | **标签：** `DeepSpeed`、`ZeRO`、`CPU Offload` | **目标人群：** 理解训练状态与集合通信
+**Difficulty:** Advanced | **Environment:** [CPU-first](#runtime-environment) | **Tags:** `DeepSpeed`, `ZeRO`, `CPU Offload` | **Audience:** learners who understand training states and collective communication
 
 > 🚀 **云端运行环境**
 >
@@ -10,67 +10,67 @@
 > [![Open In Studio](https://img.shields.io/badge/Open%20In-ModelScope-blueviolet?logo=alibabacloud)](https://modelscope.cn/my/mynotebook) *(国内推荐：魔搭社区免费实例)*
 
 
-## 本节导读
+## Section Guide
 
-优化器状态已经分片，为什么每个 rank 仍可能保存完整参数？同样写着 CPU offload，卸载优化器与卸载模型参数又改变了什么？
+The optimizer state has already been sharded, so why might every rank still hold the full parameters? Both are labeled CPU offload, so what changes when the optimizer is offloaded versus when the model parameters are offloaded?
 
-ZeRO的stage决定哪些状态分片，卸载选项决定相关状态驻留在哪里。先沿这两个维度比较参数、梯度和优化器状态的归属，再检查哪些CPU卸载组合满足要求。
+The ZeRO stage determines which states are sharded, and the offload options determine where the related states reside. First compare the ownership of parameters, gradients, and optimizer states along these two dimensions, then check which CPU offload combinations satisfy the requirements.
 
 <a id="runtime-environment"></a>
-## 运行环境
+## Runtime Environment
 
-- **基础练习：** 使用[基础CPU环境](../guide.md#base-cpu)，运行[题目与测试](#mechanism-practice)。Python标准库生成并检查本页定义的配置子集，不要求GPU或DeepSpeed。
-- **框架核对：** 使用已有、独立且包含DeepSpeed的环境，进入[配置解析核对](#framework-check)。环境选择和命令见[Quickstart](../topic_discussion/operator_optimization/quickstart.md#zero-config-check)；这里只调用配置解析，不要求两张GPU，也不初始化训练进程组。缺依赖明确跳过，已安装但导入或解析失败则报错。
+- **Basic exercise:** use the [basic CPU environment](../guide.md#base-cpu) to run the [exercises and tests](#mechanism-practice). The Python standard library generates and checks the configuration subset defined on this page; no GPU or DeepSpeed is required.
+- **Framework check:** use an existing, separate environment that contains DeepSpeed and go to the [config parsing check](#framework-check). Environment selection and commands are in the [Quickstart](../topic_discussion/operator_optimization/quickstart.md#zero-config-check); here only config parsing is called, two GPUs are not required, and the training process group is not initialized. If dependencies are missing, skip explicitly; if installed but import or parsing fails, raise an error.
 
-## 前置阅读
+## Prerequisite Reading
 
-先认识训练状态，再区分集合操作如何改变数据归属。
+First understand the training states, then distinguish how collective operations change data ownership.
 
-- [Part02·27 ZeRO 状态分片](../02_PyTorch_Algorithms/27_ZeRO_Optimizer_Sim.md)：参数、梯度与优化器状态的分片范围。
-- [13 集合通信](./13_Distributed_Communication_Primitives.md)：rank、归约与收集的结果。
+- [Part 02 · 27 ZeRO State Sharding](../02_PyTorch_Algorithms/27_ZeRO_Optimizer_Sim.md): the sharding scope of parameters, gradients, and optimizer states.
+- [13 Collective Communication](./13_Distributed_Communication_Primitives.md): the results of rank, reduction, and gather.
 
-## Step 1：stage 改变哪些状态的归属
+## Step 1: Which states does the stage change ownership of
 
-在普通数据并行中，每个 rank 保存完整参数、梯度和优化器状态；优化器状态包括更新所需的统计量等，并不等于模型参数本身。ZeRO-1 将优化器状态分片，ZeRO-2 再分片归约后的梯度，ZeRO-3 进一步分片参数。stage 0 表示不启用这套 ZeRO 分片。
+In ordinary data parallelism, every rank keeps the full parameters, gradients, and optimizer states; optimizer states include the statistics needed for the update and are not equal to the model parameters themselves. ZeRO-1 shards the optimizer states, ZeRO-2 additionally shards the reduced gradients, and ZeRO-3 further shards the parameters. stage 0 means this set of ZeRO sharding is not enabled.
 
-以两个 rank 为例，把状态按对应的模型位置分成 A、B 两片。ZeRO-2 中，rank0 负责 A 的梯度与优化器状态，rank1 负责 B，但两者仍有完整参数。改为 ZeRO-3 后，参数也按这两个位置分片，计算某层时再按实现要求聚集需要的参数。分片不等于每时每刻只占完整模型的一半；聚集缓冲、激活与临时工作区仍会影响峰值。
+Taking two ranks as an example, split the states into two shards A and B by their corresponding model positions. In ZeRO-2, rank0 is responsible for the gradients and optimizer states of A and rank1 for B, but both still have the full parameters. After switching to ZeRO-3, the parameters are also sharded by these two positions, and the parameters needed to compute a layer are gathered according to the implementation requirements. Sharding does not mean that only half of the full model is occupied at every moment; gather buffers, activations, and temporary workspaces still affect the peak.
 
-![ZeRO-2 与 ZeRO-3 的状态归属](../public/04_CUDA_and_System_Optimization/zero_stage_state_ownership.svg)
+![State ownership in ZeRO-2 and ZeRO-3](../public/04_CUDA_and_System_Optimization/zero_stage_state_ownership.svg)
 
-## Step 2：分片与 CPU 卸载是两种选择
+## Step 2: Sharding and CPU offload are two separate choices
 
-分片描述“哪个 rank 负责哪一部分”，卸载描述“相关状态驻留在哪类设备”。CPU优化器卸载路径把优化器状态及更新计算放到CPU；模型参数的驻留位置由独立的参数卸载选项控制。
+Sharding describes "which rank is responsible for which part", and offload describes "which kind of device the related states reside on". The CPU optimizer offload path puts the optimizer states and the update computation on the CPU; where the model parameters reside is controlled by the separate parameter offload option.
 
-例如 ZeRO-2 配置 CPU 优化器卸载后，GPU 仍需保存完整的低精度模型参数，并完成前向和反向计算；CPU 更新、主机内存、数据搬运和通信都会参与实际成本。参数卸载还需要 ZeRO-3 对应的分片与按需调入安排。字段含义及适用 stage 依据 [DeepSpeed ZeRO 配置文档](https://deepspeed.readthedocs.io/en/stable/zero3.html)。 `overlap_comm`请求将梯度归约与反向计算重叠，`pin_memory`选择锁页主机内存。前者改变时间安排，后者改变主机传输条件；实际效果通过通信时间线、有效传输表现与整步耗时核对。
+For example, after a ZeRO-2 configuration enables CPU optimizer offload, the GPU still has to keep the full low-precision model parameters and complete the forward and backward computations; the CPU update, host memory, data movement, and communication all contribute to the actual cost. Parameter offload also requires the sharding and on-demand loading arrangement of ZeRO-3. The field meanings and applicable stages follow the [DeepSpeed ZeRO configuration documentation](https://deepspeed.readthedocs.io/en/stable/zero3.html). `overlap_comm` requests that gradient reduction overlap with the backward computation, and `pin_memory` selects pinned host memory. The former changes the time arrangement and the latter changes the host transfer conditions; the actual effect is checked through the communication timeline, effective transfer behavior, and whole-step time.
 
-![固定 ZeRO-3 归属比较 CPU 卸载的驻留位置](../public/04_CUDA_and_System_Optimization/16_zero3_cpu_residency_choices.svg)
+![Comparing CPU offload residency locations under fixed ZeRO-3 ownership](../public/04_CUDA_and_System_Optimization/16_zero3_cpu_residency_choices.svg)
 
-## Step 3：哪些卸载组合需要拒绝
+## Step 3: Which offload combinations must be rejected
 
-本节的配置子集只选择不卸载或卸载到 CPU：优化器卸载对应 stage 1–3，参数卸载只对应 stage 3。NVMe是访问非易失存储的协议；扩展到NVMe卸载时，还需明确存储路径、缓冲和对应运行环境。
+The configuration subset in this section only chooses no offload or offload to CPU: optimizer offload corresponds to stages 1–3, and parameter offload corresponds only to stage 3. NVMe is a protocol for accessing non-volatile storage; extending to NVMe offload also requires specifying the storage path, buffers, and corresponding runtime environment.
 
-例如stage 2可以配置CPU优化器卸载，参数卸载则要求stage 3；非法组合应明确报错。stage 3无论是否启用参数卸载都保留参数分片，两种选择分别控制归属和驻留位置。
+For example, stage 2 can be configured with CPU optimizer offload, while parameter offload requires stage 3; invalid combinations should raise an explicit error. stage 3 keeps parameter sharding whether or not parameter offload is enabled, and the two choices control ownership and residency location separately.
 
-| 选择 | 本节检查的关系 | 尚需真实运行检查 |
+| Choice | Relationship checked in this section | Still requires a real run to check |
 | --- | --- | --- |
-| stage 0，不卸载 | 不启用 ZeRO 分片 | 完整训练配置和优化器 |
-| stage 1／2，CPU 优化器卸载 | 分片对象包含优化器状态 | CPU 更新、内存与搬运代价 |
-| stage 3，CPU 参数卸载 | 分片对象包含参数 | 按需调入、聚集与驻留峰值 |
-| overlap_comm／pin_memory 开关 | 布尔输入及字段位置正确 | 通信时间线与有效传输表现 |
+| stage 0, no offload | ZeRO sharding is not enabled | Full training configuration and optimizer |
+| stage 1/2, CPU optimizer offload | Sharded objects include optimizer states | CPU update, memory, and movement cost |
+| stage 3, CPU parameter offload | Sharded objects include parameters | On-demand loading, gather, and residency peak |
+| overlap_comm / pin_memory switches | Boolean input and correct field positions | Communication timeline and effective transfer behavior |
 
 <a id="mechanism-practice"></a>
 
-## Step 4：生成并检查分片与 CPU 卸载配置
+## Step 4: Generate and check the sharding and CPU offload configuration
 
-输入检查和字典组装由骨架提供。补全 stage 对应的分片集合、优化器卸载字段和参数卸载字段；未启用的卸载不输出对应字段。默认调用保留 ZeRO-2 加 CPU 优化器卸载，其他组合由显式参数选择。
+The skeleton provides the input checks and dictionary assembly. Complete the shard set for each stage, the optimizer offload fields, and the parameter offload fields; an offload that is not enabled emits no corresponding field. The default call keeps ZeRO-2 with CPU optimizer offload, and other combinations are selected through explicit arguments.
 
-测试检查 stage 0–3 的状态关系、开关组合、非法请求、独立返回字典与 JSON 往返。它验证本节定义的配置子集，不调用 DeepSpeed 的 schema 或训练引擎。
+The tests check the state relationships for stages 0–3, switch combinations, invalid requests, independent returned dictionaries, and the JSON round trip. They verify the configuration subset defined in this section and do not call the DeepSpeed schema or training engine.
 
-| TODO / 函数 | 待实现的机制 | 必须满足的约束 | 测试证据 |
+| TODO / function | Mechanism to implement | Constraint that must hold | Test evidence |
 | --- | --- | --- | --- |
-| TODO 1 / `zero_partitioned_states` | 计算 `partitioned_states` | stage 逐步增加优化器、梯度、参数 | 四个 stage 的精确集合与非法 stage |
-| TODO 2 / `build_zero_config` | 生成 `optimizer_fields` | 开启时设置 CPU 与 pin_memory，否则为空 | stage 1–3、开关传递与返回值独立 |
-| TODO 3 / `build_zero_config` | 生成 `parameter_fields` | 只在请求参数卸载时生成 | stage 3 组合；stage 0–2 的请求被拒绝 |
+| TODO 1 / `zero_partitioned_states` | Compute `partitioned_states` | The stage adds optimizer, gradients, and parameters step by step | The exact sets for the four stages and invalid stages |
+| TODO 2 / `build_zero_config` | Generate `optimizer_fields` | Set CPU and pin_memory when enabled, otherwise empty | Stages 1–3, switch propagation, and returned-value independence |
+| TODO 3 / `build_zero_config` | Generate `parameter_fields` | Generated only when parameter offload is requested | Stage 3 combinations; requests at stages 0–2 are rejected |
 
 
 ```python
@@ -81,10 +81,10 @@ import json
 
 ```python
 def zero_partitioned_states(stage):
-    """返回 stage 对应的分片对象；这是本节语义模型，不调用 DeepSpeed。"""
+    """Return the sharded objects for a stage; this is the semantic model of this section and does not call DeepSpeed."""
     if isinstance(stage, bool) or not isinstance(stage, int) or stage not in (0, 1, 2, 3):
         raise ValueError("stage must be an integer from 0 to 3")
-    # TODO 1：partitioned_states；用 stage 选择 optimizer、gradients、parameters 的集合。
+    # TODO 1: partitioned_states; use stage to select the set of optimizer, gradients, and parameters.
     partitioned_states = None
     if partitioned_states is None:
         raise NotImplementedError("请完成 TODO 1：partitioned_states")
@@ -93,7 +93,7 @@ def zero_partitioned_states(stage):
 
 def build_zero_config(stage=2, optimizer_offload=True, parameter_offload=False,
                       overlap_comm=True, pin_memory=True):
-    """生成不卸载／CPU卸载的 zero_optimization 片段，检查分片组合。"""
+    """Generate a zero_optimization fragment with no offload / CPU offload and check the sharding combination."""
     states = zero_partitioned_states(stage)
     flags = (optimizer_offload, parameter_offload, overlap_comm, pin_memory)
     if any(type(flag) is not bool for flag in flags):
@@ -102,11 +102,11 @@ def build_zero_config(stage=2, optimizer_offload=True, parameter_offload=False,
         raise ValueError("optimizer offload requires ZeRO stage 1, 2 or 3")
     if parameter_offload and "parameters" not in states:
         raise ValueError("parameter offload requires ZeRO stage 3")
-    # TODO 2：optimizer_fields；启用时包含 offload_optimizer，否则返回空字典。
+    # TODO 2: optimizer_fields; include offload_optimizer when enabled, otherwise return an empty dictionary.
     optimizer_fields = None
     if optimizer_fields is None:
         raise NotImplementedError("请完成 TODO 2：optimizer_fields")
-    # TODO 3：parameter_fields；启用时包含 offload_param，否则返回空字典。
+    # TODO 3: parameter_fields; include offload_param when enabled, otherwise return an empty dictionary.
     parameter_fields = None
     if parameter_fields is None:
         raise NotImplementedError("请完成 TODO 3：parameter_fields")
@@ -115,12 +115,12 @@ def build_zero_config(stage=2, optimizer_offload=True, parameter_offload=False,
 
 ```
 
-## 测试
+## Tests
 
 
 ```python
 def test_zero_config():
-    """核对四种分片关系、36种合法配置、非法组合及字典独立性。"""
+    """Check the four sharding relationships, 36 valid configurations, invalid combinations, and dictionary independence."""
     expected_states = [set(), {"optimizer"}, {"optimizer", "gradients"},
                        {"optimizer", "gradients", "parameters"}]
     for stage, expected in enumerate(expected_states):
@@ -171,17 +171,17 @@ test_zero_config()
 
 ```
 
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 
 ```python
 def zero_partitioned_states(stage):
-    """返回 stage 对应的分片对象；这是本节语义模型，不调用 DeepSpeed。"""
+    """Return the sharded objects for a stage; this is the semantic model of this section and does not call DeepSpeed."""
     if isinstance(stage, bool) or not isinstance(stage, int) or stage not in (0, 1, 2, 3):
         raise ValueError("stage must be an integer from 0 to 3")
-    # TODO 1：partitioned_states；用 stage 选择 optimizer、gradients、parameters 的集合。
+    # TODO 1: partitioned_states; use stage to select the set of optimizer, gradients, and parameters.
     partitioned_states = (frozenset(), frozenset({"optimizer"}),
                           frozenset({"optimizer", "gradients"}),
                           frozenset({"optimizer", "gradients", "parameters"}))[stage]
@@ -192,7 +192,7 @@ def zero_partitioned_states(stage):
 
 def build_zero_config(stage=2, optimizer_offload=True, parameter_offload=False,
                       overlap_comm=True, pin_memory=True):
-    """生成不卸载／CPU卸载的 zero_optimization 片段，检查分片组合。"""
+    """Generate a zero_optimization fragment with no offload / CPU offload and check the sharding combination."""
     states = zero_partitioned_states(stage)
     flags = (optimizer_offload, parameter_offload, overlap_comm, pin_memory)
     if any(type(flag) is not bool for flag in flags):
@@ -201,12 +201,12 @@ def build_zero_config(stage=2, optimizer_offload=True, parameter_offload=False,
         raise ValueError("optimizer offload requires ZeRO stage 1, 2 or 3")
     if parameter_offload and "parameters" not in states:
         raise ValueError("parameter offload requires ZeRO stage 3")
-    # TODO 2：optimizer_fields；启用时包含 offload_optimizer，否则返回空字典。
+    # TODO 2: optimizer_fields; include offload_optimizer when enabled, otherwise return an empty dictionary.
     optimizer_fields = ({"offload_optimizer": {"device": "cpu", "pin_memory": pin_memory}}
                         if optimizer_offload else {})
     if optimizer_fields is None:
         raise NotImplementedError("请完成 TODO 2：optimizer_fields")
-    # TODO 3：parameter_fields；启用时包含 offload_param，否则返回空字典。
+    # TODO 3: parameter_fields; include offload_param when enabled, otherwise return an empty dictionary.
     parameter_fields = ({"offload_param": {"device": "cpu", "pin_memory": pin_memory}}
                         if parameter_offload else {})
     if parameter_fields is None:
@@ -216,47 +216,47 @@ def build_zero_config(stage=2, optimizer_offload=True, parameter_offload=False,
 
 ```
 
-### 解析
+### Analysis
 
-#### TODO 1：按stage累加分片对象
+#### TODO 1: Accumulate the sharded objects by stage
 
-- stage 0不分片，1、2、3依次增加优化器状态、梯度、参数；不可变集合表示每个stage负责分片的对象，并供后续合法性检查使用。
-- 四种精确集合断言区分stage 2与3，防止所有stage都被当作参数已分片；非法卸载请求检查错误的集合是否会放行不支持的组合。
+- stage 0 shards nothing, and stages 1, 2, and 3 add optimizer states, gradients, and parameters in turn; the immutable sets represent the objects each stage is responsible for sharding and are used by the later validity checks.
+- The four exact-set assertions distinguish stage 2 from stage 3 and prevent every stage from being treated as having sharded parameters; the invalid offload requests check whether a wrong set lets an unsupported combination through.
 
-#### TODO 2：仅在请求时生成优化器卸载字段
+#### TODO 2: Generate the optimizer offload fields only when requested
 
-- 启用时返回独立的`offload_optimizer`字段，设备为cpu，并传递`pin_memory`；关闭时为空，避免默认值意外启用卸载。
-- 多stage与锁页开关的组合检查字段是否随输入改变；修改一次返回值后再比较另一次结果，检查配置没有共享可变字典。
+- When enabled, return a separate `offload_optimizer` field with device cpu and forward `pin_memory`; when disabled it is empty, so a default value cannot accidentally enable offload.
+- The combinations across stages and the pinned-memory switch check whether the fields change with the input; modifying one returned value and then comparing the other result checks that the configuration shares no mutable dictionary.
 
-#### TODO 3：把参数卸载与优化器卸载分开
+#### TODO 3: Keep parameter offload separate from optimizer offload
 
-- 参数卸载使用`offload_param`，且要求分片集合包含参数；它与优化器卸载是独立选择，不共用开关。
-- stage 3的四种卸载组合与stage 0–2的非法请求检查字段独立性和适用范围。JSON往返只检查序列化，不代表DeepSpeed已解析配置或执行训练。
+- Parameter offload uses `offload_param` and requires the shard set to include parameters; it is an independent choice from optimizer offload and does not share a switch.
+- The four offload combinations at stage 3 and the invalid requests at stages 0–2 check field independence and applicability. The JSON round trip only checks serialization and does not mean DeepSpeed has parsed the configuration or run training.
 
 
 <a id="framework-check"></a>
 
-## 框架一致性核对（可选）
+## Framework Conformance Check (Optional)
 
-标准库字典能序列化，不代表框架已经读取了这些字段。本节将36组合法配置交给DeepSpeed的`get_zero_config`，比较stage、两类卸载、锁页和通信重叠开关；只核对显式字段，不锁定框架的其他默认值。入口和字段依据见[DeepSpeed ZeRO配置文档](https://deepspeed.readthedocs.io/en/stable/zero3.html#zero-configurations)。
+A standard-library dictionary being serializable does not mean the framework has read these fields. This section hands the 36 valid configurations to DeepSpeed's `get_zero_config` and compares the stage, the two kinds of offload, pinning, and the communication overlap switch; only explicit fields are checked, and other framework defaults are not pinned down. Entry point and field basis are in the [DeepSpeed ZeRO configuration documentation](https://deepspeed.readthedocs.io/en/stable/zero3.html#zero-configurations).
 
-先运行已完成的实现或参考代码，再运行本单元；命令行测试器自动选择参考实现。格式错误应由schema拒绝，stage与卸载的交叉限制则分别记录本页策略和框架行为：框架即使接受字段，也不等于已检查优化器、分片或真实训练。当前环境缺少DeepSpeed，解析状态为未执行；不产生GPU或训练结果记录。
+Run the completed implementation or the reference code first, then run this unit; the command-line tester automatically selects the reference implementation. Malformed input should be rejected by the schema, while the cross-stage restrictions of stage and offload record this page's policy and the framework behavior separately: even if the framework accepts the fields, that does not mean the optimizer, sharding, or real training has been checked. The current environment lacks DeepSpeed, so the parsing status is not executed; no GPU or training result records are produced.
 
-| 核对项 | 本节对照 | 框架入口 | 验收与证据 |
+| Check item | Comparison in this section | Framework entry point | Acceptance and evidence |
 | --- | --- | --- | --- |
-| 合法配置 | stage 0–3、两类CPU卸载、overlap_comm与pin_memory组合 | `get_zero_config` | 36组显式字段一致，调用方输入不变 |
-| 格式错误 | 越界stage、不支持的设备、未知字段 | DeepSpeed配置schema | 三类请求抛出ValidationError，其他异常保留为失败 |
-| 跨stage条件 | stage 0优化器卸载、stage 2参数卸载 | 本页策略与框架解析分别执行 | 本页拒绝；框架接受／拒绝单独展示，不推断训练可行 |
+| Valid configuration | Stages 0–3, two kinds of CPU offload, overlap_comm and pin_memory combinations | `get_zero_config` | Explicit fields match for the 36 configurations, and caller input is unchanged |
+| Malformed input | Out-of-range stage, unsupported device, unknown field | DeepSpeed configuration schema | The three kinds of request raise ValidationError, and other exceptions remain failures |
+| Cross-stage conditions | stage 0 optimizer offload, stage 2 parameter offload | This page's policy and framework parsing run separately | Rejected here; framework accept / reject is shown separately, and training feasibility is not inferred |
 
 
 ```python
 def _check_zero_parser(parse_zero):
-    """逐配置比较解析字段，并区分schema拒绝与本页的stage策略。"""
+    """Compare parsed fields configuration by configuration, and distinguish schema rejection from this page's stage policy."""
     import copy
     from pydantic import ValidationError
 
     def selected_fields(parsed):
-        """只比较本页显式控制的字段，不约束框架其他默认值。"""
+        """Compare only the fields this page explicitly controls, without constraining other framework defaults."""
         result = {"stage": int(parsed.stage),
                   "overlap_comm": parsed.overlap_comm,
                   "contiguous_gradients": parsed.contiguous_gradients}
@@ -303,7 +303,7 @@ def _check_zero_parser(parse_zero):
         else:
             raise AssertionError(f"schema未拒绝约定的格式错误：{name}")
 
-    # 不强求schema验证stage与卸载的所有运行条件，分别记录其真实行为。
+    # Do not require the schema to validate every runtime condition of stage and offload; record each one's actual behavior separately.
     cross_stage = [
         ({"stage": 0, "optimizer_offload": True},
          {"stage": 0, "offload_optimizer": {"device": "cpu", "pin_memory": True}}),
@@ -336,7 +336,7 @@ def _check_zero_parser(parse_zero):
 
 
 def check_zero_framework_conformance():
-    """核对本页配置与DeepSpeed ZeRO解析字段，不启动训练或进程组。"""
+    """Check this page's configuration against the DeepSpeed ZeRO parsed fields without starting training or a process group."""
     import importlib.metadata
     import importlib.util
     import platform
@@ -348,7 +348,7 @@ def check_zero_framework_conformance():
             return {"status": "skipped", "reason": "deepspeed_not_installed",
                     "evidence_scope": "zero_config_parsing", "training_execution": "not_run"}
         raise ImportError("发现DeepSpeed元数据但缺少模块，请检查目标环境")
-    # 已安装但导入／解析失败时直接报错，不降级成缺依赖跳过。
+    # If installed but the import or parsing fails, raise an error directly; do not downgrade it to a missing-dependency skip.
     from deepspeed.runtime.zero.config import get_zero_config
 
     details = _check_zero_parser(get_zero_config)
@@ -373,9 +373,9 @@ else:
 
 ```
 
-## 相关阅读
+## Related Reading
 
-配置说明驻留选择后，再估算搬运成本，并核对目标框架的实际字段。
+After the configuration explains the residency choices, estimate the movement cost next and check the actual fields of the target framework.
 
-- [17 CPU／NVMe 卸载](./17_Heterogeneous_Training_CPU_Offload_NVMe_Offload.md)：数据路径、带宽与可隐藏时间。
-- [DeepSpeed ZeRO 配置](https://deepspeed.readthedocs.io/en/stable/zero3.html)：stage、优化器与参数卸载的适用条件。
+- [17 CPU / NVMe Offload](./17_Heterogeneous_Training_CPU_Offload_NVMe_Offload.md): data path, bandwidth, and hideable time.
+- [DeepSpeed ZeRO configuration](https://deepspeed.readthedocs.io/en/stable/zero3.html): applicability conditions for stage, optimizer, and parameter offload.

@@ -1,6 +1,6 @@
 # 13. Distributed Communication Primitives | 用本地进程核对集合通信语义
 
-**难度：** 进阶 | **环境：** [CPU 多进程](#runtime-environment) | **标签：** `torch.distributed`、`All-Reduce`、`All-Gather` | **目标人群：** 掌握张量运算
+**Difficulty:** Advanced | **Environment:** [CPU multiprocessing](#runtime-environment) | **Tags:** `torch.distributed`, `All-Reduce`, `All-Gather` | **Audience:** learners who have mastered tensor operations
 
 > 🚀 **云端运行环境**
 >
@@ -10,21 +10,21 @@
 > [![Open In Studio](https://img.shields.io/badge/Open%20In-ModelScope-blueviolet?logo=alibabacloud)](https://modelscope.cn/my/mynotebook) *(国内推荐：魔搭社区免费实例)*
 
 
-## 本节导读
+## Section Guide
 
-两个进程各持有一份向量，哪些操作让它们得到同一份和，哪些操作让它们保留各自的数据、再组合成完整列表？All-Reduce 与 All-Gather 都让多个进程拿到结果，但数值含义与数据组织不同。
+Two processes each hold a vector: which operations let them obtain the same sum, and which operations let them keep their own data and then combine it into a complete list? All-Reduce and All-Gather both let multiple processes obtain a result, but the numeric meaning and data organization differ.
 
-本节让两个或三个本地进程实际交换CPU张量。Gloo提供集合通信实现，PyTorch把它作为可选择的通信后端；CPU说明张量放在哪里，Gloo说明由哪套实现完成通信。沿rank、进程组与调用顺序跟踪每份输入，可以检查参与者增加后结果怎样变化。
+In this section, two or three local processes actually exchange CPU tensors. Gloo provides the collective communication implementation, and PyTorch treats it as a selectable communication backend; CPU says where the tensors live, and Gloo says which implementation performs the communication. Tracking each input along the rank, process group, and call order lets you check how the result changes as participants are added.
 
 <a id="runtime-environment"></a>
 
-## 运行环境
+## Runtime Environment
 
-- **多进程核对：** 环境准备见[通信CPU入口](../topic_discussion/communication_parallelism/quickstart.md#par-cpu-quickstart)，运行[题目与测试](#mechanism-practice)。需要支持Gloo后端的PyTorch，测试分别启动2个和3个本地CPU进程；已有满足条件的PyTorch环境可复用。
+- **Multiprocess check:** For environment preparation, see the [communication CPU entry](../topic_discussion/communication_parallelism/quickstart.md#par-cpu-quickstart), and run the [questions and tests](#mechanism-practice). This requires PyTorch with Gloo backend support; the tests start 2 and 3 local CPU processes respectively; an existing PyTorch environment that meets the conditions can be reused.
 
-具体集合操作的后端支持见[PyTorch 2.11说明](https://docs.pytorch.org/docs/2.11/distributed.html#which-backend-to-use)。
+For backend support of specific collective operations, see the [PyTorch 2.11 documentation](https://docs.pytorch.org/docs/2.11/distributed.html#which-backend-to-use).
 
-命令行采用spawn：子进程启动新的Python解释器，需要能导入工作函数。Jupyter中的工作函数保存在当前内存，本页采用Linux上的fork继承父进程状态，因此应在未初始化CUDA、没有后台线程任务的新Kernel中运行。已使用CUDA、存在后台任务或平台不支持fork时，改用仓库根目录下的脚本测试入口；启动方式差异见[Python多进程说明](https://docs.python.org/3/library/multiprocessing.html#contexts-and-start-methods)。
+The command line uses spawn: the child process starts a new Python interpreter and must be able to import the worker functions. Worker functions in Jupyter are kept in the current memory, and this page uses fork on Linux to inherit the parent process state, so it should be run in a new kernel that has not initialized CUDA and has no background thread tasks. If CUDA has been used, background tasks exist, or the platform does not support fork, use the script test entry in the repository root instead; for differences in startup methods, see the [Python multiprocessing documentation](https://docs.python.org/3/library/multiprocessing.html#contexts-and-start-methods).
 
 ```bash
 python tools/test_notebook_answers.py \
@@ -32,47 +32,47 @@ python tools/test_notebook_answers.py \
   --mode both --strict-question-failure
 ```
 
-这里核对各进程的数值、数据归属与顺序；网络带宽和多GPU性能需要另设对应负载。
+This checks the values, data ownership, and order of each process; network bandwidth and multi-GPU performance require a corresponding workload set up separately.
 
-## 前置阅读
+## Prerequisite Reading
 
-先认识集合通信的参与者和目标，再观察操作前后的数据。
+First understand the participants and goals of collective communication, then observe the data before and after an operation.
 
-- [Part01·20 NCCL 与 AllReduce](../01_Hardware_Math_and_Systems/20_NCCL_and_AllReduce_Basics.md)：集合语义与后端的区别。
+- [Part 01 · 20 NCCL and AllReduce](../01_Hardware_Math_and_Systems/20_NCCL_and_AllReduce_Basics.md): The difference between collective semantics and the backend.
 
-## Step 1：求和与收集分别保留哪些信息
+## Step 1: What information do reduction and gathering each preserve
 
-rank是通信参与进程在组内的编号；这里每个进程持有自己的CPU张量。All-Reduce（全归约）让各 rank 对应位置的数值按指定操作合并，每个 rank 都得到归约后的张量。例如 rank0 输入 [1,2]、rank1 输入 [2,4]，按 SUM 归约后，两者都得到 [3,6]；不能把这项逐元素求和误解为沿本地向量求一个标量。
+rank is the number of a participating process within the group's communication; here each process holds its own CPU tensor. All-Reduce lets values at corresponding positions across ranks be combined by the specified operation, and every rank obtains the reduced tensor. For example, if rank0 inputs [1,2] and rank1 inputs [2,4], after reduction by SUM both obtain [3,6]; this element-wise sum must not be misunderstood as reducing the local vector to a single scalar.
 
-All-Gather（全收集）不做数值归约。rank0 提供 [0,10]、rank1 提供 [1,11]，每个 rank 都得到按 rank 排列的两份张量，来源和顺序都保留。本节使用等长输入和等长接收缓冲，不讨论不均匀分片。
+All-Gather does not perform numeric reduction. rank0 provides [0,10] and rank1 provides [1,11]; every rank obtains both tensors in rank order, with their sources and order preserved. This section uses equal-length inputs and equal-length receive buffers and does not discuss uneven sharding.
 
-![同一进程组中求和与收集的不同结果](../public/04_CUDA_and_System_Optimization/collective_sum_and_gather.svg)
+![The different results of reduction and gathering in the same process group](../public/04_CUDA_and_System_Optimization/collective_sum_and_gather.svg)
 
-## Step 2：rank 和进程组怎样约定参与者
+## Step 2: How ranks and process groups agree on participants
 
-进程组界定一次集合通信的参与范围，world size是组内进程数。本地两个CPU进程可以组成规模为2的组，扩展到第三个进程后，输入、期望结果与接收位置都需要纳入新参与者。跨机器运行还需准备各主机之间的连接。
+A process group defines the scope of participants for one collective communication, and world size is the number of processes in the group. Two local CPU processes can form a group of size 2; after expanding to a third process, the inputs, expected results, and receive positions all need to include the new participant. Running across machines also requires preparing connections between the hosts.
 
-各 rank 必须进入兼容的操作序列。例如所有进程先求和、再收集，双方的缓冲类型和大小也满足对应接口要求；若一方先归约、另一方先收集，就不再是同一次操作，可能报错或等待。集合语义规定结果，但不规定后端一定使用 Ring、Tree 或某种网络链路。
+Every rank must enter a compatible sequence of operations. For example, all processes reduce first and then gather, and the buffer types and sizes on both sides also satisfy the corresponding interface requirements; if one side reduces first while the other gathers first, it is no longer the same operation, and an error or wait may occur. Collective semantics specify the result, but do not require the backend to use Ring, Tree, or a particular network link.
 
-## Step 3：原地归约怎样改变后续使用的数据
+## Step 3: How in-place reduction changes data used later
 
-本节使用的 All-Reduce 会原地修改传入张量。因此，归约前的本地向量若还要作为后续输入，应先保留独立副本；否则后续收集的可能是各 rank 相同的归约结果，而不是各自原始数据。All-Gather 则把局部输入放入按 rank 编号排列的接收缓冲列表。
+The All-Reduce used in this section modifies the input tensor in place. Therefore, if the local vector before reduction is still to be used as later input, keep an independent copy first; otherwise the later gather may produce the same reduced result for every rank instead of each rank's original data. All-Gather, in contrast, places the local input into a receive buffer list ordered by rank number.
 
-参与者增加时，SUM 的期望值要纳入新 rank，收集列表也要增加对应位置。例如第三个 rank 输入 [3,6]，三方归约应为 [6,12]，不能继续期待两进程的 [3,6]。正常、负数、零值与不同长度输入都应保持这条语义；结果一致也不说明实际用了哪一种集合算法。
+When participants are added, the expected SUM value must include the new rank, and the gather list must also gain the corresponding position. For example, if the third rank inputs [3,6], the three-way reduction should be [6,12], and you cannot keep expecting the two-process [3,6]. Normal, negative, zero, and different-length inputs should all preserve this semantics; identical results also do not indicate which collective algorithm was actually used.
 
 <a id="mechanism-practice"></a>
 
-## Step 4：实现求和归约与按 rank 收集
+## Step 4: Implement sum reduction and gathering by rank
 
-进程组初始化、超时、临时 rendezvous 文件和子进程启动均由骨架提供。补全 `collective_values` 的三个位置；返回归约结果与收集列表，保持调用方两份输入不变。
+Process group initialization, timeouts, the temporary rendezvous file, and subprocess startup are all provided by the skeleton. Complete the three locations in `collective_values`; return the reduction result and the gather list while keeping the caller's two inputs unchanged.
 
-本地测试分别启动2个和3个 Gloo 进程，每个进程核对6组输入；启动器允许这两种规模，不在题目运行时安装包。所有 rank 使用相同操作次序，测试不通过故意错序或漏调用来制造挂起。
+The local tests start 2 and 3 Gloo processes respectively, and each process checks 6 groups of inputs; the launcher permits these two sizes and does not install packages while the exercise runs. All ranks use the same operation order, and the tests do not deliberately reorder operations or omit calls to create a hang.
 
-| TODO / 函数 | 待实现的机制 | 必须满足的约束 | 测试证据 |
+| TODO / function | Mechanism to implement | Constraint that must hold | Test evidence |
 | --- | --- | --- | --- |
-| TODO 1 / `collective_values` | 选择 `reduction_op` | 对应位置执行 SUM，不是 MAX 或均值 | 两种进程数、正负数与零值 |
-| TODO 2 / `collective_values` | 构造 `gathered` | 每个 rank 一个独立、同类型同形状接收张量 | 列表长度、逐 rank 数值与缓冲独立性 |
-| TODO 3 / `collective_values` | 选择 `gather_operation` | 收集各方原始局部张量，保持 rank 顺序 | 整数标记、不同输入长度与来源顺序 |
+| TODO 1 / `collective_values` | Choose `reduction_op` | Perform SUM at corresponding positions, not MAX or the mean | Both process counts, negative values, and zero values |
+| TODO 2 / `collective_values` | Construct `gathered` | One independent receive tensor of the same type and shape per rank | List length, per-rank values, and buffer independence |
+| TODO 3 / `collective_values` | Choose `gather_operation` | Gather each party's original local tensor while preserving rank order | Integer markers, different input lengths, and source order |
 
 
 ```python
@@ -89,18 +89,18 @@ import torch.multiprocessing as mp
 
 ```python
 def collective_values(local_values, local_shard, world_size):
-    """返回逐元素 SUM 与按 rank 排列的局部张量，不修改调用方输入。"""
+    """Return the element-wise SUM and the local tensors arranged by rank without modifying the caller's inputs."""
     reduced = local_values.clone()
-    # TODO 1：reduction_op；选择逐元素求和的 ReduceOp。
+    # TODO 1: reduction_op; choose the ReduceOp for element-wise summation.
     reduction_op = None
     if reduction_op is None:
         raise NotImplementedError("请完成 TODO 1：reduction_op")
     dist.all_reduce(reduced, op=reduction_op)
-    # TODO 2：gathered；为每个 rank 创建与 local_shard 匹配的独立接收缓冲。
+    # TODO 2: gathered; create an independent receive buffer matching local_shard for each rank.
     gathered = None
     if gathered is None:
         raise NotImplementedError("请完成 TODO 2：gathered")
-    # TODO 3：gather_operation；选择让每个 rank 收到完整列表的集合操作。
+    # TODO 3: gather_operation; choose the collective operation that gives every rank the complete list.
     gather_operation = None
     if gather_operation is None:
         raise NotImplementedError("请完成 TODO 3：gather_operation")
@@ -109,7 +109,7 @@ def collective_values(local_values, local_shard, world_size):
 
 
 def _local_case(rank, case_index):
-    """构造可独立算出期望值的不同长度、类型与符号输入。"""
+    """Construct inputs of different lengths, types, and signs whose expected values can be computed independently."""
     lengths = (1, 3, 7, 5, 11, 4)
     dtypes = (torch.float32, torch.float32, torch.float64,
               torch.int64, torch.float32, torch.float64)
@@ -122,7 +122,7 @@ def _local_case(rank, case_index):
 
 
 def distributed_worker(rank, world_size, init_method):
-    """在每个子进程检查本 rank 的结果及输入是否保持不变。"""
+    """Check in each subprocess whether this rank's results are correct and the inputs remain unchanged."""
     torch.set_num_threads(1)
     dist.init_process_group(
         backend="gloo", init_method=init_method, rank=rank,
@@ -147,12 +147,12 @@ def distributed_worker(rank, world_size, init_method):
 
 
 def run_two_process_check(world_size=2):
-    """以临时文件启动两个或三个本地 Gloo 进程，等待全部断言完成。"""
+    """Start two or three local Gloo processes with a temporary file and wait for all assertions to complete."""
     if isinstance(world_size, bool) or not isinstance(world_size, int) or world_size not in (2, 3):
         raise ValueError("this local check supports world_size 2 or 3")
     if not dist.is_available() or not dist.is_gloo_available():
         raise RuntimeError("本节需要支持 Gloo 的 PyTorch，请按通信 Quickstart 准备环境")
-    # 脚本中 worker 可由模块导入；Notebook 定义在内存中，使用 CPU fork。
+    # In a script the worker can be imported as a module; notebook definitions live in memory, so use CPU fork.
     start_method = "spawn" if globals().get("__file__") else "fork"
     if start_method not in mp.get_all_start_methods():
         raise RuntimeError("当前 Notebook 平台不支持 fork；请用命令行脚本运行本节")
@@ -164,12 +164,12 @@ def run_two_process_check(world_size=2):
 
 ```
 
-## 测试
+## Tests
 
 
 ```python
 def test_two_process_collectives():
-    """检查启动规模边界，再验证所有 rank 上的集合结果。"""
+    """Check the startup size boundaries, then verify the collective results on all ranks."""
     for invalid in (0, 1, 4, 2.0, True, "2"):
         try:
             run_two_process_check(invalid)
@@ -189,25 +189,25 @@ if __name__ == "__main__":
 
 ```
 
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 
 ```python
 def collective_values(local_values, local_shard, world_size):
-    """返回逐元素 SUM 与按 rank 排列的局部张量，不修改调用方输入。"""
+    """Return the element-wise SUM and the local tensors arranged by rank without modifying the caller's inputs."""
     reduced = local_values.clone()
-    # TODO 1：reduction_op；选择逐元素求和的 ReduceOp。
+    # TODO 1: reduction_op; choose the ReduceOp for element-wise summation.
     reduction_op = dist.ReduceOp.SUM
     if reduction_op is None:
         raise NotImplementedError("请完成 TODO 1：reduction_op")
     dist.all_reduce(reduced, op=reduction_op)
-    # TODO 2：gathered；为每个 rank 创建与 local_shard 匹配的独立接收缓冲。
+    # TODO 2: gathered; create an independent receive buffer matching local_shard for each rank.
     gathered = [torch.empty_like(local_shard) for _ in range(world_size)]
     if gathered is None:
         raise NotImplementedError("请完成 TODO 2：gathered")
-    # TODO 3：gather_operation；选择让每个 rank 收到完整列表的集合操作。
+    # TODO 3: gather_operation; choose the collective operation that gives every rank the complete list.
     gather_operation = dist.all_gather
     if gather_operation is None:
         raise NotImplementedError("请完成 TODO 3：gather_operation")
@@ -216,7 +216,7 @@ def collective_values(local_values, local_shard, world_size):
 
 
 def _local_case(rank, case_index):
-    """构造可独立算出期望值的不同长度、类型与符号输入。"""
+    """Construct inputs of different lengths, types, and signs whose expected values can be computed independently."""
     lengths = (1, 3, 7, 5, 11, 4)
     dtypes = (torch.float32, torch.float32, torch.float64,
               torch.int64, torch.float32, torch.float64)
@@ -229,7 +229,7 @@ def _local_case(rank, case_index):
 
 
 def distributed_worker(rank, world_size, init_method):
-    """在每个子进程检查本 rank 的结果及输入是否保持不变。"""
+    """Check in each subprocess whether this rank's results are correct and the inputs remain unchanged."""
     torch.set_num_threads(1)
     dist.init_process_group(
         backend="gloo", init_method=init_method, rank=rank,
@@ -254,12 +254,12 @@ def distributed_worker(rank, world_size, init_method):
 
 
 def run_two_process_check(world_size=2):
-    """以临时文件启动两个或三个本地 Gloo 进程，等待全部断言完成。"""
+    """Start two or three local Gloo processes with a temporary file and wait for all assertions to complete."""
     if isinstance(world_size, bool) or not isinstance(world_size, int) or world_size not in (2, 3):
         raise ValueError("this local check supports world_size 2 or 3")
     if not dist.is_available() or not dist.is_gloo_available():
         raise RuntimeError("本节需要支持 Gloo 的 PyTorch，请按通信 Quickstart 准备环境")
-    # 脚本中 worker 可由模块导入；Notebook 定义在内存中，使用 CPU fork。
+    # In a script the worker can be imported as a module; notebook definitions live in memory, so use CPU fork.
     start_method = "spawn" if globals().get("__file__") else "fork"
     if start_method not in mp.get_all_start_methods():
         raise RuntimeError("当前 Notebook 平台不支持 fork；请用命令行脚本运行本节")
@@ -271,26 +271,26 @@ def run_two_process_check(world_size=2):
 
 ```
 
-### 解析
+### Analysis
 
-#### TODO 1：选择逐元素SUM
+#### TODO 1: Choose element-wise SUM
 
-- `dist.ReduceOp.SUM`将各rank对应位置相加；骨架先复制输入再归约，使原地集合操作不改写调用方张量。
-- 2／3进程中各rank都与独立参考和比较，负数与零值用例能区分求和和取最大值；只检查各rank结果相同不足以说明归约正确。
+- `dist.ReduceOp.SUM` adds corresponding positions across ranks; the skeleton copies the input before reduction so that the in-place collective operation does not rewrite the caller's tensor.
+- In 2/3 processes, every rank is compared with an independently computed reference sum, and the negative-value and zero-value cases can distinguish summation from taking the maximum; checking only that all ranks have identical results is not enough to show that the reduction is correct.
 
-#### TODO 2：按参与者准备独立接收缓冲
+#### TODO 2: Prepare an independent receive buffer per participant
 
-- 为每个来源创建与局部张量同形状、同类型的独立缓冲，避免多个列表项指向同一块存储。
-- worker同时检查列表长度、不同存储地址和逐来源数值；重复引用同一张量即使长度正确，也不能通过这些检查。
+- Create an independent buffer of the same shape and type as the local tensor for each source, avoiding multiple list items pointing to the same storage.
+- The worker checks the list length, the distinct storage addresses, and the per-source values at the same time; repeatedly referencing the same tensor fails these checks even if the length is correct.
 
-#### TODO 3：收集并保留rank次序
+#### TODO 3: Gather while preserving rank order
 
-- `dist.all_gather`让每个参与者收到各rank的原始局部输入，列表位置对应来源rank，不是已归约的副本。
-- 整数来源标记与不同长度逐项核对来源顺序，调用前后比较检查输入不变。当前Gloo执行验证集合语义，不确定特定网络算法或GPU通信性能。
+- `dist.all_gather` gives every participant the original local input from each rank, with the list position corresponding to the source rank rather than a reduced copy.
+- Integer source markers and different lengths check the source order item by item, and a before/after comparison checks that the input is unchanged. The current Gloo execution verifies collective semantics, not a specific network algorithm or GPU communication performance.
 
-## 相关阅读
+## Related Reading
 
-结果语义成立后，再追踪一种算法的分片流转与字节量。
+Once the result semantics hold, trace the shard flow and byte volume of one algorithm.
 
-- [14 Ring-AllReduce](./14_Ring_AllReduce_Deep_Dive.md)：归约散射、全收集及每 rank 的通信量。
-- [PyTorch 2.11：分布式通信](https://docs.pytorch.org/docs/2.11/distributed.html)：进程组与集合操作契约。
+- [14 Ring-AllReduce](./14_Ring_AllReduce_Deep_Dive.md): Reduce-scatter, all-gather, and per-rank communication volume.
+- [PyTorch 2.11: Distributed Communication](https://docs.pytorch.org/docs/2.11/distributed.html): Process groups and collective operation contracts.

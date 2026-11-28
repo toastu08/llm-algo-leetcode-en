@@ -1,6 +1,6 @@
 # 17. Heterogeneous Training CPU Offload NVMe Offload | 异构训练：CPU 与 NVMe 卸载
 
-**难度：** 进阶 | **环境：** [CPU 主线，GPU 可选](#runtime-environment) | **标签：** `CPU Offload`、`NVMe Offload`、`状态搬运` | **目标人群：** 理解训练状态与内存层级
+**Difficulty:** Advanced | **Environment:** [CPU-first, GPU optional](#runtime-environment) | **Tags:** `CPU Offload`, `NVMe Offload`, `state transfer` | **Audience:** learners who understand training state and the memory hierarchy
 
 > 🚀 **云端运行环境**
 >
@@ -10,73 +10,73 @@
 > [![Open In Studio](https://img.shields.io/badge/Open%20In-ModelScope-blueviolet?logo=alibabacloud)](https://modelscope.cn/my/mynotebook) *(国内推荐：魔搭社区免费实例)*
 
 
-## 本节导读
+## Section Guide
 
-把状态移出 GPU 后，模型可能装得下了，但计算需要的数据仍要及时到达。哪些状态留在 CPU 更新，哪些参数需要调入 GPU，哪些激活要等反向时取回？每种对象都有自己的搬运方向和使用时点。
+After moving states off the GPU, the model may fit, but the data the computation needs must still arrive in time. Which states stay on the CPU for updates, which parameters must be brought into the GPU, and which activations must be fetched back by the time of the backward pass? Each kind of object has its own transfer direction and time of use.
 
-NVMe是存储访问协议，本文的NVMe卸载指将状态放到采用该协议的持久存储上，再按计算需要调入主机或GPU。本节从搬运对象与方向出发，用数据量、有效带宽和可用计算窗口估算等待。
+NVMe is a storage access protocol; in this page, NVMe offload means placing states on persistent storage that uses this protocol, then bringing them into the host or GPU as the computation requires. Starting from the objects being moved and their directions, this section uses data volume, effective bandwidth, and the available compute window to estimate the wait.
 
 <a id="runtime-environment"></a>
 
-## 运行环境
+## Runtime Environment
 
-- **基础练习：** 使用[基础CPU环境](../guide.md#base-cpu)，运行[题目与测试](#mechanism-practice)。Python标准库按给定带宽、固定开销与计算窗口估算，不访问存储或设备。
-- **GPU对照：** 使用[性能机制环境](../topic_discussion/performance_analysis/quickstart.md#perf-cuda-mechanism-quickstart)或兼容的既有CUDA PyTorch环境，进入[Step 5](#gpu-offload-experiment)。只需CUDA PyTorch与NVIDIA GPU，不要求nvcc或DeepSpeed；默认read读取登记JSON，plan只显示计划，measure显式测量。
+- **Base exercise:** Use the [base CPU environment](../guide.md#base-cpu) and run the [problems and tests](#mechanism-practice). The Python standard library estimates from the given bandwidth, fixed overhead, and compute window; it does not access storage or devices.
+- **GPU comparison:** Use the [performance mechanism environment](../topic_discussion/performance_analysis/quickstart.md#perf-cuda-mechanism-quickstart) or a compatible existing CUDA PyTorch environment and go to [Step 5](#gpu-offload-experiment). Only CUDA PyTorch and an NVIDIA GPU are required; nvcc and DeepSpeed are not. By default, read reads a registered JSON record, plan only shows the plan, and measure performs an explicit measurement.
 
-## 前置阅读
+## Prerequisite Reading
 
-先看 [16. DeepSpeed ZeRO Config](./16_DeepSpeed_Zero_Config.md) 了解状态分片及卸载配置，再用本页判断配置对应的状态搬运是否可能进入关键路径。
-## Step 1：先确定谁需要哪些数据
+First look at [16. DeepSpeed ZeRO Config](./16_DeepSpeed_Zero_Config.md) to understand state sharding and offload configuration, then use this page to judge whether the state transfer corresponding to a configuration may enter the critical path.
+## Step 1: First determine who needs which data
 
-各类状态按自己的消费者决定搬运方式：参数在对应层计算前就绪；CPU优化器卸载把状态留在主机完成更新，并按实现交换梯度或更新后的参数；激活则在前向保存、反向使用前取回。
+Each kind of state determines its transfer method by its consumers: parameters are ready before the corresponding layer's computation; CPU optimizer offload keeps state on the host to complete the update, and exchanges gradients or updated parameters according to the implementation; activations are saved in the forward pass and fetched back before they are used in the backward pass.
 
-以 NVMe 上的一份参数分片为例，调入可能经过“存储 → 主机暂存 → GPU”两段；回写和其他状态流量另计。下表区分各类对象，图展开这一次从存储经主机到GPU的参数调入。
+Taking a parameter shard on NVMe as an example, bringing it in may go through two legs, "storage → host staging → GPU"; write-back and other state traffic are counted separately. The table below distinguishes each kind of object, and the figure expands this parameter transfer from storage through the host to the GPU.
 
-| 对象 | 需要追踪的数据路径 | 还需计算的代价 |
+| Object | Data path that must be tracked | Additional cost to account for |
 | --- | --- | --- |
-| 优化器状态 | CPU 驻留与更新；按实现交换梯度或更新后的参数 | CPU 计算、主机内存与实际交换量 |
-| 参数分片 | 从 CPU 或经主机暂存从 NVMe 调入 GPU | 调入、回写、预取及工作区 |
-| 激活 | 前向保存到主机，反向使用前取回 | 保存与取回的两个方向、寿命和缓冲 |
+| Optimizer state | CPU residency and update; exchanges gradients or updated parameters according to the implementation | CPU computation, host memory, and the actual exchanged volume |
+| Parameter shard | Transferred into the GPU from the CPU or from NVMe via host staging | Transfer in, write-back, prefetch, and workspace |
+| Activation | Saved to the host in the forward pass, fetched back before use in the backward pass | Both directions of save and fetch-back, lifetime, and buffer |
 
-![参数调入的两段路径](../public/04_CUDA_and_System_Optimization/offload_parameter_transfer_path.svg)
+![The two-leg path of a parameter transfer](../public/04_CUDA_and_System_Optimization/offload_parameter_transfer_path.svg)
 
-## Step 2：单段传输怎样换算成毫秒
+## Step 2: How does a single-leg transfer convert to milliseconds
 
-设单向传输量为 $S$、该路径的有效带宽为 $B$、每次请求固定开销为 $T_s$。按十进制 MB、GB/s 和毫秒计，$1\,\text{GB/s}=1\,\text{MB/ms}$；例如1000 MB、10 GB/s、固定开销1 ms，对应100 ms数据传输加1 ms准备，共101 ms。MB、GB使用十进制；数据若以MiB、GiB给出，应先换算。固定开销按一次已发起请求计，因此零字节请求仍计准备，未发起请求则为零。
+Let the one-way transfer volume be $S$, the effective bandwidth of that path be $B$, and the fixed overhead per request be $T_s$. Measured in decimal MB, GB/s, and milliseconds, $1\,\text{GB/s}=1\,\text{MB/ms}$; for example, 1000 MB, 10 GB/s, and a fixed overhead of 1 ms correspond to 100 ms of data transfer plus 1 ms of preparation, 101 ms in total. MB and GB use decimal units; if data is given in MiB or GiB, convert it first. The fixed overhead is counted per request already issued, so a zero-byte request still counts preparation, while a request not issued counts zero.
 
 $$
 T_{payload,ms}=\frac{S_{MB}}{B_{GB/s}},\qquad
 T_{transfer,ms}=T_{s,ms}+T_{payload,ms}
 $$
 
-一份参数经NVMe→主机→GPU串行调入时，第二段需等待第一段完整结束。继续采用构造值：第一段2 GB/s、第二段10 GB/s，各有1 ms固定开销，同为1000 MB时分别需501 ms、101 ms，最早602 ms到达GPU。若第二段到600 ms才可用，就要等到701 ms；有效带宽相同，数据就绪仍会推迟。这里按整份数据串行调入；采用分块流水时，应进一步跟踪每块的就绪和缓冲复用。有效带宽与路径可用时刻也要按当前访问粒度和并发状态取值。
+When one copy of parameters is transferred serially via NVMe → host → GPU, the second leg must wait for the first leg to finish completely. Continuing with the constructed values: the first leg is 2 GB/s and the second is 10 GB/s, each has 1 ms of fixed overhead, and when both are 1000 MB they need 501 ms and 101 ms respectively, reaching the GPU at 602 ms at the earliest. If the second leg only becomes available at 600 ms, the transfer must wait until 701 ms; with the same effective bandwidth, data readiness is still delayed. Here the entire copy is transferred serially; with block-wise pipelining, the readiness and buffer reuse of each block should be tracked further. The effective bandwidth and the path availability time must also be taken at the current access granularity and concurrency state.
 
-## Step 3：数据就绪时刻怎样决定消费者等待
+## Step 3: How does the data-ready time determine consumer waiting
 
-消费者在独立计算窗口 $W$ 结束时需要数据。每段只能在数据到达且自身路径可用后开始；令 $F_{i-1}$ 为前一段结束时刻，$A_i$ 为当前路径最早可用时刻，$D_i$ 为本段传输耗时，则 $F_0=0$，最后一段结束时刻 $F_n$ 决定消费者还需等待多久。所有时刻从本次计算开始计，整个计算窗口只使用一次。
+The consumer needs the data when the independent compute window $W$ ends. Each leg can start only after the data arrives and its own path is available; let $F_{i-1}$ be the end time of the previous leg, $A_i$ the earliest available time of the current path, and $D_i$ the transfer duration of this leg; then $F_0=0$, and the end time $F_n$ of the last leg determines how much longer the consumer must wait. All times are measured from the start of this computation, and the entire compute window is used only once.
 
 $$
 F_i=\max(F_{i-1},A_i)+D_i,\qquad
 T_{exposed,ms}=\max(0,F_n-W)
 $$
 
-单段在0 ms可启动、耗时101 ms时，20 ms计算窗口留下81 ms等待，120 ms窗口则留下零；串行两段在0 ms可用、合计602 ms时，消费者等待582 ms：20 ms是从本次计算开始计的一段窗口，只从最终就绪时刻扣除一次。下图展开单段的两个窗口；多段沿上述就绪关系递推。真实运行还需记录主机更新、资源争用、显存与主机容量及总步时，才能判断等待减少是否转化为任务完成时间下降。
+With a single leg that can start at 0 ms and takes 101 ms, a 20 ms compute window leaves 81 ms of waiting, while a 120 ms window leaves zero; with two serial legs available at 0 ms and totaling 602 ms, the consumer waits 582 ms: the 20 ms is one window measured from the start of this computation, deducted only once from the final ready time. The figure below expands the two windows of a single leg; multiple legs recur along the readiness relation above. A real run must also record host updates, resource contention, memory and host capacity, and the total step time before judging whether the reduced waiting turns into a lower task completion time.
 
-![构造时间线比较两个计算窗口后的剩余等待](../public/04_CUDA_and_System_Optimization/17_offload_exposed_wait_windows.svg)
+![Constructed timeline comparing the remaining wait after two compute windows](../public/04_CUDA_and_System_Optimization/17_offload_exposed_wait_windows.svg)
 
 <a id="mechanism-practice"></a>
 
-## Step 4：组合串行路径并计算消费者等待
+## Step 4: Compose a serial path and compute the consumer wait
 
-已给出单段估算、路径字段与相邻设备检查，补全 `estimate_offload_path` 中的三个时序量。输入按同一份数据的搬运方向排列，各段传输量相同；每段声明源、目标、数据量、有效带宽、准备开销和最早可用时刻；未声明的可用时刻为0。输出保留逐段起止时刻、纯传输合计、最终就绪时刻与消费者等待，不模拟分块流水或自动预测带宽。
+The single-leg estimate, path fields, and adjacent-device checks are already given; complete the three timing quantities in `estimate_offload_path`. The inputs are ordered by the transfer direction of the same copy of data, and every leg transfers the same volume; each leg declares its source, target, data volume, effective bandwidth, setup overhead, and earliest available time; an undeclared available time is 0. The output keeps the start and end time of each leg, the pure transfer total, the final ready time, and the consumer wait; it does not simulate block-wise pipelining or predict bandwidth automatically.
 
-测试先核对单段基础，再比较单段与双段路径、路径延迟可用、等待恰好为零及多段累计。数据量和带宽同时缩放不应改变结果；反向搬运使用显式反向路径，不从调入记录推测回写。
+The tests first check the single-leg basis, then compare the single-leg and two-leg paths, a path that becomes available late, a wait that is exactly zero, and accumulation over multiple legs. Scaling the data volume and bandwidth together should not change the result; a reverse transfer uses an explicit reverse path and does not infer write-back from a transfer-in record.
 
-| TODO / 函数 | 待实现的机制 | 必须满足的约束 | 测试证据 |
+| TODO / Function | Mechanism to implement | Constraint that must hold | Test evidence |
 | --- | --- | --- | --- |
-| TODO 1：确定当前段起点<br>`estimate_offload_path` | 生成`leg_start_ms` | 数据到达与路径可用两个条件均满足 | 前一段尚未结束、后一段延迟可用、第一段延迟 |
-| TODO 2：沿路径传递就绪时刻<br>`estimate_offload_path` | 生成`leg_end_ms` | 每段从自己的起点累计耗时；最后结束才算数据就绪 | 双段602 ms、三段累计、逐段首尾时刻 |
-| TODO 3：计算消费者剩余等待<br>`estimate_offload_path` | 生成`exposed_ms` | 从最终就绪时刻扣除同一个计算窗口，等待非负 | 窗口两侧与相等边界、延迟路径、避免逐段重复扣减 |
+| TODO 1: Determine the start of the current leg<br>`estimate_offload_path` | Produce `leg_start_ms` | Both the data-arrival and path-availability conditions are met | The previous leg has not finished, the next leg becomes available late, the first leg is delayed |
+| TODO 2: Propagate the ready time along the path<br>`estimate_offload_path` | Produce `leg_end_ms` | Each leg accumulates duration from its own start; the data is ready only when the last leg ends | Two legs at 602 ms, three-leg accumulation, per-leg start and end times |
+| TODO 3: Compute the consumer's remaining wait<br>`estimate_offload_path` | Produce `exposed_ms` | Deduct the same compute window from the final ready time, and keep the wait non-negative | Both sides of the window and the equality boundary, a delayed path, avoid per-leg repeated deduction |
 
 
 ```python
@@ -88,7 +88,7 @@ from numbers import Real
 
 ```python
 def offload_transfer_estimate(size_mb, effective_bandwidth_gbps, setup_ms, compute_window_ms):
-    """估算一次单向传输及理想剩余等待，使用十进制 MB、GB/s、ms。"""
+    """Estimate one one-way transfer and the ideal remaining wait, using decimal MB, GB/s, and ms."""
     values = (size_mb, effective_bandwidth_gbps, setup_ms, compute_window_ms)
     try:
         valid = all(not isinstance(value, bool) and isinstance(value, Real)
@@ -106,13 +106,13 @@ def offload_transfer_estimate(size_mb, effective_bandwidth_gbps, setup_ms, compu
 
 
 def estimate_offload_path(segments, compute_window_ms):
-    """推导同一份数据沿串行路径的就绪时刻和消费者等待，全部时间单位为ms。
+    """Derive the ready time and consumer wait of the same copy of data along a serial path; all times are in ms.
 
-    segments按数据流排序，每项包含source、target、size_mb、
-    effective_bandwidth_gbps、setup_ms及可选available_ms。
-    available_ms是该段最早可开始搬运的绝对时刻，起点均为本次计算开始的0。
-    同一份数据不改变表示，各段传输量相同；完整搬完才进入下一段。
-    不模拟分块流水或资源争用，不从调入自动推断回写。
+    segments are ordered by the data flow, and each item contains source, target, size_mb,
+    effective_bandwidth_gbps, setup_ms, and an optional available_ms.
+    available_ms is the absolute time at which the leg may first start moving data, and every origin is 0 at the start of this computation.
+    The same copy of data does not change representation, and every leg transfers the same volume; the next leg starts only after the transfer completes.
+    Does not simulate block-wise pipelining or resource contention, and does not automatically infer write-back from a transfer-in.
     """
     try:
         valid_window = (not isinstance(compute_window_ms, bool)
@@ -160,13 +160,13 @@ def estimate_offload_path(segments, compute_window_ms):
     transfer_ms = 0
     timeline = []
     for source, target, available_ms, leg_duration_ms in normalized:
-        # TODO 1：同时满足数据已到达和当前路径已可用。
-        # leg_start_ms = ???  # 使用cursor_ms与available_ms；两者从同一时间原点计。
+        # TODO 1: Satisfy both that the data has arrived and that the current path is available.
+        # leg_start_ms = ???  # Use cursor_ms and available_ms; both are measured from the same time origin.
         leg_start_ms = None
         if leg_start_ms is None:
             raise NotImplementedError("请完成 TODO 1：leg_start_ms")
-        # TODO 2：完成这一段，才能把同一份数据交给下一段。
-        # leg_end_ms = ???  # 使用leg_start_ms与leg_duration_ms，不让两段完整搬运并行。
+        # TODO 2: Complete this leg before handing the same copy of data to the next leg.
+        # leg_end_ms = ???  # Use leg_start_ms and leg_duration_ms; do not let the two full transfers run in parallel.
         leg_end_ms = None
         if leg_end_ms is None:
             raise NotImplementedError("请完成 TODO 2：leg_end_ms")
@@ -177,8 +177,8 @@ def estimate_offload_path(segments, compute_window_ms):
         cursor_ms = leg_end_ms
         transfer_ms += leg_duration_ms
 
-    # TODO 3：消费者在compute_window_ms结束时需要最终数据。
-    # exposed_ms = ???  # 使用最终cursor_ms和compute_window_ms；整个窗口只扣一次。
+    # TODO 3: The consumer needs the final data when compute_window_ms ends.
+    # exposed_ms = ???  # Use the final cursor_ms and compute_window_ms; deduct the whole window only once.
     exposed_ms = None
     if exposed_ms is None:
         raise NotImplementedError("请完成 TODO 3：exposed_ms")
@@ -187,11 +187,11 @@ def estimate_offload_path(segments, compute_window_ms):
 
 ```
 
-## 测试
+## Tests
 
 ```python
 def test_offload_transfer_estimate():
-    """检查单位、隐藏窗口、零请求数据、缩放及非法输入。"""
+    """Check units, hidden windows, zero-request data, scaling, and invalid inputs."""
     cases = [(1000, 10, 1, 20, 101, 81), (1000, 10, 1, 120, 101, 0),
              (1000, 10, 1, 101, 101, 0), (1000, 10, 1, 0, 101, 101),
              (0, 10, 1, 0, 1, 1), (0, 10, 0, 0, 0, 0),
@@ -228,7 +228,7 @@ def test_offload_transfer_estimate():
 
 
 def test_offload_path_timeline():
-    """核对串行数据依赖、路径可用时刻和只扣一次的消费者窗口。"""
+    """Check the serial data dependency, the path availability times, and the consumer window deducted only once."""
     def leg(source, target, bandwidth, size=1000, setup=1, available=0):
         return {"source": source, "target": target, "size_mb": size,
                 "effective_bandwidth_gbps": bandwidth,
@@ -306,14 +306,14 @@ test_offload_path_timeline()
 
 🛑 **STOP HERE** 🛑
 
-先完成题目区，再查看参考实现。
-## 参考代码与解析
+Complete the problem section first, then look at the reference implementation.
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 ```python
 def offload_transfer_estimate(size_mb, effective_bandwidth_gbps, setup_ms, compute_window_ms):
-    """估算一次单向传输及理想剩余等待，使用十进制 MB、GB/s、ms。"""
+    """Estimate one one-way transfer and the ideal remaining wait, using decimal MB, GB/s, and ms."""
     values = (size_mb, effective_bandwidth_gbps, setup_ms, compute_window_ms)
     try:
         valid = all(not isinstance(value, bool) and isinstance(value, Real)
@@ -331,13 +331,13 @@ def offload_transfer_estimate(size_mb, effective_bandwidth_gbps, setup_ms, compu
 
 
 def estimate_offload_path(segments, compute_window_ms):
-    """推导同一份数据沿串行路径的就绪时刻和消费者等待，全部时间单位为ms。
+    """Derive the ready time and consumer wait of the same copy of data along a serial path; all times are in ms.
 
-    segments按数据流排序，每项包含source、target、size_mb、
-    effective_bandwidth_gbps、setup_ms及可选available_ms。
-    available_ms是该段最早可开始搬运的绝对时刻，起点均为本次计算开始的0。
-    同一份数据不改变表示，各段传输量相同；完整搬完才进入下一段。
-    不模拟分块流水或资源争用，不从调入自动推断回写。
+    segments are ordered by the data flow, and each item contains source, target, size_mb,
+    effective_bandwidth_gbps, setup_ms, and an optional available_ms.
+    available_ms is the absolute time at which the leg may first start moving data, and every origin is 0 at the start of this computation.
+    The same copy of data does not change representation, and every leg transfers the same volume; the next leg starts only after the transfer completes.
+    Does not simulate block-wise pipelining or resource contention, and does not automatically infer write-back from a transfer-in.
     """
     try:
         valid_window = (not isinstance(compute_window_ms, bool)
@@ -385,13 +385,13 @@ def estimate_offload_path(segments, compute_window_ms):
     transfer_ms = 0
     timeline = []
     for source, target, available_ms, leg_duration_ms in normalized:
-        # TODO 1：同时满足数据已到达和当前路径已可用。
-        # leg_start_ms = ???  # 使用cursor_ms与available_ms；两者从同一时间原点计。
+        # TODO 1: Satisfy both that the data has arrived and that the current path is available.
+        # leg_start_ms = ???  # Use cursor_ms and available_ms; both are measured from the same time origin.
         leg_start_ms = max(cursor_ms, available_ms)
         if leg_start_ms is None:
             raise NotImplementedError("请完成 TODO 1：leg_start_ms")
-        # TODO 2：完成这一段，才能把同一份数据交给下一段。
-        # leg_end_ms = ???  # 使用leg_start_ms与leg_duration_ms，不让两段完整搬运并行。
+        # TODO 2: Complete this leg before handing the same copy of data to the next leg.
+        # leg_end_ms = ???  # Use leg_start_ms and leg_duration_ms; do not let the two full transfers run in parallel.
         leg_end_ms = leg_start_ms + leg_duration_ms
         if leg_end_ms is None:
             raise NotImplementedError("请完成 TODO 2：leg_end_ms")
@@ -402,8 +402,8 @@ def estimate_offload_path(segments, compute_window_ms):
         cursor_ms = leg_end_ms
         transfer_ms += leg_duration_ms
 
-    # TODO 3：消费者在compute_window_ms结束时需要最终数据。
-    # exposed_ms = ???  # 使用最终cursor_ms和compute_window_ms；整个窗口只扣一次。
+    # TODO 3: The consumer needs the final data when compute_window_ms ends.
+    # exposed_ms = ???  # Use the final cursor_ms and compute_window_ms; deduct the whole window only once.
     exposed_ms = max(0, cursor_ms - compute_window_ms)
     if exposed_ms is None:
         raise NotImplementedError("请完成 TODO 3：exposed_ms")
@@ -412,56 +412,56 @@ def estimate_offload_path(segments, compute_window_ms):
 
 ```
 
-### 解析
+### Analysis
 
-#### TODO 1：开始搬运需要两个条件同时满足
+#### TODO 1: Starting a transfer requires two conditions at the same time
 
-- 当前段开始时，既要有上一段送达的数据，也要有可用路径，因此起点取数据就绪与路径可用时刻中较晚者；两者使用同一时间原点。
-- 双段默认路径的第二段在501 ms开始；将该段可用时刻推迟到600 ms后，起点应随之变化。第一段延迟用例还检查起点没有被写死为零。
+- When the current leg starts, it needs both the data delivered by the previous leg and an available path, so the start point is the later of the data-ready time and the path-available time; both use the same time origin.
+- In the default two-leg path, the second leg starts at 501 ms; after delaying that leg's available time to 600 ms, the start point should change accordingly. The first-leg delay case also checks that the start point has not been hard-coded to zero.
 
-#### TODO 2：每段从自己的起点累加耗时
+#### TODO 2: Each leg accumulates duration from its own start
 
-- 当前起点加本段耗时得到结束时刻，再交给下一段；同一份完整数据的两次搬运不能直接取最长段或同时起步。
-- 501 ms与101 ms串行相接为602 ms；三段累计及逐段起止断言能发现漏算或错误并行。这些时间由给定数据量、有效带宽和可用时刻推导而来。
+- The current start plus this leg's duration gives the end time, which is then handed to the next leg; two transfers of the same complete copy of data cannot simply take the longest leg or start at the same time.
+- 501 ms and 101 ms connected serially make 602 ms; the three-leg accumulation and the per-leg start and end assertions can reveal missed accounting or incorrect parallelism. These times are derived from the given data volume, effective bandwidth, and available times.
 
-#### TODO 3：计算窗口只抵消一次最终等待
+#### TODO 3: The compute window offsets the final wait only once
 
-- 消费者在同一个计算窗口结束时需要最终数据，因此只从最终就绪时刻扣一次窗口，再将剩余等待截在零。
-- 602 ms配20 ms窗口应剩582 ms，逐段各扣一次会错成562 ms；相等和更长窗口用例检查零等待边界，路径延迟后则仍需计入新增等待。
+- The consumer needs the final data when the same compute window ends, so the window is deducted only once from the final ready time, and the remaining wait is clamped at zero.
+- 602 ms with a 20 ms window should leave 582 ms; deducting once per leg would incorrectly give 562 ms; the equal and longer window cases check the zero-wait boundary, and after a path delay the added wait must still be counted.
 
 
 <a id="gpu-offload-experiment"></a>
 
-## Step 5：减少驻留需要支付多少往返代价（可选）
+## Step 5: How much round-trip cost does reducing residency require? (optional)
 
-### 5.1 环境与固定工作负载
+### 5.1 Environment and fixed workload
 
-使用本页CUDA PyTorch环境与已注册的仓库运行时，不加载模型或下载数据。每次从0.25初始化FP32状态，每步原地加0.125；一条路径将状态留在GPU，另一条在相同更新后写回预分配锁页CPU缓冲、释放设备引用，再调回GPU供下一步使用。两条路径各自预热，并逐轮交换先后顺序。
+Use this page's CUDA PyTorch environment and the registered repository runtime; do not load models or download data. Each time, the FP32 state is initialized to 0.25 and incremented in place by 0.125 per step; one path keeps the state on the GPU, while the other, after the same update, writes it back to a preallocated pinned CPU buffer, releases the device reference, and then transfers it back to the GPU for the next step. Both paths are warmed up separately, and their order is swapped from round to round.
 
-比较4、32 MiB两档：记录中间已分配量、窗口峰值、主机缓冲与双向字节，并用主机墙钟测每步完整完成时间。循环按阶段同步，无独立计算窗口，不测重叠或NVMe；初始化、锁页分配与正确性比较在窗口外，调回分配、传输、同步和状态采样在窗口内。
+Compare the 4 and 32 MiB tiers: record the intermediate allocated amount, the window peak, the host buffer, and the bidirectional bytes, and measure the full per-step completion time with the host wall clock. The loop synchronizes by stage, has no independent compute window, and does not measure overlap or NVMe; initialization, pinned allocation, and the correctness comparison are outside the window, while the transfer-back allocation, transfer, synchronization, and state sampling are inside the window.
 
 
 ```python
-RUN_MODE = "read"  # read读取已有记录；plan只显示计划；measure执行并保存。
-RUN_LABEL = "rtx5070ti_offload_path_20261111_v1"  # 复现测量时换唯一标签，不覆盖登记结果。
-RESULT_PATH = f"benchmarks/results/offload_path_{RUN_LABEL}.json"  # 根目录结果，不写入Part04子目录。
-PAYLOAD_MIB = (4, 32)  # 每档一个FP32状态，最多3档，每档1–64 MiB。
-ITERATIONS = 10  # 每轮每条路径的更新／使用次数，上限30。
-WARMUP = 2  # 每档每条路径单独预热的步数，上限5。
-REPEATS = 6  # 偶数轮AB/BA配对，范围4–10，全部样本保留。
+RUN_MODE = "read"  # read reads an existing record; plan only shows the plan; measure executes and saves.
+RUN_LABEL = "rtx5070ti_offload_path_20261111_v1"  # Use a unique label when reproducing the measurement; do not overwrite registered results.
+RESULT_PATH = f"benchmarks/results/offload_path_{RUN_LABEL}.json"  # Root-level results; do not write into the Part04 subdirectory.
+PAYLOAD_MIB = (4, 32)  # One FP32 state per tier, at most 3 tiers, each 1–64 MiB.
+ITERATIONS = 10  # Number of updates/uses per path per round; the upper limit is 30.
+WARMUP = 2  # Warmup steps for each path in each tier separately; the upper limit is 5.
+REPEATS = 6  # Even number of AB/BA paired rounds in the range 4–10; all samples are kept.
 
 ```
 
-### 5.2 执行并保存结果
+### 5.2 Execute and save the results
 
-先保存Notebook，再显式选择measure。执行器在新的Python子进程加载本页保存的实验函数，避免当前Kernel的张量引用混入驻留统计；环境不足时明确跳过且不保存，运行异常直接失败。已有结果在启动GPU前拒绝覆盖。
+Save the notebook first, then explicitly select measure. The executor loads this page's saved experiment function in a new Python subprocess, so that tensor references from the current kernel do not mix into the residency statistics; if the environment is insufficient it skips explicitly and saves nothing, and a runtime exception fails directly. Existing results are refused for overwrite before the GPU starts.
 
-每条路径从相同输入重新开始，先预热再测量；写回完成后才释放，调回完成后才进入下一次更新。中间状态逐步记录，峰值在全量正确性比较前读取；每次循环结束都核对所有元素的累计值。
+Each path restarts from the same input, warms up, and then measures; the write-back releases only after it completes, and the transfer back enters the next update only after it completes. Intermediate state is recorded step by step, the peak is read before the full correctness comparison, and the accumulated value of every element is checked at the end of each loop.
 
 
 ```python
 def measure_offload_paths(payload_mib, iterations, warmup, repeats):
-    """在独立进程比较相同FP32更新的驻留路径与同步CPU往返路径。"""
+    """Compare the residency path and the synchronous CPU round-trip path for the same FP32 update in an independent process."""
     import gc
     import platform
     import sys
@@ -481,7 +481,7 @@ def measure_offload_paths(payload_mib, iterations, warmup, repeats):
         return {"status": "skipped", "reason": "cuda_unavailable"}
     device = torch.device("cuda:0")
     torch.cuda.set_device(device)
-    # 预热上下文；不把初始化算进候选路径。
+    # Warm up the context; do not count initialization in the candidate path.
     probe = torch.ones(1, device=device)
     probe.add_(0.125)
     torch.cuda.synchronize(device)
@@ -499,7 +499,7 @@ def measure_offload_paths(payload_mib, iterations, warmup, repeats):
                "device_total_bytes": total_bytes}
 
     def run_path(name, size_mib, steps):
-        """固定输入与原地更新；在同一完成边界测完整串行循环。"""
+        """Fixed input and in-place update; measure the complete serial loop at the same completion boundary."""
         x = host = None
         try:
             torch.cuda.synchronize(device)
@@ -509,7 +509,7 @@ def measure_offload_paths(payload_mib, iterations, warmup, repeats):
             elements = size_mib * 1024**2 // 4
             x = torch.full((elements,), 0.25, dtype=torch.float32, device=device)
             if name == "cpu_roundtrip":
-                # 锁页缓冲预分配，不在每次往返中重复锁页。
+                # Preallocate the pinned buffer; do not pin again on every round trip.
                 host = torch.empty(elements, dtype=torch.float32, pin_memory=True)
             torch.cuda.synchronize(device)
             setup_ms = (time.perf_counter() - setup_start) * 1000
@@ -522,7 +522,7 @@ def measure_offload_paths(payload_mib, iterations, warmup, repeats):
                 active = torch.cuda.memory_allocated(device) - baseline
                 if name == "cpu_roundtrip":
                     host.copy_(x, non_blocking=False)
-                    # 阻塞回写完成后删除最后设备引用；不在计时内empty_cache。
+                    # Delete the last device reference after the blocking write-back completes; do not empty_cache inside the timing.
                     x = None
                 released = torch.cuda.memory_allocated(device) - baseline
                 reserved = torch.cuda.memory_reserved(device)
@@ -538,7 +538,7 @@ def measure_offload_paths(payload_mib, iterations, warmup, repeats):
             completion_ms = (time.perf_counter() - started) * 1000 / steps
             peak = torch.cuda.max_memory_allocated(device) - baseline
             peak_reserved = torch.cuda.max_memory_reserved(device)
-            # 全量数值核对在计时与峰值采样之后，避免临时比较张量污染峰值。
+            # The full numerical check runs after timing and peak sampling, to avoid temporary comparison tensors polluting the peak.
             expected = 0.25 + steps * 0.125
             correct = bool(torch.all(x == expected).item())
             if not correct:
@@ -591,7 +591,7 @@ def measure_offload_paths(payload_mib, iterations, warmup, repeats):
 
 ```python
 def run_offload_experiment(mode, label, relative_path, payload_mib, iterations, warmup, repeats):
-    """计划不调用GPU；实测在新子进程执行，成功后独占保存。"""
+    """The plan does not call the GPU; the measurement runs in a new subprocess and saves exclusively after success."""
     import hashlib
     import json
     import re
@@ -615,7 +615,7 @@ def run_offload_experiment(mode, label, relative_path, payload_mib, iterations, 
     notebook = json.loads((root / "04_CUDA_and_System_Optimization/17_Heterogeneous_Training_CPU_Offload_NVMe_Offload.ipynb").read_text(encoding="utf-8"))
 
     def saved_source(cell_id):
-        """按固定单元身份加载本页已保存定义，不执行题目或递归启动器。"""
+        """Load the definitions already saved on this page by fixed cell identity; do not execute the problem or recursively start the launcher."""
         cells = [cell for cell in notebook["cells"] if cell.get("id") == cell_id]
         if len(cells) != 1:
             raise ValueError("缺少唯一实验定义，请先保存Notebook")
@@ -666,14 +666,14 @@ else:
 
 ```
 
-### 5.3 读取与核对结果
+### 5.3 Read and check the results
 
-配置已有标签、路径并选择read后，只需运行本小节，无需执行5.2。读取函数按记录本身的配置核对所有档位、配对顺序、状态与双向字节，再从原始时间重算比值；先展示环境和协议，再列出全部轮次及各路径中位数。
+After configuring the existing label and path and selecting read, run only this subsection; there is no need to execute 5.2. The read function checks all tiers, the pairing order, the state, and the bidirectional bytes against the record's own configuration, then recomputes the ratio from the raw times; it first shows the environment and protocol, then lists all rounds and the median of each path.
 
 
 ```python
 def offload_record_path(relative_path):
-    """仅解析仓库根benchmarks/results中的JSON，不创建目录。"""
+    """Only resolve a JSON under the repository root's benchmarks/results; do not create directories."""
     from pathlib import Path
     from tools.project_runtime import resolve_project_root
 
@@ -687,11 +687,11 @@ def offload_record_path(relative_path):
 
 
 def validate_offload_record(record):
-    """按原始轮次重算传输量、驻留量和时间比，不预设必须加速。"""
+    """Recompute the transferred volume, residency, and time ratios from the raw rounds; do not presuppose that a speedup must exist."""
     import math
 
     def require(condition, message):
-        """记录缺损或语义不一致时明确拒绝。"""
+        """Reject explicitly when the record is incomplete or semantically inconsistent."""
         if not condition:
             raise ValueError(message)
 
@@ -770,7 +770,7 @@ def validate_offload_record(record):
 
 
 def read_offload_record(relative_path, label):
-    """从配置路径独立读取，无需运行5.2或导入GPU框架。"""
+    """Read independently from the configured path, without running 5.2 or importing the GPU framework."""
     import json
 
     _, path = offload_record_path(relative_path)
@@ -781,7 +781,7 @@ def read_offload_record(relative_path, label):
 
 
 def display_offload_record(record):
-    """先显示协议，再展示全部配对与按路径重算的中位数。"""
+    """Show the protocol first, then display all pairs and the median recomputed per path."""
     from statistics import median
 
     if record["status"] != "measured":
@@ -826,26 +826,26 @@ else:
 
 ```
 
-### 5.4 解释结果与适用条件
+### 5.4 Interpret the results and applicable conditions
 
-先核对两条路径的正确性和双向流量，再比较中间allocated与峰值：写回后释放设备张量减少两次使用之间的驻留，但调回仍需容纳同样大小的状态。reserved记录分配器管理的空间，释放张量不要求它立即下降，口径见[PyTorch内存管理](https://docs.pytorch.org/docs/2.11/notes/cuda.html#memory-management)。
+First check the correctness and bidirectional traffic of both paths, then compare the intermediate allocated value and the peak: after write-back, releasing the device tensor reduces residency between two uses, but the transfer back still needs to hold a state of the same size. The reserved value records the space managed by the allocator; releasing a tensor does not require it to drop immediately; for the definition, see [PyTorch memory management](https://docs.pytorch.org/docs/2.11/notes/cuda.html#memory-management).
 
-时间比为每轮“往返／驻留”，大于1表示往返较慢；先逐轮求比，再取中位数，不能用两列中位耗时直接替代。这里按阶段同步，主机缓冲预分配在计时外，调回分配、传输、同步和状态采样在计时内；[PyTorch传输说明](https://docs.pytorch.org/tutorials/intermediate/pinmem_nonblock.html)中的同步条件也是解释边界，不能仅由non_blocking推断重叠。
+The time ratio is "round trip / resident" per round; a value greater than 1 means the round trip is slower. Compute the ratio round by round first, then take the median; the two columns' median times cannot directly replace it. Here stages are synchronized, the host buffer is preallocated outside the timing, and the transfer-back allocation, transfer, synchronization, and state sampling are inside the timing; the synchronization conditions in the [PyTorch transfer notes](https://docs.pytorch.org/tutorials/intermediate/pinmem_nonblock.html) are also an interpretation boundary—overlap cannot be inferred from non_blocking alone.
 
-2026-11-11在RTX 5070 Ti Laptop、PyTorch 2.11.0+cu128、native分配器上，两档全部配对通过全量累计值与状态检查。每条路径每轮10步，各预热2步，6轮AB/BA；[完整记录](../../benchmarks/results/offload_path_rtx5070ti_offload_path_20261111_v1.json)保留全部轮次和逐步样本。4 MiB的配对时间比中位数为3.387，32 MiB为20.676；小循环受同步、采样及主机波动影响，不将这两个比值外推为纯链路性能。
+On 2026-11-11, with an RTX 5070 Ti Laptop, PyTorch 2.11.0+cu128, and the native allocator, all pairs in both tiers passed the full accumulated-value and state checks. Each path ran 10 steps per round, with 2 warmup steps each, over 6 AB/BA rounds; the [full record](../../benchmarks/results/offload_path_rtx5070ti_offload_path_20261111_v1.json) keeps all rounds and per-step samples. The median paired time ratio is 3.387 for 4 MiB and 20.676 for 32 MiB; the small loop is affected by synchronization, sampling, and host jitter, so these two ratios are not extrapolated as pure link performance.
 
-本次往返减少的是中间驻留，不是窗口峰值，代价包括主机缓冲和每步双向传输。没有独立计算可隐藏搬运，因此本例不能评价CPU更新、NVMe、重叠或完整训练容量收益；这些问题需要相应负载另行验证。
+The round trip reduces intermediate residency, not the window peak; the cost includes the host buffer and the bidirectional transfer per step. There is no independent computation to hide the transfer, so this example cannot evaluate CPU updates, NVMe, overlap, or the capacity benefit of full training; those questions require separate validation with the corresponding workload.
 
-| 状态大小／路径 | 完整时间中位数（ms/步） | 中间allocated（MiB） | 窗口峰值增量（MiB） | 主机缓冲（MiB） | 双向传输（MiB/步） |
+| State size / path | Full-time median (ms/step) | Intermediate allocated (MiB) | Window peak increment (MiB) | Host buffer (MiB) | Bidirectional transfer (MiB/step) |
 | --- | --- | --- | --- | --- | --- |
-| 4 MiB／GPU驻留 | 0.257571 | 4 | 4 | 0 | 0 |
-| 4 MiB／CPU往返 | 0.871606 | 0 | 4 | 4 | 8 |
-| 32 MiB／GPU驻留 | 0.251985 | 32 | 32 | 0 | 0 |
-| 32 MiB／CPU往返 | 5.101446 | 0 | 32 | 32 | 64 |
+| 4 MiB / GPU resident | 0.257571 | 4 | 4 | 0 | 0 |
+| 4 MiB / CPU round trip | 0.871606 | 0 | 4 | 4 | 8 |
+| 32 MiB / GPU resident | 0.251985 | 32 | 32 | 0 | 0 |
+| 32 MiB / CPU round trip | 5.101446 | 0 | 32 | 32 | 64 |
 
-## 相关阅读
+## Related Reading
 
-要判断窗口是否真正可用，继续核对数据依赖与缓冲寿命，再比较总完成时间。
+To judge whether the window is truly usable, continue by checking the data dependency and buffer lifetime, then compare the total completion time.
 
-- [10 Stream 与主机传输](./10_PyTorch_CUDA_Streams_and_Transfer.md)：传输就绪、消费与复用事件。
-- [15 通信与计算重叠](./15_Communication_Computation_Overlap_Advanced_Scheduling.md)：交叠、暴露等待与阶段争用。
+- [10 Streams and Host Transfer](./10_PyTorch_CUDA_Streams_and_Transfer.md): transfer readiness, consumption, and reuse events.
+- [15 Communication-Computation Overlap](./15_Communication_Computation_Overlap_Advanced_Scheduling.md): overlap, exposed wait, and stage contention.

@@ -1,6 +1,6 @@
 # 11. CUDA Graph and JIT Compile | CUDA Graph 与 JIT 编译
 
-**难度：** 进阶 | **环境：** [CPU 主线，GPU 可选](#runtime-environment) | **标签：** `CUDA Graph`、`JIT`、`提交开销` | **目标人群：** 掌握异步提交与 Stream 依赖
+**Difficulty:** Advanced | **Environment:** [CPU mainline, GPU optional](#runtime-environment) | **Tags:** `CUDA Graph`, `JIT`, `submission overhead` | **Audience:** learners who understand asynchronous submission and Stream dependencies
 
 > 🚀 **云端运行环境**
 >
@@ -10,56 +10,56 @@
 > [![Open In Studio](https://img.shields.io/badge/Open%20In-ModelScope-blueviolet?logo=alibabacloud)](https://modelscope.cn/my/mynotebook) *(国内推荐：魔搭社区免费实例)*
 
 
-## 本节导读
+## Section Guide
 
-一轮计算包含许多短操作时，即使设备计算很快，CPU 仍需反复提交同一组任务。CUDA Graph 将已捕获的操作序列重复执行，减少逐次提交；编译融合则可能改变操作数量与中间读写。先用时间模型筛查候选，再在固定缓冲区中更新输入、核对重放结果，最后比较准备成本与稳态耗时。
+When one round of computation contains many short operations, the CPU still has to submit the same set of tasks repeatedly even if device computation is fast. CUDA Graph re-executes a captured sequence of operations to reduce per-submission overhead; compilation fusion may change the number of operations and intermediate reads and writes. Start by screening candidates with a time model, then update inputs in fixed buffers, verify replay results, and finally compare preparation cost with steady-state time.
 
 <a id="runtime-environment"></a>
 
-## 运行环境
+## Runtime Environment
 
-- **CPU 练习：** 使用 [BASE-CPU](../guide.md#base-cpu)，完成候选筛查和边界测试。
-- **GPU 核对与测量：** 复用已有 CUDA PyTorch 环境，例如 [PERF-CUDA-MECHANISM](../topic_discussion/performance_analysis/quickstart.md#perf-cuda-mechanism-quickstart)；已有 `llm_algo_cnb_gpu` 也可按[算子环境检查](../topic_discussion/operator_optimization/quickstart.md#triton-environment)进入。使用 PyTorch Runtime，无需编译 CUDA C++ 扩展。独立 GPU 单元由 `--mode benchmark` 执行，普通题目／答案测试只运行 CPU。
+- **CPU exercise:** Use [BASE-CPU](../guide.md#base-cpu) to complete candidate screening and boundary tests.
+- **GPU verification and measurement:** Reuse an existing CUDA PyTorch environment, for example [PERF-CUDA-MECHANISM](../topic_discussion/performance_analysis/quickstart.md#perf-cuda-mechanism-quickstart); an existing `llm_algo_cnb_gpu` can also be entered via the [operator environment check](../topic_discussion/operator_optimization/quickstart.md#triton-environment). Use the PyTorch Runtime, and no CUDA C++ extension needs to be compiled. Standalone GPU units are executed by `--mode benchmark`, while ordinary problem/answer tests run on CPU only.
 
-## 前置阅读
+## Prerequisite Reading
 
-先看 [10. PyTorch CUDA Streams and Transfer](./10_PyTorch_CUDA_Streams_and_Transfer.md) 中任务提交和 Stream 依赖，再判断重复执行同一工作流时能否使用 Graph。
-## Step 1：逐次提交与重放怎样执行同一组操作
+First look at task submission and Stream dependencies in [10. PyTorch CUDA Streams and Transfer](./10_PyTorch_CUDA_Streams_and_Transfer.md), then decide whether a Graph can be used when the same workflow is executed repeatedly.
+## Step 1: How do per-submission execution and replay perform the same set of operations?
 
-设固定工作流依次执行加法、乘法和归约。普通执行每轮由主机逐项提交，设备按依赖执行；主机可以在设备忙碌时继续提交，因此两边时间可能重叠。操作很短、主机尚未提交后继任务时，设备也可能出现等待。
+Suppose a fixed workflow executes addition, multiplication, and a reduction in sequence. Ordinary execution has the host submit each item every round, and the device executes according to dependencies; the host can keep submitting while the device is busy, so the two sides' times may overlap. When operations are very short and the host has not yet submitted a successor task, the device may also wait.
 
-CUDA Graph 先捕获这组操作及其依赖，再重复提交整个图。下图只比较稳态的提交方式，方块宽度不代表测量时长。设备仍完成同一组计算；节省多少工作流完成时间，取决于逐次提交原本有多少暴露在关键路径上。
+CUDA Graph first captures this set of operations and their dependencies, then resubmits the entire graph. The figure below compares only the steady-state submission method, and block widths do not represent measured duration. The device still performs the same set of computations; how much workflow completion time is saved depends on how much of the per-submission cost was originally exposed on the critical path.
 
-![逐操作提交与整图重放保留相同设备依赖](../public/04_CUDA_and_System_Optimization/cuda_graph_submission_replay.svg)
-## Step 2：区分代码编译、图捕获与重复执行
+![Per-operation submission and whole-graph replay preserve the same device dependencies](../public/04_CUDA_and_System_Optimization/cuda_graph_submission_replay.svg)
+## Step 2: Distinguish code compilation, graph capture, and repeated execution
 
-代码编译改变操作如何实现，图捕获记录一组操作及其依赖，重放则重复提交这组已捕获的任务。它们可以组合，某些编译后端也会使用 Graph；比较普通提交与显式 Graph 时，先保持工作流和操作实现相同，才容易解释提交方式的影响。
+Code compilation changes how operations are implemented, graph capture records a set of operations and their dependencies, and replay resubmits this set of captured tasks. They can be combined, and some compilation backends also use Graphs; when comparing ordinary submission with an explicit Graph, first keep the workflow and operation implementation identical, so that the effect of the submission method is easy to explain.
 
-准备成本需要与执行次数一起看。用一组构造值说明：普通路径每轮 1 ms，Graph 稳态每轮 0.8 ms，额外准备 20 ms，重复 100 次时两者同为 100 ms；超过 100 次才开始抵消准备成本。这解释了短任务与长驻服务为何可能选择不同路径，下面按机制列出各自要计入的准备工作。
+Preparation cost must be considered together with the number of executions. Using a set of constructed values: the ordinary path takes 1 ms per round, the Graph steady state takes 0.8 ms per round, with an extra 20 ms of preparation, and after 100 repeats the two are both 100 ms; only beyond 100 does it begin to offset the preparation cost. This explains why short tasks and long-running services may choose different paths; below, the mechanisms are listed together with the preparatory work each must account for.
 
-| 机制 | 改变什么 | 单独计入的准备成本 |
+| Mechanism | What it changes | Preparation cost accounted for separately |
 | --- | --- | --- |
-| Triton JIT | 将内核源码与配置编译成设备代码 | 首次编译与相应缓存 |
-| PyTorch 编译优化 | 可能融合算子、改变中间读写或选择执行实现 | 编译、专门化与重新编译 |
-| CUDA Graph 重放 | 按捕获的依赖重复执行，减少逐项提交 | 预热、捕获与图实例化 |
+| Triton JIT | Compiles kernel source and configuration into device code | First compilation and the corresponding cache |
+| PyTorch compilation optimization | May fuse operators, change intermediate reads and writes, or select an execution implementation | Compilation, specialization, and recompilation |
+| CUDA Graph replay | Repeats execution according to captured dependencies, reducing per-item submission | Warmup, capture, and graph instantiation |
 
-## Step 3：保持地址与依赖，更新缓冲区中的内容
+## Step 3: Keep addresses and dependencies, update the contents of buffers
 
-捕获记录操作使用的地址和执行依赖。固定处理 4096 个元素时，可在原输入缓冲区中写入新数值，再重放并读取原输出；若只是把 Python 变量指向另一块内存，图仍读取旧地址。输入、输出与临时缓冲区在重放期间都需保持有效，更新输入必须先于本轮读取。批次换成另一种形状时，可能需要匹配另一张图、补齐到已有分桶或回退普通路径；补齐增加无效计算，多张图占用资源，重新捕获也有准备成本。
+Capture records the addresses and execution dependencies used by the operations. When processing a fixed 4096 elements, new values can be written into the original input buffer, then replayed and the original output read; if a Python variable is merely pointed at another block of memory, the graph still reads the old address. Input, output, and temporary buffers must all remain valid during replay, and input updates must precede the current round's reads. When the batch changes to another shape, it may be necessary to match another graph, pad to an existing bucket, or fall back to the ordinary path; padding adds invalid computation, multiple graphs consume resources, and recapture also has a preparation cost.
 
-比较时还要保留相同计时边界。CPU 提交与 GPU 工作可能重叠，不能直接把两者相加当成端到端时间；CPU 练习因此采用无重叠的串行估算，只产生待测候选。GPU 测量在同一工作流的同步边界之间使用主机墙钟计时，将捕获准备与稳态分开；CUDA Event 可辅助观察设备区间，但单凭设备时间不能确认主机提交成本降低。
+Comparisons must also preserve the same timing boundary. CPU submission and GPU work may overlap, and the two cannot simply be added together as end-to-end time; the CPU exercise therefore uses a non-overlapping serial estimate that only produces candidates to be measured. GPU measurement uses host wall-clock timing between synchronization boundaries of the same workflow, separating capture preparation from the steady state; CUDA Events can help observe device intervals, but device time alone cannot confirm that host submission cost has decreased.
 
 
-![更新原静态地址的内容与仅重新绑定变量的对照](../public/04_CUDA_and_System_Optimization/graph_static_address_input_update.svg)
-## Step 4：实现提交占比与重放候选筛查
+![Updating the contents of the original static addresses versus merely rebinding variables](../public/04_CUDA_and_System_Optimization/graph_static_address_input_update.svg)
+## Step 4: Implement submission-share and replay-candidate screening
 
-给定串行估算中的主机提交时间、设备工作时间，以及是否重复执行和缓冲区是否稳定，补全三个局部判断。默认阈值 20% 只用于本题筛查，不预测加速倍数。
+Given the host submission time and device work time in the serial estimate, plus whether execution repeats and whether the buffers are stable, complete the three local judgments. The default threshold of 20% is used only for screening in this exercise and does not predict the speedup factor.
 
-| TODO / 函数 | 待实现的机制 | 必须满足的约束 | 测试证据 |
+| TODO / Function | Mechanism to implement | Constraint that must hold | Test evidence |
 | --- | --- | --- | --- |
-| TODO 1 · `assess_graph_candidate` | 验证时间与阈值 | 时间有限非负、总和有限且为正；阈值在闭区间 [0,1] | 零值、负数、非有限值、溢出和非法阈值 |
-| TODO 2 · `assess_graph_candidate` | 计算串行模型的提交占比 | 保持计算精度，仅在返回时保留六位小数 | 0%、100% 与阈值恰好相等 |
-| TODO 3 · `assess_graph_candidate` | 联合重复性、稳定性与占比给出建议 | 三项条件同时满足才建议实测；阈值比较使用未舍入值 | 不重复、不稳定、低占比和舍入边界 |
+| TODO 1 · `assess_graph_candidate` | Validate times and threshold | Times finite and non-negative, sum finite and positive; threshold in the closed interval [0,1] | Zero values, negative values, non-finite values, overflow, and invalid thresholds |
+| TODO 2 · `assess_graph_candidate` | Compute the submission share in the serial model | Preserve computation precision, retaining six decimal places only on return | 0%, 100%, and exactly the threshold |
+| TODO 3 · `assess_graph_candidate` | Combine repeatability, stability, and share into a recommendation | All three conditions must hold to recommend measurement; threshold comparison uses unrounded values | Non-repeating, unstable, low share, and rounding boundaries |
 
 
 ```python
@@ -75,12 +75,12 @@ from tools.project_runtime import resolve_project_root, save_json_record_once
 
 ```python
 def assess_graph_candidate(cpu_submit_ms, gpu_work_ms, repeated, stable_io, minimum_submission_share=0.2):
-    """用串行时间估算筛选值得实测 Graph 的工作流，不预测性能收益。"""
+    """Screen workflows worth measuring with Graph using a serial-time estimate; does not predict performance gains."""
     # ==========================================
-    # TODO 1：验证时间与阈值
-    # 作用：排除非法时间、非正总和与越界阈值，保证占比有定义。
-    # 注意：分别检查有限性；两个有限时间的和也可能溢出。
-    # valid_inputs = ???  # 时间、总和与阈值是否满足约束
+    # TODO 1: Validate times and threshold
+    # Purpose: exclude invalid times, non-positive totals, and out-of-range thresholds so that the share is defined.
+    # Note: check finiteness separately; the sum of two finite times may also overflow.
+    # valid_inputs = ???  # whether times, total, and threshold satisfy the constraints
     # ==========================================
     valid_inputs = None
     if valid_inputs is None:
@@ -91,19 +91,19 @@ def assess_graph_candidate(cpu_submit_ms, gpu_work_ms, repeated, stable_io, mini
         raise ValueError("repeated 和 stable_io 必须为布尔值")
 
     # ==========================================
-    # TODO 2：计算串行估算中的提交占比
-    # 作用：由 cpu_submit_ms 和 gpu_work_ms 得到未舍入的 share。
-    # share = ???  # 主机提交占串行总时间的比例
+    # TODO 2: Compute the submission share in the serial estimate
+    # Purpose: derive the unrounded share from cpu_submit_ms and gpu_work_ms.
+    # share = ???  # host submission's proportion of the serial total time
     # ==========================================
     share = None
     if share is None:
         raise NotImplementedError("请完成 TODO 2：share")
 
     # ==========================================
-    # TODO 3：联合重放候选条件
-    # 作用：综合 repeated、stable_io 与 share 决定是否值得实测。
-    # 注意：阈值包含等号；使用未舍入的占比作判断。
-    # recommend_graph = ???  # 三项门槛是否同时满足
+    # TODO 3: Combine replay-candidate conditions
+    # Purpose: combine repeated, stable_io, and share to decide whether measurement is worthwhile.
+    # Note: the threshold is inclusive; use the unrounded share for the decision.
+    # recommend_graph = ???  # whether all three gates hold at the same time
     # ==========================================
     recommend_graph = None
     if recommend_graph is None:
@@ -114,11 +114,11 @@ def assess_graph_candidate(cpu_submit_ms, gpu_work_ms, repeated, stable_io, mini
     }
 ```
 
-## 测试
+## Tests
 
 ```python
 def test_graph_candidate_assessment():
-    """三项门槛同时满足才推荐，重复性与稳定性各自都不可缺少。"""
+    """Recommend only when all three gates hold; repeatability and stability are each indispensable."""
     assert assess_graph_candidate(2, 3, True, True) == {
         "submission_share": 0.4, "recommendation": "benchmark_graph",
     }
@@ -127,7 +127,7 @@ def test_graph_candidate_assessment():
 
 
 def test_graph_threshold_boundaries():
-    """阈值包含等号，决策使用原始占比而非六位小数的展示值。"""
+    """The threshold is inclusive; the decision uses the raw share, not the six-decimal display value."""
     assert assess_graph_candidate(2, 8, True, True)["recommendation"] == "benchmark_graph"
     assert assess_graph_candidate(0, 1, True, True)["submission_share"] == 0.0
     assert assess_graph_candidate(1, 0, True, True, 1)["recommendation"] == "benchmark_graph"
@@ -138,7 +138,7 @@ def test_graph_threshold_boundaries():
 
 
 def test_graph_invalid_inputs():
-    """拒绝非有限值、负数、溢出的总和、非法阈值及非布尔门槛。"""
+    """Reject non-finite values, negative numbers, an overflowing total, invalid thresholds, and non-boolean gates."""
     cases = [
         (0, 0, True, True, 0.2), (-1, 2, True, True, 0.2),
         (float("nan"), 1, True, True, 0.2), (1, float("inf"), True, True, 0.2),
@@ -167,19 +167,19 @@ print("PASS: CPU 串行估算、候选门槛及边界测试通过。")
 
 🛑 **STOP HERE** 🛑
 
-先完成题目区，再查看参考实现。
-## 参考代码与解析
+Complete the problem area first, then look at the reference implementation.
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 ```python
 def assess_graph_candidate(cpu_submit_ms, gpu_work_ms, repeated, stable_io, minimum_submission_share=0.2):
-    """用串行时间估算筛选值得实测 Graph 的工作流，不预测性能收益。"""
+    """Screen workflows worth measuring with Graph using a serial-time estimate; does not predict performance gains."""
     # ==========================================
-    # TODO 1：验证时间与阈值
-    # 作用：排除非法时间、非正总和与越界阈值，保证占比有定义。
-    # 注意：分别检查有限性；两个有限时间的和也可能溢出。
-    # valid_inputs = ???  # 时间、总和与阈值是否满足约束
+    # TODO 1: Validate times and threshold
+    # Purpose: exclude invalid times, non-positive totals, and out-of-range thresholds so that the share is defined.
+    # Note: check finiteness separately; the sum of two finite times may also overflow.
+    # valid_inputs = ???  # whether times, total, and threshold satisfy the constraints
     # ==========================================
     valid_inputs = (
         all(
@@ -202,19 +202,19 @@ def assess_graph_candidate(cpu_submit_ms, gpu_work_ms, repeated, stable_io, mini
         raise ValueError("repeated 和 stable_io 必须为布尔值")
 
     # ==========================================
-    # TODO 2：计算串行估算中的提交占比
-    # 作用：由 cpu_submit_ms 和 gpu_work_ms 得到未舍入的 share。
-    # share = ???  # 主机提交占串行总时间的比例
+    # TODO 2: Compute the submission share in the serial estimate
+    # Purpose: derive the unrounded share from cpu_submit_ms and gpu_work_ms.
+    # share = ???  # host submission's proportion of the serial total time
     # ==========================================
     share = cpu_submit_ms / (cpu_submit_ms + gpu_work_ms)
     if share is None:
         raise NotImplementedError("请完成 TODO 2：share")
 
     # ==========================================
-    # TODO 3：联合重放候选条件
-    # 作用：综合 repeated、stable_io 与 share 决定是否值得实测。
-    # 注意：阈值包含等号；使用未舍入的占比作判断。
-    # recommend_graph = ???  # 三项门槛是否同时满足
+    # TODO 3: Combine replay-candidate conditions
+    # Purpose: combine repeated, stable_io, and share to decide whether measurement is worthwhile.
+    # Note: the threshold is inclusive; use the unrounded share for the decision.
+    # recommend_graph = ???  # whether all three gates hold at the same time
     # ==========================================
     recommend_graph = repeated and stable_io and share >= minimum_submission_share
     if recommend_graph is None:
@@ -225,64 +225,64 @@ def assess_graph_candidate(cpu_submit_ms, gpu_work_ms, repeated, stable_io, mini
     }
 ```
 
-### 解析
+### Analysis
 
-#### TODO 1：验证串行时间与阈值
+#### TODO 1: Validate serial times and threshold
 
-- 两个时间可以分别为零，但总和必须有限且为正；阈值位于闭区间[0,1]，重复性与稳定性须为明确布尔值，才能形成有效筛查条件。
-- 非法输入测试既检查零总和，也检查两个有限大数相加溢出；非布尔门槛用例防止整数或字符串被隐式当作有效声明。
+- The two times may each be zero, but the sum must be finite and positive; the threshold lies in the closed interval [0,1], and repeatability and stability must be explicit booleans to form a valid screening condition.
+- The invalid-input tests check both a zero sum and overflow when two finite large numbers are added; the non-boolean gate cases prevent integers or strings from being implicitly treated as a valid declaration.
 
-#### TODO 2：计算未舍入的提交占比
+#### TODO 2: Compute the unrounded submission share
 
-- 提交时间除以串行总时间得到原始占比；零提交和零设备时间分别对应0与1。只在返回展示值时舍入，不用展示精度改变后续判断。
-- 0.19999996显示为0.2，仍应低于默认门槛；该边界用例能发现先舍入、再比较导致的错误推荐。
+- Submission time divided by the serial total time gives the raw share; zero submission and zero device time correspond to 0 and 1 respectively. Round only when returning the display value, and do not let display precision change subsequent judgments.
+- 0.19999996 displays as 0.2 and should still be below the default threshold; this boundary case can reveal an incorrect recommendation caused by rounding before comparison.
 
-#### TODO 3：联合条件形成实测建议
+#### TODO 3: Combine conditions into a measurement recommendation
 
-- 重复执行、缓冲稳定和原始占比达到阈值三项同时成立，才进入Graph配对测量候选；等于阈值也满足条件。
-- 测试分别关闭重复性或稳定性，再检查低占比与恰好到界的输入，确认每个条件都参与判断。结果只是实测建议，不是加速倍数预测。
+- Only when repeated execution, stable buffers, and a raw share reaching the threshold all hold does the workflow become a candidate for paired Graph measurement; equality with the threshold also satisfies the condition.
+- The tests disable repeatability or stability separately, then check low-share and exactly-at-boundary inputs, confirming that every condition participates in the judgment. The result is only a recommendation for measurement, not a speedup prediction.
 
 
-## Step 5：比较普通提交与 Graph 重放的完成时间（可选）
+## Step 5: Compare completion times of ordinary submission and Graph replay (optional)
 
-串行占比只能筛出值得尝试的工作流。这里先让固定缓冲接收不同输入，检查Graph重放是否得到新结果，再比较相同短操作链的普通提交与整图重放，将一次性捕获成本和重复执行节省分开计算。
+The serial share can only screen out workflows worth trying. Here, first let a fixed buffer receive different inputs and check whether Graph replay produces new results, then compare ordinary submission and whole-graph replay of the same short operation chain, accounting separately for the one-time capture cost and the savings from repeated execution.
 
-### 5.1 环境与固定工作负载
+### 5.1 Environment and fixed workload
 
-使用[算子优化Quickstart](../topic_discussion/operator_optimization/quickstart.md#triton-environment)准备环境与仓库运行时，设备与工具链要求沿用本页运行环境；已有记录见[实验资产表](../topic_discussion/operator_optimization/experiment_assets.md)。读取只核对JSON，整页仍需要导入本节所用框架。
+Use the [Operator Optimization Quickstart](../topic_discussion/operator_optimization/quickstart.md#triton-environment) to prepare the environment and repository runtime; device and toolchain requirements follow this page's runtime environment; existing records are in the [experiment asset table](../topic_discussion/operator_optimization/experiment_assets.md). The read only checks the JSON; the whole page still requires importing the frameworks used in this section.
 
-固定FP32短操作链，对每个形状分别捕获；先更换三组输入值并清空输出核对重放，再比较普通提交与Graph。记录捕获及首次重放成本。
+Fix an FP32 short operation chain and capture each shape separately; first replace three sets of input values and clear the output to check replay, then compare ordinary submission with Graph. Record the capture and first-replay cost.
 
-| 配置或协议 | 默认值与含义 | 修改规则 |
+| Configuration or protocol | Default value and meaning | Modification rule |
 | --- | --- | --- |
-| 模式、标签与结果 | read；default；根目录已有记录 | 测量时改为measure，使用唯一标签和新文件名 |
-| 工作负载 | 4096／65536个FP32元素，16步操作链 | 改长度或链长需重新捕获并另存结果 |
-| 重复策略 | 预热、窗口次数与六轮正逆序或AB/BA配对 | 次数在下方集中配置；轮数取正的偶数 |
-| 比较要求 | 数值检查先通过，再解释执行、资源与耗时 | 门槛沿用已给实现，变慢样本同样保留 |
+| Mode, label, and result | read; default; a record already exists at the root | Change to measure for measurement, using a unique label and a new file name |
+| Workload | 4096/65536 FP32 elements, 16-step operation chain | Changing the length or chain length requires recapture and saving results separately |
+| Repetition strategy | Warmup, window count, and six rounds in forward/reverse or AB/BA pairing | Counts are configured together below; the number of rounds must be a positive even number |
+| Comparison requirement | Numerical checks pass first, then execution, resources, and time are interpreted | Thresholds follow the given implementation; slower samples are also retained |
 
 
 ```python
-RUN_MODE = "read"  # 默认read读取已有记录；改为measure才执行设备实验。
-RUN_LABEL = "default"  # 默认default；测量前换为唯一字母数字标签，可含下划线或连字符。
-RESULT_PATH = "benchmarks/results/18_cuda_graph_replay_rtx5070ti_20261110.json"  # 默认已有记录；测量时换新文件名，拒绝覆盖。
-N_ELEMENTS = (4096, 65536)  # 默认两档元素数；每档独立捕获，改变后另存记录。
-CHAIN_STEPS = 16  # 默认16步加法和乘法，改变后工作流随之变化。
-WARMUP = 3  # 默认侧Stream预热3次，不进入稳态窗口。
-ITERATIONS = 50  # 默认每窗口重复50次相同工作流。
-REPEATS = 6  # 默认6轮；使用正的偶数，平衡普通优先与Graph优先。
+RUN_MODE = "read"  # By default read loads an existing record; switch to measure to run the device experiment.
+RUN_LABEL = "default"  # Defaults to default; before measuring, change to a unique alphanumeric label that may contain underscores or hyphens.
+RESULT_PATH = "benchmarks/results/18_cuda_graph_replay_rtx5070ti_20261110.json"  # Defaults to an existing record; use a new file name for measurement, overwriting is refused.
+N_ELEMENTS = (4096, 65536)  # Defaults to two element counts; each is captured independently, and changing them requires saving a separate record.
+CHAIN_STEPS = 16  # Defaults to 16 steps of addition and multiplication; changing it changes the workflow accordingly.
+WARMUP = 3  # Defaults to warming up the side Stream 3 times; does not enter the steady-state window.
+ITERATIONS = 50  # Defaults to repeating the same workflow 50 times per window.
+REPEATS = 6  # Defaults to 6 rounds; use a positive even number to balance ordinary-first and Graph-first.
 
 ```
 
-### 5.2 执行并保存结果
+### 5.2 Execute and save results
 
-固定地址下依次更换三组输入值，清空输出再重放，以检出错误复用旧结果。正确性通过后，在两个固定形状分别比较普通提交与 Graph，顺序逐轮交换。捕获、实例化与首次重放合记为准备时间；预热、分配、输入更新和独立参考计算不进入稳态窗口。同步只放在计时窗口两端，窗口内重复相同工作流。
+Under fixed addresses, replace three sets of input values in turn, clear the output, and replay, to detect incorrect reuse of old results. After correctness passes, compare ordinary submission and Graph at two fixed shapes, swapping the order each round. Capture, instantiation, and first replay together count as preparation time; warmup, allocation, input update, and independent reference computation do not enter the steady-state window. Synchronization is placed only at the two ends of the timing window, and the same workflow repeats within the window.
 
-measure模式检查新标签与输出路径后执行，完成才以独占方式保存；read模式跳过设备执行。数值、编译或计时异常保留为失败，已有结果不会覆盖。
+measure mode checks the new label and output path before executing, and saves exclusively only after completion; read mode skips device execution. Numerical, compilation, or timing exceptions are retained as failures, and existing results are not overwritten.
 
 
 ```python
 def run_graph_replay_benchmark():
-    """先核对更新输入后的重放，再配对测量相同固定工作流的完成时间。"""
+    """First verify replay after updating inputs, then measure completion times of the same fixed workflow in pairs."""
     import json
     import statistics
     import time
@@ -299,7 +299,7 @@ def run_graph_replay_benchmark():
     rows = []
 
     def workload(source, output, temporary):
-        """对静态缓冲执行同一条无分配的算术链。"""
+        """Execute the same allocation-free arithmetic chain on the static buffers."""
         current = source
         for _ in range(CHAIN_STEPS):
             torch.add(current, 0.125, out=temporary)
@@ -307,14 +307,14 @@ def run_graph_replay_benchmark():
             current = output
 
     def reference(source):
-        """独立生成参考值，不使用捕获的输出缓冲。"""
+        """Generate reference values independently, without using the captured output buffer."""
         value = source.clone()
         for _ in range(CHAIN_STEPS):
             value = (value + 0.125) * 0.99
         return value
 
     def completion_ms(callback):
-        """同步边界之间的墙钟耗时，除以相同的执行次数。"""
+        """Wall-clock time between synchronization boundaries, divided by the same execution count."""
         torch.cuda.synchronize(device)
         start = time.perf_counter()
         for _ in range(ITERATIONS):
@@ -349,7 +349,7 @@ def run_graph_replay_benchmark():
             for value in (-0.5, 0.0, 0.75):
                 x.fill_(value)
                 expected = reference(x)
-                y.fill_(float("nan"))  # 没有真正重放时不能误读上一次输出。
+                y.fill_(float("nan"))  # Without a real replay, the previous output must not be misread.
                 graph.replay()
                 torch.cuda.synchronize(device)
                 assert addresses == (x.data_ptr(), y.data_ptr(), temporary.data_ptr())
@@ -392,7 +392,7 @@ def run_graph_replay_benchmark():
                 "decision": "steady_state_candidate" if saving_ms > 0 else "no_steady_state_gain",
                 "pairs": pairs,
             })
-            del graph  # 下一形状重新捕获，缓冲生命周期覆盖全部重放。
+            del graph  # Recapture for the next shape; the buffer lifetime covers all replays.
 
     report = {
         "status": "measured", "evidence_scope": "local_fixed_workflow",
@@ -449,9 +449,9 @@ else:
 
 ```
 
-### 5.3 读取与核对结果
+### 5.3 Read and verify results
 
-运行导入和5.1配置后，可直接运行下面的读取单元，无需执行5.2。它按记录本身的协议核对样本、配对次序和汇总值，随后显示该记录的比较结果。
+After running the imports and the 5.1 configuration, the read cell below can be run directly without executing 5.2. It verifies samples, pairing order, and summary values according to the record's own protocol, then displays the record's comparison results.
 
 
 ```python
@@ -502,23 +502,23 @@ print(json.dumps({"status": "record_checked", "source": RESULT_PATH,
 
 ```
 
-### 5.4 解释结果与适用条件
+### 5.4 Interpret results and applicability conditions
 
-先看每种形状的 `correctness` 与输入更新误差，再读逐轮 `pairs`：延迟加速比使用普通路径耗时除以 Graph 耗时，超过 1 才表示该轮完成时间下降。六轮配对仅用于观察本机局部趋势，不构成稳定性或服务 SLO 证明；无稳态收益也是有效结论。
+First look at `correctness` and the input-update error for each shape, then read the per-round `pairs`: the latency speedup uses the ordinary path's time divided by the Graph time, and only a value above 1 indicates that the round's completion time decreased. The six paired rounds are only for observing local trends on this machine and do not constitute proof of stability or a serving SLO; no steady-state gain is also a valid conclusion.
 
-`estimated_setup_amortization_calls` 用本次捕获及首次重放时间除以稳态每轮节省，仅作已记录准备成本的摊销估算；预热、分配与应用初始化另计，稳态不更快时记为空。实际服务还需加入输入更新、批次形状变化、分桶及排队成本。
+`estimated_setup_amortization_calls` divides this capture and first-replay time by the steady-state per-round savings and is only an amortization estimate of the recorded preparation cost; warmup, allocation, and application initialization are counted separately, and it is recorded as empty when the steady state is not faster. Actual serving must also add input updates, batch shape changes, bucketing, and queueing costs.
 
-在 RTX 5070 Ti Laptop GPU、PyTorch 2.11.0+cu128 上，FP32 短操作链的两种形状均通过更新输入后的重放核对，最大绝对误差为 0。每种形状预热 3 次，每个计时窗口重复 50 次工作流，再交换普通／Graph 的先后顺序测量 6 轮；完整配置与逐轮数据见[登记记录](../../benchmarks/results/18_cuda_graph_replay_rtx5070ti_20261110.json)，来源为2026-11-10提供的终端输出。
+On an RTX 5070 Ti Laptop GPU with PyTorch 2.11.0+cu128, both shapes of the FP32 short operation chain passed the replay check after updating inputs, with a maximum absolute error of 0. Each shape was warmed up 3 times, each timing window repeated the workflow 50 times, and then the order of ordinary/Graph was swapped to measure 6 rounds; the full configuration and per-round data are in the [registry record](../../benchmarks/results/18_cuda_graph_replay_rtx5070ti_20261110.json), sourced from terminal output provided on 2026-11-10.
 
-加速比先在每轮求普通耗时／Graph 耗时，再取中位数，因此不要求等于两列耗时中位数的比值。结果支持这条固定工作流的稳态候选；输入更新未进入计时窗口，约 9 次的摊销也只覆盖已记录的捕获及首次重放成本。完整模型、动态批次或服务请求还需各自复测，不能直接采用表中倍数。
+The speedup is first computed per round as ordinary time / Graph time, then the median is taken, so it is not required to equal the ratio of the two columns' median times. The results support this fixed workflow as a steady-state candidate; input updates do not enter the timing window, and the amortization of about 9 calls also covers only the recorded capture and first-replay cost. Complete models, dynamic batches, or serving requests still need their own re-measurement and cannot directly adopt the multipliers in the table.
 
-| 元素数 | 普通路径中位耗时（ms） | Graph 中位耗时（ms） | 配对加速比中位数 | 捕获及首次重放（ms） | 估算摊销调用数 |
+| Elements | Ordinary path median time (ms) | Graph median time (ms) | Median paired speedup | Capture and first replay (ms) | Estimated amortization calls |
 | --- | --- | --- | --- | --- | --- |
 | 4096 | 0.107727 | 0.026714 | 4.03× | 0.707 | 9 |
 | 65536 | 0.108104 | 0.030793 | 3.51× | 0.650 | 9 |
-## 相关阅读
+## Related Reading
 
-继续比较编译改变的计算路径与 Graph 改变的提交方式，并核对静态缓冲的约束。
+Continue by comparing the computation path changed by compilation with the submission method changed by Graph, and verify the constraints of static buffers.
 
-- [执行融合与分派](../02_PyTorch_Algorithms/INF-EXECUTION-DISPATCH_Inference_Fusion_and_Backend_Dispatch.md)：比较编译准备、稳态与回退。
-- [PyTorch 2.11：CUDA Graph](https://docs.pytorch.org/docs/2.11/notes/cuda.html#cuda-graphs)：捕获约束、静态缓冲与新输入重放。
+- [Execution Fusion and Dispatch](../02_PyTorch_Algorithms/INF-EXECUTION-DISPATCH_Inference_Fusion_and_Backend_Dispatch.md): Compare compilation preparation, steady state, and fallback.
+- [PyTorch 2.11: CUDA Graph](https://docs.pytorch.org/docs/2.11/notes/cuda.html#cuda-graphs): Capture constraints, static buffers, and replay with new inputs.
