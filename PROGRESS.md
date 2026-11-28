@@ -1,8 +1,8 @@
 # PROGRESS.md — English Translation Progress
 
 > **Last updated:** 2026-11-28  
-> **Overall:** 361 / 472 source files translated (76.5%)  
-> **Current focus:** M7 — Topic discussions — `07-0`…`07-07` are complete (94/94). Next: `07-08` (topic: memory_performance_tuning, 1 file)
+> **Overall:** 362 / 472 source files translated (76.7%)  
+> **Current focus:** M7 — Topic discussions — `07-0`…`07-08` are complete (95/95). Next: `07-09` (topic: model_architecture_and_training, 2 files)
 
 This file is the single source of truth for translation status. Update it
 after every file and every batch. Do not delete completed rows.
@@ -29,12 +29,12 @@ after every file and every batch. Do not delete completed rows.
 | M4 | Part 03 — Triton Kernels | 26 | 26 | 0 | 0 | 0 | 100% |
 | M5 | Part 04 — CUDA and System Optimization | 25 | 25 | 0 | 0 | 0 | 100% |
 | M6 | Part 05 — Integrated Projects and Decisions | 13 | 13 | 0 | 0 | 0 | 100% |
-| M7 | Topic discussions | 180 | 94 | 0 | 0 | 86 | 52% |
+| M7 | Topic discussions | 180 | 95 | 0 | 0 | 85 | 53% |
 | M8 | Team study | 6 | 0 | 0 | 0 | 6 | 0% |
 | M9 | Docs-only pages | 14 | 0 | 0 | 0 | 14 | 0% |
 | M10 | Ancillary development and environment docs (optional) | 5 | 0 | 0 | 0 | 5 | 0% |
 | M11 | Regeneration and final QA | 0 | 0 | 0 | 0 | 0 | — |
-| **Total** | | **472** | **361** | **0** | **0** | **111** | **76.5%** |
+| **Total** | | **472** | **362** | **0** | **0** | **110** | **76.7%** |
 
 Update the counts as you go. A file counts as “Translated” only when it
 meets the definition of done in `AGENTS.md` §13. “Reviewed” means a second
@@ -42,11 +42,11 @@ agent checked it and confirmed the same criteria.
 
 ## Current focus
 
-**M4 — Part 03 — is complete (26/26).** **M5 — Part 04 — is complete (25/25).** **M6 — Part 05 — is complete (13/13).** **M7 — Topic discussions — `07-0`…`07-07` are complete (94/94).**
+**M4 — Part 03 — is complete (26/26).** **M5 — Part 04 — is complete (25/25).** **M6 — Part 05 — is complete (13/13).** **M7 — Topic discussions — `07-0`…`07-08` are complete (95/95).**
 
 Next focus:
 
-- Translate **M7 `07-08`** (topic: memory_performance_tuning, 1 file), then continue through `07-09`…`07-15`.
+- Translate **M7 `07-09`** (topic: model_architecture_and_training, 2 files), then continue through `07-10`…`07-15`.
 - Part 05 sub-page `index.md` and notebook mirrors remain deferred to final QA (`SPEC.md` §6.2); only `intro.md` and the two summary pages are synced this phase.
 
 ### M0 dry-run notes
@@ -546,7 +546,7 @@ notes. Append `· reviewed`, `· blocked: reason`, or a short note as needed.
 
 #### 07-08 — Topic: memory_performance_tuning (1 files, 299 CJK)
 
-- [ ] `topic_discussion/memory_performance_tuning/intro.md`
+- [x] `topic_discussion/memory_performance_tuning/intro.md`
 
 #### 07-09 — Topic: model_architecture_and_training (2 files, 4,034 CJK)
 
@@ -735,6 +735,7 @@ notes. Append `· reviewed`, `· blocked: reason`, or a short note as needed.
 | 2026-11-28 | OpenCode | M7 `07-05` (topic: deployment_heterogeneous, 14 prose pages) | 14 | Structure diff vs HEAD (heading levels, table shapes, link/image targets, `<a id>` sets, fences, `---`, line/blank counts, trailing newline), residue scan in sources and mirrors, local-link resolution, mirror check, chapter links, topic sync with `--prune` | 0 CJK in prose and mirrors; `glossary.md` keeps its Chinese primary-term column (70 chars) as a bilingual mapping; H1s `01`–`08` keep numeric prefixes and drop the Chinese half, other pages use natural English titles; standardized the placement term as `device–edge–cloud placement` in the topic pages and the 07-0 overview, changing the 08 H1 to `Device–Edge–Cloud Placement and State Handoff`; all 14 mirrors regenerated with `sync_docs_navigation.py --topic deployment_heterogeneous --prune`, and the one-word 07-0 change was mirrored by re-running the navigation sync and reverting its out-of-scope topic mirrors; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by five parallel subagents and independently re-validated |
 | 2026-11-28 | OpenCode | M7 `07-06` (topic: inference_optimization, 17 prose pages) | 17 | Structure diff vs HEAD (heading levels, table shapes, link/image targets, `<a id>` sets, fences, `---`, line/blank counts, trailing newline), residual-CJK scan in sources and mirrors, math-token comparison, in-page/cross-file anchor resolution, mirror check, chapter links, topic sync with `--prune` | 0 CJK in prose and mirrors except the topic glossary's Chinese primary-term column (169 chars) and preserved Chinese anchors/link fragments (`环境角色`, `环境与实验入口`, `单卡机制验证顺序`, `机制实验注册表`, `项目出口`, `公共结果字段`, `外部服务准备`, `低精度执行分支`, `常见异常`); added two compatibility anchors (`#环境与实验入口`, `#低精度执行分支`) in `experiment_assets.md` so inbound links from `quickstart.md` and `mini_sglang_cache_scheduling.md` keep resolving; standardized `Part02·NN`/`Part05·NN` labels to `Part 01/02/05 · NN`; normalized “accepted prefix length” across `03`/`casebook` and “operating knee” in `experiment_assets`; all heading levels, table shapes, link/image targets, fences, and line counts match the baseline except the two intentional anchors (+4 lines); all 17 mirrors regenerated with `sync_docs_navigation.py --topic inference_optimization --prune`; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by six parallel subagents and independently re-validated; pre-existing missing benchmark JSON targets in `experiment_assets` and the `87_Model_Internal_Parallel_Benchmark.ipynb` target in `08` recorded, not fixed |
 | 2026-11-28 | OpenCode | M7 `07-07` (topic: llm_architecture_evolution, 16 prose pages) | 16 | Structure diff vs HEAD (heading levels, table shapes, link/image targets, `<a id>` sets, fences, line/blank counts, trailing newline), residual-CJK scan in sources and mirrors, math-token comparison, fence-body diff, link resolution, mirror check, chapter links, topic sync with `--prune` | 0 CJK in prose and mirrors except the topic glossary's Chinese primary-term column (155 chars); the only `<a id>` (`arch-cuda-mechanism-quickstart`) is byte-identical and its inbound link resolves; translated the `text` fence (installer stage plan) and the two Chinese comments in bash fences in `quickstart.md` while every command/flag/path stayed byte-identical, and all other fence bodies are unchanged; normalized `Part02·NN`/`Part01·NN`/`Part00·NN` labels to `Part 02 · NN`/`Part 01 · NN`/`Part 00 · NN`; aligned `10`'s shared H2 headings (`Learning Questions`, `Core Mechanism`, `Selection Conditions and Verification Evidence`, `Related Reading`) with chapters `01`–`09`; heading levels, table shapes, link/image targets, fences, and line counts match the baseline exactly; all 16 mirrors regenerated with `sync_docs_navigation.py --topic llm_architecture_evolution --prune`; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by six parallel subagents and independently re-validated; pre-existing link-label drift and absent result JSON paths recorded, not fixed |
+| 2026-11-28 | OpenCode | M7 `07-08` (topic: memory_performance_tuning, 1 migration page) | 1 | Structure diff vs HEAD (H1, table shape, link targets, blank lines, trailing newline), residual-CJK scan in source and mirror, link resolution, mirror check, chapter links, topic sync with `--prune` | 0 CJK in the source and mirror; kept the English half of the bilingual H1 (`Legacy Memory Optimization Route`) and translated the migration notice and five-row routing table; all 7 link targets and the table shape match the baseline; mirror regenerated with `sync_docs_navigation.py --topic memory_performance_tuning --prune`; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated directly by the coordinator (single short prose file, no subagents); committed separately from `07-07` |
 
 ## Roadblocks and quirks
 
@@ -1278,6 +1279,7 @@ Translate it faithfully anyway; do not fix it.
 | `topic_discussion/llm_architecture_evolution/08_representative_models.md` | Refers to “LLaMA-style” and “a given Qwen snapshot” without pinning concrete revisions, while the surrounding text requires a fixed revision | Translated as written; revisions not invented |
 | `topic_discussion/llm_architecture_evolution/10_linear_attention_ssm_and_hybrid.md` | Two comparison tables sit back to back with no lead-in prose before the second | Structure preserved |
 | `topic_discussion/llm_architecture_evolution/*.md` | Embedded SVGs (`overview_map`, `block_overview`, `attention_representation_map`, `deepseek_attention`, `moe_sparsity`, `representative_models_matrix`, etc.) keep Chinese diagram labels | Alt text translated; diagram text out of scope for this phase |
+| `topic_discussion/memory_performance_tuning/intro.md` | The only page in the topic is a Chinese-first bilingual migration notice with no mechanism body; its H1 is `旧显存路线迁移说明 \| Legacy Memory Optimization Route` and the old `01–07`, `walkthrough`, and `casebook` content has been removed upstream | Kept the English H1 half and translated the notice/routing table; historical links are not redirected here |
 
 ## How to update this file
 
