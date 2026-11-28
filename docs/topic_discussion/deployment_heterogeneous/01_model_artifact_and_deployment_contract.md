@@ -1,26 +1,24 @@
-# 01. Model Artifact and Deployment Contract | 模型产物与部署契约
+# 01 Model Artifacts and Deployment Contract
 
-## 问题起点
+Why is "having weight files" not the same as getting a deployable candidate? What actually executes at deployment time is a combination of model version, tokenizer, chat template, model artifact, and runtime configuration. If any one of these is missing, later benchmark tests cannot be reliably reproduced or compared even if the numbers exist.
 
-为什么“有权重文件”不等于得到一个可部署候选？部署时实际被执行的是模型、revision、tokenizer、template、artifact 与 runtime 配置的组合。缺失其中任一项，后续 benchmark 即使有数字也无法可靠复现或比较。
+## How the Candidate Identity Stays Traceable
 
-## 核心机制一：候选身份与输入契约
+![Deployment contract: from model source to observable results](../../public/topic_discussion/deployment_heterogeneous/deployment_contract.svg)
 
-![部署契约：从模型来源到可观测结果](../../public/topic_discussion/deployment_heterogeneous/deployment_contract.svg)
-
-| 契约层 | 应固定的内容 | 常见失配 |
+| Contract layer | What should be fixed | Common mismatch |
 |:---|:---|:---|
-| 模型身份 | 名称、revision、架构、许可和来源 | 同名模型不同 revision，权重或配置已变更 |
-| 输入语义 | tokenizer、chat template、特殊 token、模态处理器 | prompt 看似相同，但实际 token 序列不同 |
-| artifact | 权重格式、量化方式、scale 元数据、校验和 | 文件可见但 backend 无法识别或缺少配套文件 |
-| runtime | engine、版本、dtype、关键配置和启动参数 | 默认配置改变了上下文、缓存或执行路径 |
-| 输出与质量 | 采样参数、停止条件、任务指标和失败规则 | 只比较延迟，没有确认输出是否仍满足目标 |
+| Model identity | Name, revision, architecture, license, and source | Models with the same name but different revisions whose weights or configuration have changed |
+| Input semantics | tokenizer, chat template, special tokens, modality processor | The prompt looks the same, but the actual token sequence differs |
+| Model artifact | Weight format, quantization method, scaling metadata, checksum | The file is visible, but the inference backend cannot recognize it or a companion file is missing |
+| Runtime | Engine, version, data type, key configuration, and launch parameters | The default configuration changes the context, cache, or execution path |
+| Output and quality | Sampling parameters, stop conditions, task metrics, and failure rules | Only latency is compared, without confirming whether the output still meets the target |
 
-部署记录的最小单位不是“模型名”，而是 `model + revision + artifact + tokenizer/template + backend config + workload`。这份组合就是后续比较中的候选身份。
+The smallest unit of a deployment record is not the "model name" but `model + revision + artifact + tokenizer/template + backend config + workload`. This combination is the candidate identity used in later comparisons.
 
-## 核心机制二：manifest 与三道检查门
+## How the Artifact Manifest Links the Three Gates
 
-manifest 不替代模型仓库或日志；它把复测所需的关键引用汇总到一次实验旁边。建议每个候选至少写入：
+The artifact manifest does not replace the model repository or logs; it aggregates the key references needed for re-measurement alongside one experiment. It is recommended to record at least the following for every candidate:
 
 ```text
 artifact_id / model_revision / tokenizer_revision / format / checksum
@@ -28,11 +26,11 @@ backend / backend_version / precision / launch_config
 hardware / runtime / workload_id / quality_protocol
 ```
 
-当加载失败时，也保留同一份 manifest 和错误摘要。失败是兼容性证据，不应被静默丢弃。
+When loading fails, keep the same artifact manifest and an error summary as well. Failure is compatibility evidence and should not be silently discarded.
 
-### 可复用的 artifact manifest
+### A Reusable Artifact Manifest
 
-下面的结构不绑定某个 backend。项目节可以增加各自的专属字段，但不应省略候选身份、输入契约和质量协议。
+The structure below is not tied to a particular inference backend. A project may add its own fields, but it must not omit the candidate identity, input contract, and quality protocol.
 
 ```json
 {
@@ -45,26 +43,26 @@ hardware / runtime / workload_id / quality_protocol
 }
 ```
 
-`candidate_id` 用于把 artifact、启动配置和结果 JSON 串起来；它不是对模型能力的命名。若只修改量化格式、revision 或 template 中任一项，就应生成新的候选身份，避免把不可比较的结果混在一起。
+`candidate_id` is used to link the artifact, the launch configuration, and the result JSON; it is not a name for model capability. If any one of the quantization format, revision, or template is changed, a new candidate identity should be generated so that incomparable results are not mixed together.
 
-### 三道检查门
+### Identity, Loading, and Quality Gates
 
-| 检查门 | 必须确认的事实 | 失败后的正确处理 |
+| Gate | Facts that must be confirmed | Correct handling after a failure |
 |:---|:---|:---|
-| 身份门 | 模型、revision、tokenizer、template 与 artifact 引用完整 | 补 manifest；不要开始性能比较 |
-| 加载门 | 目标 runtime 能识别 artifact 并完成最小请求 | 记录兼容性失败和环境，不填写性能字段 |
-| 质量门 | 固定质量集上的输出满足阈值或人工复核规则 | 标记为 `reject` 或回到量化/训练调整，不用速度收益覆盖质量问题 |
+| Identity gate | Model version, tokenizer, template, and model artifact references are complete | Complete the artifact manifest; do not start the performance comparison |
+| Loading gate | The target runtime can recognize the model artifact and complete a minimal request | Record the compatibility failure and the environment; do not fill in performance fields |
+| Quality gate | Outputs on the fixed quality set meet the threshold or the manual review rule | Mark it as `reject` or return to quantization/training adjustment; do not let a speed gain override a quality problem |
 
-这三道门的顺序很重要：性能 benchmark 是加载门和质量门之后的工作。`82` 适合承载 artifact 与质量 gate；`72`、`83` 承接通过 gate 后的服务比较。
+The order of these three gates matters: the performance comparison must come after the loading gate and the quality gate. [Part 02 · 82 Quantization Artifact Evaluation](../../02_PyTorch_Algorithms/82_Quantization_Artifact_Evaluation_Project.md) carries artifact and quality admission; [Part 02 · 72 Single-GPU Multi-Model Deployment](../../02_PyTorch_Algorithms/72_Multi_Model_Deployment_Comparison.md) and [Part 02 · 83 Quantized Serving Analysis](../../02_PyTorch_Algorithms/83_Quantized_Serving_Profile_Benchmark.md) take over the serving comparison after admission.
 
-![部署候选的身份、加载与质量检查门](../../public/topic_discussion/deployment_heterogeneous/deployment_contract_gates.svg)
+![Identity, loading, and quality gates of a deployment candidate](../../public/topic_discussion/deployment_heterogeneous/deployment_contract_gates.svg)
 
-## 证据与判断
+## Which Evidence May Enter the Performance Comparison
 
-一个 artifact 通过加载门，只说明当前环境可以启动；通过质量门，才具备进入性能比较的资格。任何缺失 revision、template 或质量协议的结果，都应标为“候选身份不完整”，而不是与其他候选比较速度。
+A model artifact passing the loading gate only means that the current environment can start it; only after passing the quality gate does it qualify for the performance comparison. Any result missing the model version, template, or quality protocol should be marked as "candidate identity incomplete" rather than having its speed compared with that of other candidates.
 
-## 项目出口与相关阅读
+## From Artifacts to Backend Validation
 
-量化专题负责解释 format、scale 与误差；后训练专题负责产生 adapter、merged model 或 checkpoint。部署专题检查这些产物是否携带完整身份、能否被目标 runtime 加载，并在同一质量协议下进入比较。
+The quantization topic explains format, scale, and error; the post-training topic produces adapters, merged models, or checkpoints. The deployment topic checks whether these artifacts carry a complete identity, whether the target runtime can load them, and whether they can enter a comparison under the same quality protocol.
 
-下一步阅读 [02 Backend 兼容性与单机执行](./02_backend_compatibility_and_single_node_execution.md)，把静态 artifact 接到实际 runtime。
+Next, read [02 Inference Backend Compatibility and Single-Node Execution](./02_backend_compatibility_and_single_node_execution.md) to connect a static model artifact to an actual runtime.

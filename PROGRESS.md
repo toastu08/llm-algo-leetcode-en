@@ -1,8 +1,8 @@
 # PROGRESS.md — English Translation Progress
 
 > **Last updated:** 2026-11-28  
-> **Overall:** 314 / 472 source files translated (66.5%)  
-> **Current focus:** M7 — Topic discussions — `07-0`…`07-04` are complete (47/47). Next: `07-05` (topic: deployment_heterogeneous, 14 files)
+> **Overall:** 328 / 472 source files translated (69.5%)  
+> **Current focus:** M7 — Topic discussions — `07-0`…`07-05` are complete (61/61). Next: `07-06` (topic: inference_optimization, 17 files)
 
 This file is the single source of truth for translation status. Update it
 after every file and every batch. Do not delete completed rows.
@@ -29,12 +29,12 @@ after every file and every batch. Do not delete completed rows.
 | M4 | Part 03 — Triton Kernels | 26 | 26 | 0 | 0 | 0 | 100% |
 | M5 | Part 04 — CUDA and System Optimization | 25 | 25 | 0 | 0 | 0 | 100% |
 | M6 | Part 05 — Integrated Projects and Decisions | 13 | 13 | 0 | 0 | 0 | 100% |
-| M7 | Topic discussions | 180 | 47 | 0 | 0 | 133 | 26% |
+| M7 | Topic discussions | 180 | 61 | 0 | 0 | 119 | 34% |
 | M8 | Team study | 6 | 0 | 0 | 0 | 6 | 0% |
 | M9 | Docs-only pages | 14 | 0 | 0 | 0 | 14 | 0% |
 | M10 | Ancillary development and environment docs (optional) | 5 | 0 | 0 | 0 | 5 | 0% |
 | M11 | Regeneration and final QA | 0 | 0 | 0 | 0 | 0 | — |
-| **Total** | | **472** | **314** | **0** | **0** | **158** | **66.5%** |
+| **Total** | | **472** | **328** | **0** | **0** | **144** | **69.5%** |
 
 Update the counts as you go. A file counts as “Translated” only when it
 meets the definition of done in `AGENTS.md` §13. “Reviewed” means a second
@@ -42,11 +42,11 @@ agent checked it and confirmed the same criteria.
 
 ## Current focus
 
-**M4 — Part 03 — is complete (26/26).** **M5 — Part 04 — is complete (25/25).** **M6 — Part 05 — is complete (13/13).** **M7 — Topic discussions — `07-0`…`07-04` are complete (47/47).**
+**M4 — Part 03 — is complete (26/26).** **M5 — Part 04 — is complete (25/25).** **M6 — Part 05 — is complete (13/13).** **M7 — Topic discussions — `07-0`…`07-05` are complete (61/61).**
 
 Next focus:
 
-- Translate **M7 `07-05`** (topic: deployment_heterogeneous, 14 files), then continue through `07-06`…`07-15`.
+- Translate **M7 `07-06`** (topic: inference_optimization, 17 files), then continue through `07-07`…`07-15`.
 - Part 05 sub-page `index.md` and notebook mirrors remain deferred to final QA (`SPEC.md` §6.2); only `intro.md` and the two summary pages are synced this phase.
 
 ### M0 dry-run notes
@@ -490,20 +490,20 @@ notes. Append `· reviewed`, `· blocked: reason`, or a short note as needed.
 
 #### 07-05 — Topic: deployment_heterogeneous (14 files, 12,822 CJK)
 
-- [ ] `topic_discussion/deployment_heterogeneous/01_model_artifact_and_deployment_contract.md`
-- [ ] `topic_discussion/deployment_heterogeneous/02_backend_compatibility_and_single_node_execution.md`
-- [ ] `topic_discussion/deployment_heterogeneous/03_device_coordination_and_data_path.md`
-- [ ] `topic_discussion/deployment_heterogeneous/04_multi_device_and_service_tiers.md`
-- [ ] `topic_discussion/deployment_heterogeneous/05_observability_regression_and_release.md`
-- [ ] `topic_discussion/deployment_heterogeneous/06_heterogeneous_selection_and_cost_decision.md`
-- [ ] `topic_discussion/deployment_heterogeneous/07_accelerator_runtime_compatibility.md`
-- [ ] `topic_discussion/deployment_heterogeneous/08_edge_cloud_placement_and_handoff.md`
-- [ ] `topic_discussion/deployment_heterogeneous/casebook.md`
-- [ ] `topic_discussion/deployment_heterogeneous/experiment_assets.md`
-- [ ] `topic_discussion/deployment_heterogeneous/glossary.md`
-- [ ] `topic_discussion/deployment_heterogeneous/intro.md`
-- [ ] `topic_discussion/deployment_heterogeneous/quickstart.md`
-- [ ] `topic_discussion/deployment_heterogeneous/walkthrough.md`
+- [x] `topic_discussion/deployment_heterogeneous/01_model_artifact_and_deployment_contract.md`
+- [x] `topic_discussion/deployment_heterogeneous/02_backend_compatibility_and_single_node_execution.md`
+- [x] `topic_discussion/deployment_heterogeneous/03_device_coordination_and_data_path.md`
+- [x] `topic_discussion/deployment_heterogeneous/04_multi_device_and_service_tiers.md`
+- [x] `topic_discussion/deployment_heterogeneous/05_observability_regression_and_release.md`
+- [x] `topic_discussion/deployment_heterogeneous/06_heterogeneous_selection_and_cost_decision.md`
+- [x] `topic_discussion/deployment_heterogeneous/07_accelerator_runtime_compatibility.md`
+- [x] `topic_discussion/deployment_heterogeneous/08_edge_cloud_placement_and_handoff.md`
+- [x] `topic_discussion/deployment_heterogeneous/casebook.md`
+- [x] `topic_discussion/deployment_heterogeneous/experiment_assets.md`
+- [x] `topic_discussion/deployment_heterogeneous/glossary.md`
+- [x] `topic_discussion/deployment_heterogeneous/intro.md`
+- [x] `topic_discussion/deployment_heterogeneous/quickstart.md`
+- [x] `topic_discussion/deployment_heterogeneous/walkthrough.md`
 
 #### 07-06 — Topic: inference_optimization (17 files, 35,435 CJK)
 
@@ -732,6 +732,7 @@ notes. Append `· reviewed`, `· blocked: reason`, or a short note as needed.
 | 2026-11-28 | OpenCode | M7 `07-02` (topic: backpropagation_training_mechanism, 13 prose pages) | 13 | Structure diff vs HEAD (heading levels, table shapes, link/image targets, `<a id>` sets, fences, `---`, line/blank counts, trailing newline), residue scan in sources and mirrors, math-token comparison, local-link/anchor resolution, mirror check, chapter links, topic sync with `--prune` | 0 CJK in prose, mirrors, and fenced-code comments/commands; `glossary.md` intentionally keeps its Chinese primary-term column (108 chars) as a bilingual mapping; both `quickstart.md` anchors (`#train-cpu-quickstart`, `#train-cuda-mechanism-quickstart`) are byte-identical and inbound links from Part 02 still resolve; notebook H1s `01`–`06` keep their numbers and drop the Chinese half; all table shapes, headings, links, and line counts match baseline except two benign inline-math order swaps in 02 (`$\bar x$`/`$\bar y$`) and 03 (`$i$`/`$k$`) caused by English clause order, with identical formulas and meaning; all 13 mirrors regenerated with `sync_docs_navigation.py --topic backpropagation_training_mechanism --prune`; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by five parallel subagents and independently re-validated |
 | 2026-11-28 | OpenCode | M7 `07-03` (topic: communication_parallelism, 13 prose pages) | 13 | Structure diff vs HEAD (heading levels, table shapes, link/image targets, `<a id>` sets, fences, `---`, line/blank counts, trailing newline), residue scan in sources and mirrors, math-token comparison, local-link/anchor resolution, mirror check, chapter links, topic sync with `--prune` | 0 CJK in prose, mirrors, and fenced blocks; `glossary.md` keeps its Chinese primary-term column (129 chars) as a bilingual mapping; both `quickstart.md` anchors (`#par-cpu-quickstart`, `#par-cuda-mechanism-quickstart`) are byte-identical and Part 04/operator-topic inbound links still resolve; H1s `01`–`07` keep their numbers and drop the Chinese half; all 13 mirrors regenerated with `sync_docs_navigation.py --topic communication_parallelism --prune`; the only broken links are the pre-existing `87_Model_Internal_Parallel_Benchmark.ipynb` targets in 04/07/intro (already recorded for notebook 2_9); `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by five parallel subagents and independently re-validated |
 | 2026-11-28 | OpenCode | M7 `07-04` (topic: data_engineering, 12 prose pages) | 12 | Structure diff vs HEAD (heading levels, table shapes, link/image targets, `<a id>` sets, fences, `---`, line/blank counts, trailing newline), residue scan in sources and mirrors, local-link resolution, mirror check, chapter links, topic sync with `--prune` | 0 CJK in prose and mirrors; `glossary.md` keeps its Chinese term column (50 chars) as a bilingual mapping; H1s `00`–`06` keep their numeric prefixes, while casebook/assets/glossary/intro/walkthrough use natural English titles; all 12 mirrors regenerated with `sync_docs_navigation.py --topic data_engineering --prune`; the regenerated `casebook.md` mirror replaced the older Chinese-mirror drift; all table shapes, links, and line counts match baseline; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by four parallel subagents and independently re-validated |
+| 2026-11-28 | OpenCode | M7 `07-05` (topic: deployment_heterogeneous, 14 prose pages) | 14 | Structure diff vs HEAD (heading levels, table shapes, link/image targets, `<a id>` sets, fences, `---`, line/blank counts, trailing newline), residue scan in sources and mirrors, local-link resolution, mirror check, chapter links, topic sync with `--prune` | 0 CJK in prose and mirrors; `glossary.md` keeps its Chinese primary-term column (70 chars) as a bilingual mapping; H1s `01`–`08` keep numeric prefixes and drop the Chinese half, other pages use natural English titles; standardized the placement term as `device–edge–cloud placement` in the topic pages and the 07-0 overview, changing the 08 H1 to `Device–Edge–Cloud Placement and State Handoff`; all 14 mirrors regenerated with `sync_docs_navigation.py --topic deployment_heterogeneous --prune`, and the one-word 07-0 change was mirrored by re-running the navigation sync and reverting its out-of-scope topic mirrors; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by five parallel subagents and independently re-validated |
 
 ## Roadblocks and quirks
 
@@ -1027,6 +1028,12 @@ Add new terms discovered during translation. Later, merge them into
 | 消费者清单 | consumer manifest | `topic_discussion/data_engineering` | Registered consumers and the fields they require from a dataset |
 | 主机—设备搬运 | host–device transfer | `topic_discussion/data_engineering` | Data movement between host memory and device memory |
 | 数据配方 | data recipe | `topic_discussion/data_engineering/03` | Source/length/difficulty composition proposed for ablation |
+| 容量余量 | capacity headroom | `topic_discussion/deployment_heterogeneous` | Spare capacity available before a service misses its target |
+| 能力门 | capability gate | `topic_discussion/deployment_heterogeneous` | Required device/backend capability that a candidate must pass before measurement |
+| 兼容性矩阵 | compatibility matrix | `topic_discussion/deployment_heterogeneous` | Backend, device, and precision paths checked per candidate |
+| 路径回退 | path fallback | `topic_discussion/deployment_heterogeneous` | Alternate execution path taken when the preferred kernel or backend is unavailable |
+| 放置层 | placement layer | `topic_discussion/deployment_heterogeneous` | Device, edge, or cloud tier where an object or stage runs |
+| 上行输入 | input uplink | `topic_discussion/deployment_heterogeneous` | Path that carries input data from the edge toward the serving tier |
 
 ## Content issues
 
@@ -1197,6 +1204,9 @@ Translate it faithfully anyway; do not fix it.
 | `topic_discussion/data_engineering/intro.md`, `00`–`05` | Link labels are shorter than the target notebook titles and inconsistent across pages: Part 00 · 04 appears as “Configuration and Data Entry” here and “Configuration and I/O” in the agent topic; Part 02 · 32 appears as “SFT Data Admission” while its H1 is “SFT Dataset Contract and Leakage Audit” | Labels translated as written; targets unchanged |
 | `topic_discussion/data_engineering/05_post_training_data_interfaces.md` | Two different link labels point to the same evaluation/adoption target; “fake learning” has no standard English term | Translated as written; “Fake Learning” kept in quotes |
 | `topic_discussion/data_engineering/experiment_assets.md` | “GPU 训练结果也不能反向证明解析和去污染正确” reads awkwardly as a reverse-proof claim | Translated literally rather than smoothed |
+| `topic_discussion/deployment_heterogeneous/03_device_coordination_and_data_path.md` | The first table has four columns but its separator row contains only three cells | Preserved byte-identically; renderer may show a missing divider |
+| `topic_discussion/deployment_heterogeneous/05_observability_regression_and_release.md` | The “From paired regression to release validation” section forwards readers to 06 selection/cost rather than release validation | Heading/body mismatch preserved |
+| `topic_discussion/deployment_heterogeneous/01`–`02`, `casebook.md` | Link labels abbreviate target notebooks differently from their English H1s (e.g. “Single-Card Deployment Comparison” vs “Multi-Model Deployment Comparison”, “Quantized Artifact Admission” vs “Quantization Artifact Evaluation Project”) | Labels translated as written; targets unchanged |
 
 ## How to update this file
 

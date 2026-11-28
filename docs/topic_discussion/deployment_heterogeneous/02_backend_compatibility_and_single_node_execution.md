@@ -1,61 +1,59 @@
-# 02. Backend Compatibility and Single-Node Execution | Backend 兼容性与单机执行
+# 02 Inference Backend Compatibility and Single-Node Execution
 
-## 问题起点
+The same model may be loaded by multiple inference backends, but it does not necessarily take the same cache, batching, quantized compute kernel, or sampling path. The starting point of a backend comparison is not a ranking but confirming whether the candidate identity, input contract, and workload are truly equivalent.
 
-同一模型可能能被多个 backend 加载，却不一定走相同的缓存、批处理、量化 kernel 或采样路径。backend 比较的起点不是排名，而是确认候选身份、输入契约和 workload 是否真的等价。
+![Execution path from the model framework to the serving runtime](../../public/topic_discussion/deployment_heterogeneous/framework_runtime_path.svg)
 
-![从模型框架到 Serving runtime 的执行路径](../../public/topic_discussion/deployment_heterogeneous/framework_runtime_path.svg)
+## What the Different Execution Stacks Answer Respectively
 
-## 核心机制一：模型框架与 Serving runtime 的角色
+`Transformers` is an important entry point for models, configurations, tokenizer / processor, and the generic `generate` interface. It is suitable for reading the model contract, validating inputs and outputs, establishing a quality baseline, and completing a lightweight CPU / GPU smoke test; it does not by itself represent continuous batching, a paged cache, or a production-grade scheduling policy.
 
-`Transformers` 是模型、配置、tokenizer / processor 与通用 `generate` 接口的重要入口。它适合读取模型契约、验证输入输出、建立质量 baseline，以及完成轻量的 CPU / GPU smoke；它本身不代表连续批处理、分页缓存或生产级调度策略。
-
-| 使用场景 | 优先使用的层 | 典型职责 | 仍需补的证据 |
+| Usage scenario | Layer to prefer | Typical responsibility | Evidence still needed |
 |:---|:---|:---|:---|
-| 模型与输入正确性 | PyTorch / Transformers | config、权重、tokenizer、processor、generate、质量 baseline | backend 是否接受相同 artifact / 输入契约 |
-| 训练与适配 | PEFT / Accelerate / TRL | adapter、训练编排、偏好或 RL 训练 | 合并或导出后的 artifact 是否可部署 |
-| 推理服务 | vLLM / SGLang / TensorRT-LLM 等 runtime | cache、batch、调度、流式接口、服务配置 | 同 workload 下的延迟、吞吐、峰值资源和质量 |
-| 量化产物 | bitsandbytes、GPTQ / AWQ 工具链、格式工具 | 生成、加载或描述低比特 artifact | 实际 backend 的 kernel、显存与任务质量 |
-| 多卡运行 | torch.distributed / NCCL / DeepSpeed / FSDP | 分片、通信、训练或执行并行 | 实际拓扑下的通信暴露、扩展效率和服务尾延迟 |
+| Model and input correctness | PyTorch / Transformers | config, weights, tokenizer, processor, generate, quality baseline | Whether the backend accepts the same artifact / input contract |
+| Training and adaptation | PEFT / Accelerate / TRL | adapter, training orchestration, preference or RL training | Whether the merged or exported artifact is deployable |
+| Inference serving | vLLM / SGLang / TensorRT-LLM and other runtimes | cache, batch, scheduling, streaming interface, serving configuration | Latency, throughput, peak resources, and quality under the same workload |
+| Quantized artifacts | bitsandbytes, GPTQ / AWQ toolchains, format tools | Generate, load, or describe low-bit artifacts | The actual backend's kernel, memory, and task quality |
+| Multi-GPU execution | torch.distributed / NCCL / DeepSpeed / FSDP | sharding, communication, training or execution parallelism | Communication exposure, scaling efficiency, and serving tail latency under the actual topology |
 
-“Transformers 能跑”只说明候选已通过一部分模型与请求契约检查。每一层都可能拒绝上一层的候选：模型架构、量化 metadata、processor、runtime 版本或设备能力都可能构成不兼容原因。
+"Transformers can run" only means that the candidate has passed some of the model and request contract checks. Each layer may reject the previous layer's candidate: the model architecture, quantization metadata, processor, runtime version, or device capability can all be reasons for incompatibility.
 
-## 核心机制二：加载、请求与执行兼容
+## How Loading, Request, and Execution Compatibility Are Layered
 
-| 兼容层次 | 要回答的问题 | 最小证据 | 仍不能说明什么 |
+| Compatibility level | Question to answer | Minimal evidence | What it still cannot show |
 |:---|:---|:---|:---|
-| 加载兼容 | 能否识别模型、artifact 与依赖？ | 启动日志、版本、最小加载结果 | 生成语义或低比特 kernel 是否正确 |
-| 请求兼容 | 同一输入契约能否产生可比较的输出？ | 序列化请求、token 数、停止原因、质量 gate | 性能差异来自 runtime 本身 |
-| 执行兼容 | 是否走了预期 dtype、cache、batch 或量化路径？ | 配置回显、runtime 日志、必要时 trace | 该路径在所有 workload 下都更优 |
+| Loading compatibility | Can the model, artifact, and dependencies be recognized? | Startup logs, versions, minimal loading result | Whether the generation semantics or the low-bit kernel is correct |
+| Request compatibility | Can the same input contract produce comparable outputs? | Serialized request, token count, stop reason, quality gate | That the performance difference comes from the runtime itself |
+| Execution compatibility | Does it take the expected dtype, cache, batch, or quantization path? | Configuration echo, runtime logs, a trace if necessary | That this path is better under all workloads |
 
-![单机对照中的三层兼容性](../../public/topic_discussion/deployment_heterogeneous/backend_compatibility_layers.svg)
+![The three compatibility layers in a single-node comparison](../../public/topic_discussion/deployment_heterogeneous/backend_compatibility_layers.svg)
 
-实际 backend 能力矩阵应使用“已验证 / 未验证 / 不支持”三个状态，而不是仅写支持或不支持；版本变化后应重新验证对应单元格。
+The actual backend capability matrix should use three states, "verified / unverified / unsupported", rather than only supported or unsupported; after a version change, the corresponding cell should be verified again.
 
-## 核心机制三：固定 workload 的单机对照
+## How to Perform a Single-Node Comparison on a Fixed Workload
 
-先固定模型 revision、artifact、输入集、最大输出长度、采样参数、并发、warmup 与重复次数，再只替换一个主要变量，例如 backend 或 precision。这样才能判断差异来自候选，而非 workload 漂移。
+First fix the model revision, artifact, input set, maximum output length, sampling parameters, concurrency, warmup, and number of repeats, and then replace only one main variable, such as the backend or precision. Only in this way can you determine that a difference comes from the candidate rather than from workload drift.
 
-## 证据与判断
+## How to Interpret Failures and Differences
 
-| 失败类型 | 先检查 | 下一步 |
+| Failure type | Check first | Next step |
 |:---|:---|:---|
-| 无法加载 | format、依赖版本、量化元数据、架构支持 | 记录为兼容性失败，不虚构性能结果 |
-| 输出不一致 | template、tokenizer、停止条件、采样配置 | 回到共同请求契约复核 |
-| OOM / 容量不足 | 权重、KV、workspace、allocator 与上下文 | 调整候选或进入量化 / 缓存路径 |
-| 延迟波动过大 | warmup、并发、设备争用、请求长度 | 增加重复与 trace，不急于下结论 |
+| Cannot load | format, dependency versions, quantization metadata, architecture support | Record it as a compatibility failure; do not fabricate performance results |
+| Inconsistent output | template, tokenizer, stop conditions, sampling configuration | Go back to the common request contract and re-check |
+| OOM / insufficient capacity | weights, KV, workspace, allocator, and context | Adjust the candidate or move to a quantization / cache path |
+| Excessive latency fluctuation | warmup, concurrency, device contention, request length | Add repeats and traces; do not rush to a conclusion |
 
-## Part 02 入口与相关阅读
+## From a Single-Node Comparison to Project Validation
 
-Part 02 不承担通用库手册；每个 Notebook 只说明当前机制或项目为何使用某个库。后续新增经典库也按“工具层—首次机制/项目入口—额外证据”追加到本表。
+Different tools enter the comparison only when they change the candidate identity, the loading boundary, or the execution path. First confirm whether the tool handles model semantics, training artifacts, quantized artifacts, or inference serving, and then choose the corresponding validation entry point.
 
-| 工具层 | Part 02 入口 | 在该入口中验证什么 | 不应从该入口推断什么 |
+| Tool layer | Part 02 entry point | What to validate at that entry point | What should not be inferred from that entry point |
 |:---|:---|:---|:---|
-| Transformers / PyTorch | [13 SFT 训练循环](../../02_PyTorch_Algorithms/13_SFT_Training_Loop.md)、[15 端到端微调](../../02_PyTorch_Algorithms/15_End_to_End_Fine_Tuning_Experiment.md) | 模型训练、输入格式和 checkpoint 产物 | 生产 Serving 的吞吐或调度能力 |
-| Attention / kernel 机制 | [20 FlashAttention 模拟](../../02_PyTorch_Algorithms/20_FlashAttention_Sim.md) | 注意力路径、SDPA 对照和局部机制 | 某一服务 runtime 的完整执行行为 |
-| vLLM / SGLang | [22 PagedAttention](../../02_PyTorch_Algorithms/22_vLLM_PagedAttention.md)、[34 RadixAttention](../../02_PyTorch_Algorithms/34_SGLang_RadixAttention.md)、[66 推理性能比较](../../02_PyTorch_Algorithms/66_Inference_Performance_Comparison.md) | cache / backend 机制与共同请求指标 | 任意模型、硬件、版本下的通用排名 |
-| 量化与产物 | [25 W8A16](../../02_PyTorch_Algorithms/25_Quantization_W8A16.md)、[40 GPTQ / AWQ](../../02_PyTorch_Algorithms/40_GPTQ_and_AWQ_Weight_Quantization.md)、[41 FP8 运行时](../../02_PyTorch_Algorithms/41_FP8_Runtime_Low_Precision_Paths.md)、[54 KV Cache 量化](../../02_PyTorch_Algorithms/54_KV_Cache_Quantization_Strategies.md)、[82 产物项目](../../02_PyTorch_Algorithms/82_Quantization_Artifact_Evaluation_Project.md) | 表示、误差、产物准入与质量记录 | 低比特计算内核必然更快 |
-| 服务交付 | [67 量化推理部署](../../02_PyTorch_Algorithms/67_Quantized_Inference_and_Deployment.md)、[72 多模型部署](../../02_PyTorch_Algorithms/72_Multi_Model_Deployment_Comparison.md) | backend 实测、失败记录、部署决策 | 多卡、PD 或异构硬件的扩展结论 |
-| 通信与并行 | [47 NCCL Profiling](../../02_PyTorch_Algorithms/47_Communication_Profiling_with_NCCL.md)、[79 分布式并行](../../02_PyTorch_Algorithms/79_Distributed_Parallel_Benchmark.md) | 通信机制、配置与扩展证据 | 单机 backend 的性能结论 |
+| Transformers / PyTorch | [Part 02 · 13 SFT Training Loop](../../02_PyTorch_Algorithms/13_SFT_Training_Loop.md), [Part 02 · 15 End-to-End Fine-Tuning](../../02_PyTorch_Algorithms/15_End_to_End_Fine_Tuning_Experiment.md) | Model training, input format, and checkpoint artifacts | Throughput or scheduling capability of production serving |
+| Attention and compute kernels | [Part 02 · 20 FlashAttention Simulation](../../02_PyTorch_Algorithms/20_FlashAttention_Sim.md) | Attention path, SDPA comparison, and local mechanism | The complete execution behavior of a particular serving runtime |
+| vLLM / SGLang | [Part 02 · 22 PagedAttention](../../02_PyTorch_Algorithms/22_vLLM_PagedAttention.md), [Part 02 · 34 RadixAttention](../../02_PyTorch_Algorithms/34_SGLang_RadixAttention.md), [Part 02 · 66 Inference Performance Comparison](../../02_PyTorch_Algorithms/66_Inference_Performance_Comparison.md) | Cache, backend mechanisms, and common request metrics | A universal ranking under any model, hardware, or version |
+| Quantization and artifacts | [Part 02 · 25 W8A16](../../02_PyTorch_Algorithms/25_Quantization_W8A16.md), [Part 02 · 40 GPTQ / AWQ](../../02_PyTorch_Algorithms/40_GPTQ_and_AWQ_Weight_Quantization.md), [Part 02 · 41 FP8 Runtime](../../02_PyTorch_Algorithms/41_FP8_Runtime_Low_Precision_Paths.md), [Part 02 · 54 KV Cache Quantization](../../02_PyTorch_Algorithms/54_KV_Cache_Quantization_Strategies.md), [Part 02 · 82 Artifact Project](../../02_PyTorch_Algorithms/82_Quantization_Artifact_Evaluation_Project.md) | Representation, error, artifact admission, and quality records | That a low-bit compute kernel is necessarily faster |
+| Serving delivery | [Part 02 · 67 Quantized Inference Deployment](../../02_PyTorch_Algorithms/67_Quantized_Inference_and_Deployment.md), [Part 02 · 72 Multi-Model Deployment](../../02_PyTorch_Algorithms/72_Multi_Model_Deployment_Comparison.md) | Measured backend results, failure records, and deployment decisions | Scaling conclusions for multi-GPU, PD, or heterogeneous hardware |
+| Communication and parallelism | [Part 02 · 47 NCCL Profiling](../../02_PyTorch_Algorithms/47_Communication_Profiling_with_NCCL.md), [Part 02 · 79 Distributed Parallelism](../../02_PyTorch_Algorithms/79_Distributed_Parallel_Benchmark.md) | Communication mechanisms, configuration, and scaling evidence | Performance conclusions for a single-node backend |
 
-`66` 提供浮点 baseline 的指标口径；`67` 与 `83` 处理量化 artifact 和 serving profile；`72` 用单卡多模型 / backend 部署把它们收束为交付比较。下一步阅读 [03 设备协同与数据路径](./03_device_coordination_and_data_path.md)。
+[Part 02 · 66 Inference Performance Comparison](../../02_PyTorch_Algorithms/66_Inference_Performance_Comparison.md) provides the floating-point baseline; [Part 02 · 67 Quantized Deployment](../../02_PyTorch_Algorithms/67_Quantized_Inference_and_Deployment.md) and [Part 02 · 83 Serving Configuration Benchmark](../../02_PyTorch_Algorithms/83_Quantized_Serving_Profile_Benchmark.md) add evidence for quantized artifacts and the serving path; [Part 02 · 72 Single-GPU Deployment Comparison](../../02_PyTorch_Algorithms/72_Multi_Model_Deployment_Comparison.md) then forms the single-node candidate comparison. For moving objects between devices, continue with [03 Device Coordination and Data Path](./03_device_coordination_and_data_path.md).

@@ -1,47 +1,47 @@
-# 08 端—边—云放置与状态交接
+# 08 Device–Edge–Cloud Placement and State Handoff
 
-端、边、云不是三种同义的部署地点。它们在设备能力、网络距离、数据边界、并发池与运维方式上不同。一次推理服务需要分别决定：请求在哪进入，预处理在哪里完成，模型和 KV 状态是否固定驻留，何时跨层交接，以及失败后如何降级。
+Device, edge, and cloud are not three synonymous deployment locations. They differ in device capability, network distance, data boundary, concurrency pool, and operations model. An inference service must decide separately: where the request enters, where preprocessing is completed, whether the model and KV state stay resident, when to hand off across layers, and how to degrade after a failure.
 
-![端、边、云的放置对象与状态交接](../../docs/public/topic_discussion/deployment_heterogeneous/edge_cloud_placement_map.svg)
+![Placement objects and state handoff across device, edge, and cloud](../../docs/public/topic_discussion/deployment_heterogeneous/edge_cloud_placement_map.svg)
 
-| 放置层 | 更适合承担的对象 | 常见约束 | 需要保留的证据 |
+| Placement layer | Objects it is better suited to carry | Common constraints | Evidence to retain |
 |:---|:---|:---|:---|
-| 端 | 轻量预处理、隐私敏感输入、离线或低依赖功能 | 设备资源、模型尺寸、升级频率 | 本地容量、离线质量、fallback 原因 |
-| 边 | 就近接入、协议转换、缓存、局部批处理 | 区域容量、网络抖动、模型同步 | RTT、queue wait、缓存命中、区域负载 |
-| 云 | 大模型执行、跨区域池化、多设备并行与统一评测 | 网络往返、成本、数据治理 | TTFT、P95/P99、吞吐、容量和成本 |
+| Device | Lightweight preprocessing, privacy-sensitive input, offline or low-dependency functions | device resources, model size, upgrade frequency | local capacity, offline quality, fallback reason |
+| Edge | Nearby access, protocol conversion, caching, local batching | regional capacity, network jitter, model synchronization | RTT, queue wait, cache hits, regional load |
+| Cloud | Large-model execution, cross-region pooling, multi-device parallelism, and unified evaluation | network round trips, cost, data governance | TTFT, P95/P99, throughput, capacity, and cost |
 
-## 先放置哪些对象
+## Which objects to place first
 
-放置决策不是先选“端”或“云”，而是先识别对象和约束。模型权重、KV 状态、原始输入和输出流的移动成本不同：权重通常避免按请求搬运，KV handoff 需要显式计入字节和等待，输入与输出则需要同时评估网络延迟、隐私规则和降级方案。
+A placement decision does not start by choosing “device” or “cloud”; it first identifies objects and constraints. Model weights, KV state, raw input, and output streams have different movement costs: weights usually avoid per-request movement, KV handoff must explicitly account for bytes and waiting, and input and output require evaluating network latency, privacy rules, and degradation plans at the same time.
 
-![从对象与约束到放置方案的决策路径](../../docs/public/topic_discussion/deployment_heterogeneous/edge_cloud_placement_decision.svg)
+![Decision path from objects and constraints to a placement plan](../../docs/public/topic_discussion/deployment_heterogeneous/edge_cloud_placement_decision.svg)
 
-| 对象 | 先问的问题 | 合理的默认倾向 |
+| Object | Question to ask first | Reasonable default tendency |
 |:---|:---|:---|
-| 原始输入 | 是否必须在本地处理；上传是否增加不可接受的等待或治理风险？ | 优先在端/边完成必要的过滤与脱敏 |
-| 模型权重 | 是否需要跨请求共享；目标层是否有稳定的容量与 runtime？ | 固定驻留在可提供所需能力的资源池 |
-| KV 状态 | 请求是否会跨层、跨实例或跨阶段继续生成？ | 尽量与 decode 所在池共址；交接时记录 handoff 成本 |
-| 输出流 | 首 token 与持续流式响应对网络和回压是否敏感？ | 保留端到端 TTFT、间隔和断连证据 |
+| Raw input | Must it be processed locally; does uploading add unacceptable waiting or governance risk? | Prefer completing necessary filtering and de-identification on the device/edge |
+| Model weights | Do they need to be shared across requests; does the target layer have stable capacity and runtime? | Keep them resident in the resource pool that can provide the required capabilities |
+| KV state | Will the request continue generating across layers, instances, or stages? | Co-locate with the pool where decode runs whenever possible; record the handoff cost when handing off |
+| Output stream | Are the first token and continuous streaming response sensitive to network and backpressure? | Retain end-to-end TTFT, interval, and disconnection evidence |
 
-## 状态交接怎样形成可测边界
+## How state handoff forms a measurable boundary
 
-跨层交接可能发生在请求进入云端、Prefill 与 Decode 分离、设备池迁移或故障回退时。每次 handoff 都应有发送端、接收端、状态类型、字节数、传输时间、重试和质量/会话一致性记录。没有这些字段，无法判断分层是否改善了体验，还是把等待从一个阶段移动到另一个阶段。
+Cross-layer handoff may occur when a request enters the cloud, when Prefill and Decode are separated, during device-pool migration, or on failure rollback. Each handoff should have records of the sender, receiver, state type, byte count, transfer time, retries, and quality/session consistency. Without these fields, it is impossible to judge whether tiering improved the experience or merely moved the wait from one stage to another.
 
-| 交接类型 | 最少记录字段 | 需要与什么共同判断 |
+| Handoff type | Minimum fields to record | What to judge it together with |
 |:---|:---|:---|
-| 输入上行 | payload bytes、RTT、排队、认证/解析时间 | TTFT、失败率与数据边界 |
-| KV / 会话状态 | state bytes、发送/接收端、handoff time、重试 | TPOT、P95/P99、会话连续性 |
-| 模型或配置切换 | revision、artifact、加载时间、回滚版本 | 输出一致性、容量与发布风险 |
-| 降级 | 触发条件、目标模型/层、质量门槛 | 用户可见质量、成本和恢复动作 |
+| Input uplink | payload bytes, RTT, queueing, authentication/parsing time | TTFT, failure rate, and data boundary |
+| KV / session state | state bytes, sender/receiver, handoff time, retries | TPOT, P95/P99, session continuity |
+| Model or configuration switch | revision, artifact, load time, rollback version | output consistency, capacity, and release risk |
+| Degradation | trigger condition, target model/layer, quality gate | user-visible quality, cost, and recovery action |
 
-## 放置候选需要哪些证据
+## What evidence placement candidates need
 
-端—边—云方案至少与一个“全部在云”或“单层执行”候选在相同请求集合下比较。记录端到端 TTFT、P95/P99、传输/等待、质量、失败和成本；如果引入 KV handoff，还需单独说明状态字节和是否与计算重叠。目标不是让层级越多越好，而是在明确的数据、延迟和容量约束下选择最少必要的交接。
+An edge–device–cloud plan is compared with at least one “all in the cloud” or “single-layer execution” candidate on the same request set. Record end-to-end TTFT, P95/P99, transfer/waiting, quality, failures, and cost; if KV handoff is introduced, also separately state the state bytes and whether they overlap with computation. The goal is not to have as many layers as possible, but to choose the minimum necessary handoff under explicit data, latency, and capacity constraints.
 
-## 从放置方案进入多设备验证
+## From a placement plan to multi-device validation
 
-[04 多设备与服务分层](./04_multi_device_and_service_tiers.md)提供 PD、路由与多实例候选；[Part 02 · 81 分布式推理项目](../../02_PyTorch_Algorithms/81_Distributed_Inference_Project.ipynb)在真实多卡环境中保存通信与扩展证据，最终进入 [Part 05 · 推理服务综合项目](../../05_Integrated_Projects_and_Decisions/01_Inference_Service_Integrated_Project.md)。
+[04 Multi-Device and Service Tiers](./04_multi_device_and_service_tiers.md) provides PD, routing, and multi-instance candidates; [Part 02 · 81 Distributed Inference Project](../../02_PyTorch_Algorithms/81_Distributed_Inference_Project.ipynb) saves communication and scaling evidence in a real multi-GPU environment, and finally enter [Part 05 · Inference Service Integrated Project](../../05_Integrated_Projects_and_Decisions/01_Inference_Service_Integrated_Project.md).
 
-- [OpenTelemetry 语义约定](https://opentelemetry.io/docs/concepts/semantic-conventions/)：为跨层 trace 保留一致的资源与请求属性。
-- [Part 02 · 39 异构 PD 与服务分层](../../02_PyTorch_Algorithms/39_Hetero_PD_and_Serving_Tiers.ipynb)：回补 Prefill / Decode 分离和状态交接机制。
-- [部署问题链](./walkthrough.md)：从 artifact 到端—边—云决策的完整证据顺序。
+- [OpenTelemetry Semantic Conventions](https://opentelemetry.io/docs/concepts/semantic-conventions/): keep consistent resource and request attributes for cross-layer traces.
+- [Part 02 · 39 Heterogeneous PD and Serving Tiers](../../02_PyTorch_Algorithms/39_Hetero_PD_and_Serving_Tiers.ipynb): review the Prefill / Decode separation and state handoff mechanism.
+- [Deployment Question Chain](./walkthrough.md): the complete evidence order from artifact to the edge–device–cloud decision.

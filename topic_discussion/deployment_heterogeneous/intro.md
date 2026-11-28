@@ -1,56 +1,56 @@
-# 部署与异构系统（Deployment and Heterogeneous Systems）
+# Deployment and Heterogeneous Systems
 
-> 专题类型：横向工程专题　主服务目标：把模型产物、推理后端、设备能力和服务约束转化为可复测的部署方案。
+> Topic type: horizontal engineering topic　Primary goal: turn model artifacts, inference backends, device capabilities, and service constraints into a re-testable deployment plan.
 
-模型能够完成一次前向计算，不等于它能在目标设备和服务环境中稳定交付。部署需要依次确认候选身份、加载能力、实际执行路径、状态放置、服务拓扑和回退条件，最后在固定质量门槛与工作负载下比较容量、延迟、吞吐和成本。
+A model completing one forward computation does not mean it can be delivered reliably on the target device and in the target service environment. Deployment must confirm candidate identity, load capability, the actual execution path, state placement, serving topology, and fallback conditions in order, and finally compare capacity, latency, throughput, and cost under a fixed quality gate and workload.
 
-量化、注意力和并行机制为部署提供候选产物与执行约束；本专题把这些输入接到目标运行时和设备上，判断候选能否正确执行，以及应该采用、继续调优还是回退。
+Quantization, attention, and parallelism mechanisms provide candidate artifacts and execution constraints for deployment; this topic connects these inputs to the target runtime and devices, judging whether a candidate can execute correctly, and whether it should be adopted, tuned further, or rolled back.
 
-## 学习路线
+## Learning Path
 
-主线跟踪同一个部署候选：先固定模型与产物身份，再通过加载和设备能力门槛，观察请求与状态的数据路径；单实例不足时才引入多设备或分层服务，最后用回归、成本和回滚证据作出交付决策。连续阅读进入[部署问题链](./walkthrough.md)，已有故障或候选时使用[部署决策手册](./casebook.md)，术语差异查询[专题术语表](./glossary.md)。
+The main line tracks the same deployment candidate: first fix the model and artifact identity, then pass the load and device capability gates and observe the data path of requests and state; only when a single instance is insufficient are multiple devices or tiered serving introduced, and finally a delivery decision is made with regression, cost, and rollback evidence. For continuous reading, go to the [Deployment Question Chain](./walkthrough.md); when you already have a failure or a candidate, use the [Deployment and Heterogeneous Decision Handbook](./casebook.md); to check terminology differences, consult the [topic glossary](./glossary.md).
 
-| Task / 主题 | 本阶段要回答的问题 | 学习入口与验证出口 | 学习顺序 | 主要正文入口 |
+| Task / Topic | Question to answer at this stage | Learning entry and verification exit | Learning order | Main text entry |
 |:---|:---|:---|:---|:---|
-| Task0 · 候选身份与部署契约 | 哪些文件、版本和输入输出条件共同定义一个可追溯的部署候选？ | 核心：[Part 00 · 10 状态与持久化](../../00_Prerequisites/10_PyTorch_State_dict_and_Persistence.ipynb)；项目：[Part 02 · 82 量化产物准入](../../02_PyTorch_Algorithms/82_Quantization_Artifact_Evaluation_Project.ipynb) | 模型来源 → 产物清单与哈希 → 分词器和模板 → 输入输出协议 → 加载前检查 | [01 模型产物与部署契约](./01_model_artifact_and_deployment_contract.md) |
-| Task1 · 推理后端与单机执行 | 同一候选在不同推理后端上为什么具有不同的加载条件和执行路径？ | 核心：[Part 02 · 66 浮点服务基线](../../02_PyTorch_Algorithms/66_Inference_Performance_Comparison.ipynb)；项目：[Part 02 · 72 单卡部署比较](../../02_PyTorch_Algorithms/72_Multi_Model_Deployment_Comparison.ipynb) | 语义参考路径 → 后端加载 → 能力声明 → 实际数据类型与计算内核 → 配对请求 | [02 推理后端兼容性与单机执行](./02_backend_compatibility_and_single_node_execution.md) |
-| Task2 · 设备能力与数据路径 | 目标设备是否支持候选，输入、权重、缓存和输出在哪里搬运、驻留与同步？ | 核心：[Part 01 · 34 异构加速器与运行时约束](../../01_Hardware_Math_and_Systems/34_Heterogeneous_Accelerators_and_Runtime_Constraints.ipynb)；扩展：[性能优化](../performance_optimization/intro.md) | 设备能力门槛 → 运行时和计算内核支持 → 主机—设备路径 → 驻留对象 → 搬运与同步时间 | [03 设备协同与数据路径](./03_device_coordination_and_data_path.md) |
-| Task3 · 多设备与分层服务 | 单实例不满足容量或服务目标时，应该复制、切分、分离阶段还是改变端—边—云放置？ | 核心：[通信与并行](../communication_parallelism/intro.md)、[Part 02 · 39 异构预填充—解码](../../02_PyTorch_Algorithms/39_Hetero_PD_and_Serving_Tiers.ipynb)；项目：[Part 02 · 81 分布式推理](../../02_PyTorch_Algorithms/81_Distributed_Inference_Project.ipynb) | 单实例失败证据 → 状态与请求切分 → 服务层级 → 状态交接 → 降级和恢复 | [04 多设备与服务分层](./04_multi_device_and_service_tiers.md) |
-| Task4 · 可观测性与发布回归 | 怎样证明部署命中了预期路径，并在版本或环境变化后发现质量与性能回归？ | 核心：[性能分析](../performance_analysis/intro.md)；项目：[Part 02 · 83 量化服务配置基准](../../02_PyTorch_Algorithms/83_Quantized_Serving_Profile_Benchmark.ipynb) | 运行身份 → 路径事件与资源记录 → 配对回归 → 失败分类 → 阻断、降级或回滚 | [05 可观测性、回归与发布](./05_observability_regression_and_release.md) |
-| Task5 · 异构候选与成本门槛 | 质量合格的候选是否同时满足容量、服务目标、成本和维护约束？ | 核心：[Part 01 · 33 总拥有成本模型](../../01_Hardware_Math_and_Systems/33_TCO_and_Cost_Model.ipynb)；扩展：[量化与压缩](../quantization_compression/intro.md) | 淘汰不兼容候选 → 固定质量门槛 → 比较有效吞吐与尾延迟 → 估算单位成本 → 检查回退代价 | [06 异构选型与成本决策](./06_heterogeneous_selection_and_cost_decision.md) |
-| Task6 · 部署交付与采用决策 | 哪个候选具备可执行配置、复测证据、降级路径和回滚条件，可以进入交付？ | 项目：[Part 02 · 72 单卡部署比较](../../02_PyTorch_Algorithms/72_Multi_Model_Deployment_Comparison.ipynb)、[Part 02 · 81 分布式推理](../../02_PyTorch_Algorithms/81_Distributed_Inference_Project.ipynb)；出口：[Part 05 · 推理服务综合项目](../../05_Integrated_Projects_and_Decisions/01_Inference_Service_Integrated_Project.md) | 汇总候选身份 → 复核质量与系统证据 → 检查失败和恢复 → 选择采用、调优或拒绝 → 保存交付清单 | [Part 05 · 推理服务综合项目](../../05_Integrated_Projects_and_Decisions/01_Inference_Service_Integrated_Project.md) |
+| Task0 · Candidate identity and deployment contract | Which files, versions, and input/output conditions together define a traceable deployment candidate? | Core: [Part 00 · 10 State and Persistence](../../00_Prerequisites/10_PyTorch_State_dict_and_Persistence.ipynb); Project: [Part 02 · 82 Quantization Artifact Admission](../../02_PyTorch_Algorithms/82_Quantization_Artifact_Evaluation_Project.ipynb) | Model source → artifact manifest and hash → tokenizer and template → input/output protocol → pre-load checks | [01 Model Artifacts and Deployment Contract](./01_model_artifact_and_deployment_contract.md) |
+| Task1 · Inference backend and single-node execution | Why does the same candidate have different load conditions and execution paths on different inference backends? | Core: [Part 02 · 66 Floating-Point Serving Baseline](../../02_PyTorch_Algorithms/66_Inference_Performance_Comparison.ipynb); Project: [Part 02 · 72 Single-Card Deployment Comparison](../../02_PyTorch_Algorithms/72_Multi_Model_Deployment_Comparison.ipynb) | Semantic reference path → backend load → capability declaration → actual data type and compute kernel → paired requests | [02 Inference Backend Compatibility and Single-Node Execution](./02_backend_compatibility_and_single_node_execution.md) |
+| Task2 · Device capability and data path | Does the target device support the candidate, and where are inputs, weights, caches, and outputs moved, resident, and synchronized? | Core: [Part 01 · 34 Heterogeneous Accelerators and Runtime Constraints](../../01_Hardware_Math_and_Systems/34_Heterogeneous_Accelerators_and_Runtime_Constraints.ipynb); Extension: [Performance Optimization](../performance_optimization/intro.md) | Device capability gate → runtime and compute-kernel support → host–device path → resident objects → transfer and synchronization time | [03 Device Coordination and Data Path](./03_device_coordination_and_data_path.md) |
+| Task3 · Multiple devices and tiered serving | When a single instance does not meet capacity or service goals, should it replicate, partition, separate stages, or change the device–edge–cloud placement? | Core: [Communication and Parallelism](../communication_parallelism/intro.md), [Part 02 · 39 Heterogeneous Prefill–Decode](../../02_PyTorch_Algorithms/39_Hetero_PD_and_Serving_Tiers.ipynb); Project: [Part 02 · 81 Distributed Inference](../../02_PyTorch_Algorithms/81_Distributed_Inference_Project.ipynb) | Single-instance failure evidence → state and request partitioning → serving tier → state handoff → degradation and recovery | [04 Multi-Device and Service Tiers](./04_multi_device_and_service_tiers.md) |
+| Task4 · Observability and release regression | How do you prove that a deployment hits the expected path, and detect quality and performance regressions after a version or environment change? | Core: [Performance Analysis](../performance_analysis/intro.md); Project: [Part 02 · 83 Quantized Serving Profile Benchmark](../../02_PyTorch_Algorithms/83_Quantized_Serving_Profile_Benchmark.ipynb) | Run identity → path events and resource records → paired regression → failure classification → block, degrade, or roll back | [05 Observability, Regression, and Release](./05_observability_regression_and_release.md) |
+| Task5 · Heterogeneous candidates and cost gates | Does a quality-qualified candidate also meet capacity, service goals, cost, and maintenance constraints? | Core: [Part 01 · 33 Total Cost of Ownership Model](../../01_Hardware_Math_and_Systems/33_TCO_and_Cost_Model.ipynb); Extension: [Quantization and Compression](../quantization_compression/intro.md) | Eliminate incompatible candidates → fix the quality gate → compare effective throughput and tail latency → estimate unit cost → check rollback cost | [06 Heterogeneous Selection and Cost Decision](./06_heterogeneous_selection_and_cost_decision.md) |
+| Task6 · Deployment delivery and adoption decision | Which candidate has an executable configuration, re-test evidence, a degradation path, and rollback conditions, and can enter delivery? | Project: [Part 02 · 72 Single-Card Deployment Comparison](../../02_PyTorch_Algorithms/72_Multi_Model_Deployment_Comparison.ipynb), [Part 02 · 81 Distributed Inference](../../02_PyTorch_Algorithms/81_Distributed_Inference_Project.ipynb); Exit: [Part 05 · Inference Service Integrated Project](../../05_Integrated_Projects_and_Decisions/01_Inference_Service_Integrated_Project.md) | Summarize candidate identity → review quality and system evidence → check failures and recovery → choose adopt, tune, or reject → save the delivery manifest | [Part 05 · Inference Service Integrated Project](../../05_Integrated_Projects_and_Decisions/01_Inference_Service_Integrated_Project.md) |
 
-![部署与异构学习路线：从模型产物到交付决策](../../docs/public/topic_discussion/deployment_heterogeneous/deployment_heterogeneous_roadmap.svg)
+![Deployment and heterogeneous learning path: from model artifact to delivery decision](../../docs/public/topic_discussion/deployment_heterogeneous/deployment_heterogeneous_roadmap.svg)
 
-![部署与异构知识地图：产物、运行时、设备、服务和证据](../../docs/public/topic_discussion/deployment_heterogeneous/deployment_heterogeneous_knowledge_map.svg)
+![Deployment and heterogeneous knowledge map: artifacts, runtime, devices, serving, and evidence](../../docs/public/topic_discussion/deployment_heterogeneous/deployment_heterogeneous_knowledge_map.svg)
 
-## 扩展与跨专题入口
+## Extension and Cross-Topic Entries
 
-### 按需回补
+### On-Demand Backfill
 
-| 需要理解的对象 | 优先入口 | 本专题使用的内容 |
+| Object to understand | Preferred entry | Content used in this topic |
 |:---|:---|:---|
-| 请求阶段、KV Cache 与服务目标 | [推理优化](../inference_optimization/intro.md) | 固定请求工作负载、服务指标和缓存状态 |
-| 量化对象、产物和低精度路径 | [量化与压缩](../quantization_compression/intro.md) | 判断候选产物是否可加载、是否命中声明路径 |
-| 多卡切分、通信与拓扑 | [通信与并行](../communication_parallelism/intro.md) | 判断多设备候选的状态布局和通信代价 |
-| 执行轨迹、驻留对象与回归 | [性能分析](../performance_analysis/intro.md)与[性能优化](../performance_optimization/intro.md) | 判断时间、容量和代价转移发生在哪里 |
-| 图像、音频和工具调用输入 | [多模态](../multimodal/intro.md)与[智能体基础设施](../agent/intro.md) | 扩展输入协议、质量门槛与失败状态 |
+| Request stages, KV Cache, and service goals | [Inference Optimization](../inference_optimization/intro.md) | Fix the request workload, service metrics, and cache state |
+| Quantized objects, artifacts, and low-precision paths | [Quantization and Compression](../quantization_compression/intro.md) | Judge whether the candidate artifact can load and whether it hits the declared path |
+| Multi-GPU partitioning, communication, and topology | [Communication and Parallelism](../communication_parallelism/intro.md) | Judge the state layout and communication cost of multi-device candidates |
+| Execution traces, resident objects, and regression | [Performance Analysis](../performance_analysis/intro.md) and [Performance Optimization](../performance_optimization/intro.md) | Judge where time, capacity, and cost shifts occur |
+| Image, audio, and tool-call inputs | [Multimodal](../multimodal/intro.md) and [Agent Infrastructure](../agent/intro.md) | Extend input protocols, quality gates, and failure states |
 
-### 两类扩展条件
+### Two Types of Extension Conditions
 
-- 端侧或本地执行需要独立记录模型格式、CPU/GPU 卸载、内存上限和功耗，不能沿用数据中心服务结论；
-- 多设备、跨节点或端—边—云候选需要独立记录拓扑、状态交接、网络等待和故障域，单卡结果只能作为语义与功能基线。
+- Edge-side or local execution needs to record the model format, CPU/GPU offload, memory ceiling, and power consumption independently; data-center serving conclusions cannot be carried over;
+- Multi-device, cross-node, or edge–cloud candidates need to record topology, state handoff, network waits, and failure domains independently; single-card results can only serve as a semantic and functional baseline.
 
-## 实验与项目出口
+## Experiments and Project Exit Points
 
-首次运行先按[实验 Quickstart](./quickstart.md)创建或恢复环境，再从[实验资产表](./experiment_assets.md)选择环境、模型、工作负载和结果入口。部署专题复用推理、量化与通信项目的结果，但只在候选身份、运行路径、质量协议和工作负载一致时组合这些证据。
+For a first run, first create or restore the environment according to the [experiment Quickstart](./quickstart.md), then choose the environment, model, workload, and result entry from the [experiment asset table](./experiment_assets.md). The deployment topic reuses results from inference, quantization, and communication projects, but combines this evidence only when candidate identity, run path, quality protocol, and workload are consistent.
 
-| 证据阶段 | 要回答的问题 | 当前入口 |
+| Evidence stage | Question to answer | Current entry |
 |:---|:---|:---|
-| 契约与兼容性 | 产物、分词器、模板、运行时和设备能力是否匹配？ | 正文 01、02、07；Part 02 · 82 |
-| 单机真实执行 | 候选能否在目标后端正确启动并完成固定请求？ | Part 02 · 66、67、72 |
-| 服务配置与回归 | 配置变化是否改善目标指标且没有破坏质量和稳定性？ | Part 02 · 83；正文 05 |
-| 多设备与分层服务 | 单机不足时，切分、复制或阶段分离是否带来净收益？ | Part 02 · 39、81；通信与并行实验资产 |
-| 综合交付 | 候选是否具备成本、降级、恢复和回滚证据？ | Part 05 · 推理服务综合项目 |
+| Contract and compatibility | Do the artifact, tokenizer, template, runtime, and device capabilities match? | Main text 01, 02, 07; Part 02 · 82 |
+| Real single-node execution | Can the candidate start correctly on the target backend and complete a fixed request? | Part 02 · 66, 67, 72 |
+| Serving configuration and regression | Does a configuration change improve the target metric without breaking quality and stability? | Part 02 · 83; main text 05 |
+| Multiple devices and tiered serving | When a single node is insufficient, does partitioning, replication, or stage separation bring a net benefit? | Part 02 · 39, 81; Communication and Parallelism experiment assets |
+| Integrated delivery | Does the candidate have cost, degradation, recovery, and rollback evidence? | Part 05 · Inference Service Integrated Project |
 
-真实部署结果至少固定模型 revision、分词器与模板、产物身份、设备、驱动与运行时、推理后端、实际数据类型、输入输出长度、并发、预热、重复次数、质量集和失败状态。缺少这些条件时，结果只能说明路径可运行，不能支持跨候选选型。
+Real deployment results must at minimum fix the model revision, tokenizer and template, artifact identity, device, driver and runtime, inference backend, actual data type, input and output lengths, concurrency, warm-up, repetition count, quality set, and failure state. Without these conditions, a result can only show that the path runs; it cannot support cross-candidate selection.

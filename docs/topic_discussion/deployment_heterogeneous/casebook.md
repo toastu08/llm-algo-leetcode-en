@@ -1,14 +1,14 @@
-# 部署与异构决策手册
+# Deployment and Heterogeneous Decision Handbook
 
-| 现象 | 先检查什么 | 可能进入的正文 | 不应直接得出的结论 |
-|:---|:---|:---|:---|
-| 模型或量化产物无法加载 | artifact 格式、revision、tokenizer、backend 版本 | [01](./01_model_artifact_and_deployment_contract.md)、[02](./02_backend_compatibility_and_single_node_execution.md) | 文件存在就代表 backend 支持 |
-| 输出与预期不一致 | template、special token、采样与停止条件 | [01](./01_model_artifact_and_deployment_contract.md)、[02](./02_backend_compatibility_and_single_node_execution.md) | 延迟可比就代表质量可比 |
-| 模型能加载但在目标设备上报错或明显变慢 | 实际 dtype、设备能力、量化 kernel、runtime 插件与 fallback | [07](./07_accelerator_runtime_compatibility.md) | 能启动就代表目标执行路径可用 |
-| GPU 利用率低或端到端慢 | CPU 准备、host-device copy、缓存、同步和网络 | [03](./03_device_coordination_and_data_path.md) | GPU 利用率低一定是 GPU 性能不足 |
-| 单机容量不足或尾延迟失控 | 权重/KV 容量、并发、通信、handoff 与路由 | [04](./04_multi_device_and_service_tiers.md) | 加卡一定线性扩展 |
-| 数据边界、网络等待或区域容量限制改变服务设计 | 输入/权重/KV/输出的放置、RTT、handoff 与降级 | [08](./08_edge_cloud_placement_and_handoff.md) | 端、边、云层级越多体验一定越好 |
-| 更新后性能或质量回归 | workload、环境、artifact、执行路径与错误样例 | [05](./05_observability_regression_and_release.md) | 单次 benchmark 代表版本稳定 |
-| 多候选难以取舍 | 质量、容量、SLO、成本、维护与回滚 | [06](./06_heterogeneous_selection_and_cost_decision.md) | 吞吐最高就是最佳部署方案 |
+Before using this table, first record the model revision, artifact identity, tokenizer and template, inference backend, device, and workload. Locate the first failing stage, then enter the corresponding mechanism page; do not compare candidates without minimum evidence.
 
-这份手册用于从症状跳到适合的机制与证据页，不替代 Task0–6 的学习顺序。
+| Symptom or goal | What to check first | Minimum evidence | Mechanism entry point | Verification or handoff entry point |
+|:---|:---|:---|:---|:---|
+| The model or quantized artifact cannot be loaded | Artifact format, file roles, hashes, model revision, tokenizer, and backend version | Load command, failure stage, artifact manifest, and environment version | [01 Model Artifacts and Deployment Contract](./01_model_artifact_and_deployment_contract.md) | [Part 02 · 82 Quantized Artifact Admission](../../02_PyTorch_Algorithms/82_Quantization_Artifact_Evaluation_Project.md) |
+| It loads, but the output does not match the reference path | Input template, special tokens, sampling, stop conditions, and the actual data type | Reference output and candidate output for the same input, plus field-by-field configuration differences | [02 Inference Backend Compatibility and Single-Node Execution](./02_backend_compatibility_and_single_node_execution.md) | [Part 02 · 66 Floating-Point Serving Baseline](../../02_PyTorch_Algorithms/66_Inference_Performance_Comparison.md) |
+| The target device errors out or silently falls back | Device capabilities, runtime plugins, data types, and the target compute kernel | Device identity, runtime version, path logs, and fallback reason | [07 Accelerator and Runtime Compatibility](./07_accelerator_runtime_compatibility.md) | [Part 02 · 72 Single-GPU Deployment Comparison](../../02_PyTorch_Algorithms/72_Multi_Model_Deployment_Comparison.md) |
+| GPU utilization is low and end-to-end latency is high | Input preparation, host-device transfer, synchronization, caching, and output write-back | Stage times, transferred bytes, synchronization events, and resident objects | [03 Device Coordination and Data Path](./03_device_coordination_and_data_path.md) | [Performance Analysis](../performance_analysis/intro.md) |
+| A single instance has insufficient capacity or the tail latency is out of control | Weight and KV capacity, concurrency, queues, communication, and state handoff | Peak memory, queue wait, P95/P99, handoff bytes, and failed requests | [04 Multi-Device and Service Tiers](./04_multi_device_and_service_tiers.md) | [Part 02 · 81 Distributed Inference](../../02_PyTorch_Algorithms/81_Distributed_Inference_Project.md) |
+| Network waits among device, edge, and cloud affect the service | Object placement, round-trip latency, bandwidth, state ownership, and fallback paths | Network time per segment, transferred objects, regional capacity, and fallback results | [08 Device–Edge–Cloud Placement and State Handoff](./08_edge_cloud_placement_and_handoff.md) | [Communication and Parallelism](../communication_parallelism/intro.md) |
+| Quality or performance regresses after an update | Whether candidate identity, workload, execution path, failing samples, and statistical method are fixed at the same time | Baseline-candidate paired results, quality slices, path events, and failure classification | [05 Observability, Regression, and Release](./05_observability_regression_and_release.md) | [Part 02 · 83 Quantized Serving Profile Benchmark](../../02_PyTorch_Algorithms/83_Quantized_Serving_Profile_Benchmark.md) |
+| Several candidates all run, but it is hard to choose among them | Quality gate, effective completion volume, capacity, tail latency, cost, and rollback cost | Quality, request metrics, resource ledger, and cost assumptions under the same workload | [06 Heterogeneous Selection and Cost Decision](./06_heterogeneous_selection_and_cost_decision.md) | [Part 05 · Inference Service Integrated Project](../../05_Integrated_Projects_and_Decisions/01_Inference_Service_Integrated_Project.md) |

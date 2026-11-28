@@ -1,44 +1,44 @@
-# 06 异构选型与成本决策
+# 06 Heterogeneous Selection and Cost Decision
 
-设备、模型、量化格式、推理后端和服务拓扑相互依赖。一个候选即使吞吐更高，也可能因质量回归、容量余量不足、状态交接暴露或维护复杂度而不适合目标服务。
+Devices, models, quantization formats, inference backends, and service topologies depend on one another. Even if a candidate has higher throughput, it may still be unsuitable for the target service because of a quality regression, insufficient capacity headroom, exposed state handoff, or maintenance complexity.
 
-![部署候选如何经过质量、资源、SLO 与成本过滤](../../docs/public/topic_discussion/deployment_heterogeneous/deployment_decision_funnel.svg)
+![How deployment candidates pass through quality, resource, SLO, and cost filters](../../docs/public/topic_discussion/deployment_heterogeneous/deployment_decision_funnel.svg)
 
-## 候选比较需要固定哪些维度
-| 决策维度 | 需要比较的候选 | 不能忽略的约束 |
+## Which dimensions must be fixed for candidate comparison
+| Decision dimension | Candidates to compare | Constraints that cannot be ignored |
 |:---|:---|:---|
-| 模型与 artifact | revision、精度、量化、模态能力 | 质量门槛、许可、加载兼容性 |
-| 硬件与 runtime | GPU / NPU / CPU、显存、带宽、互连 | 可用容量、驱动、算子与 backend 支持 |
-| backend | 调度、缓存、量化执行、观测能力 | 输入契约、版本、运行稳定性 |
-| 服务拓扑 | 单机、副本、多卡、PD 分离、异构路由 | 传输、故障边界、P95/P99、运维成本 |
-| 成本 | 设备、运行、网络、存储和人力 | 单请求成本、利用率、扩容与回滚风险 |
+| Model and artifact | revision, precision, quantization, modality capability | quality gate, license, loading compatibility |
+| Hardware and runtime | GPU / NPU / CPU, memory, bandwidth, interconnect | available capacity, driver, operator and backend support |
+| backend | scheduling, caching, quantized execution, observability | input contract, version, runtime stability |
+| Service topology | single machine, replicas, multiple GPUs, PD disaggregation, heterogeneous routing | transfer, failure boundary, P95/P99, operations cost |
+| Cost | devices, runtime, network, storage, and labor | per-request cost, utilization, scaling and rollback risk |
 
-## 单卡量化与多设备服务怎样分别比较
+## How single-GPU quantization and multi-device serving are compared separately
 
-| 决策问题 | 合理的 baseline / candidate | 最关键的门槛 | 常见误判 |
+| Decision question | Reasonable baseline / candidate | Most critical gate | Common misjudgment |
 |:---|:---|:---|:---|
-| 单卡量化服务是否可交付 | 同模型浮点 baseline ↔ 同 workload 的量化 artifact / backend | 质量、加载兼容、显存余量、TTFT/TPOT | 用模型文件大小代替服务性能 |
-| PD / 多卡服务是否值得增加复杂度 | 单实例或多副本 baseline ↔ 分层/并行候选 | P95/P99、handoff、扩展效率、故障恢复 | 用平均吞吐忽略尾延迟和状态交接 |
+| Is a single-GPU quantized service deliverable? | Floating-point baseline of the same model ↔ quantized artifact / backend for the same workload | quality, loading compatibility, memory headroom, TTFT/TPOT | Using model file size in place of serving performance |
+| Is a PD / multi-GPU service worth the added complexity? | Single-instance or multi-replica baseline ↔ tiered/parallel candidate | P95/P99, handoff, scaling efficiency, failure recovery | Using average throughput while ignoring tail latency and state handoff |
 
-## 成本假设怎样保持可替换
+## How cost assumptions stay replaceable
 
-成本模型不需要一开始给出精确价格，但必须暴露假设，例如设备小时成本、目标并发、有效吞吐、存储/网络成本和人工维护成本。可先用：
+A cost model does not need to give an exact price from the start, but it must expose its assumptions, such as device-hour cost, target concurrency, effective throughput, storage/network cost, and manual maintenance cost. A first approximation can use:
 
 ```text
 unit_request_cost ≈ (device_cost_per_hour / effective_requests_per_hour)
                     + transfer_cost + storage_cost + estimated_operations_cost
 ```
 
-其中 `effective_requests_per_hour` 必须来自满足质量门槛、处于同一 workload 的稳定结果。若候选尚未通过加载、质量或重复验证，成本计算只能作为规划假设，不能作为采购或上线结论。
+Here `effective_requests_per_hour` must come from stable results that pass the quality gate and use the same workload. If a candidate has not yet passed loading, quality, or repeated verification, the cost calculation can only serve as a planning assumption, not as a procurement or launch conclusion.
 
-![单卡量化与多卡 PD 的决策证据不同](../../docs/public/topic_discussion/deployment_heterogeneous/deployment_decision_cases.svg)
+![Single-GPU quantization and multi-GPU PD have different decision evidence](../../docs/public/topic_discussion/deployment_heterogeneous/deployment_decision_cases.svg)
 
-## 哪些条件对应采用、调优或拒绝
+## Which conditions map to accept, tune, or reject
 
-- `reject`：artifact / backend 不兼容，质量未达门槛，或资源与可靠性约束不可接受；
-- `tune`：方向成立，但 workload、重复、trace、质量样本或成本假设仍不足；
-- `accept`：在固定模型、硬件、backend、workload 与质量门槛下，候选有可重复收益，并具备回滚与失败处理路径。
+- `reject`: the artifact / backend is incompatible, quality does not meet the gate, or the resource and reliability constraints are unacceptable;
+- `tune`: the direction holds, but the workload, repetitions, trace, quality samples, or cost assumptions are still insufficient;
+- `accept`: under a fixed model, hardware, backend, workload, and quality gate, the candidate has a repeatable gain and has a rollback and failure-handling path.
 
-## 从候选比较进入综合交付
+## From candidate comparison to integrated delivery
 
-先由 [Part 02 · 72 单卡多模型部署](../../02_PyTorch_Algorithms/72_Multi_Model_Deployment_Comparison.ipynb)完成单机候选比较，再由 [Part 02 · 83 量化服务分析](../../02_PyTorch_Algorithms/83_Quantized_Serving_Profile_Benchmark.ipynb)补齐运行路径证据，最后进入 [Part 05 推理服务综合项目](../../05_Integrated_Projects_and_Decisions/01_Inference_Service_Integrated_Project.md)。多模型、多模态或异构硬件是后续扩展变量；缺少共同质量协议时不做跨设备排名。
+First use [Part 02 · 72 Single-Node Multi-Model Deployment](../../02_PyTorch_Algorithms/72_Multi_Model_Deployment_Comparison.ipynb) to complete the single-machine candidate comparison, then use [Part 02 · 83 Quantized Serving Analysis](../../02_PyTorch_Algorithms/83_Quantized_Serving_Profile_Benchmark.ipynb) to fill in runtime-path evidence, and finally enter [Part 05 Inference Service Integrated Project](../../05_Integrated_Projects_and_Decisions/01_Inference_Service_Integrated_Project.md). Multi-model, multimodal, or heterogeneous hardware are subsequent extension variables; do not rank across devices when there is no common quality protocol.

@@ -1,22 +1,22 @@
-# 部署与异构系统术语表
+# Deployment and Heterogeneous Systems Topic Glossary
 
-| 中文主称 | 英文或缩写 | 本专题中的含义 | 容易混淆的边界 |
+| Chinese primary term | English or abbreviation | Meaning in this topic | Easily confused boundaries |
 |:---|:---|:---|:---|
-| 模型产物 | model artifact | 可被保存、校验和加载的权重、配置及相关文件集合 | 文件存在不代表目标推理后端能够加载 |
-| 产物清单 | artifact manifest | 记录文件角色、来源、版本、哈希与依赖关系的结构化清单 | 不等于模型配置文件 |
-| 推理后端 | inference backend | 负责加载模型并执行请求的运行时或服务引擎 | 框架声明支持不等于目标计算路径实际生效 |
-| 语义参考路径 | semantic reference path | 用固定模型和输入确认输出语义的参考执行方式 | 不承担生产服务吞吐结论 |
-| 工作负载 | workload | 模型、输入输出长度、并发、请求分布、质量集和运行条件的组合 | 只写模型名不能定义工作负载 |
-| 能力门槛 | capability gate | 在进入性能比较前检查设备、运行时、数据类型、加载器与计算内核是否满足条件 | 启动成功只是其中一项 |
-| 静默回退 | silent fallback | 系统未显式失败，但改用高精度、CPU 或其他非目标路径执行 | 功能正确不能证明目标优化生效 |
-| 状态交接 | state handoff | KV 状态、中间表示或请求状态在阶段或设备之间转移 | 不是普通无状态请求转发 |
-| 服务目标 | service-level objective, SLO | 对延迟、吞吐、可用性或错误率设定的可验收目标 | 单次最快结果不是服务目标 |
-| 首词元延迟 | time to first token, TTFT | 请求到首个输出词元之间的时间 | 同时包含排队、预填充和服务开销 |
-| 逐词元时间 | time per output token, TPOT | 首词元之后生成每个输出词元的平均或分位时间 | 不能替代端到端延迟 |
-| 预填充—解码分离 | prefill-decode disaggregation | 将预填充和逐词元解码放入不同资源池执行 | 必须额外验证状态交接和网络代价 |
-| 端—边—云放置 | edge-cloud placement | 按数据边界、时延、容量和成本在设备层级之间放置对象与阶段 | 层级增加不保证性能改善 |
-| 证据等级 | evidence level | 区分 CPU 机制、加载验证、真实后端基准和部署运行的证据范围 | 不同等级不能混成同一种性能结论 |
-| 降级路径 | fallback path | 候选不满足能力、容量或稳定性条件时采用的受控替代方案 | 应记录触发条件和输出差异 |
-| 回滚 | rollback | 发布候选失败后恢复到已验证版本、配置和产物 | 只有旧权重而没有环境与配置不能完成回滚 |
+| 模型产物 | model artifact | The set of weights, configuration, and related files that can be saved, verified, and loaded | A file existing does not mean the target inference backend can load it |
+| 产物清单 | artifact manifest | A structured manifest recording file roles, sources, versions, hashes, and dependencies | Not the same as the model configuration file |
+| 推理后端 | inference backend | The runtime or serving engine responsible for loading the model and executing requests | A framework declaring support does not mean the target compute path actually takes effect |
+| 语义参考路径 | semantic reference path | A reference execution mode that uses a fixed model and input to confirm output semantics | It does not carry production serving throughput conclusions |
+| 工作负载 | workload | The combination of model, input and output lengths, concurrency, request distribution, quality set, and run conditions | A model name alone cannot define a workload |
+| 能力门槛 | capability gate | Checks whether the device, runtime, data type, loader, and compute kernel satisfy the conditions before entering a performance comparison | A successful startup is only one of these items |
+| 静默回退 | silent fallback | The system does not fail explicitly but switches to high precision, the CPU, or another non-target path for execution | Correct functionality cannot prove the target optimization takes effect |
+| 状态交接 | state handoff | KV state, intermediate representations, or request state moving between stages or devices | Not ordinary stateless request forwarding |
+| 服务目标 | service-level objective, SLO | An acceptance target set for latency, throughput, availability, or error rate | The fastest single result is not a service-level objective |
+| 首词元延迟 | time to first token, TTFT | The time between a request and the first output token | It includes queueing, prefill, and serving overhead together |
+| 逐词元时间 | time per output token, TPOT | The mean or percentile time to generate each output token after the first token | It cannot replace end-to-end latency |
+| 预填充—解码分离 | prefill-decode disaggregation | Running prefill and per-token decoding in different resource pools | State handoff and network cost must be verified separately |
+| 端—边—云放置 | edge-cloud placement | Placing objects and stages across device tiers according to data boundaries, latency, capacity, and cost | Adding tiers does not guarantee better performance |
+| 证据等级 | evidence level | Distinguishing the evidence scope of CPU mechanisms, load validation, real backend benchmarks, and deployment runs | Different levels cannot be merged into a single kind of performance conclusion |
+| 降级路径 | fallback path | A controlled alternative used when a candidate does not meet capability, capacity, or stability conditions | The trigger conditions and output differences should be recorded |
+| 回滚 | rollback | Restoring the verified version, configuration, and artifact after a release candidate fails | Old weights alone, without the environment and configuration, cannot complete a rollback |
 
-正文首次出现术语时使用中文主称，必要时在括号中保留英文或缩写。模型名、推理后端名、配置字段和 JSON 字段保持官方拼写。
+When a term appears for the first time in the body text, use the Chinese primary term and keep the English or abbreviation in parentheses where necessary. Model names, inference backend names, configuration fields, and JSON fields keep their official spelling.

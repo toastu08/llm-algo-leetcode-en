@@ -33,7 +33,7 @@ These topics serve multiple main paths; they do not replace one another.
 | [Quantization and Compression](./quantization_compression/intro.md) | Inference, post-training, deployment | The main line covers objects, calibration, PTQ, QLoRA, runtime low precision, artifacts, and serving decisions; pruning, distillation, and sparsification remain future extensions and should not be treated as covered by default. |
 | [Communication and Parallelism](./communication_parallelism/intro.md) | Training, inference, MoE, performance | Covers communication primitives, state partitioning, parallelism, EP hotspots, overlap, and benchmarks; real multi-GPU projects provide the final evidence. |
 | [Data Engineering](./data_engineering/intro.md) | Post-training, RAG, performance | Covers lifecycle, parsing, cleaning, deduplication, mixing, synthetic validation, post-training interfaces, lineage, and downstream adoption. |
-| [Deployment and Heterogeneous Systems](./deployment_heterogeneous/intro.md) | Inference, quantization, communication, domain services | Brings artifacts, backends, device compatibility, data paths, serving tiers, edge–device–cloud placement, release, and cost together into a deliverable deployment plan. |
+| [Deployment and Heterogeneous Systems](./deployment_heterogeneous/intro.md) | Inference, quantization, communication, domain services | Brings artifacts, backends, device compatibility, data paths, serving tiers, device–edge–cloud placement, release, and cost together into a deliverable deployment plan. |
 
 The quantization topic produces re-testable artifacts, quality, and serving candidates; the deployment topic continues to verify their target devices, runtimes, serving topologies, and costs. The communication topic explains multi-device mechanisms; the performance topic is responsible for collecting, attributing, and re-measuring their system cost.
 
@@ -69,7 +69,7 @@ SFT/LoRA enters from [Post-Training Optimization](./post_training_optimization/i
 | Model structure, context, MoE, or attention selection | [Model Architecture and Training](./model_architecture_and_training/intro.md) | Model structure audit, Inference Optimization, Communication and Parallelism |
 | Quantization artifacts, dtype, quality, or low-bit serving problems | Quantization and Compression | Deployment and Heterogeneous, Performance Optimization |
 | Multi-GPU scaling, NCCL, EP, or communication waits | Communication and Parallelism | Performance Optimization, Deployment and Heterogeneous |
-| The model cannot load, the target device is incompatible, or edge–device–cloud placement | Deployment and Heterogeneous Systems | Quantization, Communication and Parallelism, Part 05 |
+| The model cannot load, the target device is incompatible, or device–edge–cloud placement | Deployment and Heterogeneous Systems | Quantization, Communication and Parallelism, Part 05 |
 
 ## Cross-Topic Division of Responsibilities for Model Evaluation and Decisions
 
