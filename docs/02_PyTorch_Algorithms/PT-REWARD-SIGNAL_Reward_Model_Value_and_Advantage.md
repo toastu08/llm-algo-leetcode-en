@@ -1,6 +1,6 @@
 # PT-REWARD-SIGNAL. Reward Model Value and Advantage | 奖励、价值与优势信号
 
-**难度：** Hard | **环境：** [CPU 主线，GPU 可选](#runtime-environment) | **标签：** `后训练`, `奖励信号`, `优势估计` | **目标人群：** 奖励优化机制学习者
+**Difficulty:** Hard | **Environment:** [CPU mainline, GPU optional](#runtime-environment) | **Tags:** `post-training`, `reward signal`, `advantage estimation` | **Audience:** learners of reward optimization mechanisms
 
 > 🚀 **云端运行环境**
 >
@@ -12,120 +12,120 @@
 
 ---
 
-## 本节导读
+## Section Guide
 
-后训练中的任务反馈、奖励、回报、价值与优势都可能表现为数值，但它们处在不同阶段。任务反馈与采样对数概率比约束先组成动作位置奖励，奖励再反向累计为回报；PPO 用逐词元价值基线形成优势，GRPO 用同提示候选组形成回答级优势。
+In post-training, task feedback, reward, return, value, and advantage may all appear as numbers, but they sit at different stages. Task feedback and the sampled log-probability ratio constraint first form action-position rewards, and the rewards are then accumulated backward into returns; PPO uses a per-token value baseline to form advantages, while GRPO uses candidate groups under the same prompt to form response-level advantages.
 
-输入包括任务反馈、当前策略与参考策略在已采样词元上的对数概率，以及动作掩码；输出包括动作位置奖励、折扣回报、PPO 逐词元优势和 GRPO 组内优势。
+Inputs include task feedback, the log probabilities of the current policy and the reference policy on the sampled tokens, and the action mask; outputs include action-position rewards, discounted returns, PPO per-token advantages, and GRPO intra-group advantages.
 
-**关键词：** 任务奖励、采样对数概率比约束、回报（Return）、价值（Value）、优势（Advantage）
+**Keywords:** task reward, sampled log-probability ratio constraint, return, value, advantage
 
 ---
 <a id="runtime-environment"></a>
 
-## 运行环境
+## Runtime Environment
 
-- **基础练习：** 默认使用 [`BASE-CPU`](../guide.md#base-cpu)，运行 [Step 4 的题目与测试](#mechanism-practice)。
-- **框架核对：** 如需核对 TRL 的已采样 Token 对数概率和 GRPO 组内缩放约定，使用 [`PT-CPU`](../topic_discussion/post_training_optimization/quickstart.md#pt-cpu-quickstart)；完成 Step 4 后运行 [框架一致性核对](#framework-check)。
-- **GPU 实测：** 如需验证真实模型上的策略偏移与奖励信号矩阵，阅读 [Step 5](#gpu-experiment)；实验环境与固定工作负载见其中 5.1。
-
----
-## 前置阅读
-
-**导语：** 先区分语言模型损失、策略对数概率与任务反馈；使用学习型奖励时，再确认奖励模型已经通过留出校准。
-
-- [Part 02 · 13 SFT 训练循环](./13_SFT_Training_Loop.md)：理解 Token 级预测目标与有效监督位置。
-- [Part 02 · 50 偏好数据与对齐评测](./50_Preference_Data_and_Evaluation.md)：理解任务反馈与独立评测的边界。
-- 学习型奖励分支：[Part 02 · PT-REWARD-MODEL 奖励模型训练与校准](./PT-REWARD-MODEL_Reward_Model_Training_and_Calibration.md)。
+- **Basic exercise:** by default use [`BASE-CPU`](../guide.md#base-cpu) to run [the Step 4 problems and tests](#mechanism-practice).
+- **Framework check:** if you need to check TRL's log probabilities of sampled tokens and the GRPO intra-group scaling convention, use [`PT-CPU`](../topic_discussion/post_training_optimization/quickstart.md#pt-cpu-quickstart); after completing Step 4, run the [framework conformance check](#framework-check).
+- **GPU measurement:** if you need to verify the policy shift and reward-signal matrix on a real model, read [Step 5](#gpu-experiment); the experiment environment and fixed workload are in 5.1 of that step.
 
 ---
-## Step 1：任务反馈和参考策略约束如何组成 Token 奖励
+## Prerequisite Reading
 
-策略模型先生成回答或轨迹，环境、规则验证器或奖励模型对结果给出任务反馈。冻结参考策略不评价任务质量，而是为同一批已采样 Token 提供对照对数概率，使当前策略的偏移可以被约束。
+**Introduction:** First distinguish the language-model loss, the policy log probabilities, and task feedback; when using a learned reward, also confirm that the reward model has passed hold-out calibration.
 
-当前策略与参考策略在已采样 Token 上的对数概率差用于构造惩罚项。它是逐样本的对数概率比估计，不等同于对整个词表分布计算出的精确 KL 散度。任务反馈与该约束项先组成奖励序列，再据此计算回报和优势。令 $s_t$、$a_t$ 分别表示位置 $t$ 的状态与已采样动作，$m_t\in\{0,1\}$ 表示动作掩码，$T$ 是终局位置，$r^{task}$ 是任务反馈，$\pi_\theta$ 与 $\pi_{ref}$ 分别是当前策略和冻结参考策略，$\beta_{KL}\geq0$ 是约束系数。本节采用的 Token 奖励是：
+- [Part 02 · 13 SFT Training Loop](./13_SFT_Training_Loop.md): understand the token-level prediction target and valid supervision positions.
+- [Part 02 · 50 Preference Data and Alignment Evaluation](./50_Preference_Data_and_Evaluation.md): understand the boundary between task feedback and independent evaluation.
+- Learned-reward branch: [Part 02 · PT-REWARD-MODEL Reward Model Training and Calibration](./PT-REWARD-MODEL_Reward_Model_Training_and_Calibration.md).
+  
+---
+## Step 1: How task feedback and the reference-policy constraint form the token reward
+
+The policy model first generates a response or trajectory, and the environment, a rule verifier, or a reward model gives task feedback on the result. The frozen reference policy does not evaluate task quality; instead, it provides comparison log probabilities for the same batch of sampled tokens, so that the shift of the current policy can be constrained.
+
+The log-probability difference between the current policy and the reference policy on the sampled tokens is used to construct the penalty term. It is a per-sample estimate of the log-probability ratio and is not equivalent to the exact KL divergence computed over the entire vocabulary distribution. Task feedback and this constraint term first form the reward sequence, from which the return and advantage are then computed. Let $s_t$ and $a_t$ denote the state and the sampled action at position $t$, respectively, $m_t\in\{0,1\}$ denote the action mask, $T$ be the terminal position, $r^{task}$ be the task feedback, $\pi_\theta$ and $\pi_{ref}$ be the current policy and the frozen reference policy, respectively, and $\beta_{KL}\geq0$ be the constraint coefficient. The token reward used in this section is:
 
 $$
 r_t=m_t\left[\mathbf 1(t=T)r^{task}-\beta_{KL}\left(\log\pi_\theta(a_t\mid s_t)-\log\pi_{ref}(a_t\mid s_t)\right)\right].
 $$
 
-这里的对数概率差只在已经采样的动作上计算，是 KL 约束的样本估计；它不能替代对完整词表分布的精确 KL。
+The log-probability difference here is computed only on the actions that have already been sampled; it is a sample estimate of the KL constraint and cannot replace the exact KL over the full vocabulary distribution.
 
-| 信号 | 来源 | 回答的问题 |
+| Signal | Source | Question it answers |
 |:---|:---|:---|
-| 任务反馈 | 环境、规则验证器或奖励模型 | 这次结果完成得怎样？ |
-| 参考策略约束 | 当前策略与参考策略在已采样 Token 上的对数概率差 | 为偏离基线付出多少代价？ |
-| 回报（Return） | 从当前位置开始的折扣累计奖励 | 这个状态之后实际获得了多少反馈？ |
-| 价值（Value） | 价值模型对未来回报的估计 | 在当前状态下通常能获得多少反馈？ |
-| 优势（Advantage） | 回报相对某种基线的差值 | 这次动作或回答比基线好多少？ |
+| Task feedback | Environment, rule verifier, or reward model | How well was this result completed? |
+| Reference-policy constraint | Log-probability difference between the current policy and the reference policy on the sampled tokens | What is the cost of deviating from the baseline? |
+| Return | Discounted cumulative reward starting from the current position | How much feedback was actually obtained after this state? |
+| Value | The value model's estimate of the future return | How much feedback can usually be obtained in the current state? |
+| Advantage | Difference between the return and some baseline | How much better is this action or response than the baseline? |
 
-![奖励信号从轨迹到策略更新的转换链](../public/02_PyTorch_Algorithms/pt_reward_signal_overview.svg)
-## Step 2：终局奖励如何反向传播到每个有效 Token
+![The transformation chain from reward signal to policy update](../public/02_PyTorch_Algorithms/pt_reward_signal_overview.svg)
+## Step 2: How the terminal reward propagates backward to every valid token
 
-任务正确性通常要到回答结束后才能判断，而策略更新作用于每个生成 Token。对于只有终局反馈的轨迹，可以把任务奖励写入最后一个有效 Token，并在各有效位置加入参考策略约束，再从后向前累计折扣回报。若任务提供过程奖励，则应写入对应动作位置，不能全部挪到终点。
+Task correctness usually cannot be judged until the response ends, whereas the policy update acts on every generated token. For a trajectory with only terminal feedback, the task reward can be written into the last valid token, the reference-policy constraint can be added at each valid position, and the discounted return can then be accumulated from back to front. If the task provides process rewards, they should be written into the corresponding action positions and must not all be moved to the endpoint.
 
-`gamma` 控制远期反馈向前传播的衰减速度：`gamma=1` 保留完整终局反馈，较小的 `gamma` 会减弱早期 Token 接收到的远期信号。Padding、提示词和环境观察不属于策略动作时必须由掩码排除，否则奖励会写入错误位置。
+`gamma` controls the decay rate at which distant feedback propagates forward: `gamma=1` retains the full terminal feedback, and a smaller `gamma` weakens the distant signal received by early tokens. Padding, prompt tokens, and environment observations are not policy actions and must be excluded by the mask; otherwise rewards will be written into the wrong positions.
 
-令 $r_k$ 是位置 $k$ 的 Token 奖励，$\gamma\in[0,1]$ 是折扣因子。从位置 $t$ 到终局位置 $T$ 的折扣回报为：
+Let $r_k$ be the token reward at position $k$, and $\gamma\in[0,1]$ be the discount factor. The discounted return from position $t$ to the terminal position $T$ is:
 
 $$
 G_t=\sum_{k=t}^{T}\gamma^{k-t}r_k
 =r_t+\gamma G_{t+1},\qquad G_{T+1}=0.
 $$
 
-该递推解释了为什么实现必须从后向前扫描，也解释了 $\gamma$、终止位置和动作掩码会共同改变早期 Token 接收到的训练信号。
+This recursion explains why an implementation must scan from back to front, and also explains how $\gamma$, the terminal position, and the action mask jointly change the training signal received by early tokens.
 
-| 时间线对象 | 典型粒度 | 常见风险 |
+| Timeline object | Typical granularity | Common risk |
 |:---|:---|:---|
-| 任务反馈 | 回答 / 轨迹级，或少量过程位置 | 稀疏、延迟，无法直接区分所有中间动作 |
-| 参考策略约束 | 有效动作 Token 级 | 系数过大抑制学习，过小导致策略漂移 |
-| 折扣回报 | Token 级累计目标 | 折扣、长度和掩码会改变不同位置的权重 |
-| 相对优势 | Token 级或回答级 | 基线偏差、同分或方差过大使更新不稳定 |
+| Task feedback | Response / trajectory level, or a few process positions | Sparse and delayed; cannot directly distinguish all intermediate actions |
+| Reference-policy constraint | Valid action token level | Too large a coefficient suppresses learning; too small a coefficient causes policy drift |
+| Discounted return | token-level cumulative target | Discount, length, and mask change the weight of different positions |
+| Relative advantage | token level or response level | Baseline bias, tied scores, or excessive variance make updates unstable |
 
-![终局任务奖励、采样对数概率比约束与反向累计回报](../public/02_PyTorch_Algorithms/pt_reward_signal_timeline.svg)
-## Step 3：PPO 与 GRPO 分别用什么基线计算优势
+![Terminal task reward, sampled log-probability ratio constraint, and backward cumulative return](../public/02_PyTorch_Algorithms/pt_reward_signal_timeline.svg)
+## Step 3: Which baseline PPO and GRPO each use to compute advantages
 
-PPO 训练价值模型估计状态价值，并用回报相对价值估计的差构造逐位置优势。GRPO 通常不维护独立价值模型，而是对同一提示的多个候选回答做组内奖励归一化，先得到回答级相对优势，再把该信号应用到对应回答的有效动作 Token。
+PPO trains a value model to estimate state values and constructs per-position advantages from the difference between the return and the value estimate. GRPO usually does not maintain a separate value model; instead, it normalizes the rewards within a group of candidate responses to the same prompt, first obtaining a response-level relative advantage and then applying that signal to the valid action tokens of the corresponding response.
 
-奖励模型、价值和优势不能互换：奖励模型评价结果，价值预测未来累计反馈，优势衡量相对基线的改进。PPO 的状态价值基线与 GRPO 的组内比较单位也不能混用。若奖励代理存在漏洞，两种方法都可能提高代理分数却降低真实任务质量，因此必须同时记录奖励分量、独立评测和失败样本。
+Reward model, value, and advantage cannot be substituted for one another: the reward model evaluates results, value predicts future cumulative feedback, and advantage measures improvement over a baseline. The state-value baseline of PPO and the intra-group comparison unit of GRPO also cannot be mixed. If the reward proxy has loopholes, both methods may raise the proxy score while lowering the real task quality; therefore reward components, independent evaluation, and failure samples must be recorded together.
 
-令 $V_\phi(s_t)$ 表示参数为 $\phi$ 的价值模型对状态 $s_t$ 的回报估计。本节练习使用最直接的回报基线：
+Let $V_\phi(s_t)$ denote the value model with parameters $\phi$ and its return estimate for state $s_t$. The exercises in this section use the most direct return baseline:
 
 $$
 A_t^{PPO}=G_t-V_\phi(s_t).
 $$
 
-完整 PPO 常用广义优势估计（GAE）控制偏差—方差权衡，其中 $\delta_t$ 是时序差分残差，$\lambda\in[0,1]$ 控制多步残差的衰减：
+Complete PPO often uses generalized advantage estimation (GAE) to control the bias–variance trade-off, where $\delta_t$ is the temporal-difference residual and $\lambda\in[0,1]$ controls the decay of multi-step residuals:
 
 $$
 \delta_t=r_t+\gamma V_\phi(s_{t+1})-V_\phi(s_t),\qquad
 A_t^{GAE}=\sum_{l=0}^{T-t}(\gamma\lambda)^l\delta_{t+l}.
 $$
 
-GRPO 不使用状态价值模型，而是在同一提示的候选组 $g$ 内形成回答级优势。这里 $R_i$ 是第 $i$ 个回答的奖励，$\mu_g$ 与 $\sigma_g$ 是组内均值和标准差，$\varepsilon>0$ 防止近零方差导致除零：
+GRPO does not use a state value model; instead, it forms response-level advantages within the candidate group $g$ of the same prompt. Here $R_i$ is the reward of the $i$-th response, $\mu_g$ and $\sigma_g$ are the intra-group mean and standard deviation, and $\varepsilon>0$ prevents division by zero when the variance is near zero:
 
 $$
 A_i^{GRPO}=\begin{cases}(R_i-\mu_g)/(\sigma_g+\varepsilon),&\sigma_g>\varepsilon,\\0,&\sigma_g\le\varepsilon.\end{cases}
 $$
 
-GAE 用于说明 PPO 的完整机制，但 Step 4 只实现 $G_t-V(s_t)$，以便把回报递推、价值基线和组内基线分别核对。组内标准差还存在统计口径差异：总体标准差直接除以候选数，样本标准差使用贝塞尔修正；两者不改变中心化方向，但会改变有限候选组的缩放幅度，因此实验与复现必须记录所用口径。
+GAE is used to explain the complete PPO mechanism, but Step 4 implements only $G_t-V(s_t)$, so that the return recursion, the value baseline, and the intra-group baseline can be checked separately. Intra-group standard deviation also has statistical-convention differences: the population standard deviation divides directly by the number of candidates, while the sample standard deviation uses the Bessel correction; neither changes the centering direction, but they do change the scaling magnitude for a finite candidate group, so experiments and reproductions must record which convention was used.
 
-| 方法 | 相对基线 | 优点 | 主要失败模式 |
+| Method | Relative baseline | Strength | Main failure mode |
 |:---|:---|:---|:---|
-| PPO | 价值模型的状态价值估计 | 可利用状态信息，支持逐位置优势估计 | 价值偏差、额外模型状态与训练成本 |
-| GRPO | 同一提示下候选回答的组内奖励统计 | 省去独立价值模型，组内比较直接 | 候选过少、奖励同分或排序错误 |
+| PPO | The value model's state-value estimate | Can use state information and supports per-position advantage estimation | Value bias, extra model state, and training cost |
+| GRPO | Intra-group reward statistics of candidate responses under the same prompt | Removes the separate value model; intra-group comparison is direct | Too few candidates, tied rewards, or incorrect ranking |
 <a id="mechanism-practice"></a>
 
-## Step 4：实现 Token 奖励、回报与两类优势
+## Step 4: Implement token rewards, returns, and two kinds of advantages
 
-题目区先在动作掩码范围内组合终局任务反馈与采样 Token 对数概率比，再从后向前计算折扣回报。最后分别实现 PPO 的逐 Token 价值基线和 GRPO 的组内回答基线，避免把两种优势估计混成同一个公式。
+The problem area first combines the terminal task feedback with the sampled token log-probability ratio within the action mask, and then computes the discounted return from back to front. Finally, it implements PPO's per-token value baseline and GRPO's intra-group response baseline separately, avoiding blending the two advantage estimates into a single formula.
 
-| TODO / 函数 | 学习者完成的机制 | 必须满足的约束 | 测试证据 |
+| TODO / Function | Mechanism the learner completes | Constraint that must be satisfied | Test evidence |
 |:---|:---|:---|:---|
-| TODO 1：组合 Token 奖励<br>`build_token_rewards` | 在有效动作上组合任务奖励与采样对数概率比约束 | 对数概率与动作掩码同形；任务奖励只加入有效终止位置 | 约束符号、掩码、终止位置、输入契约 |
-| TODO 2：反向累计回报<br>`discounted_returns` | 从后向前累计未来奖励 | `gamma` 位于 `[0, 1]` | 递推方向与折扣值 |
-| TODO 3：计算 PPO 优势<br>`compute_advantages` | 用逐 Token 价值估计构造相对更新信号 | 回报与价值估计同形 | 基线相减与可选标准化 |
-| TODO 4：计算 GRPO 组内优势<br>`group_relative_advantages` | 用同提示候选组的奖励统计形成回答级优势 | 奖励为非空一维张量；标准差修正量必须合法；近零方差时保持有限 | 平移不变性、两种标准差口径与退化组 |
+| TODO 1: Combine token rewards<br>`build_token_rewards` | Combine the task reward and the sampled log-probability ratio constraint on valid actions | Log probabilities and action mask have the same shape; the task reward is added only at the valid terminal position | Constraint sign, mask, terminal position, input contract |
+| TODO 2: Accumulate returns in reverse<br>`discounted_returns` | Accumulate future rewards from back to front | `gamma` lies in `[0, 1]` | Recursion direction and discount value |
+| TODO 3: Compute PPO advantages<br>`compute_advantages` | Build the relative update signal from per-token value estimates | Returns and value estimates have the same shape | Baseline subtraction and optional normalization |
+| TODO 4: Compute GRPO intra-group advantages<br>`group_relative_advantages` | Form response-level advantages from the reward statistics of a candidate group under the same prompt | Rewards are a non-empty one-dimensional tensor; the standard-deviation correction must be legal; stay finite at near-zero variance | Translation invariance, the two standard-deviation conventions, and degenerate groups |
 
 ```python
 import torch
@@ -135,15 +135,15 @@ import torch
 ```python
 import math
 
-# 题目区：沿着奖励 → 回报 → PPO / GRPO 优势的顺序补全训练信号。
+# Problem area: complete the training signal in the order reward → return → PPO / GRPO advantage.
 def build_token_rewards(task_reward, actor_log_probs, reference_log_probs, beta_kl, terminal_index=-1, action_mask=None):
-    """构造 token 级奖励序列。
+    """Construct the token-level reward sequence.
 
-    task_reward: response / trajectory 完成后的标量反馈。
-    actor_log_probs/reference_log_probs: 同一批已采样 token 的对数概率。
-    beta_kl: 采样 Token 对数概率比约束强度；更大时策略更贴近参考策略。
-    terminal_index: 接收终局任务奖励的 token 位置。
-    action_mask: 仅生成动作位置为 True；提示与 padding 位置不参与更新。
+    task_reward: scalar feedback after the response / trajectory completes.
+    actor_log_probs/reference_log_probs: log probabilities of the same batch of sampled tokens.
+    beta_kl: strength of the sampled token log-probability ratio constraint; when larger, the policy stays closer to the reference policy.
+    terminal_index: token position that receives the terminal task reward.
+    action_mask: True only at generated action positions; prompt and padding positions do not participate in the update.
     """
     if actor_log_probs.ndim != 1 or actor_log_probs.shape != reference_log_probs.shape:
         raise ValueError("actor/reference log probabilities must be same-shape 1D tensors")
@@ -165,32 +165,32 @@ def build_token_rewards(task_reward, actor_log_probs, reference_log_probs, beta_
     if not bool(action_mask[terminal_index]):
         raise ValueError("terminal_index 必须指向有效动作 Token")
     # ==========================================
-    # TODO 1：仅在有效动作上组合采样对数概率比约束与终局任务奖励。
-    # sampled_log_ratio = ???  # 当前策略与参考策略在已采样 Token 上的对数概率差。
-    # token_rewards = ???  # 提示与 padding 位置必须保持为零。
+    # TODO 1: Combine the sampled log-probability ratio constraint and the terminal task reward only on valid actions.
+    # sampled_log_ratio = ???  # Log-probability difference between the current policy and the reference policy on the sampled tokens.
+    # token_rewards = ???  # Prompt and padding positions must stay zero.
     # ==========================================
     raise NotImplementedError("TODO 1：构造 Token 奖励")
     return token_rewards
 
 
 def discounted_returns(token_rewards, gamma=1.0):
-    """从序列末端向前计算每个位置的折扣累计奖励。"""
+    """Compute the discounted cumulative reward at each position from the end of the sequence backward."""
     if token_rewards.ndim != 1:
         raise ValueError("token_rewards must be a 1D tensor")
     gamma = float(gamma)
     if not torch.isfinite(token_rewards).all() or not math.isfinite(gamma) or not 0.0 <= gamma <= 1.0:
         raise ValueError("token_rewards 必须有限且 gamma 必须位于 [0, 1]")
     # ==========================================
-    # TODO 2：按 G_t = r_t + gamma * G_{t+1} 反向递推。
-    # running_return = ???  # 从序列末端开始的累计回报。
-    # returns = ???  # 与奖励序列同形状的逐位置回报。
+    # TODO 2: Recurse backward as G_t = r_t + gamma * G_{t+1}.
+    # running_return = ???  # Cumulative return starting from the end of the sequence.
+    # returns = ???  # Per-position returns with the same shape as the reward sequence.
     # ==========================================
     raise NotImplementedError("TODO 2：计算折扣回报")
     return returns
 
 
 def compute_advantages(returns, values, normalize=False, eps=1e-8):
-    """计算 return 相对 value 基线的优势，可选做零均值标准化。"""
+    """Compute the advantage of the return relative to the value baseline, with optional zero-mean normalization."""
     if returns.shape != values.shape:
         raise ValueError("returns and values must have the same shape")
     eps = float(eps)
@@ -199,16 +199,16 @@ def compute_advantages(returns, values, normalize=False, eps=1e-8):
     if not math.isfinite(eps) or eps <= 0:
         raise ValueError("eps 必须是正有限数")
     # ==========================================
-    # TODO 3：计算回报相对价值基线的优势。
-    # advantages = ???  # 逐位置回报减价值估计。
-    # std = ???  # 仅在启用标准化时计算总体标准差。
+    # TODO 3: Compute the advantage of the return relative to the value baseline.
+    # advantages = ???  # Per-position return minus the value estimate.
+    # std = ???  # Compute the population standard deviation only when normalization is enabled.
     # ==========================================
     raise NotImplementedError("TODO 3：计算优势")
     return advantages
 
 
 def group_relative_advantages(group_rewards, eps=1e-8, correction=0):
-    """按指定标准差修正量计算同提示候选组的回答级相对优势。"""
+    """Compute the response-level relative advantage of the candidate group under the same prompt using the specified standard-deviation correction."""
     if group_rewards.ndim != 1 or group_rewards.numel() == 0:
         raise ValueError("group_rewards 必须是非空一维张量")
     eps = float(eps)
@@ -217,21 +217,21 @@ def group_relative_advantages(group_rewards, eps=1e-8, correction=0):
     if correction not in (0, 1) or group_rewards.numel() <= correction:
         raise ValueError("标准差修正量必须为 0 或 1，且小于候选数量")
     # ==========================================
-    # TODO 4：以组均值为基线，并在方差有效时按组标准差缩放。
-    # centered = ???  # 每个回答奖励减去组均值。
-    # scale = ???  # correction=0 为总体标准差，correction=1 为样本标准差。
+    # TODO 4: Use the group mean as the baseline and scale by the group standard deviation when the variance is valid.
+    # centered = ???  # Each response reward minus the group mean.
+    # scale = ???  # correction=0 is the population standard deviation, correction=1 is the sample standard deviation.
     # ==========================================
     raise NotImplementedError("TODO 4：计算 GRPO 组内优势")
     return advantages
 ```
 
-## 测试
+## Tests
 
-测试聚焦四类机制：终局奖励与采样对数概率比约束的位置、回报的反向递推、PPO 对价值基线的响应，以及 GRPO 组内优势的平移不变性。
+The tests focus on four mechanisms: the placement of the terminal reward and the sampled log-probability ratio constraint, the backward recursion of returns, PPO's response to the value baseline, and the translation invariance of the GRPO intra-group advantage.
 
 ```python
 def test_token_reward_placement():
-    """终局奖励只能进入指定位置，采样对数概率比约束的符号必须正确。"""
+    """The terminal reward may enter only the designated position, and the sign of the sampled log-probability ratio constraint must be correct."""
     actor = torch.tensor([-0.2, -0.3, -0.4])
     reference = torch.tensor([-0.3, -0.3, -0.2])
     rewards = build_token_rewards(
@@ -243,14 +243,14 @@ def test_token_reward_placement():
 
 
 def test_discounted_return_direction():
-    """回报必须从序列末端向前递推。"""
+    """The return must recurse from the end of the sequence backward."""
     rewards = torch.tensor([0.0, 0.0, 1.0])
     expected = torch.tensor([0.25, 0.5, 1.0])
     assert torch.allclose(discounted_returns(rewards, gamma=0.5), expected)
 
 
 def test_advantage_baseline_and_normalization():
-    """Advantage 应响应 value baseline，并在启用时完成标准化。"""
+    """The advantage should respond to the value baseline and complete normalization when enabled."""
     returns = torch.tensor([1.0, 2.0, 4.0])
     values = torch.tensor([0.5, 2.5, 2.0])
     raw = compute_advantages(returns, values)
@@ -260,7 +260,7 @@ def test_advantage_baseline_and_normalization():
 
 
 def test_group_relative_advantage():
-    """GRPO 优势对奖励平移不敏感，并保持组内零均值。"""
+    """The GRPO advantage is insensitive to reward shifts and keeps a zero intra-group mean."""
     rewards = torch.tensor([0.0, 1.0, 2.0])
     first = group_relative_advantages(rewards)
     shifted = group_relative_advantages(rewards + 7.0)
@@ -273,7 +273,7 @@ def test_group_relative_advantage():
 
 
 def test_signal_input_contracts():
-    """非法折扣系数和终止位置必须被输入契约拒绝。"""
+    """Illegal discount coefficients and terminal positions must be rejected by the input contract."""
     try:
         discounted_returns(torch.ones(2), gamma=1.2)
     except ValueError:
@@ -314,18 +314,18 @@ print("All reward-signal tests passed.")
 
 🛑 **STOP HERE** 🛑
 
-> 请先完成题目区并运行测试，再查看参考实现。
+> Complete the problem area and run the tests first, then view the reference implementation.
 
 ---
 
-## 参考代码与解析
+## Reference Code and Analysis
 
 ```python
 import math
 
 
 def build_token_rewards(task_reward, actor_log_probs, reference_log_probs, beta_kl, terminal_index=-1, action_mask=None):
-    """在有效动作上组合采样对数概率比约束与终局任务反馈。"""
+    """Combine the sampled log-probability ratio constraint and the terminal task feedback on valid actions."""
     if actor_log_probs.ndim != 1 or actor_log_probs.shape != reference_log_probs.shape:
         raise ValueError("actor/reference log probabilities must be same-shape 1D tensors")
     if not torch.isfinite(actor_log_probs).all() or not torch.isfinite(reference_log_probs).all():
@@ -355,7 +355,7 @@ def build_token_rewards(task_reward, actor_log_probs, reference_log_probs, beta_
 
 
 def discounted_returns(token_rewards, gamma=1.0):
-    """从序列末端向前计算折扣累计奖励。"""
+    """Compute the discounted cumulative reward from the end of the sequence backward."""
     if token_rewards.ndim != 1:
         raise ValueError("token_rewards must be a 1D tensor")
     gamma = float(gamma)
@@ -370,7 +370,7 @@ def discounted_returns(token_rewards, gamma=1.0):
 
 
 def compute_advantages(returns, values, normalize=False, eps=1e-8):
-    """计算 return 相对 value 的优势，并可选做标准化。"""
+    """Compute the advantage of the return relative to the value, with optional normalization."""
     if returns.shape != values.shape:
         raise ValueError("returns and values must have the same shape")
     eps = float(eps)
@@ -389,7 +389,7 @@ def compute_advantages(returns, values, normalize=False, eps=1e-8):
 
 
 def group_relative_advantages(group_rewards, eps=1e-8, correction=0):
-    """按指定标准差修正量计算同提示候选组的回答级相对优势。"""
+    """Compute the response-level relative advantage of the candidate group under the same prompt using the specified standard-deviation correction."""
     if group_rewards.ndim != 1 or group_rewards.numel() == 0:
         raise ValueError("group_rewards 必须是非空一维张量")
     eps = float(eps)
@@ -402,43 +402,43 @@ def group_relative_advantages(group_rewards, eps=1e-8, correction=0):
     return centered / (scale + eps) if scale > eps else torch.zeros_like(centered)
 ```
 
-### 解析
+### Analysis
 
-#### TODO 1：构造 Token 奖励
+#### TODO 1: Construct token rewards
 
-- **机制：** 在动作位置写入当前策略与参考策略的采样对数概率比约束，并把任务奖励加到有效终止位置。
-- **不变量：** 提示位置奖励保持为零；该差值是已采样 Token 上的估计，不是整个词表分布的精确 KL。
-- **测试证据：** 测试核对约束符号、动作掩码、终局奖励位置和输入形状错误。
+- **Mechanism:** write the sampled log-probability ratio constraint between the current policy and the reference policy at action positions, and add the task reward to the valid terminal position.
+- **Invariant:** prompt positions keep zero reward; the difference is an estimate on the sampled tokens, not the exact KL over the entire vocabulary distribution.
+- **Test evidence:** the tests check the constraint sign, the action mask, the terminal reward position, and input shape errors.
 
-#### TODO 2：反向累计回报
+#### TODO 2: Accumulate returns in reverse
 
-- **机制：** 按 `G_t = r_t + gamma × G_{t+1}` 从序列末端反向累计折扣回报。
-- **不变量：** 终局反馈只能沿时间反向传播，且折扣系数必须位于合法区间。
-- **测试证据：** 测试用可手算序列核对每个位置的回报，并拒绝非法 `gamma`。
+- **Mechanism:** accumulate the discounted return backward from the end of the sequence according to `G_t = r_t + gamma × G_{t+1}`.
+- **Invariant:** terminal feedback can propagate only backward in time, and the discount coefficient must lie in the legal range.
+- **Test evidence:** the tests check the return at each position with a hand-computable sequence and reject an illegal `gamma`.
 
-#### TODO 3：计算相对优势
+#### TODO 3: Compute relative advantages
 
-- **机制：** PPO 路径用回报减去逐 Token 价值基线，并可对优势做零中心和尺度归一。
-- **不变量：** 回报与价值必须同形；近零方差时不能用噪声尺度放大优势。
-- **测试证据：** 测试核对原始优势、标准化均值、零方差分支和形状错误。
+- **Mechanism:** the PPO path subtracts the per-token value baseline from the return and can zero-center and scale-normalize the advantage.
+- **Invariant:** returns and values must have the same shape; a noise scale must not amplify advantages when the variance is near zero.
+- **Test evidence:** the tests check the raw advantage, the normalized mean, the zero-variance branch, and shape errors.
 
-#### TODO 4：计算 GRPO 组内优势
+#### TODO 4: Compute GRPO intra-group advantages
 
-- **机制：** GRPO 路径在同一提示的候选组内用奖励减组均值，再按选定的标准差口径缩放。
-- **不变量：** 整组奖励平移不改变优势；总体与样本标准差必须显式区分；组内奖励完全相同时返回零优势。
-- **测试证据：** 测试覆盖平移不变性、两种标准差修正量、零方差组和输入契约。
+- **Mechanism:** the GRPO path subtracts the group mean from the rewards within the candidate group under the same prompt, then scales by the chosen standard-deviation convention.
+- **Invariant:** shifting all rewards in the group does not change the advantages; population and sample standard deviation must be explicitly distinguished; when all rewards in the group are identical, zero advantages are returned.
+- **Test evidence:** the tests cover translation invariance, the two standard-deviation corrections, zero-variance groups, and the input contract.
 
 <a id="framework-check"></a>
 
-## 框架一致性核对（可选）
+## Framework conformance check (optional)
 
-下面使用 TRL 的公开张量工具核对两个最容易产生实现偏差的环节：从模型 Logits 读取已采样 Token 对数概率，以及按 TRL 口径计算 GRPO 组内优势。该单元不启动 Trainer，也不把当前 TRL 已不提供的 PPO Trainer 计入覆盖范围。
+The following uses TRL's public tensor utilities to check the two steps most prone to implementation drift: reading the log probabilities of sampled tokens from the model logits, and computing GRPO intra-group advantages according to the TRL convention. This unit does not start a Trainer, and it does not count the PPO Trainer that current TRL no longer provides as covered.
 
-| 核对项 | 本节口径 | TRL 路径 | 通过条件 |
+| Check item | Convention in this section | TRL path | Pass condition |
 |:---|:---|:---|:---|
-| 已采样 Token 对数概率 | `log_softmax` 后按 Token 索引读取，并由动作掩码排除无效位置 | `selective_log_softmax` | 有效位置数值一致，无效位置保持为零 |
-| GRPO 组内中心化 | 每个回答奖励减同组均值 | `nanstd` 所在的组内缩放口径 | 中心化结果与组内零均值一致 |
-| GRPO 标准差缩放 | `correction=1`、`eps=1e-4` | TRL 样本标准差与稳定项 | 非退化组优势一致，零方差组保持为零 |
+| Sampled token log probabilities | Read by token index after `log_softmax`, with invalid positions excluded by the action mask | `selective_log_softmax` | Values match at valid positions, and invalid positions stay zero |
+| GRPO intra-group centering | Subtract the intra-group mean from each response reward | The intra-group scaling convention in which `nanstd` is used | Centered results match the intra-group zero mean |
+| GRPO standard-deviation scaling | `correction=1`, `eps=1e-4` | TRL sample standard deviation and the stabilization term | Non-degenerate group advantages match, and zero-variance groups stay zero |
 
 ```python
 from importlib.metadata import version
@@ -452,7 +452,7 @@ except ImportError:
     }
 else:
     def check_reward_signal_framework_conformance():
-        """核对本节采样对数概率与 GRPO 组内缩放是否匹配 TRL。"""
+        """Check whether this section's sampled log probabilities and GRPO intra-group scaling match TRL."""
         logits = torch.tensor([
             [[2.0, 1.0, 0.0], [0.0, 2.0, 1.0], [1.0, 0.0, 2.0]],
             [[1.0, 3.0, 0.0], [2.0, 0.0, 1.0], [0.0, 1.0, 3.0]],
@@ -497,58 +497,57 @@ else:
     framework_check = check_reward_signal_framework_conformance()
 
 framework_check
-
 ```
 
-## Step 5：可选 GPU 实验——真实模型策略偏移与奖励信号矩阵
+## Step 5: Optional GPU experiment — real-model policy shift and reward-signal matrix
 
-CPU 题目确认动作掩码、回报递推以及 PPO 与 GRPO 的两类优势；GPU 实验用同一真实模型快照准备冻结参考策略和有限 LoRA 行为策略，再扫描约束强度与折扣系数，观察真实回复 Token 上的采样对数概率比怎样改变奖励和回报。该实验使用零价值基线隔离信号构造，不验证 Critic 或 GRPO 组采样。
+The CPU problems confirm the action mask, the return recursion, and the two kinds of advantages of PPO and GRPO; the GPU experiment uses the same real-model snapshot to prepare a frozen reference policy and a limited LoRA behavior policy, then sweeps the constraint strength and the discount coefficient to observe how the sampled log-probability ratio on real response tokens changes the rewards and returns. The experiment uses a zero value baseline to isolate the signal construction and does not verify the Critic or GRPO group sampling.
 
-| 学习问题 | CPU 已确认 | GPU 仍需确认 |
+| Learning question | Confirmed on CPU | Still to confirm on GPU |
 |:---|:---|:---|
-| 采样对数概率比约束是否作用于真实策略偏移 | 人工对数概率上的符号、动作掩码与终止位置 | 真实模型回复 Token 的当前 / 参考策略对数概率差 |
-| `beta_kl` 与 `gamma` 分别改变什么 | 奖励强度与时间传播公式 | 固定策略、样本和任务奖励下的配对信号矩阵 |
-| 单卡结果能说明什么 | PPO 与 GRPO 信号公式及输入契约正确 | 真实模型上的奖励—回报路径可执行且资源可记录；不验证 Critic 更新、GRPO 组采样、PPO 训练循环或在线质量 |
-### 5.1 环境与固定工作负载
+| Whether the sampled log-probability ratio constraint acts on the real policy shift | The sign, action mask, and terminal position on artificial log probabilities | The current / reference policy log-probability difference on real-model response tokens |
+| What `beta_kl` and `gamma` each change | The reward strength and the time-propagation formula | The paired signal matrix under a fixed policy, samples, and task rewards |
+| What single-GPU results can show | The PPO and GRPO signal formulas and the input contract are correct | The reward–return path on a real model is executable and resources can be recorded; does not verify Critic updates, GRPO group sampling, the PPO training loop, or online quality |
+### 5.1 Environment and fixed workload
 
-本实验使用 [`PT-RL-CUDA`](../gpu_environment_assets.md#pt-rl-cuda)。首次运行先完成[后训练优化实验 Quickstart](../topic_discussion/post_training_optimization/quickstart.md#pt-rl-cuda-quickstart)；已有环境通过 Profile 预检后，从同一解释器启动 JupyterLab。页面、工作负载和结果状态见[后训练优化实验资产表](../topic_discussion/post_training_optimization/experiment_assets.md)。普通复测只修改 `RUN_MODE` 与 `RUN_LABEL`；模型、固定回复、任务奖励、行为策略准备方式或候选矩阵变化时递增 `WORKLOAD_VERSION`。
+This experiment uses [`PT-RL-CUDA`](../gpu_environment_assets.md#pt-rl-cuda). On the first run, complete the [post-training optimization experiment Quickstart](../topic_discussion/post_training_optimization/quickstart.md#pt-rl-cuda-quickstart) first; after an existing environment passes the Profile preflight, start JupyterLab from the same interpreter. See the [post-training optimization experiment asset table](../topic_discussion/post_training_optimization/experiment_assets.md) for the page, workload, and result status. A normal re-measurement changes only `RUN_MODE` and `RUN_LABEL`; increment `WORKLOAD_VERSION` when the model, fixed responses, task rewards, behavior-policy preparation method, or candidate matrix changes.
 
-| 配置项 | 默认值 | 作用 |
+| Configuration item | Default value | Role |
 |:---|:---|:---|
-| Profile | `PT-RL-CUDA` | 单卡偏好与策略信号机制环境；参考容量为 12 GB 级单卡 |
-| 模型 | `Qwen/Qwen2.5-0.5B-Instruct@main` | 5.2 自动解析并记录不可变 commit |
-| 固定样本 | 3 组提示、回复与任务奖励 | 隔离数据变化，只比较信号构造 |
-| 行为策略 | LoRA，2 次固定监督更新 | 从同一参考快照形成非零、可复查的策略偏移 |
-| 候选矩阵 | `beta_kl = 0 / 0.05 / 0.20`，`gamma = 0.90 / 1.00` | 分开观察偏离惩罚和终局反馈传播 |
+| Profile | `PT-RL-CUDA` | Single-GPU preference and policy-signal mechanism environment; the reference capacity is a 12 GB-class single GPU |
+| Model | `Qwen/Qwen2.5-0.5B-Instruct@main` | 5.2 automatically resolves and records the immutable commit |
+| Fixed samples | 3 sets of prompt, response, and task reward | Isolates data changes and compares only the signal construction |
+| Behavior policy | LoRA, 2 fixed supervised updates | Forms a non-zero, reviewable policy shift from the same reference snapshot |
+| Candidate matrix | `beta_kl = 0 / 0.05 / 0.20`, `gamma = 0.90 / 1.00` | Observe the deviation penalty and terminal-feedback propagation separately |
 
 ```python
-# 学习者入口：普通复测通常只修改这两项。
-RUN_MODE = "dry_run"  # 默认值 dry_run；改为 real_gpu 才执行真实模型实验。
-RUN_LABEL = "default"  # 默认值 default；正式复测改为唯一标签，避免覆盖结果。
+# Learner entry point: a normal re-measurement usually changes only these two items.
+RUN_MODE = "dry_run"  # Default dry_run; change to real_gpu to execute the real-model experiment.
+RUN_LABEL = "default"  # Default default; for a formal re-measurement use a unique label to avoid overwriting results.
 
-# 模型快照：main 会在 5.2 自动解析并记录为不可变 commit。
+# Model snapshot: main is resolved in 5.2 and recorded as an immutable commit.
 MODEL_ID = "Qwen/Qwen2.5-0.5B-Instruct"
 MODEL_REVISION = "main"
-LOCAL_FILES_ONLY = False  # 默认值 False；相同快照已缓存且需离线运行时改为 True。
+LOCAL_FILES_ONLY = False  # Default False; change to True when the same snapshot is already cached and offline execution is needed.
 
-# 固定工作负载：改变以下参数后递增 WORKLOAD_VERSION。
+# Fixed workload: increment WORKLOAD_VERSION after changing the following parameters.
 ENVIRONMENT_PROFILE = "PT-RL-CUDA"
 WORKLOAD_ID = "pt-reward-signal-matrix"
 WORKLOAD_VERSION = "v1"
-BETA_KL_CANDIDATES = [0.0, 0.05, 0.20]  # 当前 / 参考策略偏移的三档惩罚强度。
-GAMMA_CANDIDATES = [0.90, 1.00]  # 终局反馈向早期 Token 传播的两档折扣。
-MAX_LENGTH = 128  # 提示与固定回复合并后的最大 Token 数。
-LORA_RANK = 4  # 行为策略适配器秩；只用于形成固定非零策略偏移。
-LORA_ALPHA = 8  # LoRA 缩放分子，实际缩放为 alpha / rank。
-PREPARE_STEPS = 2  # 行为策略执行的固定监督更新次数。
-LEARNING_RATE = 1e-4  # 只更新 LoRA 参数。
+BETA_KL_CANDIDATES = [0.0, 0.05, 0.20]  # Three penalty strengths for the current / reference policy shift.
+GAMMA_CANDIDATES = [0.90, 1.00]  # Two discounts for terminal feedback propagating to early tokens.
+MAX_LENGTH = 128  # Maximum token count after concatenating the prompt and the fixed responses.
+LORA_RANK = 4  # Behavior-policy adapter rank; used only to form a fixed non-zero policy shift.
+LORA_ALPHA = 8  # LoRA scaling numerator; the actual scale is alpha / rank.
+PREPARE_STEPS = 2  # Number of fixed supervised updates executed by the behavior policy.
+LEARNING_RATE = 1e-4  # Only LoRA parameters are updated.
 SEED = 42
 OUTPUT_RELATIVE_PATH = f"benchmarks/results/pt_reward_signal/{WORKLOAD_ID}_{RUN_LABEL}.json"
 ```
 
-### 5.2 执行配对实验并保存 JSON
+### 5.2 Execute the paired experiment and save JSON
 
-5.2 从同一不可变模型快照取得参考策略 Token 对数概率，再用固定 LoRA 更新准备行为策略。候选矩阵只改变 `beta_kl` 与 `gamma`，不重新训练模型。
+5.2 obtains the reference-policy token log probabilities from the same immutable model snapshot, then prepares the behavior policy with fixed LoRA updates. The candidate matrix changes only `beta_kl` and `gamma` and does not retrain the model.
 
 ```python
 import gc
@@ -667,9 +666,9 @@ print(OUTPUT_PATH)
 print(result["decision"], result["failure"])
 ```
 
-### 5.3 读取结果
+### 5.3 Read the results
 
-本节只读取当前 `RUN_LABEL` 对应的 JSON，不回退到其他运行。先检查失败记录，再比较策略偏移、终局奖励放置检查和六组信号候选。
+This section reads only the JSON corresponding to the current `RUN_LABEL` and does not fall back to other runs. Check the failure record first, then compare the policy shift, the terminal-reward placement checks, and the six signal candidates.
 
 ```python
 import json
@@ -683,22 +682,22 @@ else:
         print({key: candidate.get(key) for key in ("beta_kl", "gamma", "mean_start_return", "mean_terminal_return", "mean_normalized_advantage_std")})
 ```
 
-### 5.4 解释证据与决策
+### 5.4 Interpret the evidence and decision
 
-先确认行为策略确实相对参考策略产生非零偏移、任务奖励仍只落在终止位置，并且六组候选使用同一模型、样本和行为策略。零价值基线只用于隔离奖励与回报机制，不代表已训练 Critic。RTX 5070 Ti 实测完成了全部候选，并验证了采样对数概率比约束强度与折扣系数分别改变约束幅度和时间传播。
+First confirm that the behavior policy really produces a non-zero shift relative to the reference policy, that the task reward still lands only at the terminal position, and that the six candidates use the same model, samples, and behavior policy. The zero value baseline is used only to isolate the reward and return mechanisms and does not mean that a Critic has been trained. The RTX 5070 Ti run completed all candidates and verified that the sampled log-probability ratio constraint strength and the discount coefficient change the constraint magnitude and the time propagation, respectively.
 
-| 观察项 | 读取字段 | 当前结果 | 解释与动作 |
+| Observation item | Fields read | Current result | Interpretation and action |
 |:---|:---|:---|:---|
-| 运行身份 | `failure`、model commit、固定样本、行为策略准备 | `rtx5070ti_reward_signal_v3`；无失败；固定 commit | 模型、样本或策略准备变化时整体重跑 |
-| 机制与路径 | 策略偏移、终止位置检查、候选矩阵完整性 | 动作位置平均绝对对数概率偏移 0.0902；终止位置检查通过；6/6 候选完整 | 参考策略冻结，任务奖励只写入终止位置 |
-| 正确性或质量 | `mean_start_return`、`mean_terminal_return`、优势标准差 | `beta_kl` 增大时起始与终止回报下降；`gamma=0.9` 时终局反馈向前折扣 | 两个候选轴分别控制约束强度与传播范围 |
-| 资源与性能 | 行为策略准备时间、峰值显存 | 两步准备约 76.59 / 41.95 ms；峰值约 2.16 GB | 只解释当前信号实验资源，不代表 PPO / GRPO 系统吞吐 |
-| 证据与决策 | `evidence_level`、`decision` | `real_model_reward_signal_benchmark`；`accept_mechanism` | 接受奖励信号机制链；Critic 与在线系统另行验证 |
+| Run identity | `failure`, model commit, fixed samples, behavior-policy preparation | `rtx5070ti_reward_signal_v3`; no failure; fixed commit | Re-run the whole experiment when the model, samples, or policy preparation change |
+| Mechanism and path | Policy shift, terminal-position checks, candidate-matrix completeness | Mean absolute log-probability shift at action positions 0.0902; terminal-position checks passed; 6/6 candidates complete | The reference policy stays frozen, and the task reward is written only at the terminal position |
+| Correctness or quality | `mean_start_return`, `mean_terminal_return`, advantage standard deviation | As `beta_kl` increases, the start and terminal returns decrease; with `gamma=0.9`, terminal feedback is discounted as it propagates forward | The two candidate axes control the constraint strength and the propagation range, respectively |
+| Resources and performance | Behavior-policy preparation time, peak memory | Two-step preparation about 76.59 / 41.95 ms; peak about 2.16 GB | Explains only the resources of the current signal experiment, not PPO / GRPO system throughput |
+| Evidence and decision | `evidence_level`, `decision` | `real_model_reward_signal_benchmark`; `accept_mechanism` | Accept the reward-signal mechanism chain; the Critic and online systems are verified separately |
 
-## 相关阅读
+## Related Reading
 
-- [Part 02 · 16 PPO 资源与状态](./16_RLHF_PPO_Memory.md)
-- [Part 02 · 18 GRPO 损失](./18_GRPO_Loss_Tutorial.md)
+- [Part 02 · 16 PPO Resources and State](./16_RLHF_PPO_Memory.md)
+- [Part 02 · 18 GRPO Loss](./18_GRPO_Loss_Tutorial.md)
 - [Proximal Policy Optimization Algorithms](https://arxiv.org/abs/1707.06347)
 - [Training language models to follow instructions with human feedback](https://arxiv.org/abs/2203.02155)
 - [DeepSeekMath: Pushing the Limits of Mathematical Reasoning in Open Language Models](https://arxiv.org/abs/2402.03300)

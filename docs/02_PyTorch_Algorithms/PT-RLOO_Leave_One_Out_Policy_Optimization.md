@@ -1,6 +1,6 @@
 # PT-RLOO. Leave One Out Policy Optimization | 留一基线策略优化
 
-**难度：** Hard | **环境：** [CPU 主线](#runtime-environment) | **标签：** `后训练对齐`, `RLOO`, `在线策略优化` | **目标人群：** 训练机制学习者
+**Difficulty:** Hard | **Environment:** [CPU mainline](#runtime-environment) | **Tags:** `post-training alignment`, `RLOO`, `online policy optimization` | **Audience:** learners of training mechanisms
 
 > 🚀 **云端运行环境**
 >
@@ -12,81 +12,81 @@
 
 ---
 
-## 本节导读
+## Section Guide
 
-在线策略优化需要把采样回答的奖励变成低方差更新信号。RLOO 对同一提示采样多个回答，并用“除当前回答外其余奖励的均值”作为基线，因此不需要单独训练价值模型（Critic）。完成本节后，你应该能计算留一优势、解释它与 GRPO 组均值基线的差别，并核对序列级裁剪目标。
+Online policy optimization needs to turn the rewards of sampled responses into a low-variance update signal. RLOO samples multiple responses for the same prompt and uses "the mean of the remaining rewards excluding the current response" as the baseline, so it does not need to train a separate value model (Critic). After completing this section, you should be able to compute the leave-one-out advantage, explain how it differs from the GRPO group-mean baseline, and check the sequence-level clipped objective.
 
-**关键词：** `RLOO`、`留一基线`、`策略比率`、`在线强化学习`
+**Keywords:** `RLOO`, `leave-one-out baseline`, `policy ratio`, `online reinforcement learning`
 
 ---
 <a id="runtime-environment"></a>
 
-## 运行环境
+## Runtime Environment
 
-- **基础练习：** 默认使用 [`BASE-CPU`](../guide.md#base-cpu)，运行 [Step 4 的题目与测试](#mechanism-practice)。
-- **框架核对：** 如需核对 TRL 的 RLOO 损失入口，使用 [`PT-CPU`](../topic_discussion/post_training_optimization/quickstart.md#pt-cpu-quickstart)；该环境已包含基础练习依赖，可在完成 Step 4 后直接运行 [框架一致性核对](#framework-check)。
-
----
-## 前置阅读
-
-- [PT-REWARD-SIGNAL](./PT-REWARD-SIGNAL_Reward_Model_Value_and_Advantage.md)：区分 reward、return、value 与 advantage。
-- [18 GRPO](./18_GRPO_Loss_Tutorial.md)：比较同组奖励中心化与相对更新。
-- [PT-ROLLOUT-LIFECYCLE](./PT-ROLLOUT-LIFECYCLE_Rollout_and_Policy_Freshness.md)：固定采样策略版本与轨迹身份。
+- **Basic exercises:** Use [`BASE-CPU`](../guide.md#base-cpu) by default and run [the problems and tests in Step 4](#mechanism-practice).
+- **Framework check:** To check TRL's RLOO loss entry point, use [`PT-CPU`](../topic_discussion/post_training_optimization/quickstart.md#pt-cpu-quickstart); this environment already includes the basic-exercise dependencies, so after completing Step 4 you can directly run the [framework conformance check](#framework-check).
 
 ---
-## Step 1：同一提示的回答如何组成可比较的采样组
+## Prerequisite Reading
 
-RLOO 对同一提示 $x_g$ 采样 $K\ge2$ 条回答，并保存采样策略版本、奖励函数版本和组边界。只有同组回答才共享基线；来自不同提示、不同奖励定义或不同策略版本的回答不能为了凑足组大小而混在一起。奖励函数可以返回缺失值，此时该回答不能进入其他回答的基线分母，也不能获得更新信号。
+- [PT-REWARD-SIGNAL](./PT-REWARD-SIGNAL_Reward_Model_Value_and_Advantage.md): distinguish reward, return, value, and advantage.
+- [18 GRPO](./18_GRPO_Loss_Tutorial.md): compare within-group reward centering and relative updates.
+- [PT-ROLLOUT-LIFECYCLE](./PT-ROLLOUT-LIFECYCLE_Rollout_and_Policy_Freshness.md): fix the sampling policy version and trajectory identity.
 
-留一基线必须排除当前回答，避免同一奖励同时出现在被评价项和比较基线中。设组 $g$ 中可评分回答的索引集合为 $S_g$，$R_{g,i}$ 是回答 $i$ 进入留一计算前的塑形奖励。对 $i\in S_g$，留一基线和回答级优势为：
+---
+## Step 1: How responses to the same prompt form a comparable sampling group
+
+RLOO samples $K\ge2$ responses for the same prompt $x_g$ and records the sampling policy version, reward function version, and group boundary. Only responses in the same group share a baseline; responses from different prompts, different reward definitions, or different policy versions cannot be mixed together just to fill the group size. The reward function may return a missing value; in that case the response cannot enter the baseline denominator of other responses, nor can it receive an update signal.
+
+The leave-one-out baseline must exclude the current response, so that the same reward does not appear in both the evaluated item and the comparison baseline. Let $S_g$ be the index set of scorable responses in group $g$, and let $R_{g,i}$ be the shaped reward of response $i$ before it enters the leave-one-out computation. For $i\in S_g$, the leave-one-out baseline and the response-level advantage are:
 
 $$b_{g,-i}=\frac{1}{|S_g|-1}\sum_{j\in S_g,\,j\ne i}R_{g,j},\qquad A_{g,i}=R_{g,i}-b_{g,-i}.$$
 
-$b_{g,-i}$ 是排除当前回答后的基线，$A_{g,i}$ 是回答级优势。若一组只有一条可评分回答，则没有可比较对象，该回答的优势置零。
+$b_{g,-i}$ is the baseline after excluding the current response, and $A_{g,i}$ is the response-level advantage. If a group has only one scorable response, there is no comparable object, and the advantage of that response is set to zero.
 
-![同一提示的多条奖励分别去掉当前回答后形成留一基线](../public/02_PyTorch_Algorithms/pt_rloo_leave_one_out.svg)
-## Step 2：外部奖励和 Reference KL 如何形成塑形奖励
+![Multiple rewards for the same prompt each remove the current response to form a leave-one-out baseline](../public/02_PyTorch_Algorithms/pt_rloo_leave_one_out.svg)
+## Step 2: How external rewards and Reference KL form the shaped reward
 
-外部奖励可以由多个分量加权得到。为限制采样策略远离固定 Reference，RLOO 先在回答 Token 上累加一阶对数比率，再从外部奖励中扣除 KL 惩罚：
+An external reward can be obtained by weighting multiple components. To keep the sampling policy from drifting away from the fixed Reference, RLOO first accumulates the first-order log ratio over the response tokens and then subtracts the KL penalty from the external reward:
 
 $$r_i^{ext}=\sum_m w_m r_{i,m},\qquad k_i=\sum_t m_{i,t}\left[\log\pi_{old}(y_{i,t})-\log\pi_{ref}(y_{i,t})\right],$$
 
 $$R_i=r_i^{ext}-\beta k_i,\qquad \beta\ge0.$$
 
-$m_{i,t}$ 是回答有效位置，$\pi_{old}$ 是生成该回答的采样策略，$\pi_{ref}$ 是固定参考策略。这里的 $k_i$ 是一阶逐 Token 估计，单个样本上可能为负；它作为奖励塑形项使用，不应与 GRPO 目标中的非负 KL 近似混为一谈。
+$m_{i,t}$ is the valid position of the response, $\pi_{old}$ is the sampling policy that generated the response, and $\pi_{ref}$ is the fixed reference policy. Here $k_i$ is a first-order per-token estimate and may be negative for an individual sample; it is used as a reward shaping term and should not be conflated with the non-negative KL approximation in the GRPO objective.
 
-GRPO 常用包含当前回答在内的组均值并可按组标准差缩放；RLOO 则在塑形奖励上排除当前回答。两者都依赖同提示多回答，但基线、KL 位置和归约方式不能互换。
+GRPO commonly uses the group mean including the current response and may scale by the group standard deviation; RLOO instead excludes the current response in the shaped reward. Both rely on multiple responses to the same prompt, but their baselines, KL positions, and reduction methods cannot be interchanged.
 
-| 方法 | 基线 | 是否需要 Critic | 需要固定的条件 |
+| Method | Baseline | Requires a Critic | Conditions that must be fixed |
 |:---|:---|:---|:---|
-| PPO + GAE | 学习到的 $V_\phi(s_t)$ | 是 | 轨迹状态、价值目标与 GAE 参数 |
-| GRPO | 组均值，可选标准差缩放 | 否 | 组边界、标准差计算与零方差规则 |
-| RLOO | 塑形奖励的留一均值 | 否 | 每组可评分回答数、奖励权重、KL 系数与留一规则 |
-## Step 3：留一优势如何进入受约束更新
+| PPO + GAE | Learned $V_\phi(s_t)$ | Yes | Trajectory state, value target, and GAE parameters |
+| GRPO | Group mean, optional standard-deviation scaling | No | Group boundary, standard-deviation computation, and zero-variance rule |
+| RLOO | Leave-one-out mean of the shaped reward | No | Number of scorable responses per group, reward weights, KL coefficient, and leave-one-out rule |
+## Step 3: How the leave-one-out advantage enters the constrained update
 
-当前策略只在有效回答 Token 上求和得到序列得分，再与生成回答时保存的旧策略序列得分比较：
+The current policy sums only over valid response tokens to obtain the sequence score, and then compares it with the old-policy sequence score saved when the response was generated:
 
 $$\rho_i=\exp\left(\log\pi_\theta(y_i\mid x_i)-\log\pi_{old}(y_i\mid x_i)\right).$$
 
-给定下侧裁剪 $\epsilon_l$ 与上侧裁剪 $\epsilon_h$，序列级目标为：
+Given the lower clipping $\epsilon_l$ and upper clipping $\epsilon_h$, the sequence-level objective is:
 
 $$L_i=-\min\left(\rho_iA_i,\operatorname{clip}(\rho_i,1-\epsilon_l,1+\epsilon_h)A_i\right).$$
 
-其中 $A_i$ 是塑形奖励产生的留一优势。$A_i>0$ 时主要限制概率上升过快，$A_i<0$ 时主要限制概率下降过快。旧策略得分、Reference 得分和优势都应停止梯度；采样策略、奖励函数或组边界变化后，旧优势不能继续复用。
+where $A_i$ is the leave-one-out advantage produced by the shaped reward. When $A_i>0$, the main effect is to limit too-rapid probability increase; when $A_i<0$, the main effect is to limit too-rapid probability decrease. Gradients should be stopped for the old-policy scores, Reference scores, and advantages; after the sampling policy, reward function, or group boundary changes, old advantages cannot continue to be reused.
 
-![奖励经过留一基线形成优势，再与序列策略比率组成裁剪目标](../public/02_PyTorch_Algorithms/pt_rloo_update_path.svg)
+![Rewards pass through the leave-one-out baseline to form advantages, which then combine with the sequence policy ratio into the clipped objective](../public/02_PyTorch_Algorithms/pt_rloo_update_path.svg)
 <a id="mechanism-practice"></a>
 
-## Step 4：实现留一优势与序列裁剪目标
+## Step 4: Implement the leave-one-out advantage and the sequence clipped objective
 
-题目区使用 Token 对数概率、回答掩码、奖励和组标识复现 RLOO 更新。骨架提供输入校验和结果结构；学习者补全序列得分、KL 奖励塑形、缺失奖励感知的留一优势和非对称裁剪目标。测试覆盖变长回答、缺失奖励、单元素组、正负优势和梯度边界。
+The problem area reproduces the RLOO update using token log probabilities, response masks, rewards, and group identifiers. The skeleton provides input validation and the result structure; learners complete the sequence score, KL reward shaping, the missing-reward-aware leave-one-out advantage, and the asymmetric clipped objective. The tests cover variable-length responses, missing rewards, single-element groups, positive and negative advantages, and gradient boundaries.
 
-| TODO / 函数 | 学习者完成的机制 | 必须满足的约束 | 测试证据 |
+| TODO / Function | Mechanism completed by the learner | Constraint that must be met | Test evidence |
 |:---|:---|:---|:---|
-| TODO 1：聚合有效回答 Token<br>`aggregate_sequence_logps` | 聚合有效回答 Token | mask 同形且每条回答非空 | 变长回答与 Padding 隔离 |
-| TODO 2：塑形回答级奖励<br>`shape_rloo_rewards` | 将 Reference KL 作为序列奖励惩罚 | 外部奖励同批；旧策略和 Reference 固定 | KL 手算值、缺失奖励与梯度隔离 |
-| TODO 3：计算缺失奖励感知的留一优势<br>`leave_one_out_advantages` | 只用可评分同组兄弟计算基线 | 单一可评分回答与缺失奖励不产生信号 | 组内手算值、零和性质与单例边界 |
-| TODO 4：构造非对称裁剪目标<br>`rloo_policy_loss` | 构造序列比率与非对称裁剪目标 | 上下裁剪为正；旧策略和优势固定 | 正负优势、有限损失与梯度边界 |
+| TODO 1: Aggregate valid response tokens<br>`aggregate_sequence_logps` | Aggregate valid response tokens | The mask is same-shaped and each response is non-empty | Variable-length responses and Padding isolation |
+| TODO 2: Shape the response-level reward<br>`shape_rloo_rewards` | Use Reference KL as a sequence reward penalty | External rewards are in the same batch; old policy and Reference are fixed | Manually computed KL value, missing rewards, and gradient isolation |
+| TODO 3: Compute the missing-reward-aware leave-one-out advantage<br>`leave_one_out_advantages` | Use only scorable sibling responses in the same group to compute the baseline | A single scorable response and missing rewards produce no signal | Manually computed values within the group, zero-sum property, and singleton boundary |
+| TODO 4: Construct the asymmetric clipped objective<br>`rloo_policy_loss` | Construct the sequence ratio and the asymmetric clipped objective | Upper and lower clipping are positive; old policy and advantages are fixed | Positive and negative advantages, finite loss, and gradient boundaries |
 
 ```python
 import torch
@@ -97,7 +97,7 @@ import torch
 import math
 
 def aggregate_sequence_logps(token_logps, completion_mask):
-    """在有效回答 Token 上聚合序列对数概率。"""
+    """Aggregate sequence log probabilities over valid response tokens."""
     if token_logps.ndim != 2 or token_logps.shape != completion_mask.shape:
         raise ValueError("token_logps 与 completion_mask 必须是同形二维张量")
     if completion_mask.dtype != torch.bool:
@@ -108,15 +108,15 @@ def aggregate_sequence_logps(token_logps, completion_mask):
     if not torch.isfinite(token_logps[mask]).all():
         raise ValueError("有效回答位置的 token_logps 必须为有限数")
     # ==========================================
-    # TODO 1：聚合有效回答 Token
+    # TODO 1: Aggregate valid response tokens
     # ==========================================
-    # sequence_logps = ???  # [batch]；Padding 和非有限占位值不能进入序列得分。
+    # sequence_logps = ???  # [batch]; Padding and non-finite placeholder values cannot enter the sequence score.
     raise NotImplementedError("TODO 1：聚合有效回答 Token")
     return sequence_logps
 
 
 def shape_rloo_rewards(external_rewards, old_token_logps, reference_token_logps, completion_mask, beta=0.0):
-    """用旧策略—Reference 的回答级 KL 惩罚塑形外部奖励。"""
+    """Shape external rewards with the response-level KL penalty between the old policy and the Reference."""
     if external_rewards.ndim != 1 or old_token_logps.shape != reference_token_logps.shape:
         raise ValueError("外部奖励必须是一维，旧策略与 Reference Token 得分必须同形")
     if old_token_logps.ndim != 2 or old_token_logps.shape != completion_mask.shape:
@@ -134,16 +134,16 @@ def shape_rloo_rewards(external_rewards, old_token_logps, reference_token_logps,
     if torch.any(mask.sum(dim=-1) == 0):
         raise ValueError("每条回答至少需要一个有效 Token")
     # ==========================================
-    # TODO 2：塑形回答级奖励
+    # TODO 2: Shape the response-level reward
     # ==========================================
-    # sequence_kl = ???  # [batch]；只聚合回答范围，并冻结旧策略与 Reference。
-    # shaped_rewards = ???  # [batch]；缺失外部奖励必须保持缺失。
+    # sequence_kl = ???  # [batch]; aggregate only the response range, and freeze the old policy and Reference.
+    # shaped_rewards = ???  # [batch]; missing external rewards must remain missing.
     raise NotImplementedError("TODO 2：塑形回答级奖励")
     return shaped_rewards, sequence_kl
 
 
 def leave_one_out_advantages(rewards, group_ids):
-    """按提示组计算回答级留一优势。"""
+    """Compute response-level leave-one-out advantages by prompt group."""
     if rewards.ndim != 1 or rewards.numel() == 0 or group_ids.shape != rewards.shape:
         raise ValueError("rewards 与 group_ids 必须是同形非空一维张量")
     if torch.isinf(rewards).any():
@@ -158,17 +158,17 @@ def leave_one_out_advantages(rewards, group_ids):
             continue
         group_sum = group_rewards[scorable].sum()
         # ==========================================
-        # TODO 3：计算缺失奖励感知的留一优势
+        # TODO 3: Compute the missing-reward-aware leave-one-out advantage
         # ==========================================
-        # baselines = ???  # [scorable_count]；每项只使用同组其他可评分回答。
-        # group_advantages = ???  # [group_size]；缺失奖励位置保持零。
+        # baselines = ???  # [scorable_count]; each entry uses only the other scorable responses in the same group.
+        # group_advantages = ???  # [group_size]; missing-reward positions remain zero.
         raise NotImplementedError("TODO 3：计算缺失奖励感知的留一优势")
         advantages[mask] = group_advantages
     return advantages
 
 
 def rloo_policy_loss(new_logps, old_logps, advantages, epsilon_low=0.2, epsilon_high=0.2):
-    """返回序列级 RLOO 裁剪损失和策略比率。"""
+    """Return the sequence-level RLOO clipped loss and policy ratios."""
     if new_logps.ndim != 1 or new_logps.numel() == 0 or not (new_logps.shape == old_logps.shape == advantages.shape):
         raise ValueError("新旧得分与优势必须是同形非空一维张量")
     epsilon_low, epsilon_high = float(epsilon_low), float(epsilon_high)
@@ -177,28 +177,28 @@ def rloo_policy_loss(new_logps, old_logps, advantages, epsilon_low=0.2, epsilon_
     if not torch.isfinite(new_logps).all() or not torch.isfinite(old_logps).all() or not torch.isfinite(advantages).all():
         raise ValueError("策略得分与优势必须为有限数")
     # ==========================================
-    # TODO 4：构造非对称裁剪目标
+    # TODO 4: Construct the asymmetric clipped objective
     # ==========================================
-    # ratios = ???  # [batch]；只有新策略得分保留梯度。
-    # fixed_advantages = ???  # [batch]；采样后优势必须停止梯度。
-    # clipped = ???  # [batch]；使用独立的上下裁剪范围。
-    # losses = ???  # [batch]；逐回答选择两个代理目标的保守值。
+    # ratios = ???  # [batch]; only the new-policy scores keep gradients.
+    # fixed_advantages = ???  # [batch]; advantages must stop gradients after sampling.
+    # clipped = ???  # [batch]; use independent upper and lower clipping ranges.
+    # losses = ???  # [batch]; choose the conservative value of the two surrogate objectives per response.
     raise NotImplementedError("TODO 4：构造非对称裁剪目标")
     return losses, ratios
 ```
 
-## 测试
+## Tests
 
 ```python
 def test_rloo_sequence_aggregation():
-    """验证变长回答只聚合有效 Token，Padding 占位值不传播。"""
+    """Verify that variable-length responses aggregate only valid tokens and that Padding placeholder values do not propagate."""
     token_logps = torch.tensor([[-1.0, -2.0, -float("inf")], [-0.5, -1.5, -2.0]])
     mask = torch.tensor([[True, True, False], [False, True, True]])
     assert torch.allclose(aggregate_sequence_logps(token_logps, mask), torch.tensor([-3.0, -3.5]))
 
 
 def test_rloo_reward_shaping():
-    """验证回答级 KL 塑形、缺失奖励保留和固定张量的梯度隔离。"""
+    """Verify response-level KL shaping, missing-reward preservation, and gradient isolation of fixed tensors."""
     external = torch.tensor([2.0, float("nan")])
     old = torch.tensor([[-0.8, -0.4], [-0.5, -0.5]], requires_grad=True)
     reference = torch.tensor([[-1.0, -0.5], [-0.4, -0.7]], requires_grad=True)
@@ -210,7 +210,7 @@ def test_rloo_reward_shaping():
 
 
 def test_leave_one_out_advantages():
-    """用两组手算奖励验证留一基线、组隔离和缺失值处理。"""
+    """Use two groups of manually computed rewards to verify the leave-one-out baseline, group isolation, and missing-value handling."""
     rewards = torch.tensor([1.0, 2.0, 4.0, 3.0, float("nan"), 7.0])
     groups = torch.tensor([0, 0, 0, 1, 1, 1])
     advantages = leave_one_out_advantages(rewards, groups)
@@ -221,13 +221,13 @@ def test_leave_one_out_advantages():
 
 
 def test_leave_one_out_contract():
-    """验证没有可比较兄弟时不产生虚假的更新信号。"""
+    """Verify that no spurious update signal is produced when there is no comparable sibling."""
     singleton = leave_one_out_advantages(torch.tensor([1.0, 2.0]), torch.tensor([0, 1]))
     assert torch.equal(singleton, torch.zeros(2)), "没有可比较兄弟时优势应为零"
 
 
 def test_rloo_policy_loss():
-    """验证正负优势的序列裁剪结果和新旧策略梯度边界。"""
+    """Verify the sequence clipping results for positive and negative advantages and the gradient boundary between the new and old policies."""
     new = torch.tensor([-1.0, -0.5, -1.5, -0.2], requires_grad=True)
     old = torch.tensor([-1.1, -0.4, -1.6, -0.3], requires_grad=True)
     advantages = torch.tensor([-1.0, 1.0, -1.0, 1.0], requires_grad=True)
@@ -239,7 +239,7 @@ def test_rloo_policy_loss():
 
 
 def test_rloo_asymmetric_clipping_boundaries():
-    """分别命中非对称上下界，并验证反方向偏移不能被错误截断。"""
+    """Hit the asymmetric upper and lower bounds separately, and verify that an offset in the opposite direction is not incorrectly clipped."""
     ratios = torch.tensor([1.5, 0.6, 0.6, 1.5], dtype=torch.float64)
     old = torch.full((4,), -2.0, dtype=torch.float64)
     new = (old + ratios.log()).requires_grad_()
@@ -256,7 +256,7 @@ def test_rloo_asymmetric_clipping_boundaries():
 
 
 def test_rloo_input_checks():
-    """验证形状不一致与非法裁剪范围会被显式拒绝。"""
+    """Verify that shape mismatches and invalid clipping ranges are explicitly rejected."""
     values = torch.zeros(2)
     try:
         rloo_policy_loss(values, values[:-1], values)
@@ -279,7 +279,7 @@ def test_rloo_input_checks():
 
 
 def run_rloo_tests():
-    """运行 RLOO 序列聚合、奖励塑形、留一优势和策略目标测试。"""
+    """Run the RLOO tests for sequence aggregation, reward shaping, leave-one-out advantages, and the policy objective."""
     test_rloo_sequence_aggregation()
     test_rloo_reward_shaping()
     test_leave_one_out_advantages()
@@ -297,21 +297,21 @@ run_rloo_tests()
 
 🛑 **STOP HERE** 🛑
 <br><br><br><br><br><br><br><br><br><br>
-> 请先尝试自己完成代码并跑通测试。<br>
-> 如果你正在 Colab 中运行，并且遇到困难没有思路，可以向下滚动查看参考答案。
+> Please first try to complete the code yourself and get the tests passing.<br>
+> If you are running in Colab and get stuck without any idea, you can scroll down to view the reference answer.
 <br><br><br><br><br><br><br><br><br><br>
 
 ---
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 ```python
 import math
 
 
 def aggregate_sequence_logps(token_logps, completion_mask):
-    """在有效回答 Token 上聚合序列对数概率。"""
+    """Aggregate sequence log probabilities over valid response tokens."""
     if token_logps.ndim != 2 or token_logps.shape != completion_mask.shape:
         raise ValueError("token_logps 与 completion_mask 必须是同形二维张量")
     if completion_mask.dtype != torch.bool:
@@ -321,13 +321,13 @@ def aggregate_sequence_logps(token_logps, completion_mask):
         raise ValueError("每条回答至少需要一个有效 Token")
     if not torch.isfinite(token_logps[mask]).all():
         raise ValueError("有效回答位置的 token_logps 必须为有限数")
-    # TODO 1：聚合有效回答 Token。
+    # TODO 1: Aggregate valid response tokens.
     sequence_logps = token_logps.masked_fill(~mask, 0.0).sum(dim=-1)
     return sequence_logps
 
 
 def shape_rloo_rewards(external_rewards, old_token_logps, reference_token_logps, completion_mask, beta=0.0):
-    """用旧策略—Reference 的回答级 KL 惩罚塑形外部奖励。"""
+    """Shape external rewards with the response-level KL penalty between the old policy and the Reference."""
     if external_rewards.ndim != 1 or old_token_logps.shape != reference_token_logps.shape:
         raise ValueError("外部奖励必须是一维，旧策略与 Reference Token 得分必须同形")
     if old_token_logps.ndim != 2 or old_token_logps.shape != completion_mask.shape:
@@ -344,19 +344,19 @@ def shape_rloo_rewards(external_rewards, old_token_logps, reference_token_logps,
         raise ValueError("有效回答位置的旧策略与 Reference 得分必须有限")
     if torch.any(mask.sum(dim=-1) == 0):
         raise ValueError("每条回答至少需要一个有效 Token")
-    # TODO 2：塑形回答级奖励。
+    # TODO 2: Shape the response-level reward.
     sequence_kl = (old_token_logps.detach() - reference_token_logps.detach()).masked_fill(~mask, 0.0).sum(dim=-1)
     shaped_rewards = external_rewards.detach() - beta * sequence_kl
     return shaped_rewards, sequence_kl
 
 
 def leave_one_out_advantages(rewards, group_ids):
-    """按提示组计算回答级留一优势。"""
+    """Compute response-level leave-one-out advantages by prompt group."""
     if rewards.ndim != 1 or rewards.numel() == 0 or group_ids.shape != rewards.shape:
         raise ValueError("rewards 与 group_ids 必须是同形非空一维张量")
     if torch.isinf(rewards).any():
         raise ValueError("缺失奖励只能使用 NaN，不能使用无穷值")
-    # TODO 3：计算缺失奖励感知的留一优势。
+    # TODO 3: Compute the missing-reward-aware leave-one-out advantage.
     advantages = torch.zeros_like(rewards)
     for group_id in group_ids.unique(sorted=True):
         mask = group_ids == group_id
@@ -374,7 +374,7 @@ def leave_one_out_advantages(rewards, group_ids):
 
 
 def rloo_policy_loss(new_logps, old_logps, advantages, epsilon_low=0.2, epsilon_high=0.2):
-    """返回序列级 RLOO 裁剪损失和策略比率。"""
+    """Return the sequence-level RLOO clipped loss and policy ratios."""
     if new_logps.ndim != 1 or new_logps.numel() == 0 or not (new_logps.shape == old_logps.shape == advantages.shape):
         raise ValueError("新旧得分与优势必须是同形非空一维张量")
     epsilon_low, epsilon_high = float(epsilon_low), float(epsilon_high)
@@ -382,7 +382,7 @@ def rloo_policy_loss(new_logps, old_logps, advantages, epsilon_low=0.2, epsilon_
         raise ValueError("epsilon_low 必须位于 0 与 1 之间，epsilon_high 必须为正有限数")
     if not torch.isfinite(new_logps).all() or not torch.isfinite(old_logps).all() or not torch.isfinite(advantages).all():
         raise ValueError("策略得分与优势必须为有限数")
-    # TODO 4：构造非对称裁剪目标。
+    # TODO 4: Construct the asymmetric clipped objective.
     ratios = torch.exp(new_logps - old_logps.detach())
     fixed_advantages = advantages.detach()
     clipped = ratios.clamp(1.0 - epsilon_low, 1.0 + epsilon_high)
@@ -390,37 +390,37 @@ def rloo_policy_loss(new_logps, old_logps, advantages, epsilon_low=0.2, epsilon_
     return losses, ratios
 ```
 
-### 解析
+### Analysis
 
-#### TODO 1：聚合有效回答 Token
+#### TODO 1: Aggregate valid response tokens
 
-- **判断依据：** 序列比率只能覆盖回答 Token，Prompt、Padding 和占位值都不能进入分数。
-- **实现与证据：** 先要求输入为布尔掩码，再将无效位置清零后求和；变长回答测试同时放入 `-inf` Padding，证明无效值不会传播。
+- **Basis for judgment:** The sequence ratio can cover only response tokens; the Prompt, Padding, and placeholder values cannot enter the score.
+- **Implementation and evidence:** First require the input to be a boolean mask, then zero out invalid positions before summing; the variable-length response test also inserts `-inf` Padding to prove that invalid values do not propagate.
 
-#### TODO 2：塑形回答级奖励
+#### TODO 2: Shape the response-level reward
 
-- **判断依据：** KL 塑形使用生成回答时固定的旧策略与 Reference，缺失外部奖励不能被惩罚项伪装成有效奖励。
-- **实现与证据：** 在回答掩码内聚合已停止梯度的对数比率，再从外部奖励扣除惩罚；测试核对手算值、`NaN` 保留和梯度隔离。
+- **Basis for judgment:** KL shaping uses the old policy and Reference fixed when the response was generated, and a missing external reward cannot be disguised as a valid reward by the penalty term.
+- **Implementation and evidence:** Aggregate the gradient-stopped log ratio within the response mask, and then subtract the penalty from the external reward; the tests check the manually computed value, `NaN` preservation, and gradient isolation.
 
-#### TODO 3：计算缺失奖励感知的留一优势
+#### TODO 3: Compute the missing-reward-aware leave-one-out advantage
 
-- **判断依据：** 当前回答不能进入自己的基线，不同提示也不能共享比较项；少于两个可评分回答时没有留一参照。
-- **实现与证据：** 按组过滤缺失奖励，用组和减去当前奖励构造兄弟均值；手算测试验证组内优势和为零，单例测试验证零信号规则。
+- **Basis for judgment:** The current response cannot enter its own baseline, and different prompts cannot share comparison items; when there are fewer than two scorable responses, there is no leave-one-out reference.
+- **Implementation and evidence:** Filter missing rewards by group, and construct the sibling mean by subtracting the current reward from the group sum; the manual test verifies that the within-group advantages sum to zero, and the singleton test verifies the zero-signal rule.
 
-#### TODO 4：构造非对称裁剪目标
+#### TODO 4: Construct the asymmetric clipped objective
 
-- **判断依据：** 旧策略与优势都是采样后固定证据，只有新策略得分参与更新；正负优势必须共用同一保守裁剪规则。
-- **实现与证据：** 用序列对数概率差构造比率，并在非对称边界内裁剪后逐样本取较小代理目标；`test_rloo_asymmetric_clipping_boundaries` 用下界 0.9、上界 1.3 核对正优势上裁剪、负优势下裁剪和相反方向不裁剪的精确损失，并确认饱和侧梯度为零；另一个测试确认旧策略与优势不接收梯度。
+- **Basis for judgment:** The old policy and the advantages are both fixed evidence after sampling, and only the new-policy scores participate in the update; positive and negative advantages must share the same conservative clipping rule.
+- **Implementation and evidence:** Construct the ratio from the sequence log-probability difference, clip within the asymmetric bounds, and then take the smaller surrogate objective per sample; `test_rloo_asymmetric_clipping_boundaries` uses a lower bound of 0.9 and an upper bound of 1.3 to check the exact loss for upper clipping of a positive advantage, lower clipping of a negative advantage, and no clipping in the opposite direction, and confirms that the gradient on the saturated side is zero; another test confirms that the old policy and the advantages do not receive gradients.
 <a id="framework-check"></a>
 
-## 框架一致性核对（可选）
+## Framework conformance check (optional)
 
-下面向 TRL `RLOOTrainer._compute_loss` 提供受控的逐 Token 对数概率和留一优势，核对序列求和、策略比率与裁剪目标，不下载模型。
+Below, controlled per-token log probabilities and leave-one-out advantages are provided to TRL `RLOOTrainer._compute_loss` to check the sequence sum, policy ratio, and clipped objective, without downloading a model.
 
-| 核对项 | 本节实现 | TRL 路径 | 通过条件 |
+| Check item | This section's implementation | TRL path | Pass condition |
 |:---|:---|:---|:---|
-| 序列得分 | 回答 Token 对数概率求和 | Trainer 按 `completion_mask` 求和 | 受控序列得分一致 |
-| 裁剪目标 | 回答级优势与序列级策略比率 | `RLOOTrainer._compute_loss` | 相同优势与裁剪范围下 Batch 损失一致 |
+| Sequence score | Sum of response token log probabilities | The Trainer sums according to `completion_mask` | The controlled sequence scores match |
+| Clipped objective | Response-level advantage and sequence-level policy ratio | `RLOOTrainer._compute_loss` | The Batch loss matches under the same advantages and clipping range |
 
 ```python
 from collections import defaultdict
@@ -445,7 +445,7 @@ else:
         training = False
 
     def check_rloo_framework_conformance():
-        """核对本节序列裁剪目标与 TRL RLOO 内部损失入口。"""
+        """Check this section's sequence clipped objective against the internal loss entry point of TRL RLOO."""
         new = torch.tensor([-1.0, -0.5, -1.5, -0.2])
         old = torch.tensor([-1.1, -0.4, -1.6, -0.3])
         advantages = torch.tensor([-1.0, 1.0, -1.0, 1.0])
@@ -486,7 +486,7 @@ else:
 framework_check
 ```
 
-## 相关阅读
+## Related Reading
 
 - [18 GRPO](./18_GRPO_Loss_Tutorial.md)
 - [PT-ROLLOUT-LIFECYCLE](./PT-ROLLOUT-LIFECYCLE_Rollout_and_Policy_Freshness.md)

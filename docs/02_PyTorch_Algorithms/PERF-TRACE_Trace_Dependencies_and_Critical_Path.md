@@ -1,6 +1,6 @@
 # PERF-TRACE. Trace Dependencies and Critical Path | 执行轨迹依赖与关键路径
 
-**难度：** Medium | **环境：** [CPU 主线，GPU 可选](#runtime-environment) | **标签：** `性能分析` `执行轨迹` `关键路径` | **目标人群：** 需要区分计算耗时与等待的学习者
+**Difficulty:** Medium | **Environment:** [CPU mainline, GPU optional](#runtime-environment) | **Tags:** `performance analysis` `execution trace` `critical path` | **Audience:** learners who need to distinguish compute time from waiting
 
 > 🚀 **云端运行环境**
 >
@@ -10,43 +10,43 @@
 > [![Open In Studio](https://img.shields.io/badge/Open%20In-ModelScope-blueviolet?logo=alibabacloud)](https://modelscope.cn/my/mynotebook) *(国内推荐：魔搭社区免费实例)*
 
 
-## 本节导读
+## Section Guide
 
-GPU 利用率低只能说明设备没有持续忙碌，不能说明原因。主机提交、数据复制、同步和前驱事件都可能让计算晚开始。
+Low GPU utilization only shows that the device is not continuously busy; it does not explain why. Host submission, data copies, synchronization, and predecessor events can all make computation start late.
 
-从事件起止和依赖关系重建完成链，找出就绪后仍未开始的间隔，再用单变量对照验证原因。
+Rebuild the completion chain from event start/end times and dependencies, find the intervals that are still not started after becoming ready, and then verify the cause with a single-variable comparison.
 
-**关键词：** 执行轨迹、事件依赖、串行通道、关键路径、暴露等待
+**Keywords:** execution trace, event dependencies, serial lane, critical path, exposed waiting
 
 <a id="runtime-environment"></a>
 
-## 运行环境
+## Runtime Environment
 
-- **基础练习：** 使用 [BASE-CPU](../guide.md#base-cpu)，运行 [Step 4 的题目与测试](#mechanism-practice)。
-- **GPU 实测：** 阅读 [Step 5](#gpu-experiment)；环境与固定工作负载见其中 5.1。
-## 前置阅读
+- **Basic exercise:** use [BASE-CPU](../guide.md#base-cpu) and run [the Step 4 problem and tests](#mechanism-practice).
+- **GPU measurement:** read [Step 5](#gpu-experiment); the environment and fixed workload are in 5.1.
+## Prerequisite Reading
 
-先学习 PyTorch 轨迹和 CUDA 异步执行，认识事件时间与执行通道。
+First learn PyTorch traces and CUDA asynchronous execution to become familiar with event times and execution lanes.
 
-- [Part 00 · 17 PyTorch 性能分析基础](../00_Prerequisites/17_PyTorch_Profiling_Basics.md)
-- [Part 01 · 17 CUDA 流与异步执行](../01_Hardware_Math_and_Systems/17_CUDA_Stream_and_Asynchrony.md)
-## Step 1：从事件时间线找到等待关系
+- [Part 00 · 17 PyTorch Profiling Basics](../00_Prerequisites/17_PyTorch_Profiling_Basics.md)
+- [Part 01 · 17 CUDA Streams and Asynchronous Execution](../01_Hardware_Math_and_Systems/17_CUDA_Stream_and_Asynchrony.md)
+## Step 1: Find the waiting relationships from the event timeline
 
-执行轨迹（Trace）同时记录 CPU、复制与设备计算事件。先选定观测窗口，将时间换算到共同起点和单位，再按线程或串行流识别执行通道，补充输出消费与同步关系，最后判断哪条链延长了完成时间。
+An execution trace records CPU, copy, and device-compute events at the same time. First choose the observation window, convert the times to a common origin and unit, then identify the execution lanes by thread or serial stream, add the output-consumption and synchronization relationships, and finally judge which chain extended the completion time.
 
-| 观察对象 | 需要知道什么 | 能作出的判断 |
+| Observation object | What you need to know | Judgment you can make |
 | --- | --- | --- |
-| 事件区间 | 开始、结束与执行通道 | 持续时间及时间重叠 |
-| 数据与同步关系 | 哪个前驱完成后才能继续 | 后继最早何时具备执行条件 |
-| 观测完成链 | 前驱完成、实际开始与结束 | 哪些事件和间隔通向最终完成 |
-| 单变量对照 | 同一工作量下改变一个提交或等待条件 | 原解释是否得到实际结果支持 |
+| Event interval | Start, end, and execution lane | Duration and time overlap |
+| Data and synchronization relationships | Which predecessor must finish before execution can continue | When the successor earliest becomes eligible to execute |
+| Observed completion chain | Predecessor completion, actual start, and end | Which events and intervals lead to the final completion |
+| Single-variable comparison | Change one submission or waiting condition under the same workload | Whether the original explanation is supported by actual results |
 
-![从事件区间与依赖定位完成链](../public/02_PyTorch_Algorithms/perf_trace_evidence_layers.svg)
-## Step 2：串行通道和数据依赖怎样限制开始时间
+![Locating the completion chain from event intervals and dependencies](../public/02_PyTorch_Algorithms/perf_trace_evidence_layers.svg)
+## Step 2: How serial lanes and data dependencies constrain the start time
 
-同一 CPU 线程或串行 CUDA 流内的非嵌套事件按顺序执行；不同流即使位于同一块 GPU，也不能仅按开始时间添加串行关系。数据依赖则跨越通道，把输出产生者与使用者相连。父级范围注解与内部算子可能嵌套，需要先选定同一粒度的事件，避免重复计时。
+Non-nested events within the same CPU thread or serial CUDA stream execute in order; different streams, even on the same GPU, cannot be given a serial relationship based only on start times. Data dependencies cross lanes and connect the producer of an output with its consumer. Parent scope annotations and inner operators may nest, so you must first select events at the same granularity to avoid double counting.
 
-设事件 $i$ 的实际开始、结束和持续时间分别为 $s_i$、$e_i$、$d_i$，单位均为毫秒，时间相对观测窗口起点 0。前驱集合为 $\mathcal{P}(i)$，前驱 $j$ 的完成时刻为 $C_j$。由所有已知前驱确定的就绪时刻 $r_i$ 为：
+Let the actual start, end, and duration of event $i$ be $s_i$, $e_i$, and $d_i$, all in milliseconds, with time relative to the observation window origin 0. The predecessor set is $\mathcal{P}(i)$, and the completion time of predecessor $j$ is $C_j$. The ready time $r_i$ determined by all known predecessors is:
 
 $$
 d_i=e_i-s_i,\qquad
@@ -54,18 +54,18 @@ r_i=\max\left(\{C_j:j\in\mathcal{P}(i)\}\cup\{0\}\right),
 \qquad s_i\ge r_i.
 $$
 
-没有前驱时以 0 为就绪时刻；若后继早于已声明前驱完成，需检查时钟、事件粒度或错误依赖。事件图必须无环，否则无法构成有效的先后关系。
+With no predecessors, the ready time is 0; if a successor starts before its declared predecessor completes, check the clock, the event granularity, or an erroneous dependency. The event graph must be acyclic; otherwise it cannot form a valid ordering.
 
-| 关系 | 依据 | 对后继的约束 | 常见误判 |
+| Relationship | Basis | Constraint on the successor | Common misjudgment |
 | --- | --- | --- | --- |
-| 数据依赖 | 后继使用前驱输出 | 等待所需输出就绪 | 仅凭视觉相邻推断依赖 |
-| 资源串行 | 同一线程或串行流内的非嵌套事件 | 前一事件完成后才执行下一事件 | 把整个 GPU 或全部 CPU 线程当成一条通道 |
-| 同步依赖 | 被同步范围内的未完成工作 | 相关前驱完成后才能越过同步点 | 将局部流同步当成全设备同步 |
-## Step 3：完成链上哪些间隔需要继续解释
+| Data dependency | The successor uses the predecessor's output | Wait for the required output to become ready | Inferring a dependency from visual adjacency alone |
+| Resource serialization | Non-nested events within the same thread or serial stream | The next event executes only after the previous one completes | Treating the whole GPU or all CPU threads as one lane |
+| Synchronization dependency | Unfinished work within the synchronized scope | The sync point can be crossed only after the related predecessors complete | Treating a local stream sync as a device-wide sync |
+## Step 3: Which intervals on the completion chain still need an explanation
 
-事件持续时间与等待间隔分开计算，才能区分执行成本和尚未解释的空洞。实际开始比已知依赖就绪更晚的间隔记为 $w_i$，它只是当前依赖图下的残余间隔，不能直接归因为同步或 I/O。
+Event durations and waiting intervals must be computed separately to distinguish execution cost from gaps that are not yet explained. The interval by which the actual start is later than the ready time of the known dependencies is denoted $w_i$; it is only the residual interval under the current dependency graph and cannot be attributed directly to synchronization or I/O.
 
-沿用上一节符号，事件完成时刻 $C_i$ 和观测窗口内的最终完成时刻 $T$ 为：
+Using the notation from the previous section, the event completion time $C_i$ and the final completion time $T$ within the observation window are:
 
 $$
 w_i=\max(s_i-r_i,0),\qquad
@@ -73,29 +73,29 @@ C_i=r_i+w_i+d_i,\qquad
 T=\max\left(\{C_i:i\in V\}\cup\{0\}\right).
 $$
 
-$V$ 为窗口内全部事件的集合。由最终完成事件沿最晚完成的前驱回溯，得到本次观测的完成链；并行支路不能与主链简单相加。只有链上的间隔才可能影响该链的完成时间，且改动后是否缩短总时间仍需重新测量。固定实际开始时刻的重建算法不预测删除等待后的新调度。
+$V$ is the set of all events in the window. Tracing back from the final completion event along the latest-completing predecessor gives the completion chain of this observation; parallel branches cannot simply be added to the main chain. Only intervals on the chain can affect the completion time of that chain, and whether a change shortens the total time still requires re-measurement. A reconstruction algorithm that fixes the actual start times does not predict the new schedule after a wait is removed.
 
-下图采用统一时间比例：读取 0–2 ms、准备 2.5–4 ms、复制 4–6 ms、计算 7–12 ms。准备前的 0.5 ms 与计算前的 1 ms 是待解释间隔，日志支路在 5 ms 结束，未延长 12 ms 的最终完成。
+The figure below uses a uniform time scale: read 0–2 ms, prepare 2.5–4 ms, copy 4–6 ms, compute 7–12 ms. The 0.5 ms before prepare and the 1 ms before compute are intervals to be explained; the log branch ends at 5 ms and does not extend the final completion at 12 ms.
 
-| 观察 | 可以确认 | 下一步检查 |
+| Observation | What can be confirmed | Next check |
 | --- | --- | --- |
-| 某事件耗时很长 | 单事件执行成本较高 | 是否位于完成链，有无并行支路覆盖 |
-| 就绪后仍未开始 | 已知前驱不足以解释开始时刻 | 隐藏依赖、提交延迟、排队与资源争用 |
-| 完成链上的等待减少 | 本次链的组成或时刻发生变化 | 同一工作量下总时间和失败情况 |
-| 链以外的支路变短 | 局部开销减少 | 是否影响后续共享资源或新的完成链 |
+| An event takes a long time | The single-event execution cost is high | Whether it is on the completion chain and whether a parallel branch covers it |
+| Still not started after becoming ready | The known predecessors are insufficient to explain the start time | Hidden dependencies, submission delay, queueing, and resource contention |
+| Waiting on the completion chain decreases | The composition or timing of this chain changed | Total time and failures under the same workload |
+| A branch outside the chain becomes shorter | Local overhead decreased | Whether it affects subsequent shared resources or a new completion chain |
 
-![统一时间比例下的事件依赖与等待间隔](../public/02_PyTorch_Algorithms/perf_trace_critical_path.svg)
+![Event dependencies and waiting intervals under a uniform time scale](../public/02_PyTorch_Algorithms/perf_trace_critical_path.svg)
 <a id="mechanism-practice"></a>
 
-## Step 4：实现事件校验、串行依赖与完成链重建
+## Step 4: Implement event validation, serial dependencies, and completion chain reconstruction
 
-输入是一组已对齐时钟的简化事件，每个资源标识代表一条串行通道。骨架提供事件字典、资源分组、拓扑遍历与路径回溯；你将补全时间区间校验、相邻串行边及完成时刻公式。测试分别覆盖并行流、重复依赖、空输入、环和时间矛盾，不把真实轨迹文件直接当成已知依赖图。
+The input is a set of simplified events with aligned clocks, where each resource identifier represents one serial lane. The skeleton provides the event dictionary, resource grouping, topological traversal, and path backtracking; you complete the time-interval validation, the adjacent serial edges, and the completion-time formula. The tests cover parallel streams, duplicate dependencies, empty input, cycles, and time contradictions respectively, and do not treat a real trace file directly as a known dependency graph.
 
-| TODO / 函数 | 学习者完成的机制 | 必须满足的约束 | 测试证据 |
+| TODO / function | Mechanism the learner completes | Constraint that must hold | Test evidence |
 | --- | --- | --- | --- |
-| TODO 1：校验时间区间<br>`normalize_trace_events` | 判断事件时间是否合法并计算持续时间 | 时间有限、非负且结束不早于开始；允许零时长 | 正常排序、零时长、重复标识、未知前驱、NaN 与无穷值 |
-| TODO 2：补齐资源串行边<br>`build_trace_dependencies` | 按通道补相邻边，与显式依赖合并 | 同通道事件不重叠，边不重复；不同流不强加先后 | 无显式前驱仍生成串行边；并行流允许重叠；同通道重叠被拒绝 |
-| TODO 3：重建完成链与等待<br>`critical_path_report` | 计算前驱就绪、等待间隔与完成时刻 | 依赖无环且与已观测时间一致；空图返回零长度报告 | 12 ms 完成链、0.5/1 ms 间隔、非关键支路、空图、环与未知边 |
+| TODO 1: Validate the time interval<br>`normalize_trace_events` | Decide whether the event times are valid and compute the duration | Times finite, non-negative, and the end not earlier than the start; zero duration allowed | Normal sorting, zero duration, duplicate identifiers, unknown predecessors, NaN and infinity |
+| TODO 2: Fill in the resource serial edges<br>`build_trace_dependencies` | Add adjacent edges by lane and merge them with the explicit dependencies | Events on the same lane do not overlap and edges are not duplicated; different streams are not forced into an order | Serial edges are generated even without explicit predecessors; parallel streams may overlap; overlap on the same lane is rejected |
+| TODO 3: Rebuild the completion chain and the waiting<br>`critical_path_report` | Compute the predecessor ready time, the waiting interval, and the completion time | Dependencies are acyclic and consistent with the observed times; an empty graph returns a zero-length report | 12 ms completion chain, 0.5/1 ms intervals, non-critical branches, empty graph, cycles, and unknown edges |
 
 ```python
 from collections import defaultdict, deque
@@ -106,7 +106,7 @@ from typing import Dict, List, Sequence, Tuple
 
 ```python
 def normalize_trace_events(events: Sequence[Dict[str, object]]) -> List[Dict[str, object]]:
-    """检查事件标识、相对时间与前驱，补充毫秒持续时间。"""
+    """Check the event identifiers, relative times, and predecessors, and add the millisecond duration."""
     raw_ids = [str(event.get("event_id", "")).strip() for event in events]
     if any(not event_id for event_id in raw_ids) or len(raw_ids) != len(set(raw_ids)):
         raise ValueError("event_id must be non-empty and unique")
@@ -121,10 +121,10 @@ def normalize_trace_events(events: Sequence[Dict[str, object]]) -> List[Dict[str
         if event_id in predecessors or any(item not in known_ids for item in predecessors):
             raise ValueError("unknown or self predecessor")
         # ==========================================
-        # TODO 1：校验时间区间
+        # TODO 1: Validate the time interval
         # ==========================================
-        # valid_interval = ???  # 两个时间均有限，且区间非负、起止有序。
-        # duration_ms = ???  # 本事件持续时间，单位 ms；零时长合法。
+        # valid_interval = ???  # Both times are finite, and the interval is non-negative with the start and end ordered.
+        # duration_ms = ???  # Duration of this event, in ms; zero duration is allowed.
         raise NotImplementedError("TODO 1：请校验时间区间")
         if not valid_interval:
             raise ValueError("event times must be finite, non-negative and ordered")
@@ -137,7 +137,7 @@ def normalize_trace_events(events: Sequence[Dict[str, object]]) -> List[Dict[str
 
 
 def build_trace_dependencies(events: Sequence[Dict[str, object]]) -> List[Tuple[str, str]]:
-    """合并显式前驱与每个串行执行通道上的相邻事件边。"""
+    """Merge the explicit predecessors with the adjacent-event edges on each serial execution lane."""
     edges = {
         (str(predecessor), str(event["event_id"]))
         for event in events for predecessor in event.get("predecessors", [])
@@ -151,10 +151,10 @@ def build_trace_dependencies(events: Sequence[Dict[str, object]]) -> List[Tuple[
             if left["end_ms"] > right["start_ms"]:
                 raise ValueError("events overlap on one serial lane")
         # ==========================================
-        # TODO 2：补齐资源串行边
+        # TODO 2: Fill in the resource serial edges
         # ==========================================
-        # serialization_edges = ???  # 同一串行通道的相邻前驱—后继边集合。
-        # edges = ???  # 与显式依赖合并并去重后的集合。
+        # serialization_edges = ???  # Set of adjacent predecessor—successor edges on the same serial lane.
+        # edges = ???  # Set after merging with the explicit dependencies and removing duplicates.
         raise NotImplementedError("TODO 2：请补齐资源串行边")
     return sorted(edges)
 
@@ -162,7 +162,7 @@ def build_trace_dependencies(events: Sequence[Dict[str, object]]) -> List[Tuple[
 def critical_path_report(
     events: Sequence[Dict[str, object]], edges: Sequence[Tuple[str, str]]
 ) -> Dict[str, object]:
-    """按已观测时刻重建完成链与就绪后间隔，不预测改动后的调度。"""
+    """Rebuild the completion chain and the post-ready intervals from the observed times, without predicting the schedule after a change."""
     if not events:
         if edges:
             raise ValueError("edge references unknown event")
@@ -191,11 +191,11 @@ def critical_path_report(
     for event_id in order:
         event = event_map[event_id]
         # ==========================================
-        # TODO 3：重建完成链与等待
+        # TODO 3: Rebuild the completion chain and the waiting
         # ==========================================
-        # ready_at = ???  # 所有已知前驱完成后的就绪时刻，单位 ms。
-        # exposed_wait[event_id] = ???  # 实际开始相对就绪时刻的非负间隔。
-        # completion[event_id] = ???  # 计入间隔与执行后的完成时刻。
+        # ready_at = ???  # Ready time after all known predecessors complete, in ms.
+        # exposed_wait[event_id] = ???  # Non-negative interval of the actual start relative to the ready time.
+        # completion[event_id] = ???  # Completion time after counting the interval and the execution.
         raise NotImplementedError("TODO 3：请重建完成链与等待")
         if event["start_ms"] < ready_at:
             raise ValueError("successor starts before its predecessor completes")
@@ -217,11 +217,11 @@ def critical_path_report(
     }
 ```
 
-## 测试
+## Tests
 
 ```python
 def _trace_fixture():
-    """构造含 CPU 日志支路、复制和计算依赖的已观测时间线。"""
+    """Build an observed timeline with a CPU log branch, a copy, and a compute dependency."""
     return [
         {"event_id": "load", "resource": "cpu:0", "start_ms": 0.0, "end_ms": 2.0, "predecessors": []},
         {"event_id": "prepare", "resource": "cpu:0", "start_ms": 2.5, "end_ms": 4.0, "predecessors": ["load"]},
@@ -232,7 +232,7 @@ def _trace_fixture():
 
 
 def _assert_value_error(function, *args):
-    """确认非法输入被明确拒绝，而不是返回部分报告。"""
+    """Confirm that invalid input is explicitly rejected rather than returning a partial report."""
     try:
         function(*args)
     except ValueError:
@@ -241,7 +241,7 @@ def _assert_value_error(function, *args):
 
 
 def test_normalize_trace_events():
-    """验证排序、毫秒持续时间及零时长事件。"""
+    """Verify sorting, the millisecond duration, and zero-duration events."""
     events = normalize_trace_events(list(reversed(_trace_fixture())))
     assert [event["event_id"] for event in events] == ["load", "prepare", "h2d", "log", "compute"]
     assert events[0]["duration_ms"] == 2.0
@@ -251,7 +251,7 @@ def test_normalize_trace_events():
 
 
 def test_invalid_trace_events():
-    """拒绝重复或空标识、未知前驱、非有限及反向时间区间。"""
+    """Reject duplicate or empty identifiers, unknown predecessors, non-finite times, and reversed time intervals."""
     fixture = _trace_fixture()
     _assert_value_error(normalize_trace_events, fixture + [dict(fixture[0])])
     for changes in [
@@ -263,7 +263,7 @@ def test_invalid_trace_events():
 
 
 def test_trace_dependencies():
-    """显式边与资源串行边合并，重复声明不产生重复边。"""
+    """Explicit edges merge with the resource serial edges, and duplicate declarations do not produce duplicate edges."""
     events = normalize_trace_events(_trace_fixture())
     edges = build_trace_dependencies(events)
     assert set(edges) == {
@@ -274,7 +274,7 @@ def test_trace_dependencies():
 
 
 def test_serial_edges_without_explicit_predecessors():
-    """同一通道只补相邻串行边，不能依赖测试输入已声明前驱。"""
+    """Only adjacent serial edges are added on the same lane; the test cannot rely on the input already declaring predecessors."""
     events = [
         {"event_id": "b", "resource": "cpu:0", "start_ms": 2.0, "end_ms": 3.0},
         {"event_id": "a", "resource": "cpu:0", "start_ms": 0.0, "end_ms": 1.0},
@@ -283,7 +283,7 @@ def test_serial_edges_without_explicit_predecessors():
 
 
 def test_independent_lanes_can_overlap():
-    """不同 CUDA 流可以时间重叠，不能因同属 GPU 而强加串行边。"""
+    """Different CUDA streams may overlap in time and must not be forced into serial edges just because they share a GPU."""
     events = normalize_trace_events([
         {"event_id": "a", "resource": "cuda:0", "start_ms": 0.0, "end_ms": 5.0},
         {"event_id": "b", "resource": "cuda:1", "start_ms": 0.0, "end_ms": 3.0},
@@ -295,7 +295,7 @@ def test_independent_lanes_can_overlap():
 
 
 def test_critical_path_report():
-    """验证完成链、0.5/1.0 ms 间隔，以及非关键日志支路。"""
+    """Verify the completion chain, the 0.5/1.0 ms intervals, and the non-critical log branch."""
     events = normalize_trace_events(_trace_fixture())
     report = critical_path_report(events, build_trace_dependencies(events))
     assert report["critical_path"] == ["load", "prepare", "h2d", "compute"]
@@ -306,7 +306,7 @@ def test_critical_path_report():
 
 
 def test_dependency_failures():
-    """拒绝未知边、环与前驱尚未完成时就启动的后继。"""
+    """Reject unknown edges, cycles, and successors that start before their predecessor completes."""
     events = normalize_trace_events(_trace_fixture())
     _assert_value_error(critical_path_report, events, [("missing", "load")])
     _assert_value_error(critical_path_report, events, [("load", "prepare"), ("prepare", "load")])
@@ -318,7 +318,7 @@ def test_dependency_failures():
 
 
 def test_empty_trace_report():
-    """空观测区间返回零长度报告，但不能带有悬空依赖边。"""
+    """An empty observation window returns a zero-length report but must not carry dangling dependency edges."""
     assert critical_path_report([], []) == {
         "critical_path": [], "critical_path_ms": 0.0, "exposed_wait_ms": {},
     }
@@ -326,7 +326,7 @@ def test_empty_trace_report():
 
 
 def run_perf_trace_tests():
-    """依次验证时间区间、串行通道、依赖与完成链。"""
+    """Verify the time interval, serial lanes, dependencies, and completion chain in turn."""
     test_normalize_trace_events()
     test_invalid_trace_events()
     test_trace_dependencies()
@@ -345,14 +345,14 @@ run_perf_trace_tests()
 
 🛑 **STOP HERE** 🛑
 <br><br><br><br><br><br><br><br><br><br>
-> 请先尝试自己完成代码并跑通测试。<br>
-> 如果遇到困难，再向下查看参考代码与解析。
+> Please first try to complete the code yourself and get the tests passing.<br>
+> If you get stuck, look down at the reference code and analysis.
 <br><br><br><br><br><br><br><br><br><br>
 
 ---
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 ```python
 from collections import defaultdict, deque
@@ -361,7 +361,7 @@ from typing import Dict, List, Sequence, Tuple
 
 
 def normalize_trace_events(events: Sequence[Dict[str, object]]) -> List[Dict[str, object]]:
-    """检查事件标识、相对时间与前驱，补充毫秒持续时间。"""
+    """Check the event identifiers, relative times, and predecessors, and add the millisecond duration."""
     raw_ids = [str(event.get("event_id", "")).strip() for event in events]
     if any(not event_id for event_id in raw_ids) or len(raw_ids) != len(set(raw_ids)):
         raise ValueError("event_id must be non-empty and unique")
@@ -375,7 +375,7 @@ def normalize_trace_events(events: Sequence[Dict[str, object]]) -> List[Dict[str
         predecessors = [str(item).strip() for item in event.get("predecessors", [])]
         if event_id in predecessors or any(item not in known_ids for item in predecessors):
             raise ValueError("unknown or self predecessor")
-        # TODO 1：校验时间区间
+        # TODO 1: Validate the time interval
         valid_interval = isfinite(start) and isfinite(end) and 0.0 <= start <= end
         duration_ms = end - start
         if not valid_interval:
@@ -389,7 +389,7 @@ def normalize_trace_events(events: Sequence[Dict[str, object]]) -> List[Dict[str
 
 
 def build_trace_dependencies(events: Sequence[Dict[str, object]]) -> List[Tuple[str, str]]:
-    """合并显式前驱与每个串行执行通道上的相邻事件边。"""
+    """Merge the explicit predecessors with the adjacent-event edges on each serial execution lane."""
     edges = {
         (str(predecessor), str(event["event_id"]))
         for event in events for predecessor in event.get("predecessors", [])
@@ -402,7 +402,7 @@ def build_trace_dependencies(events: Sequence[Dict[str, object]]) -> List[Tuple[
         for left, right in zip(ordered, ordered[1:]):
             if left["end_ms"] > right["start_ms"]:
                 raise ValueError("events overlap on one serial lane")
-        # TODO 2：补齐资源串行边
+        # TODO 2: Fill in the resource serial edges
         serialization_edges = {
             (str(left["event_id"]), str(right["event_id"]))
             for left, right in zip(ordered, ordered[1:])
@@ -414,7 +414,7 @@ def build_trace_dependencies(events: Sequence[Dict[str, object]]) -> List[Tuple[
 def critical_path_report(
     events: Sequence[Dict[str, object]], edges: Sequence[Tuple[str, str]]
 ) -> Dict[str, object]:
-    """按已观测时刻重建完成链与就绪后间隔，不预测改动后的调度。"""
+    """Rebuild the completion chain and the post-ready intervals from the observed times, without predicting the schedule after a change."""
     if not events:
         if edges:
             raise ValueError("edge references unknown event")
@@ -442,7 +442,7 @@ def critical_path_report(
     completion, parent, exposed_wait = {}, {}, {}
     for event_id in order:
         event = event_map[event_id]
-        # TODO 3：重建完成链与等待
+        # TODO 3: Rebuild the completion chain and the waiting
         ready_at = max((completion[item] for item in predecessors[event_id]), default=0.0)
         exposed_wait[event_id] = max(event["start_ms"] - ready_at, 0.0)
         completion[event_id] = ready_at + exposed_wait[event_id] + event["duration_ms"]
@@ -466,62 +466,62 @@ def critical_path_report(
     }
 ```
 
-### 解析
+### Analysis
 
-#### TODO 1：校验时间区间
+#### TODO 1: Validate the time interval
 
-- 持续时间只有在起止时刻有限、非负且有序时才有意义，零时长事件可以保留。
-- 答案先判断区间再计算持续时间；排序与零时长测试检查正常边界，非法事件测试覆盖重复标识、缺失前驱和非有限时间。
+- A duration is meaningful only when the start and end times are finite, non-negative, and ordered; zero-duration events may be kept.
+- The answer checks the interval before computing the duration; the sorting and zero-duration tests check the normal boundaries, and the invalid-event test covers duplicate identifiers, missing predecessors, and non-finite times.
 
-#### TODO 2：补齐资源串行边
+#### TODO 2: Fill in the resource serial edges
 
-- 串行约束属于具体线程或串行流，不属于 GPU 这一设备类别；相邻边即可表达该通道的先后顺序。
-- 答案将相邻边并入集合去重；无显式前驱用例防止漏补边，并行流与同通道重叠用例区分合法并行和错误建模。
+- The serial constraint belongs to a specific thread or serial stream, not to the GPU device category; adjacent edges are enough to express the order within that lane.
+- The answer merges the adjacent edges into the set and removes duplicates; the case without explicit predecessors prevents missing edges, and the parallel-stream and same-lane-overlap cases distinguish valid parallelism from incorrect modeling.
 
-#### TODO 3：重建完成链与等待
+#### TODO 3: Rebuild the completion chain and the waiting
 
-- 已知前驱的最晚完成时刻决定就绪时间，实际开始与它的差才是待解释间隔；后继提前开始意味着记录或依赖矛盾。
-- 答案按拓扑顺序更新并回溯完成链；已知时间线检查间隔与日志支路，空图、环、未知边及提前开始测试防止产生看似有效的部分报告。
+- The latest completion time of the known predecessors determines the ready time, and only the difference between the actual start and that time is the interval to be explained; a successor that starts early means a contradiction in the record or the dependencies.
+- The answer updates in topological order and backtracks the completion chain; the known-timeline test checks the intervals and the log branch, and the empty-graph, cycle, unknown-edge, and early-start tests prevent a seemingly valid partial report.
 <a id="gpu-experiment"></a>
 
-## Step 5：GPU 机制实验——比较同步位置与真实执行轨迹
+## Step 5: GPU mechanism experiment — compare synchronization placement with a real execution trace
 
-CPU 练习验证依赖图和关键路径算法；GPU 实验用 `torch.profiler` 记录 CPU 准备、主机到设备（H2D）搬运、CUDA 计算和主机同步，确认这些事件在真实时间线上的先后关系与暴露空洞。
+The CPU exercise validates the dependency graph and the critical path algorithm; the GPU experiment uses `torch.profiler` to record CPU preparation, host-to-device (H2D) copies, CUDA compute, and host synchronization, and confirms the ordering and exposed gaps of these events on a real timeline.
 
-| 学习问题 | CPU 已确认 | GPU 要确认与后续使用 |
+| Learning question | Confirmed on CPU | To confirm on GPU and use later |
 | --- | --- | --- |
-| 主机同步是否把设备工作暴露到关键路径 | 事件依赖、关键路径和暴露等待的计算规则 | 在相同设备工作量下比较逐步同步与延迟同步的时间线、同步事件和阶段延迟 |
+| Whether host synchronization exposes device work onto the critical path | The computation rules for event dependencies, the critical path, and exposed waiting | Compare the timeline, synchronization events, and phase latency of per-step synchronization and deferred synchronization under the same device workload |
 
 <a id="gpu-experiment-setup"></a>
 
-### 5.1 环境与固定工作负载
+### 5.1 Environment and fixed workload
 
-本实验使用 `PERF-CUDA-MECHANISM`。首次运行按[专题 Quickstart](../topic_discussion/performance_analysis/quickstart.md#perf-cuda-mechanism-quickstart)创建并预检环境，输入与当前登记结果见[实验资产表](../topic_discussion/performance_analysis/experiment_assets.md)。
+This experiment uses `PERF-CUDA-MECHANISM`. For the first run, create and preflight the environment according to the [topic Quickstart](../topic_discussion/performance_analysis/quickstart.md#perf-cuda-mechanism-quickstart); the inputs and the currently registered results are in the [experiment asset table](../topic_discussion/performance_analysis/experiment_assets.md).
 
-| 配置层 | 本节固定口径 | 修改规则 |
+| Configuration layer | Fixed setting in this section | Modification rule |
 | --- | --- | --- |
-| 运行环境 | 单张 CUDA GPU；`PERF-CUDA-MECHANISM` | Profile 预检未返回 `status=ok` 时停止实验 |
-| 工作负载 | 2048 × 2048 FP32 矩阵；每轮执行相同的主机到设备搬运与矩阵乘法 | 只改变逐步同步或末尾同步；形状、数据类型和设备工作量保持一致 |
-| 测量协议 | 5 次预热；10 轮交替顺序配对计时；每条路径记录 10 步 CPU 与 CUDA 活动 | 配对统计与执行轨迹分开保存；预热不进入正式结果 |
-| 结果资产 | `benchmarks/results/perf_trace/<workload_id>_<run_label>.json` 与 `.trace.json` | 5.3 从固定相对路径独立读取，不依赖 5.2 内存状态 |
+| Runtime environment | A single CUDA GPU; `PERF-CUDA-MECHANISM` | Stop the experiment when the Profile preflight does not return `status=ok` |
+| Workload | 2048 × 2048 FP32 matrices; each round performs the same host-to-device copy and matrix multiplication | Change only per-step synchronization or end-of-loop synchronization; keep the shape, data type, and device workload the same |
+| Measurement protocol | 5 warmup runs; 10 paired timing rounds with alternating order; 10 steps of CPU and CUDA activity recorded per path | Save the paired statistics and the execution trace separately; warmup does not enter the formal results |
+| Result assets | `benchmarks/results/perf_trace/<workload_id>_<run_label>.json` and `.trace.json` | 5.3 reads them independently from a fixed relative path and does not depend on the in-memory state of 5.2 |
 
 ```python
-RUN_MODE = "dry_run"  # 默认值 dry_run；改为 real_gpu 后生成真实 Trace。
-RUN_LABEL = "default"  # 默认 default；正式复测改用唯一标签，保留已有 JSON 与轨迹。
-ENVIRONMENT_PROFILE = "PERF-CUDA-MECHANISM"  # 预检必须通过的环境标识。
-SEMANTIC_ID = "PERF-TRACE"  # 机制页稳定标识。
-WORKLOAD_ID = "perf-trace-critical-path"  # 稳定工作负载标识。
-WORKLOAD_VERSION = "v4"  # 默认 v4 协议；配对同步路径，CPU/GPU 注解分开记录。
-MATRIX_SIZE = 2048  # 默认边长 2048；正整数，改变后须使用新标签重新比较。
-WARMUP_STEPS = 5  # 默认预热 5 次；不进入正式样本，改变后记录新测量条件。
-PROFILE_STEPS = 10  # 默认每条路径 10 步；正整数，改变后同步事件计数也会改变。
-BENCHMARK_REPEATS = 10  # 默认配对 10 轮；正整数，轮内顺序逐轮交替。
-RESULT_RELATIVE_DIR = "benchmarks/results/perf_trace"  # 摘要 JSON 与执行轨迹文件的仓库相对目录。
+RUN_MODE = "dry_run"  # Default dry_run; set to real_gpu to generate a real Trace.
+RUN_LABEL = "default"  # Default default; use a unique label for a formal re-measurement and keep the existing JSON and trace.
+ENVIRONMENT_PROFILE = "PERF-CUDA-MECHANISM"  # Environment identifier that must pass the preflight.
+SEMANTIC_ID = "PERF-TRACE"  # Stable identifier of the mechanism page.
+WORKLOAD_ID = "perf-trace-critical-path"  # Stable workload identifier.
+WORKLOAD_VERSION = "v4"  # Default v4 protocol; paired synchronization paths, with CPU/GPU annotations recorded separately.
+MATRIX_SIZE = 2048  # Default side length 2048; positive integer, and a new label is required for a new comparison after changing it.
+WARMUP_STEPS = 5  # Default 5 warmup runs; they do not enter the formal samples, and a new measurement condition is recorded after changing it.
+PROFILE_STEPS = 10  # Default 10 steps per path; positive integer, and the synchronization event counts also change after changing it.
+BENCHMARK_REPEATS = 10  # Default 10 paired rounds; positive integer, with the in-round order alternating each round.
+RESULT_RELATIVE_DIR = "benchmarks/results/perf_trace"  # Repository-relative directory of the summary JSON and the execution trace file.
 ```
 
-### 5.2 执行并保存 JSON
+### 5.2 Execute and save JSON
 
-先核对运行模式、参数、输出路径和 Profile，再执行同工作量的两条同步路径。独立计时与 Profiler 采集分开进行；JSON 保存统计，执行轨迹另存为同标签文件。CPU 注解计数检查只能确认采集范围，不能代替 CUDA 依赖或输出正确性检查。
+First verify the run mode, parameters, output path, and Profile, then execute the two synchronization paths with the same workload. The independent timing and the Profiler capture are performed separately; the JSON saves the statistics, and the execution trace is saved as a separate file with the same label. The CPU annotation count check can only confirm the capture scope and cannot replace a CUDA dependency or output-correctness check.
 
 ```python
 from pathlib import Path
@@ -677,9 +677,9 @@ else:
     print("⏭️ RUN_MODE=dry_run；未执行 GPU Trace。")
 ```
 
-### 5.3 读取结果
+### 5.3 Read the results
 
-设置已有运行标签后可直接读取，本单元不执行 GPU。先显示条件和原始决策，再列出两条路径的全部计时样本与注解计数；轨迹位置优先使用仓库内的同名文件，不依赖另一台机器保存的绝对路径。
+After setting an existing run label you can read the result directly; this cell does not execute on the GPU. It first shows the conditions and the original decision, then lists all timing samples and annotation counts of the two paths; the trace location prefers the same-named file inside the repository and does not depend on an absolute path saved on another machine.
 
 ```python
 from pathlib import Path
@@ -712,20 +712,20 @@ else:
     print("CPU 计数不匹配：", metrics.get("cpu_annotation_count_mismatches"))
 ```
 
-### 5.4 解释证据与决策
+### 5.4 Interpret the evidence and make a decision
 
-当前登记为 [rtx5070ti_trace_v3](../../benchmarks/results/perf_trace/perf-trace-critical-path_rtx5070ti_trace_v3.json)，工作负载版本为 v4；运行标签与协议版本分别记录。该结果无运行失败，必需事件与 CPU 注解计数通过检查，两条同步路径使用相同设备工作量。
+The current registration is [rtx5070ti_trace_v3](../../benchmarks/results/perf_trace/perf-trace-critical-path_rtx5070ti_trace_v3.json), with workload version v4; the run label and the protocol version are recorded separately. The result has no run failure, the required events and CPU annotation counts pass the check, and the two synchronization paths use the same device workload.
 
-末尾同步的中位时间略低，但 10 对样本仅 5 对更快，当前解释为可读取同步位置与等待的局部轨迹，不据此采用延迟同步。原始 JSON 的采用字样保留，不能代替上述样本判断；轨迹采集也没有完成自动 CUDA 依赖提取或完整输出一致性验证。
+The median time of end-of-loop synchronization is slightly lower, but only 5 of the 10 pairs are faster, so the current interpretation is that this is a local trace from which the synchronization placement and the waiting can be read; deferred synchronization is not adopted on that basis. The adoption wording in the raw JSON is preserved and cannot replace the sample judgment above; the trace capture also did not complete automatic CUDA dependency extraction or a full output-consistency verification.
 
-| 观察项 | 读取字段 | 当前结果 | 解释与动作 |
+| Observation | Field read | Current result | Interpretation and action |
 | --- | --- | --- | --- |
-| 执行轨迹完整性 | 轨迹、必需事件、CPU 计数与 `failure` | [轨迹文件](../../benchmarks/results/perf_trace/perf-trace-critical-path_rtx5070ti_trace_v3.trace.json) 150585 bytes；无事件缺失或 CPU 计数不匹配 | 可以继续检查提交、计算和同步位置；注解数量不等于 CUDA 依赖已验证 |
-| 同步对照 | 两条路径的墙钟时间与配对样本 | 逐步同步 25.89 ms；末尾同步 25.32 ms；加速比 1.023×，延迟下降约 2.20% | 10 对仅 5 对更快，不认定稳定加速；采集与计时分开解释 |
-| 数值与路径范围 | H2D、矩阵乘法与同步注解 | 轨迹包含相关范围，但没有完整输出误差记录 | 若要采用策略，补输出一致性与扩大负载对照；若要解释具体等待，核对实际 CUDA 事件和依赖 |
-## 相关阅读
+| Execution trace completeness | Trace, required events, CPU counts, and `failure` | [Trace file](../../benchmarks/results/perf_trace/perf-trace-critical-path_rtx5070ti_trace_v3.trace.json) 150585 bytes; no missing events or CPU count mismatches | You can continue checking the submission, compute, and synchronization placement; the annotation count does not mean the CUDA dependencies are verified |
+| Synchronization comparison | Wall-clock time and paired samples of the two paths | Per-step synchronization 25.89 ms; end-of-loop synchronization 25.32 ms; speedup 1.023×, latency reduction about 2.20% | Only 5 of the 10 pairs are faster, so no stable speedup is concluded; interpret the capture and the timing separately |
+| Numerical and path scope | H2D, matrix multiplication, and synchronization annotations | The trace contains the relevant scopes, but there is no complete output-error record | To adopt the strategy, add output consistency and a wider-load comparison; to explain a specific wait, check the actual CUDA events and dependencies |
+## Related Reading
 
-要解释 I/O 服务时间如何变成实际等待，可接着看关键路径上的 I/O 分析。
+To explain how I/O service time becomes actual waiting, continue with the I/O analysis on the critical path.
 
-- [PERF-IO · I/O 关键路径](./PERF-IO_Artifact_State_and_Output_IO_Critical_Path.md)：区分传输服务时间与暴露等待。
-- [性能分析 · 时间线与关键路径](../topic_discussion/performance_analysis/03_time_breakdown_and_trace_reading.md)：结合阶段计时解释执行轨迹。
+- [PERF-IO · I/O critical path](./PERF-IO_Artifact_State_and_Output_IO_Critical_Path.md): distinguish transfer service time from exposed waiting.
+- [Performance Analysis · Timeline and critical path](../topic_discussion/performance_analysis/03_time_breakdown_and_trace_reading.md): interpret the execution trace together with the phase timing.
