@@ -1,6 +1,6 @@
 # 07. Tensor Core MMA Programming | Tensor Core 矩阵乘加编程
 
-**难度：** 进阶 | **环境：** [NVIDIA GPU 必需](#runtime-environment) | **标签：** `Tensor Core`、`WMMA`、`MMA` | **目标人群：** 理解矩阵乘法与 Warp 协作
+**Difficulty:** Advanced | **Environment:** [NVIDIA GPU required](#runtime-environment) | **Tags:** `Tensor Core`, `WMMA`, `MMA` | **Audience:** learners who understand matrix multiplication and warp cooperation
 
 > 🚀 **云端运行环境**
 >
@@ -10,65 +10,65 @@
 > [![Open In Studio](https://img.shields.io/badge/Open%20In-ModelScope-blueviolet?logo=alibabacloud)](https://modelscope.cn/my/mynotebook) *(国内推荐：魔搭社区免费实例)*
 
 
-## 本节导读
+## Section Guide
 
-让每个线程独立累加一个输出，与让整个 Warp 协作完成一个矩阵子块，是两种不同的计算组织方式。后一种方式怎样决定谁处理哪个输出块，又怎样把多段 K 维乘积保留在同一份结果里？
+Having each thread accumulate one output independently, and having an entire warp complete one matrix sub-block cooperatively, are two different ways of organizing computation. How does the latter determine who handles which output block, and how does it keep multiple segments of K-dimension products in the same result?
 
-沿着输入子块、分布在 Warp 中的矩阵片段和输出累加器，可以理解 WMMA 的协作边界。FP16 输入、FP32 累加和正确的矩阵步长需要同时满足；能编译或得到正确形状，都不足以说明输出数值正确。
+Along the input sub-blocks, the matrix fragments distributed across the warp, and the output accumulator, you can understand the cooperation boundary of WMMA. FP16 inputs, FP32 accumulation, and the correct matrix strides must hold at the same time; being able to compile or obtaining the correct shape is not enough to show that the output values are correct.
 <a id="runtime-environment"></a>
 
-## 运行环境
+## Runtime Environment
 
-- **CPU计划：** 在本页已有导入下计算输出网格和K维分段次数。
-- **GPU练习：** 使用[算子优化环境](../topic_discussion/operator_optimization/quickstart.md#triton-environment)，运行[矩阵片段练习与测试](#mechanism-practice)；需要支持WMMA的NVIDIA GPU和CUDA PyTorch。
-- **工具链条件：** 本机CUDA Toolkit（`nvcc`）和兼容C++编译器。
+- **CPU plan:** Compute the output grid and the number of K-dimension segments with the imports already on this page.
+- **GPU exercise:** Use the [operator optimization environment](../topic_discussion/operator_optimization/quickstart.md#triton-environment) to run the [matrix fragment exercise and tests](#mechanism-practice); requires a WMMA-capable NVIDIA GPU and CUDA PyTorch.
+- **Toolchain conditions:** A local CUDA Toolkit (`nvcc`) and a compatible C++ compiler.
 
-无GPU时仅跳过GPU数值部分；工具链缺失、编译或运行失败保留错误。代码使用固定16×16×16子块，输入维度需满足本页对齐要求；性能与实际指令分析由独立测量核对。
+Without a GPU, only the GPU numerical part is skipped; a missing toolchain, a compilation failure, or a runtime failure keeps its error. The code uses a fixed 16×16×16 sub-block, and the input dimensions must meet the alignment requirements of this page; performance and actual instruction analysis are checked by independent measurements.
 
-## 前置阅读
+## Prerequisite Reading
 
-先理解输入子块复用和 Warp 协作范围，再把标量乘加改为矩阵片段操作。
+First understand input sub-block reuse and the scope of warp cooperation, then change scalar multiply-add into matrix-fragment operations.
 
-- [Part 04 · 06 共享内存 GEMM](./06_CUDA_Shared_Memory_Optimization.md)
-- [Part 04 · 03 Warp 内归约](./03_Warp_Level_Primitives.md)
-## Step 1：一个 Warp 怎样负责一个矩阵子块
+- [Part 04 · 06 Shared-Memory GEMM](./06_CUDA_Shared_Memory_Optimization.md)
+- [Part 04 · 03 In-Warp Reduction](./03_Warp_Level_Primitives.md)
+## Step 1: How one warp takes charge of one matrix sub-block
 
-设 $A\in\mathbb{R}^{M\times K}$、$B\in\mathbb{R}^{K\times N}$，目标为 $C=AB$。Tensor Core是GPU中执行特定矩阵运算的硬件单元，支持的形状与数值格式取决于目标架构。矩阵乘加（MMA）把乘积累加到已有矩阵；WMMA 是 CUDA 的 Warp 级矩阵操作接口，不是另一类硬件单元。以 16×16×16 子块为例，一个 Warp 每轮读取一块 16×16 的 A 和 B，将乘积加入一个 16×16 的输出累加器。
+Let $A\in\mathbb{R}^{M\times K}$ and $B\in\mathbb{R}^{K\times N}$, with the target $C=AB$. A Tensor Core is a hardware unit in the GPU that executes specific matrix operations, and the shapes and numeric formats it supports depend on the target architecture. Matrix multiply-add (MMA) accumulates products into an existing matrix; WMMA is CUDA's warp-level matrix operation interface, not another kind of hardware unit. Taking a 16×16×16 sub-block as an example, one warp reads one 16×16 block of A and B each round and adds the product into a 16×16 output accumulator.
 
-矩阵为 $M=32,N=48,K=64$ 时，输出分成两行、三列共六个子块。每个子块沿 K 方向完成四轮乘加，FP16 输入先参与矩阵计算，结果保存在 FP32 累加器中。输出块之间独立，K 分段之间则持续累积。
+When the matrices are $M=32,N=48,K=64$, the output is split into six sub-blocks in two rows and three columns. Each sub-block completes four rounds of multiply-add along the K direction; FP16 inputs take part in the matrix computation first, and the results are kept in an FP32 accumulator. The output blocks are independent of one another, while the K segments keep accumulating.
 
-![独立输出子块与沿 K 维持续累加的 WMMA 数据路径](../public/04_CUDA_and_System_Optimization/wmma_output_tiles_and_accumulation.svg)
-## Step 2：矩阵片段为何必须由完整 Warp 共同操作
+![Independent output sub-blocks and the WMMA data path that accumulates continuously along the K dimension](../public/04_CUDA_and_System_Optimization/wmma_output_tiles_and_accumulation.svg)
+## Step 2: Why a matrix fragment must be operated on by a complete warp
 
-矩阵片段（fragment）表示分布在 Warp 各线程中的矩阵数据。内部元素怎样分配给各 lane 由接口实现决定，不能把它当成每个线程拥有一份完整矩阵，也不能假设某个 lane 固定持有某个坐标。装载、矩阵乘加和写回都由完整 Warp 以一致参数共同执行。
+A matrix fragment (fragment) represents matrix data distributed across the threads of a warp. How the internal elements are assigned to the lanes is determined by the interface implementation; you cannot treat it as each thread owning a complete copy of the matrix, nor assume that a particular lane always holds a particular coordinate. Loading, matrix multiply-add, and write-back are all performed jointly by the complete warp with consistent arguments.
 
-行主序矩阵中，leading dimension 是相邻两行起点相隔的元素数。A 的行跨度为 K，B 与 C 的行跨度为 N；它们不是当前子块的固定宽度。加载第二段 K 时，A 的列起点加 16，B 的行起点也加 16。对本页 FP16 输入，还需满足接口的行跨度与起始地址对齐要求；连续视图也可能因为存储偏移而失去所需对齐。
+In a row-major matrix, the leading dimension is the number of elements between the starts of two adjacent rows. The row stride of A is K, and the row strides of B and C are N; they are not the fixed width of the current sub-block. When loading the second K segment, the column start of A increases by 16, and the row start of B also increases by 16. For the FP16 inputs on this page, the interface's row-stride and start-address alignment requirements must also be met; a contiguous view may also lose the required alignment because of a storage offset.
 
-![矩阵子块起点与原矩阵行跨度的区别](../public/04_CUDA_and_System_Optimization/07_wmma_tile_start_and_leading_dimension.svg)
+![The difference between a matrix sub-block start and the row stride of the original matrix](../public/04_CUDA_and_System_Optimization/07_wmma_tile_start_and_leading_dimension.svg)
 
-## Step 3：为什么只能在 K 循环之前清零累加器
+## Step 3: Why the accumulator may be cleared only before the K loop
 
-一个输出块必须把所有 K 分段的乘积相加。累加器先清零，第一轮得到第一段贡献，后面每轮在原值上继续累加，完成后才写回：
+One output block must add the products of all K segments. The accumulator is cleared first, the first round produces the contribution of the first segment, each later round keeps accumulating on the existing value, and only after completion is it written back:
 
 $$
 C_{\mathrm{tile}}\leftarrow A_{\mathrm{tile}}B_{\mathrm{tile}}+C_{\mathrm{tile}}.
 $$
 
-若每轮重新清零，最终只剩最后一段 K 的乘积；若多个 Warp 错用同一输出起点，还会遗漏其他输出块。对 32×48 的输出，第三列子块从列 32 开始，其写回步长仍为 48，而不是子块宽度 16。 当各维度均为 16 的正整数倍时，可以用一个完整 Warp 处理一个完整输出块，并让所有协作调用走相同路径。非整除形状不能直接照搬：把其中几个线程屏蔽掉，会破坏 Warp 级协作；需要另外设计补齐与边缘路径。
+If it were cleared again each round, only the product of the last K segment would remain; if several warps mistakenly use the same output start, other output blocks would also be missed. For a 32×48 output, the third column sub-block starts at column 32, and its write-back stride is still 48 rather than the sub-block width of 16. When every dimension is a positive multiple of 16, one complete warp can process one complete output block, and all cooperative calls follow the same path. Non-divisible shapes cannot be copied directly: masking out a few of the threads would break warp-level cooperation; padding and edge paths must be designed separately.
 
 <a id="mechanism-practice"></a>
 
-## Step 4：实现输出分块、矩阵加载与跨段累加
+## Step 4: Implement output tiling, matrix loading, and accumulation across segments
 
-补全 CPU 网格计划与完整 CUDA 模板中的四处机制片段。输入是同设备、连续、32 字节对齐的 FP16 矩阵，M／N／K 为 16 的正整数倍，输出为 FP32。输入检查、扩展编译缓存、当前设备与当前流启动已给出；变量默认 `None`，实际调用时在对应 TODO 停止，不扫描源码注释。
+Complete the four mechanism fragments in the CPU grid plan and in the complete CUDA template. The inputs are same-device, contiguous FP16 matrices aligned to 32 bytes, M/N/K are positive multiples of 16, and the output is FP32. The input checks, the extension compilation cache, and launching on the current device and current stream are already given; the variables default to `None`, and an actual call stops at the corresponding TODO without scanning the source comments.
 
-| TODO / 函数 | 待实现的机制 | 必须满足的约束 | 测试证据 |
+| TODO / function | Mechanism to implement | Constraint to satisfy | Test evidence |
 | --- | --- | --- | --- |
-| TODO 1 / `mma_tile_plan` → `plan` | 输出网格与 K 分段次数 | x 对应输出列，y 对应输出行 | 非方形网格、多轮 K 与非法维度 |
-| TODO 2 / `build_cuda_source` → `origin_statements` | 输出子块归属 | 每个块独占一个 16×16 区域 | 多行、多列及非均匀输入 |
-| TODO 3 / `load_statements` | 装载 A、B 矩阵片段 | 正确 K 偏移与真实行跨度 | 非方形矩阵、不同 K 长度 |
-| TODO 4 / `mma_statement` | 将本轮乘积加入累加器 | 保留前面 K 分段的贡献 | 多段常量与随机输入 |
-| TODO 5 / `store_statement` | 写出完整 FP32 子块 | 行主序、真实输出行跨度 | 输出数值、形状、类型与设备 |
+| TODO 1 / `mma_tile_plan` → `plan` | Output grid and number of K segments | x maps to output columns, y maps to output rows | Non-square grids, multiple K rounds, and invalid dimensions |
+| TODO 2 / `build_cuda_source` → `origin_statements` | Output sub-block ownership | Each block exclusively owns one 16×16 region | Multiple rows, multiple columns, and non-uniform inputs |
+| TODO 3 / `load_statements` | Load the A and B matrix fragments | Correct K offset and real row stride | Non-square matrices and different K lengths |
+| TODO 4 / `mma_statement` | Add this round's product into the accumulator | Retain the contributions of earlier K segments | Multi-segment constant and random inputs |
+| TODO 5 / `store_statement` | Write out the complete FP32 sub-block | Row-major layout with the real output row stride | Output values, shape, dtype, and device |
 
 ```python
 from functools import lru_cache
@@ -81,13 +81,13 @@ from torch.utils.cpp_extension import CUDA_HOME, load_inline
 
 ```python
 def mma_tile_plan(m, n, k, tile=16):
-    """计算固定 WMMA 子块的输出网格与 K 迭代数。"""
+    """Compute the output grid and the number of K iterations for the fixed WMMA sub-block."""
     if any(isinstance(value, bool) or not isinstance(value, int) or value <= 0 for value in (m, n, k, tile)):
         raise ValueError("矩阵维度和子块宽度必须为正整数")
     if tile != 16 or any(value % tile for value in (m, n, k)):
         raise ValueError("固定 16×16×16 实现要求各维度为 16 的倍数")
-    # TODO 1：计算网格与归约轮数。
-    # 提示：plan 的 grid_x 对应 n，grid_y 对应 m，k_tiles 对应 k。
+    # TODO 1: Compute the grid and the number of reduction rounds.
+    # Hint: in plan, grid_x maps to n, grid_y maps to m, and k_tiles maps to k.
     plan = None
     if plan is None:
         raise NotImplementedError("请完成 TODO 1：plan")
@@ -95,24 +95,24 @@ def mma_tile_plan(m, n, k, tile=16):
 
 
 def build_cuda_source():
-    """将具名机制片段填入完整 WMMA 内核与启动器。"""
-    # TODO 2：确定当前输出子块的行、列编号。
-    # 提示：origin_statements 定义 tile_m、tile_n，分别对应 blockIdx.y、blockIdx.x。
+    """Fill the named mechanism fragments into the complete WMMA kernel and launcher."""
+    # TODO 2: Determine the row and column indices of the current output sub-block.
+    # Hint: origin_statements defines tile_m and tile_n, corresponding to blockIdx.y and blockIdx.x respectively.
     origin_statements = None
     if origin_statements is None:
         raise NotImplementedError("请完成 TODO 2：origin_statements")
-    # TODO 3：加载本轮 A、B 片段。
-    # 提示：load_statements 使用 tile_m、tile_n、tile_k、k、n；行跨度不能写成固定子块宽度。
+    # TODO 3: Load this round's A and B fragments.
+    # Hint: load_statements uses tile_m, tile_n, tile_k, k, and n; the row stride must not be written as the fixed sub-block width.
     load_statements = None
     if load_statements is None:
         raise NotImplementedError("请完成 TODO 3：load_statements")
-    # TODO 4：累积本轮乘积。
-    # 提示：mma_statement 使用 a_frag、b_frag 和已有 c_frag，不清零累加器。
+    # TODO 4: Accumulate this round's product.
+    # Hint: mma_statement uses a_frag, b_frag, and the existing c_frag, without clearing the accumulator.
     mma_statement = None
     if mma_statement is None:
         raise NotImplementedError("请完成 TODO 4：mma_statement")
-    # TODO 5：写出当前输出片段。
-    # 提示：store_statement 使用输出起点、真实行跨度 n 和行主序布局。
+    # TODO 5: Write out the current output fragment.
+    # Hint: store_statement uses the output start, the real row stride n, and the row-major layout.
     store_statement = None
     if store_statement is None:
         raise NotImplementedError("请完成 TODO 5：store_statement")
@@ -181,7 +181,7 @@ torch::Tensor wmma_gemm_cuda(torch::Tensor a, torch::Tensor b) {
 
 @lru_cache(maxsize=2)
 def build_wmma_extension(source, major, minor):
-    """为目标架构编译完整源码，编译或工具链错误不转为跳过。"""
+    """Compile the complete source for the target architecture; compilation or toolchain errors do not turn into skips."""
     if major < 7:
         raise RuntimeError("WMMA 核对需要支持该接口的设备")
     if CUDA_HOME is None or shutil.which("nvcc") is None:
@@ -203,7 +203,7 @@ torch::Tensor wmma_gemm(torch::Tensor a, torch::Tensor b) {
 
 
 def wmma_gemm(a, b):
-    """计算对齐且连续的 FP16 矩阵乘法，返回 FP32 输出。"""
+    """Compute the aligned and contiguous FP16 matrix multiplication and return an FP32 output."""
     if not (a.is_cuda and b.is_cuda) or a.device != b.device:
         raise ValueError("输入必须位于同一 CUDA 设备")
     if a.ndim != 2 or b.ndim != 2 or a.shape[1] != b.shape[0]:
@@ -218,11 +218,11 @@ def wmma_gemm(a, b):
         return extension.wmma_gemm(a, b)
 ```
 
-## 测试
+## Tests
 
 ```python
 def test_mma_tile_plan():
-    """核对非方形网格、K 分段和固定子块约束。"""
+    """Check non-square grids, K segmentation, and the fixed sub-block constraint."""
     for dims, target in (
         ((32, 48, 64), {"grid_x": 3, "grid_y": 2, "k_tiles": 4}),
         ((16, 16, 16), {"grid_x": 1, "grid_y": 1, "k_tiles": 1}),
@@ -242,7 +242,7 @@ def test_mma_tile_plan():
 
 
 def test_wmma_gemm_correctness():
-    """核对多输出块、多 K 分段、非均匀值、输入约束与当前流。"""
+    """Check multiple output blocks, multiple K segments, non-uniform values, input constraints, and the current stream."""
     test_mma_tile_plan()
     if not torch.cuda.is_available():
         print("SKIPPED: 已核对 CPU 分块计划，未执行 WMMA GPU 测试。")
@@ -301,20 +301,20 @@ test_wmma_gemm_correctness()
 
 🛑 **STOP HERE** 🛑
 
-先完成题目区，再查看参考实现。
-## 参考代码与解析
+Complete the exercise section before consulting the reference implementation.
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 ```python
 def mma_tile_plan(m, n, k, tile=16):
-    """计算固定 WMMA 子块的输出网格与 K 迭代数。"""
+    """Compute the output grid and the number of K iterations for the fixed WMMA sub-block."""
     if any(isinstance(value, bool) or not isinstance(value, int) or value <= 0 for value in (m, n, k, tile)):
         raise ValueError("矩阵维度和子块宽度必须为正整数")
     if tile != 16 or any(value % tile for value in (m, n, k)):
         raise ValueError("固定 16×16×16 实现要求各维度为 16 的倍数")
-    # TODO 1：计算网格与归约轮数。
-    # 提示：plan 的 grid_x 对应 n，grid_y 对应 m，k_tiles 对应 k。
+    # TODO 1: Compute the grid and the number of reduction rounds.
+    # Hint: in plan, grid_x maps to n, grid_y maps to m, and k_tiles maps to k.
     plan = {"grid_x": n // tile, "grid_y": m // tile, "k_tiles": k // tile}
     if plan is None:
         raise NotImplementedError("请完成 TODO 1：plan")
@@ -322,24 +322,24 @@ def mma_tile_plan(m, n, k, tile=16):
 
 
 def build_cuda_source():
-    """将具名机制片段填入完整 WMMA 内核与启动器。"""
-    # TODO 2：确定当前输出子块的行、列编号。
-    # 提示：origin_statements 定义 tile_m、tile_n，分别对应 blockIdx.y、blockIdx.x。
+    """Fill the named mechanism fragments into the complete WMMA kernel and launcher."""
+    # TODO 2: Determine the row and column indices of the current output sub-block.
+    # Hint: origin_statements defines tile_m and tile_n, corresponding to blockIdx.y and blockIdx.x respectively.
     origin_statements = "const int tile_m = blockIdx.y; const int tile_n = blockIdx.x;"
     if origin_statements is None:
         raise NotImplementedError("请完成 TODO 2：origin_statements")
-    # TODO 3：加载本轮 A、B 片段。
-    # 提示：load_statements 使用 tile_m、tile_n、tile_k、k、n；行跨度不能写成固定子块宽度。
+    # TODO 3: Load this round's A and B fragments.
+    # Hint: load_statements uses tile_m, tile_n, tile_k, k, and n; the row stride must not be written as the fixed sub-block width.
     load_statements = "wmma::load_matrix_sync(a_frag, a + tile_m * 16 * k + tile_k, k);\nwmma::load_matrix_sync(b_frag, b + tile_k * n + tile_n * 16, n);"
     if load_statements is None:
         raise NotImplementedError("请完成 TODO 3：load_statements")
-    # TODO 4：累积本轮乘积。
-    # 提示：mma_statement 使用 a_frag、b_frag 和已有 c_frag，不清零累加器。
+    # TODO 4: Accumulate this round's product.
+    # Hint: mma_statement uses a_frag, b_frag, and the existing c_frag, without clearing the accumulator.
     mma_statement = "wmma::mma_sync(c_frag, a_frag, b_frag, c_frag);"
     if mma_statement is None:
         raise NotImplementedError("请完成 TODO 4：mma_statement")
-    # TODO 5：写出当前输出片段。
-    # 提示：store_statement 使用输出起点、真实行跨度 n 和行主序布局。
+    # TODO 5: Write out the current output fragment.
+    # Hint: store_statement uses the output start, the real row stride n, and the row-major layout.
     store_statement = "wmma::store_matrix_sync(c + tile_m * 16 * n + tile_n * 16, c_frag, n, wmma::mem_row_major);"
     if store_statement is None:
         raise NotImplementedError("请完成 TODO 5：store_statement")
@@ -408,7 +408,7 @@ torch::Tensor wmma_gemm_cuda(torch::Tensor a, torch::Tensor b) {
 
 @lru_cache(maxsize=2)
 def build_wmma_extension(source, major, minor):
-    """为目标架构编译完整源码，编译或工具链错误不转为跳过。"""
+    """Compile the complete source for the target architecture; compilation or toolchain errors do not turn into skips."""
     if major < 7:
         raise RuntimeError("WMMA 核对需要支持该接口的设备")
     if CUDA_HOME is None or shutil.which("nvcc") is None:
@@ -430,7 +430,7 @@ torch::Tensor wmma_gemm(torch::Tensor a, torch::Tensor b) {
 
 
 def wmma_gemm(a, b):
-    """计算对齐且连续的 FP16 矩阵乘法，返回 FP32 输出。"""
+    """Compute the aligned and contiguous FP16 matrix multiplication and return an FP32 output."""
     if not (a.is_cuda and b.is_cuda) or a.device != b.device:
         raise ValueError("输入必须位于同一 CUDA 设备")
     if a.ndim != 2 or b.ndim != 2 or a.shape[1] != b.shape[0]:
@@ -445,36 +445,36 @@ def wmma_gemm(a, b):
         return extension.wmma_gemm(a, b)
 ```
 
-### 解析
+### Analysis
 
-#### TODO 1：列网格、行网格和K轮数分别计算
+#### TODO 1: Compute the column grid, row grid, and K rounds separately
 
-- 输出列数N决定`grid_x`，行数M决定`grid_y`，归约长度K决定每块的累加轮数；三者均按固定16元素子块换算。
-- CPU用例要求32×48输出对应3列、2行，K=64对应4轮，可分别发现行列颠倒和将K轮数写死为1的问题。
+- The number of output columns N determines `grid_x`, the number of rows M determines `grid_y`, and the reduction length K determines the number of accumulation rounds per block; all three are converted using the fixed 16-element sub-block.
+- The CPU case requires a 32×48 output to map to 3 columns and 2 rows and K=64 to map to 4 rounds, which can separately expose swapped rows and columns and a hard-coded K round count of 1.
 
-#### TODO 2：每个输出子块只有一个Warp负责
+#### TODO 2: Only one warp is responsible for each output sub-block
 
-- `tile_m`、`tile_n`分别取行、列块编号，乘16得到输出起点。每块中的一个Warp负责自己的16×16区域，不能让全部块重复写起始区域。
-- 多行、多列的非均匀输入逐元素对照，能发现块编号写零或子块重叠；只有一个输出块的用例无法充分检查这种归属。
+- `tile_m` and `tile_n` take the row and column block indices respectively, and multiplying by 16 gives the output start. One warp in each block is responsible for its own 16×16 region, and all blocks must not repeatedly write the starting region.
+- Element-by-element comparison of non-uniform inputs with multiple rows and columns can expose block indices written as zero or overlapping sub-blocks; a case with only one output block cannot check this ownership adequately.
 
-#### TODO 3：地址偏移与行跨度是两个量
+#### TODO 3: Address offset and row stride are two different quantities
 
-- A按行块与K段定位，B按K段与列块定位；加载后的行跨度仍分别是完整矩阵的K与N，而不是子块边长16。
-- 32×48输出、K=64的非方形用例同时改变偏移与行跨度，能暴露错用固定16或混淆K、N的装载。
+- A is located by row block and K segment, and B by K segment and column block; the row strides used in loading are still K and N of the complete matrices, not the sub-block side length of 16.
+- The non-square case with a 32×48 output and K=64 changes both the offset and the row stride, which can expose loads that mistakenly use a fixed 16 or confuse K and N.
 
-#### TODO 4：把本轮乘积累加到已有结果
+#### TODO 4: Accumulate this round's product into the existing result
 
-- 矩阵乘加读取并更新已有`c_frag`，初始化放在K循环之前，避免下一轮丢失前面乘积。
-- K=64的全一矩阵要求累计四轮、每项结果为64；只算一轮或每轮清零都会少计贡献。数值核对不等于已经采集矩阵指令或性能证据。
+- The matrix multiply-add reads and updates the existing `c_frag`, and the initialization is placed before the K loop so that the next round does not lose the earlier products.
+- The all-ones matrix with K=64 requires four rounds of accumulation, with each entry equal to 64; computing only one round or clearing every round undercounts the contribution. Numerical checking is not the same as having collected matrix instruction or performance evidence.
 
-#### TODO 5：按输出真实步长写回
+#### TODO 5: Write back with the real output stride
 
-- 输出起点由行、列块共同确定，按跨度N以FP32行主序写回。子块内布局与完整矩阵跨度需要同时正确。
-- 非方形输出的全部元素及属性比较检查错位或遗漏；非默认流用例另核对当前流上的准备、调用与消费依赖，不能由此推断多流加速。
+- The output start is determined jointly by the row and column blocks, and write-back uses FP32 row-major layout with stride N. The layout inside the sub-block and the stride of the complete matrix must both be correct.
+- Comparison of all elements and attributes of the non-square output checks for misalignment or omissions; the non-default-stream case separately checks the preparation, call, and consumption dependencies on the current stream, and multi-stream speedup must not be inferred from it.
 
-## 相关阅读
+## Related Reading
 
-比较另一种分块实现，或继续研究输入怎样提前到达计算位置。
+Compare another tiling implementation, or continue studying how inputs arrive at the computation earlier.
 
-- [Part 03 · 05 Triton GEMM](../03_Triton_Kernels/05_Triton_GEMM_Tutorial.md)：对照 Program 级分块表达与 Warp 级矩阵片段。
-- [Part 04 · 09 异步拷贝流水线](./09_CUDA_Async_Copy_Pipeline.md)：共享缓冲区的准备、等待和复用。
+- [Part 03 · 05 Triton GEMM](../03_Triton_Kernels/05_Triton_GEMM_Tutorial.md): compare Program-level tiling expression with warp-level matrix fragments.
+- [Part 04 · 09 Asynchronous Copy Pipeline](./09_CUDA_Async_Copy_Pipeline.md): preparation, wait, and reuse of shared buffers.

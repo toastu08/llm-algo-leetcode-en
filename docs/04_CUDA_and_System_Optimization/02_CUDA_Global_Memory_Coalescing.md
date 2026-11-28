@@ -1,5 +1,5 @@
 # 02. CUDA Global Memory Coalescing | CUDA 全局内存合并访问
-**难度：** 进阶 | **环境：** [NVIDIA GPU 必需](#runtime-environment) | **标签：** `CUDA C++`、`全局内存`、`线程映射` | **目标人群：** 理解 CUDA 线程索引、希望分析线程访存地址的读者
+**Difficulty:** Advanced | **Environment:** [NVIDIA GPU required](#runtime-environment) | **Tags:** `CUDA C++`, `global memory`, `thread mapping` | **Audience:** readers who understand CUDA thread indexing and want to analyze the memory addresses accessed by threads
 
 > 🚀 **云端运行环境**
 >
@@ -9,57 +9,57 @@
 > [![Open In Studio](https://img.shields.io/badge/Open%20In-ModelScope-blueviolet?logo=alibabacloud)](https://modelscope.cn/my/mynotebook) *(国内推荐：魔搭社区免费实例)*
 
 
-## 本节导读
-一个 warp 的线程访问相邻地址，和访问相隔多个元素的地址，虽然都能得到正确结果，但内存事务并不相同。本节先比较两种地址映射，再实现连续拷贝 kernel；测试核对边界结果，不把正确性测试当作性能结论。
+## Section Guide
+When the threads of a warp access adjacent addresses and when they access addresses several elements apart, both produce correct results, but the memory transactions are not the same. This section first compares the two address mappings, then implements a contiguous copy kernel; the tests check the boundary results and do not treat correctness tests as performance conclusions.
 
 <a id="runtime-environment"></a>
-## 运行环境
+## Runtime Environment
 
-- **GPU练习：** 使用[算子优化环境](../topic_discussion/operator_optimization/quickstart.md#triton-environment)，运行[连续拷贝练习与测试](#mechanism-practice)；需要NVIDIA GPU和CUDA PyTorch。
-- **工具链条件：** 本机CUDA Toolkit（`nvcc`）和兼容C++主机编译器。
+- **GPU exercise:** Use the [operator optimization environment](../topic_discussion/operator_optimization/quickstart.md#triton-environment) and run the [contiguous copy exercise and tests](#mechanism-practice); requires an NVIDIA GPU and CUDA-enabled PyTorch.
+- **Toolchain requirement:** A local CUDA Toolkit (`nvcc`) and a compatible C++ host compiler.
 
-## 前置阅读
-先回顾线程索引，再看相邻线程的地址如何决定访存合并。
+## Prerequisite Reading
+First review thread indexing, then see how the addresses of adjacent threads determine memory coalescing.
 
-- [01. CUDA kernel 入门](./01_CUDA_Custom_Kernel_Intro.md)
+- [01. CUDA Kernel Introduction](./01_CUDA_Custom_Kernel_Intro.md)
 
-## Step 1：同一个 warp 的地址怎样合并
+## Step 1: How addresses within one warp are coalesced
 
-NVIDIA GPU把32个线程组织为一个线程束（warp），束内编号称为lane；活跃线程是当前参与该指令的线程。一个 warp 的线程分别读一个 FP32 元素时，硬件需要覆盖这些线程请求的地址范围。连续访问让多个线程共享同一内存事务；跨较大步长访问则可能只使用每个事务中的少量字节。要分析访存，先写出 lane 对应的地址，再看这些地址落在哪些事务范围内。
+An NVIDIA GPU organizes 32 threads into a warp, and the number within the warp is called a lane; active threads are the threads currently participating in that instruction. When the threads of a warp each read one FP32 element, the hardware must cover the address range requested by these threads. Contiguous access lets multiple threads share the same memory transaction; access across a large stride may use only a few bytes of each transaction. To analyze memory access, first write out the address corresponding to each lane, then see which transaction ranges these addresses fall into.
 
-sector是这里用于统计覆盖地址的32字节存储扇区；不是一个元素，也不等于一次完整的HBM读写。以 32 个活跃线程、每线程读取 4 字节、按 32 字节 sector 计数为例：起点对齐时，连续 32 个元素覆盖 128 字节，涉及 4 个 sector；整体偏移一个元素后跨到第 5 个 sector；若相邻线程相隔 32 个元素，则涉及 32 个 sector。这是给定访问模型下的地址推导，不是本页采集的硬件计数。
+A sector here is the 32-byte storage sector used to count covered addresses; it is not an element, and it is not equal to one complete HBM read or write. Taking 32 active threads, 4 bytes read per thread, and counting in 32-byte sectors as an example: when the start is aligned, 32 consecutive elements cover 128 bytes and involve 4 sectors; shifting everything by one element crosses into a fifth sector; if adjacent threads are 32 elements apart, 32 sectors are involved. This is an address derivation under the given access model, not a hardware count collected on this page.
 
-![连续和跨步地址的 sector 模型](../public/04_CUDA_and_System_Optimization/coalescing_lane_sectors.svg)
+![Sector model for contiguous and strided addresses](../public/04_CUDA_and_System_Optimization/coalescing_lane_sectors.svg)
 
-## Step 2：行列映射怎样改变地址间距
+## Step 2: How row-column mapping changes address spacing
 
-行优先矩阵的元素地址为 `row * cols + col`。固定行、让 lane 对应列时，相邻线程访问相邻元素；固定列、让 lane 对应行时，相邻地址相隔一整行。两种公式都可能算对结果，但形成的访存足迹不同，正确性测试不能区分它们的访存效率。
-
-
-合并访存与向量化也不是同一个概念：前者比较多个线程的地址，后者让一条指令处理多个相邻元素。每线程读取 `float4` 需要满足对齐和边界条件；即使使用向量类型，线程间地址跨度很大时仍可能访问许多 sector。向量类型本身不能替代线程地址和边界的检查。
+The element address of a row-major matrix is `row * cols + col`. When the row is fixed and lanes correspond to columns, adjacent threads access adjacent elements; when the column is fixed and lanes correspond to rows, adjacent addresses are one whole row apart. Both formulas can compute the correct result, but they form different memory-access footprints, and correctness tests cannot distinguish their memory-access efficiency.
 
 
-| 映射 | lane 地址（元素单位） | 需要核对的条件 |
+Coalesced memory access and vectorization are also not the same concept: the former compares the addresses of multiple threads, while the latter lets one instruction process multiple adjacent elements. Reading a `float4` per thread requires satisfying alignment and boundary conditions; even with a vector type, a large address stride between threads can still touch many sectors. The vector type itself cannot replace the checks on thread addresses and bounds.
+
+
+| Mapping | Lane address (in elements) | Condition to check |
 | --- | --- | --- |
-| 固定行、列递增 | `base + lane` | 行起点对齐、有效列数 |
-| 固定列、行递增 | `base + lane * cols` | 行跨度、有效行数 |
-## Step 3：连续访问仍需处理尾部
+| Fixed row, increasing column | `base + lane` | Row-start alignment, number of valid columns |
+| Fixed column, increasing row | `base + lane * cols` | Row stride, number of valid rows |
+## Step 3: Contiguous access still needs tail handling
 
-一维拷贝中，每个线程通过块起点与块内编号确定一个元素。以每块 256 个线程处理 257 个元素为例，第二块只有第一个线程对应有效输入，其余线程不得读取或写回。有效线程地址连续，并不能让越界线程自动安全。
+In a one-dimensional copy, each thread determines one element from the block start and its number within the block. With 256 threads per block processing 257 elements, for example, only the first thread of the second block corresponds to valid input, and the remaining threads must not read or write back. Contiguous addresses for valid threads do not automatically make out-of-bounds threads safe.
 
-比较连续与跨步访问时，还要固定有效数据量。正确拷贝说明元素映射和边界成立；若要判断哪种映射更高效，需要对同样的工作量测量耗时或访问事务。
+When comparing contiguous and strided access, the amount of valid data must also be held fixed. A correct copy shows that the element mapping and bounds hold; deciding which mapping is more efficient requires measuring elapsed time or access transactions for the same amount of work.
 <a id="mechanism-practice"></a>
 
-## Step 4：实现连续索引与边界保护
+## Step 4: Implement contiguous indexing and bounds protection
 
-补全连续拷贝 kernel，使每个有效线程复制一个元素，越界线程不访问输入或输出。
+Complete the contiguous copy kernel so that each valid thread copies one element and out-of-bounds threads do not access the input or the output.
 
-题目只填写 `build_cuda_source()` 中标出的 CUDA 表达式或语句，保留其余模板和启动代码。空缺值为 `None` 时，测试调用会在对应 TODO 处停止；填写后会编译实际源码并核对输出，不扫描注释判断完成状态。
+The exercise only fills in the CUDA expressions or statements marked in `build_cuda_source()`, keeping the rest of the template and the launch code. When a blank value is `None`, the test call stops at the corresponding TODO; once filled in, it compiles the actual source and checks the output, and does not scan comments to determine completion.
 
-| TODO / 函数 | 待实现的机制 | 必须满足的约束 | 测试证据 |
+| TODO / function | Mechanism to implement | Constraint that must hold | Test evidence |
 | --- | --- | --- | --- |
-| TODO 1 / `build_cuda_source` → `copy_kernel` | 根据 block 和线程计算全局索引 | 相邻线程对应相邻元素 | 与输入逐元素比较 |
-| TODO 2 / `build_cuda_source` → `copy_kernel` | 保护读写边界 | 仅 `index < size` 时访问数据 | 非 block 整除长度核对 |
+| TODO 1 / `build_cuda_source` → `copy_kernel` | Compute the global index from the block and thread | Adjacent threads correspond to adjacent elements | Elementwise comparison with the input |
+| TODO 2 / `build_cuda_source` → `copy_kernel` | Protect the read and write bounds | Access data only when `index < size` | Lengths not divisible by the block size |
 
 ```python
 import torch
@@ -72,18 +72,18 @@ from torch.utils.cpp_extension import load_inline
 
 ```python
 def build_cuda_source():
-    """组装 CUDA 源码，空缺在实际测试调用时报告。"""
+    """Assemble the CUDA source; gaps are reported when the tests actually call it."""
     # ==========================================
-    # TODO 1：计算全局元素索引
-    # 作用：相邻线程处理相邻元素，block 起点不能遗漏。
+    # TODO 1: Compute the global element index
+    # Purpose: adjacent threads handle adjacent elements; the block start must not be omitted.
     # index_expression = r"""???"""
     # ==========================================
     index_expression = None
     if index_expression is None:
         raise NotImplementedError("TODO 1：请填写 index_expression")
     # ==========================================
-    # TODO 2：判断读写是否有效
-    # 作用：使用 index 和 size；判断同时保护读取与写回。
+    # TODO 2: Check whether the read and write are valid
+    # Purpose: use index and size; the check protects both the reads and the write-back.
     # valid_expression = r"""???"""
     # ==========================================
     valid_expression = None
@@ -121,7 +121,7 @@ torch::Tensor copy_cuda(torch::Tensor input) {
 
 @lru_cache(maxsize=1)
 def compile_cuda_source(source):
-    """按完整源码缓存扩展，不检查源码中的 TODO 注释。"""
+    """Cache the extension by full source; TODO comments in the source are not checked."""
     return load_inline(
         name='tutorial_coalesced_copy_v2',
         cpp_sources='torch::Tensor copy_cuda(torch::Tensor input);',
@@ -134,7 +134,7 @@ def compile_cuda_source(source):
 
 
 def copy_cuda(x):
-    """连续复制一维 FP32 CUDA 输入。"""
+    """Copy a one-dimensional FP32 CUDA input contiguously."""
     if not x.is_cuda or x.ndim != 1 or x.dtype != torch.float32 or not x.is_contiguous() or x.numel() == 0:
         raise ValueError("本节要求连续、非空的一维 float32 CUDA 输入")
     extension = compile_cuda_source(build_cuda_source())
@@ -142,12 +142,12 @@ def copy_cuda(x):
 
 ```
 
-## 正确性测试
+## Correctness Tests
 
 
 ```python
 def test_coalesced_copy():
-    """核对普通、整除、尾部输入及输出属性。"""
+    """Verify ordinary, evenly divisible, and tail inputs plus output attributes."""
     if not torch.cuda.is_available():
         print("SKIPPED: 本节 CUDA 数值核对需要 NVIDIA GPU。")
         return {"status": "skipped", "reason": "cuda_unavailable"}
@@ -168,27 +168,27 @@ test_coalesced_copy()
 ```
 
 ---
-> 先完成题目区，再运行测试并查看参考实现。
+> First complete the exercise section, then run the tests and look at the reference implementation.
 
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 
 ```python
 def build_cuda_source():
-    """组装 CUDA 源码，空缺在实际测试调用时报告。"""
+    """Assemble the CUDA source; gaps are reported when the tests actually call it."""
     # ==========================================
-    # TODO 1：计算全局元素索引
-    # 作用：相邻线程处理相邻元素，block 起点不能遗漏。
+    # TODO 1: Compute the global element index
+    # Purpose: adjacent threads handle adjacent elements; the block start must not be omitted.
     # index_expression = r"""???"""
     # ==========================================
     index_expression = "blockIdx.x * blockDim.x + threadIdx.x"
     if index_expression is None:
         raise NotImplementedError("TODO 1：请填写 index_expression")
     # ==========================================
-    # TODO 2：判断读写是否有效
-    # 作用：使用 index 和 size；判断同时保护读取与写回。
+    # TODO 2: Check whether the read and write are valid
+    # Purpose: use index and size; the check protects both the reads and the write-back.
     # valid_expression = r"""???"""
     # ==========================================
     valid_expression = "index < size"
@@ -226,7 +226,7 @@ torch::Tensor copy_cuda(torch::Tensor input) {
 
 @lru_cache(maxsize=1)
 def compile_cuda_source(source):
-    """按完整源码缓存扩展，不检查源码中的 TODO 注释。"""
+    """Cache the extension by full source; TODO comments in the source are not checked."""
     return load_inline(
         name='tutorial_coalesced_copy_v2',
         cpp_sources='torch::Tensor copy_cuda(torch::Tensor input);',
@@ -239,7 +239,7 @@ def compile_cuda_source(source):
 
 
 def copy_cuda(x):
-    """连续复制一维 FP32 CUDA 输入。"""
+    """Copy a one-dimensional FP32 CUDA input contiguously."""
     if not x.is_cuda or x.ndim != 1 or x.dtype != torch.float32 or not x.is_contiguous() or x.numel() == 0:
         raise ValueError("本节要求连续、非空的一维 float32 CUDA 输入")
     extension = compile_cuda_source(build_cuda_source())
@@ -247,21 +247,21 @@ def copy_cuda(x):
 
 ```
 
-### 解析
+### Analysis
 
-#### TODO 1：确定唯一的元素坐标
+#### TODO 1: Determine a unique element coordinate
 
-- 块起点加线程局部偏移，给每个线程一个全局元素位置；相邻线程由此访问连续标量地址，而不是让每个block都从输入开头复制。
-- 10003元素的逐元素比较检查多个block是否覆盖自己的范围，可暴露只使用`threadIdx.x`的错误；数值结果不测实际访存事务。
+- The block start plus the thread-local offset gives each thread a global element position; adjacent threads thereby access consecutive scalar addresses instead of letting every block copy from the beginning of the input.
+- Elementwise comparison of 10003 elements checks whether multiple blocks each cover their own range and can expose the mistake of using only `threadIdx.x`; the numerical result does not measure actual memory transactions.
 
-#### TODO 2：在访问之前检查边界
+#### TODO 2: Check the bounds before accessing
 
-- 有效条件同时保护读取和写回，无效线程不能先读取再决定是否输出。
-- 255／256／257元素覆盖尾块与整块边界，单元素用例只允许一个线程访问；这些用例检查有效范围与输出内容，读取安全仍需结合条件所在位置审查。
+- The validity condition protects the read and the write-back at once; an invalid thread cannot read first and then decide whether to output.
+- The 255/256/257-element cases cover the tail-block and whole-block boundaries, and the single-element case allows only one thread to access; these cases check the valid range and the output content, while read safety still requires reviewing where the condition is placed.
 
-## 相关阅读
+## Related Reading
 
-继续核对地址如何形成事务，或转入块内复用同一批数据的问题。
+Continue by checking how addresses form transactions, or move on to reusing the same batch of data within a block.
 
-- [CUDA Best Practices：合并访存](https://docs.nvidia.com/cuda/cuda-c-best-practices-guide/index.html#coalesced-access-to-global-memory)：连续、错位和跨步访问的事务模型。
-- [06. CUDA 共享内存分块 GEMM](./06_CUDA_Shared_Memory_Optimization.md)：多个输出如何复用输入。
+- [CUDA Best Practices: Coalesced Access to Global Memory](https://docs.nvidia.com/cuda/cuda-c-best-practices-guide/index.html#coalesced-access-to-global-memory): the transaction model for contiguous, misaligned, and strided access.
+- [06. CUDA Shared Memory Tiled GEMM](./06_CUDA_Shared_Memory_Optimization.md): how multiple outputs reuse the input.

@@ -1,5 +1,5 @@
 # 09. CUDA Async Copy Pipeline | CUDA 异步拷贝流水线
-**难度：** Hard | **环境：** [NVIDIA GPU 必需](#runtime-environment) | **标签：** `CUDA C++`、`cuda::pipeline`、`异步拷贝` | **目标人群：** 理解共享内存与异步执行
+**Difficulty:** Hard | **Environment:** [NVIDIA GPU required](#runtime-environment) | **Tags:** `CUDA C++`, `cuda::pipeline`, `Asynchronous copy` | **Audience:** learners who understand shared memory and asynchronous execution
 
 > 🚀 **云端运行环境**
 >
@@ -9,61 +9,61 @@
 > [![Open In Studio](https://img.shields.io/badge/Open%20In-ModelScope-blueviolet?logo=alibabacloud)](https://modelscope.cn/my/mynotebook) *(国内推荐：魔搭社区免费实例)*
 
 
-## 本节导读
-同一个线程连续处理多块数据时，必须先等当前块可读，再计算输出；它能否在等待之前先发出下一块拷贝？两块共享内存缓冲区为当前数据和下一批数据提供不同位置，但提交拷贝、等待完成和再次覆盖仍有严格次序。
+## Section Guide
+When the same thread processes several blocks of data in succession, it must first wait until the current block is readable, then compute the output; can it issue the copy of the next block before that wait? Two shared-memory buffers provide different locations for the current data and the next batch of data, but submitting a copy, waiting for completion, and overwriting again still have a strict order.
 
-沿线程独占的缓冲位置追踪数据，可以区分地址轮换与阶段完成的作用。数值结果检查读取了哪一批数据；是否真正隐藏等待，还要另外观察执行和耗时。
+Tracing the data along the thread-exclusive buffer locations distinguishes the role of address rotation from that of phase completion. The numerical results check which batch of data was read; whether the wait is truly hidden still requires separately observing execution and elapsed time.
 
 <a id="runtime-environment"></a>
-## 运行环境
+## Runtime Environment
 
-- **GPU练习：** 使用[算子优化环境](../topic_discussion/operator_optimization/quickstart.md#triton-environment)，运行[异步拷贝练习与测试](#mechanism-practice)；需要NVIDIA GPU和CUDA PyTorch。
-- **工具链条件：** 本机CUDA Toolkit（`nvcc`）和兼容C++主机编译器。本页设备端`cuda::pipeline`／`cuda::memcpy_async`接口需要CUDA 11+；硬件加速效果还取决于GPU架构和对齐条件。
+- **GPU exercise:** use the [operator environment](../topic_discussion/operator_optimization/quickstart.md#triton-environment) and run the [asynchronous copy problems and tests](#mechanism-practice); requires an NVIDIA GPU and CUDA PyTorch.
+- **Toolchain condition:** a local CUDA Toolkit (`nvcc`) and a compatible C++ host compiler. The device-side `cuda::pipeline`/`cuda::memcpy_async` interfaces on this page require CUDA 11+; the hardware acceleration benefit also depends on the GPU architecture and alignment conditions.
 
-## 前置阅读
-先理解共享内存 tile 的装载、消费与复用，再把同步拷贝改成带阶段状态的异步拷贝。
+## Prerequisite Reading
+First understand the loading, consumption, and reuse of a shared-memory tile, then change the synchronous copy into an asynchronous copy with phase state.
 
-- [06. CUDA 共享内存分块 GEMM](./06_CUDA_Shared_Memory_Optimization.md)
-## Step 1：提交拷贝后，什么时候才能读取
+- [06 Shared-Memory GEMM](./06_CUDA_Shared_Memory_Optimization.md)
+## Step 1: After submitting a copy, when can you read it?
 
-全局内存到共享内存（global→shared）的异步拷贝先提交、后完成；消费者须等数据就绪再读取。`cuda::memcpy_async`与pipeline配合记录提交批次和完成进度。在线程级分工中，每个线程只搬运并读取属于自己的位置，各自维护这份进度，等待覆盖的是本线程提交的数据。
+An asynchronous copy from global memory to shared memory (global→shared) is submitted first and completes later; the consumer must wait until the data is ready before reading it. `cuda::memcpy_async` works with the pipeline to record the submission batch and the completion progress. In the thread-level division of work, each thread moves and reads only its own location, maintains this progress itself, and the wait covers only the data submitted by this thread.
 
-线程级pipeline与块级生产者—消费者队列的协作范围不同。两块共享地址只提供交替存储的位置，不自动构成会管理两槽容量的块级队列；若改成多个线程消费彼此搬运的数据，还需重新建立跨线程完成与可见性关系。
+A thread-level pipeline and a block-level producer-consumer queue have different cooperation scopes. Two shared addresses only provide alternating storage locations and do not automatically form a block-level queue that manages two-slot capacity; if the code is changed so that multiple threads consume data moved by one another, the cross-thread completion and visibility relations must be re-established.
 
-![线程级流水的缓冲区轮换](../public/04_CUDA_and_System_Optimization/pipeline_thread_buffers.svg)
+![Buffer rotation of a thread-level pipeline](../public/04_CUDA_and_System_Optimization/pipeline_thread_buffers.svg)
 
-## Step 2：两块缓冲区怎样轮换
+## Step 2: How do the two buffers rotate?
 
-每个 block 最多处理 8 个 tile，每个 tile 有 128 个元素。先提交 tile 0，再在每轮消费前提交下一 tile：当前数据放在 `tile % 2`，下一批放在另一个缓冲区。计算结束后，线程才进入会再次使用旧地址的下一轮，所以后续拷贝不会覆盖自己尚未读完的数据。
+Each block processes at most 8 tiles, and each tile has 128 elements. Tile 0 is submitted first, and then the next tile is submitted before each round of consumption: the current data is placed in `tile % 2`, and the next batch is placed in the other buffer. Only after the computation finishes does the thread enter the next round that reuses the old address, so a later copy does not overwrite data it has not finished reading.
 
-每个线程独占缓冲位置，因此地址轮换与“先读完、再进入下一轮”的执行顺序共同防止覆盖。`consumer_release()`保留消费阶段的API次序；两槽容量约束仍由当前轮换设计保证，而不是由这个线程级调用自动建立。
+Each thread owns its buffer location exclusively, so address rotation together with the execution order of "read to the end first, then enter the next round" prevents overwriting. `consumer_release()` preserves the API order of the consumption phase; the two-slot capacity constraint is still guaranteed by the current rotation design, not established automatically by this thread-level call.
 
-| 阶段 | 缓冲区 0 | 缓冲区 1 | 当前线程的动作 |
+| Phase | Buffer 0 | Buffer 1 | Current thread's action |
 | --- | --- | --- | --- |
-| 填充 | 提交 tile 0 | 空闲 | 尚不能直接读取 |
-| 第一轮 | 等待并消费 tile 0 | 提交 tile 1 | 先发出下一批，再等当前批次 |
-| 中间轮 | 提交 tile 2 | 等待并消费 tile 1 | 轮换缓冲地址 |
-| 排空 | 最后一批所在位置 | 不再提交下一批 | 等待并完成最后输出 |
-## Step 3：尾块、工作量和重叠收益怎样区分
+| Fill | Submit tile 0 | Idle | Cannot read directly yet |
+| First round | Wait for and consume tile 0 | Submit tile 1 | Issue the next batch first, then wait for the current batch |
+| Middle round | Submit tile 2 | Wait for and consume tile 1 | Rotate the buffer addresses |
+| Drain | Location of the last batch | No further batch submitted | Wait for and complete the final output |
+## Step 3: How do you distinguish the tail block, the workload, and the overlap benefit?
 
-输入长度为 1031 时，第一个 block 处理前 1024 个元素，第二个 block 只剩 7 个有效元素。尾部无效位置填零，各线程仍按相同轮次提交和等待，最终只写出合法坐标。各 block 独立处理自己的输入范围。
+When the input length is 1031, the first block processes the first 1024 elements, and the second block has only 7 valid elements left. The invalid tail positions are filled with zeros, each thread still submits and waits in the same rounds, and only legal coordinates are written in the end. Each block handles its own input range independently.
 
-两个 FP32 缓冲区占 $2\times128\times4=1024$ 字节，即 1 KiB；每个元素只乘一个常数，计算很短，准备与等待的代价可能抵消重叠收益。调用异步 API 不代表已经测得拷贝与计算重叠，也不代表使用了 TMA。跨 tile、跨 block 和尾块的数值结果说明数据路径是否正确；生成指令、耗时和重叠程度则需要分别核对。
+The two FP32 buffers occupy $2\times128\times4=1024$ bytes, that is, 1 KiB; each element is multiplied by only one constant, the computation is very short, and the cost of preparation and waiting may cancel out the overlap benefit. Calling an asynchronous API does not mean that copy-compute overlap has been measured, nor that TMA is used. Numerical results across tiles, blocks, and the tail block show whether the data path is correct; the generated instructions, the elapsed time, and the degree of overlap need to be checked separately.
 
-![八个 tile 的块内覆盖与七元素尾块](../public/04_CUDA_and_System_Optimization/09_pipeline_block_tile_coverage.svg)
+![In-block coverage of eight tiles and a seven-element tail block](../public/04_CUDA_and_System_Optimization/09_pipeline_block_tile_coverage.svg)
 
 <a id="mechanism-practice"></a>
 
-## Step 4：实现提交、等待与消费
+## Step 4: Implement submission, waiting, and consumption
 
-补全初始 tile、下一 tile 的提交，以及当前 tile 的等待和消费。保留给定的线程级分工，用缓冲轮换保证读写次序。 在`build_cuda_source()`的变量提示处补全CUDA片段，保留给定模板和启动器；空缺为`None`时，实际测试在对应TODO停止，补全后再编译并核对输出。
+Complete the submission of the initial tile and the next tile, as well as waiting for and consuming the current tile. Keep the given thread-level division of work, and use buffer rotation to guarantee the read/write order. Fill in the CUDA fragment at the variable hints in `build_cuda_source()`, keeping the given template and launcher; when a gap is `None`, the actual test stops at the corresponding TODO, and after filling it in the code is compiled and the output checked.
 
 
-| TODO / 函数 | 待实现的机制 | 必须满足的约束 | 测试证据 |
+| TODO / Function | Mechanism to implement | Constraint that must hold | Test evidence |
 | --- | --- | --- | --- |
-| TODO 1 / `build_cuda_source` → `pipeline_kernel` | 提交初始 tile | 有效元素异步搬运，无效位置填零；提交批次 | 首轮输出与 PyTorch 比较 |
-| TODO 2 / `build_cuda_source` → `pipeline_kernel` | 提交下一 tile | 只在下一 tile 存在时使用另一缓冲区 | 多 tile 和第二个 block 的结果 |
-| TODO 3 / `build_cuda_source` → `pipeline_kernel` | 等待、消费并结束阶段 | 完成通知先于读取，只写有效输出 | 跨缓冲、跨 block、尾块与多种缩放系数对照 |
+| TODO 1 / `build_cuda_source` → `pipeline_kernel` | Submit the initial tile | Asynchronously move valid elements and fill invalid positions with zeros; commit the batch | Comparison of the first-round output with PyTorch |
+| TODO 2 / `build_cuda_source` → `pipeline_kernel` | Submit the next tile | Use the other buffer only when the next tile exists | Results for multiple tiles and the second block |
+| TODO 3 / `build_cuda_source` → `pipeline_kernel` | Wait, consume, and end the phase | Completion notification precedes the read, and only valid output is written | Comparison across buffers, blocks, the tail block, and several scale factors |
 
 ```python
 import torch
@@ -77,26 +77,26 @@ import math
 
 ```python
 def build_cuda_source():
-    """组装 CUDA 源码，空缺在实际测试调用时报告。"""
+    """Assemble the CUDA source; gaps are reported when the actual test calls it."""
     # ==========================================
-    # TODO 1：提交初始 tile
-    # 作用：使用 base、n、tid、pipe 和 tile_buffer；无效位置填零，提交批次。
+    # TODO 1: Submit the initial tile
+    # Purpose: use base, n, tid, pipe, and tile_buffer; fill invalid positions with zeros and commit the batch.
     # first_submit = r"""???"""
     # ==========================================
     first_submit = None
     if first_submit is None:
         raise NotImplementedError("TODO 1：请填写 first_submit")
     # ==========================================
-    # TODO 2：提前提交下一 tile
-    # 作用：先判断下一 tile 是否存在，再写另一缓冲区；保持提交次序。
+    # TODO 2: Submit the next tile early
+    # Purpose: first check whether the next tile exists, then write to the other buffer; preserve the submission order.
     # next_submit = r"""???"""
     # ==========================================
     next_submit = None
     if next_submit is None:
         raise NotImplementedError("TODO 2：请填写 next_submit")
     # ==========================================
-    # TODO 3：等待并消费当前 tile
-    # 作用：等待完成后读 tile % 2，只写合法输出，随后结束消费阶段。
+    # TODO 3: Wait for and consume the current tile
+    # Purpose: after the wait completes, read tile % 2, write only legal output, and then end the consumption phase.
     # consume_statements = r"""???"""
     # ==========================================
     consume_statements = None
@@ -145,7 +145,7 @@ torch::Tensor pipeline_cuda(torch::Tensor input, double scale) {
 
 @lru_cache(maxsize=1)
 def compile_cuda_source(source):
-    """按完整源码缓存扩展，不检查源码中的 TODO 注释。"""
+    """Cache the extension by the full source and do not check the TODO comments in the source."""
     return load_inline(
         name='tutorial_async_copy_v2',
         cpp_sources='torch::Tensor pipeline_cuda(torch::Tensor input, double scale);',
@@ -158,7 +158,7 @@ def compile_cuda_source(source):
 
 
 def pipeline_cuda(x, scale):
-    """用线程级 pipeline 搬入一维 FP32 数据并缩放。"""
+    """Move one-dimensional FP32 data with a thread-level pipeline and scale it."""
     if not x.is_cuda or x.ndim != 1 or x.dtype != torch.float32 or not x.is_contiguous() or x.numel() == 0:
         raise ValueError("本节要求连续、非空的一维 float32 CUDA 输入")
     if isinstance(scale, bool) or not isinstance(scale, (int, float)) or not math.isfinite(scale) or abs(scale) > torch.finfo(torch.float32).max:
@@ -167,12 +167,12 @@ def pipeline_cuda(x, scale):
     return extension.pipeline_cuda(x, float(scale))
 ```
 
-## 正确性测试
+## Correctness Tests
 
 
 ```python
 def test_async_copy_pipeline():
-    """核对缓冲轮换、多块、尾块、缩放系数、输入约束与当前流。"""
+    """Check buffer rotation, multiple blocks, the tail block, scale factors, input constraints, and the current stream."""
     if not torch.cuda.is_available():
         print("SKIPPED: 异步拷贝核对需要 NVIDIA GPU。")
         return {"status": "skipped", "reason": "cuda_unavailable"}
@@ -181,7 +181,7 @@ def test_async_copy_pipeline():
     numeric_cases = 0
     for size in sizes:
         for scale in (0, -0.5, 1.75):
-            # 不同位置的值不同，重复读取第一块不能冒充正确轮换。
+            # Values differ by position; reading the first block repeatedly cannot pass as correct rotation.
             x = torch.randn(size, device="cuda", dtype=torch.float32)
             actual = pipeline_cuda(x, scale)
             torch.testing.assert_close(actual, x * scale, atol=0, rtol=0)
@@ -219,19 +219,19 @@ test_async_copy_pipeline()
 ```
 
 ---
-> 先完成题目区，再运行测试并查看参考实现。
+> Complete the problem section first, then run the tests and look at the reference implementation.
 
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 
 ```python
 def build_cuda_source():
-    """组装 CUDA 源码，空缺在实际测试调用时报告。"""
+    """Assemble the CUDA source; gaps are reported when the actual test calls it."""
     # ==========================================
-    # TODO 1：提交初始 tile
-    # 作用：使用 base、n、tid、pipe 和 tile_buffer；无效位置填零，提交批次。
+    # TODO 1: Submit the initial tile
+    # Purpose: use base, n, tid, pipe, and tile_buffer; fill invalid positions with zeros and commit the batch.
     # first_submit = r"""???"""
     # ==========================================
     first_submit = r"""
@@ -244,8 +244,8 @@ int first = base;
     if first_submit is None:
         raise NotImplementedError("TODO 1：请填写 first_submit")
     # ==========================================
-    # TODO 2：提前提交下一 tile
-    # 作用：先判断下一 tile 是否存在，再写另一缓冲区；保持提交次序。
+    # TODO 2: Submit the next tile early
+    # Purpose: first check whether the next tile exists, then write to the other buffer; preserve the submission order.
     # next_submit = r"""???"""
     # ==========================================
     next_submit = r"""
@@ -261,8 +261,8 @@ int next_tile = tile + 1;
     if next_submit is None:
         raise NotImplementedError("TODO 2：请填写 next_submit")
     # ==========================================
-    # TODO 3：等待并消费当前 tile
-    # 作用：等待完成后读 tile % 2，只写合法输出，随后结束消费阶段。
+    # TODO 3: Wait for and consume the current tile
+    # Purpose: after the wait completes, read tile % 2, write only legal output, and then end the consumption phase.
     # consume_statements = r"""???"""
     # ==========================================
     consume_statements = r"""
@@ -316,7 +316,7 @@ torch::Tensor pipeline_cuda(torch::Tensor input, double scale) {
 
 @lru_cache(maxsize=1)
 def compile_cuda_source(source):
-    """按完整源码缓存扩展，不检查源码中的 TODO 注释。"""
+    """Cache the extension by the full source and do not check the TODO comments in the source."""
     return load_inline(
         name='tutorial_async_copy_v2',
         cpp_sources='torch::Tensor pipeline_cuda(torch::Tensor input, double scale);',
@@ -329,7 +329,7 @@ def compile_cuda_source(source):
 
 
 def pipeline_cuda(x, scale):
-    """用线程级 pipeline 搬入一维 FP32 数据并缩放。"""
+    """Move one-dimensional FP32 data with a thread-level pipeline and scale it."""
     if not x.is_cuda or x.ndim != 1 or x.dtype != torch.float32 or not x.is_contiguous() or x.numel() == 0:
         raise ValueError("本节要求连续、非空的一维 float32 CUDA 输入")
     if isinstance(scale, bool) or not isinstance(scale, (int, float)) or not math.isfinite(scale) or abs(scale) > torch.finfo(torch.float32).max:
@@ -338,26 +338,26 @@ def pipeline_cuda(x, scale):
     return extension.pipeline_cuda(x, float(scale))
 ```
 
-### 解析
+### Analysis
 
-#### TODO 1：先提交第一批数据
+#### TODO 1: Submit the first batch of data up front
 
-- 消费循环开始前先准备缓冲区0，提交本线程的初始拷贝；无效位置填零且不发出越界拷贝，仍保持阶段提交次序。
-- 1／127／128元素检查极短尾块、不足一块与完整tile。输出逐元素核对有助于发现首批未准备，但访问安全仍需结合提交前的边界条件审查。
+- Prepare buffer 0 before the consumption loop starts, and submit this thread's initial copy; fill invalid positions with zeros without issuing an out-of-bounds copy, while still preserving the phase submission order.
+- The 1/127/128-element cases check a very short tail block, less than one block, and a complete tile. Checking the output element by element helps detect an unprepared first batch, but access safety still needs to be reviewed together with the boundary conditions before submission.
 
-#### TODO 2：提前发出下一批
+#### TODO 2: Issue the next batch early
 
-- 下一tile存在时才提交，并用`next_tile % 2`选择另一缓冲区；之后再复用旧地址时，本线程已结束对旧数据的消费。
-- 129元素进入第二个tile，1031元素再增加第二个block的尾部；不同位置的随机值可暴露重复读取首tile或缓冲轮换错位。
+- Submit only when the next tile exists, and use `next_tile % 2` to select the other buffer; when the old address is reused later, this thread has already finished consuming the old data.
+- The 129-element case enters the second tile, and 1031 elements add the tail of the second block; random values at different positions can expose repeated reads of the first tile or a misaligned buffer rotation.
 
-#### TODO 3：等到可读后再使用数据
+#### TODO 3: Wait until readable before using the data
 
-- `consumer_wait()`先等本线程提交的数据可读，再从当前槽位取值、缩放并写合法位置，最后结束消费阶段；它不是其他线程消费者的共同屏障。
-- 零、负数与非整数系数核对计算，非默认流另核对准备与消费依赖。数值测试不测重叠比例，改成块内共同装载时还需重新建立跨线程可见性。
+- `consumer_wait()` first waits until the data submitted by this thread is readable, then takes the value from the current slot, scales it, writes it to a legal position, and finally ends the consumption phase; it is not a common barrier for consumers in other threads.
+- Zero, negative, and non-integer factors check the computation, and a non-default stream separately checks the preparation and consumption dependencies. The numerical test does not measure the overlap ratio; changing to shared loading within a block still requires re-establishing cross-thread visibility.
 
-## 相关阅读
+## Related Reading
 
-继续查看 pipeline 的作用域和阶段语义，或比较 kernel 内部与主机—设备之间的流水线。
+Continue by reviewing the scope and phase semantics of the pipeline, or compare a pipeline inside the kernel with a host-device pipeline.
 
-- [CUDA Programming Guide：Pipelines](https://docs.nvidia.com/cuda/cuda-programming-guide/04-special-topics/pipelines.html)：线程级与块级 pipeline 的差别。
-- [08. 异步数据预取与双缓冲](./08_Async_Data_Prefetch_and_Double_Buffering.md)：填充、稳态和排空的时间模型。
+- [CUDA Programming Guide: Pipelines](https://docs.nvidia.com/cuda/cuda-programming-guide/04-special-topics/pipelines.html): the difference between thread-level and block-level pipelines.
+- [08 Asynchronous Prefetch and Double Buffering](./08_Async_Data_Prefetch_and_Double_Buffering.md): the time model of fill, steady state, and drain.

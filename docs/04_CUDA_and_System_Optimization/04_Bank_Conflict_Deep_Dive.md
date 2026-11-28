@@ -1,5 +1,5 @@
 # 04. Bank Conflict Deep Dive | Bank 冲突与共享内存布局
-**难度：** 进阶 | **环境：** [CPU 主线](#runtime-environment) | **标签：** `共享内存`, `地址映射`, `Bank Conflict` | **目标人群：** 理解 CUDA 线程块索引、希望分析共享内存访问布局
+**Difficulty:** Advanced | **Environment:** [CPU-first](#runtime-environment) | **Tags:** `shared memory`, `address mapping`, `Bank Conflict` | **Audience:** learners who understand CUDA thread-block indexing and want to analyze shared-memory access layouts
 
 > 🚀 **云端运行环境**
 >
@@ -9,65 +9,65 @@
 > [![Open In Studio](https://img.shields.io/badge/Open%20In-ModelScope-blueviolet?logo=alibabacloud)](https://modelscope.cn/my/mynotebook) *(国内推荐：魔搭社区免费实例)*
 
 
-## 本节导读
+## Section Guide
 
-相邻线程读取共享数组的一行，和读取它的一列，都可能得到正确数值，却不一定能同样高效地并行访问。问题不只在数组大小，还在每个线程的地址落入了哪个存储分组。沿着行列位置、字地址和 bank 编号，可以解释为什么增加一列填充有时能分散冲突，以及为什么读取同一个字应单独考虑。
+Adjacent threads reading a row of a shared array and reading one of its columns may both obtain the correct values, yet they are not necessarily equally efficient to access in parallel. The problem lies not only in the array size but also in which storage group each thread's address falls into. Following the row and column position, the word address, and the bank number explains why adding one padding column can sometimes spread out conflicts, and why reading the same word should be considered separately.
 
-**关键词：** 共享内存、bank 映射、行跨度、padding
+**Keywords:** shared memory, bank mapping, row stride, padding
 <a id="runtime-environment"></a>
 
-## 运行环境
+## Runtime Environment
 
-- **基础练习：** 使用[基础CPU环境](../guide.md#base-cpu)，运行[题目与测试](#mechanism-practice)。仅需Python标准库，按32位字地址模型判读访问分组。
+- **Base exercise:** use the [base CPU environment](../guide.md#base-cpu) and run the [problems and tests](#mechanism-practice). Only the Python standard library is required; interpret access groups under a 32-bit word-address model.
 
-## 前置阅读
+## Prerequisite Reading
 
-先区分线程协作与共享内存的作用范围，再分析同一 Warp 的访问地址。
+First distinguish the scope of thread cooperation from that of shared memory, then analyze the access addresses of the same Warp.
 
-- [Part 01 · 16 Warp、Block 与共享内存](../01_Hardware_Math_and_Systems/16_Warp_Block_SharedMemory_Basics.md)
-## Step 1：线程访问如何映射到 Bank
+- [Part 01 · 16 Warp, Block, and Shared Memory](../01_Hardware_Math_and_Systems/16_Warp_Block_SharedMemory_Basics.md)
+## Step 1: How thread accesses map to a bank
 
-共享内存由多个可并行访问的存储分组组成，称为 Bank。以下使用 32 个 Bank、每个元素为 32 位字的地址模型；若字地址偏移为 $w$，则 Bank 编号为 $w\bmod32$。这里的偏移以字为单位，不是字节；一个 FP32 元素占一个字。
+Shared memory consists of multiple independently accessible storage groups, called banks. The following uses an address model with 32 banks where each element is a 32-bit word; if the word-address offset is $w$, the bank number is $w\bmod32$. Here the offset is measured in words, not bytes; one FP32 element occupies one word.
 
-行优先数组中，第 $r$ 行、第 $c$ 列的字地址为 $rR+c$，$R$ 为相邻行起点相隔的字数。先由 lane 确定行列，再由字地址确定 Bank，不能只根据二维数组的形状判断冲突。
+In a row-major array, the word address of row $r$, column $c$ is $rR+c$, where $R$ is the number of words between the starts of adjacent rows. The lane first determines the row and column, and the word address then determines the bank; conflicts cannot be judged from the shape of the two-dimensional array alone.
 
-![行跨度改变同列访问的字地址与 Bank 分布](../public/04_CUDA_and_System_Optimization/shared_bank_stride_mapping.svg)
-## Step 2：同一 Bank 为什么不一定都是冲突
+![Row stride changes the word addresses and bank distribution of same-column accesses](../public/04_CUDA_and_System_Optimization/shared_bank_stride_mapping.svg)
+## Step 2: Why the same bank is not necessarily a conflict
 
-行跨度为 32 时，lane $l$ 读取第 $l$ 行第 0 列，字地址为 $32l$，Bank 编号都为零。不同线程请求同一 Bank 中的不同字，需要分批处理。反过来，固定第 0 行、让 lane 对应列，地址 0–31 分散到全部 32 个 Bank。
+When the row stride is 32, lane $l$ reads row $l$, column 0, the word address is $32l$, and the bank number is zero for all lanes. Different threads requesting different words in the same bank must be processed in separate batches. Conversely, fixing row 0 and letting the lane correspond to the column spreads addresses 0–31 across all 32 banks.
 
-多个 lane 读取同一个字则可以广播，例如都读取第 0 行第 0 列。这与上面的“同 Bank、不同字”不是一回事；只统计 Bank 编号相同的次数，无法区分两种情况。广播也不能说明多个线程写同一地址是安全的。
-## Step 3：多留一列怎样改变同列访问
+Multiple lanes reading the same word, however, can be broadcast, for example when all read row 0, column 0. This is not the same as the “same bank, different words” case above; counting only the number of identical bank numbers cannot distinguish the two cases. Broadcast also does not imply that multiple threads writing the same address is safe.
+## Step 3: How one extra column changes same-column access
 
-行跨度从 32 改成 33 后，同样读取第 $l$ 行第 2 列，字地址变成 $33l+2$，Bank 编号为 $(l+2)\bmod32$。相邻 lane 的 Bank 编号依次推进，原先集中在同一 Bank 的同列访问因而分散。
+After the row stride changes from 32 to 33, reading row $l$, column 2 still, the word address becomes $33l+2$ and the bank number is $(l+2)\bmod32$. The bank numbers of adjacent lanes advance one after another, so same-column accesses that were previously concentrated in one bank are spread out.
 
-这需要为每行多保留一个字，并让加载和消费使用一致的行跨度。若原先访问已经分散，增加填充可能只增加存储需求；对其他元素宽度和指令访问模式，也不能直接照搬这个标量模型。判读时，应在每个Bank内继续按字地址分组：同一字被多个lane读取形成广播组，不同字仍是不同请求。布局是否值得采用，最终还要结合完整内核的资源与耗时。
+This requires reserving one extra word per row and making loading and consumption use the same row stride. If the original accesses are already spread out, adding padding may only increase storage demand; for other element widths and instruction access patterns, this scalar model cannot be copied directly either. When interpreting, continue to group by word address inside each bank: the same word read by multiple lanes forms a broadcast group, while different words remain different requests. Whether a layout is worth adopting ultimately also depends on the resources and elapsed time of the full kernel.
 
 <a id="mechanism-practice"></a>
 
-## Step 4：从地址映射区分广播与不同字请求
+## Step 4: Distinguish broadcast from different-word requests using the address mapping
 
-补全地址换算、Bank编号及Bank内分组四个机制点。输入检查与分组骨架已给出，每个元素按一个32位字计算；`bank_ids_for_indices`保留逐lane编号，`analyze_bank_accesses`返回按Bank排序的字地址、lane组和访问类别。类别描述给定标量模型，不是设备冲突计数。
+Complete the four mechanism points: address conversion, bank numbering, and grouping within a bank. The input checks and grouping skeleton are provided, and each element is counted as one 32-bit word; `bank_ids_for_indices` keeps the per-lane numbering, and `analyze_bank_accesses` returns the word addresses sorted by bank, the lane groups, and the access category. The category describes the given scalar model, not a device conflict count.
 
-测试同时检查连续行、同列、padding、同字广播及同Bank中多个广播组。后两者可能有完全相同的Bank编号，必须继续比较字地址；只统计lane数量或重复编号不能完成判读。
+The tests also check consecutive rows, the same column, padding, same-word broadcast, and multiple broadcast groups in the same bank. The latter two may have exactly the same bank numbers, so the word addresses must still be compared; counting only lanes or duplicate numbers cannot complete the interpretation.
 
-| TODO / 函数 | 待实现的机制 | 必须满足的约束 | 测试证据 |
+| TODO / function | Mechanism to implement | Constraint that must hold | Test evidence |
 | --- | --- | --- | --- |
-| TODO 1：计算字地址<br>`bank_ids_for_indices` | 生成`word_offsets` | 以字为单位使用真实行跨度 | 普通、填充与非默认Bank数 |
-| TODO 2：映射Bank编号<br>`bank_ids_for_indices` | 生成`bank_ids` | 按Bank数循环映射，保留lane顺序 | 连续、同列与空输入 |
-| TODO 3：按字地址归并lane<br>`analyze_bank_accesses` | 生成`word_lanes` | 同字lane合组，不把同Bank不同字合并 | 同字广播、混合广播组与输入顺序 |
-| TODO 4：判读访问类别<br>`analyze_bank_accesses` | 生成`access_kind` | 区分单lane、同字广播和多个不同字 | 相同Bank列表却不同类别，改变Bank数与空输入 |
+| TODO 1: Compute the word address<br>`bank_ids_for_indices` | Generate `word_offsets` | Use the real row stride in words | Ordinary, padded, and non-default bank counts |
+| TODO 2: Map the bank number<br>`bank_ids_for_indices` | Generate `bank_ids` | Wrap around the bank count and preserve lane order | Consecutive, same-column, and empty input |
+| TODO 3: Merge lanes by word address<br>`analyze_bank_accesses` | Generate `word_lanes` | Group lanes of the same word and do not merge different words in the same bank | Same-word broadcast, mixed broadcast groups, and input order |
+| TODO 4: Interpret the access category<br>`analyze_bank_accesses` | Generate `access_kind` | Distinguish single lane, same-word broadcast, and multiple different words | Same bank list but different category; changed bank count and empty input |
 
 
 ```python
-# 本节仅使用Python内置容器和运算，无额外导入。
+# This section uses only Python built-in containers and operations; no additional imports.
 
 ```
 
 
 ```python
 def bank_ids_for_indices(rows, cols, row_stride, bank_count=32):
-    """按32位字模型返回各lane的Bank编号，不据此推断硬件冲突次数。"""
+    """Return each lane's bank number under the 32-bit word model; do not infer hardware conflict counts from it."""
     if len(rows) != len(cols):
         raise ValueError("rows和cols长度必须相同")
     if any(isinstance(value, bool) or not isinstance(value, int) or value <= 0
@@ -78,13 +78,13 @@ def bank_ids_for_indices(rows, cols, row_stride, bank_count=32):
         raise ValueError("行列坐标必须是非负整数")
     if any(col >= row_stride for col in cols):
         raise ValueError("列坐标必须小于行跨度")
-    # TODO 1：由行列位置计算字地址。
-    # word_offsets = ???  # 使用rows、cols和row_stride，每行起点相隔row_stride个字。
+    # TODO 1: Compute the word address from the row and column position.
+    # word_offsets = ???  # Use rows, cols, and row_stride; each row starts row_stride words apart.
     word_offsets = None
     if word_offsets is None:
         raise NotImplementedError("请完成 TODO 1：word_offsets")
-    # TODO 2：将字地址映射到Bank编号。
-    # bank_ids = ???  # 使用word_offsets和bank_count，不用行跨度代替Bank数。
+    # TODO 2: Map the word address to a bank number.
+    # bank_ids = ???  # Use word_offsets and bank_count; do not substitute the row stride for the bank count.
     bank_ids = None
     if bank_ids is None:
         raise NotImplementedError("请完成 TODO 2：bank_ids")
@@ -92,10 +92,10 @@ def bank_ids_for_indices(rows, cols, row_stride, bank_count=32):
 
 
 def analyze_bank_accesses(rows, cols, row_stride, bank_count=32):
-    """返回按Bank排序的标量读请求分组，组内字地址及lane均按升序。
+    """Return scalar read-request groups sorted by bank, with word addresses and lanes ascending within a group.
 
-    kind取single_lane、broadcast或multiple_words，分别描述单lane、
-    同字广播、同Bank内多个不同字；不换算真实事务数、串行次数或耗时。
+    kind is single_lane, broadcast, or multiple_words, describing a single lane,
+    same-word broadcast, or multiple different words in the same bank; it gives no real transaction, serialization, or timing counts.
     """
     bank_ids = bank_ids_for_indices(rows, cols, row_stride, bank_count)
     bank_rows = {}
@@ -103,13 +103,13 @@ def analyze_bank_accesses(rows, cols, row_stride, bank_count=32):
         bank_rows.setdefault(bank, []).append((lane, row * row_stride + col))
     result = []
     for bank, requests in sorted(bank_rows.items()):
-        # TODO 3：每个字地址对应实际请求它的lane组。
-        # word_lanes = ???  # 使用requests中的(lane, word)，每个lane只归入自己的字地址。
+        # TODO 3: Each word address corresponds to the lanes that actually request it.
+        # word_lanes = ???  # Use the (lane, word) pairs in requests; each lane is grouped only under its own word address.
         word_lanes = None
         if word_lanes is None:
             raise NotImplementedError("请完成 TODO 3：word_lanes")
-        # TODO 4：根据不同字数和请求lane数判断类别。
-        # access_kind = ???  # 使用word_lanes与requests；类别定义见函数说明。
+        # TODO 4: Decide the category from the number of distinct words and requesting lanes.
+        # access_kind = ???  # Use word_lanes and requests; see the function description for the category definitions.
         access_kind = None
         if access_kind is None:
             raise NotImplementedError("请完成 TODO 4：access_kind")
@@ -122,11 +122,11 @@ def analyze_bank_accesses(rows, cols, row_stride, bank_count=32):
 
 ```
 
-## 测试
+## Tests
 
 ```python
 def test_bank_ids_for_indices():
-    """核对普通、填充、广播、空输入与非法地址参数。"""
+    """Check ordinary, padded, broadcast, empty input, and invalid address parameters."""
     lanes = list(range(32))
     assert bank_ids_for_indices(lanes, [0] * 32, 32) == [0] * 32
     assert bank_ids_for_indices([0] * 32, lanes, 32) == lanes
@@ -152,7 +152,7 @@ def test_bank_ids_for_indices():
 
 
 def test_bank_address_groups():
-    """用同Bank不同字、同字广播及混合广播组检查模型判读。"""
+    """Check the model interpretation with different words in the same bank, same-word broadcast, and mixed broadcast groups."""
     lanes = list(range(32))
     column = analyze_bank_accesses(lanes, [0] * 32, 32)
     broadcast = analyze_bank_accesses([0] * 32, [0] * 32, 32)
@@ -202,14 +202,14 @@ print("PASS: 地址映射、7组Bank分组／广播判读及参数约束通过�
 
 🛑 **STOP HERE** 🛑
 
-先完成题目区，再查看参考实现。
-## 参考代码与解析
+First complete the problem section, then look at the reference implementation.
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 ```python
 def bank_ids_for_indices(rows, cols, row_stride, bank_count=32):
-    """按32位字模型返回各lane的Bank编号，不据此推断硬件冲突次数。"""
+    """Return each lane's bank number under the 32-bit word model; do not infer hardware conflict counts from it."""
     if len(rows) != len(cols):
         raise ValueError("rows和cols长度必须相同")
     if any(isinstance(value, bool) or not isinstance(value, int) or value <= 0
@@ -220,13 +220,13 @@ def bank_ids_for_indices(rows, cols, row_stride, bank_count=32):
         raise ValueError("行列坐标必须是非负整数")
     if any(col >= row_stride for col in cols):
         raise ValueError("列坐标必须小于行跨度")
-    # TODO 1：由行列位置计算字地址。
-    # word_offsets = ???  # 使用rows、cols和row_stride，每行起点相隔row_stride个字。
+    # TODO 1: Compute the word address from the row and column position.
+    # word_offsets = ???  # Use rows, cols, and row_stride; each row starts row_stride words apart.
     word_offsets = [row * row_stride + col for row, col in zip(rows, cols)]
     if word_offsets is None:
         raise NotImplementedError("请完成 TODO 1：word_offsets")
-    # TODO 2：将字地址映射到Bank编号。
-    # bank_ids = ???  # 使用word_offsets和bank_count，不用行跨度代替Bank数。
+    # TODO 2: Map the word address to a bank number.
+    # bank_ids = ???  # Use word_offsets and bank_count; do not substitute the row stride for the bank count.
     bank_ids = [offset % bank_count for offset in word_offsets]
     if bank_ids is None:
         raise NotImplementedError("请完成 TODO 2：bank_ids")
@@ -234,10 +234,10 @@ def bank_ids_for_indices(rows, cols, row_stride, bank_count=32):
 
 
 def analyze_bank_accesses(rows, cols, row_stride, bank_count=32):
-    """返回按Bank排序的标量读请求分组，组内字地址及lane均按升序。
+    """Return scalar read-request groups sorted by bank, with word addresses and lanes ascending within a group.
 
-    kind取single_lane、broadcast或multiple_words，分别描述单lane、
-    同字广播、同Bank内多个不同字；不换算真实事务数、串行次数或耗时。
+    kind is single_lane, broadcast, or multiple_words, describing a single lane,
+    same-word broadcast, or multiple different words in the same bank; it gives no real transaction, serialization, or timing counts.
     """
     bank_ids = bank_ids_for_indices(rows, cols, row_stride, bank_count)
     bank_rows = {}
@@ -245,14 +245,14 @@ def analyze_bank_accesses(rows, cols, row_stride, bank_count=32):
         bank_rows.setdefault(bank, []).append((lane, row * row_stride + col))
     result = []
     for bank, requests in sorted(bank_rows.items()):
-        # TODO 3：每个字地址对应实际请求它的lane组。
-        # word_lanes = ???  # 使用requests中的(lane, word)，每个lane只归入自己的字地址。
+        # TODO 3: Each word address corresponds to the lanes that actually request it.
+        # word_lanes = ???  # Use the (lane, word) pairs in requests; each lane is grouped only under its own word address.
         word_lanes = {word: tuple(lane for lane, candidate in requests if candidate == word)
                       for word in sorted({word for _, word in requests})}
         if word_lanes is None:
             raise NotImplementedError("请完成 TODO 3：word_lanes")
-        # TODO 4：根据不同字数和请求lane数判断类别。
-        # access_kind = ???  # 使用word_lanes与requests；类别定义见函数说明。
+        # TODO 4: Decide the category from the number of distinct words and requesting lanes.
+        # access_kind = ???  # Use word_lanes and requests; see the function description for the category definitions.
         access_kind = ("multiple_words" if len(word_lanes) > 1
                        else "broadcast" if len(requests) > 1 else "single_lane")
         if access_kind is None:
@@ -266,31 +266,31 @@ def analyze_bank_accesses(rows, cols, row_stride, bank_count=32):
 
 ```
 
-### 解析
+### Analysis
 
-#### TODO 1：先计算字地址，再讨论Bank
+#### TODO 1: Compute the word address first, then discuss the bank
 
-- 行号乘实际行跨度，再加列号，得到以32位字为单位的地址。行跨度决定相邻两行相隔多远，与Bank数量不是同一个参数。
-- 跨度33的填充用例检查行起点是否随跨度改变；跨度5、Bank数8的用例进一步区分这两个参数，防止都写死为32。
+- Multiply the row index by the real row stride, then add the column index, to obtain the address in units of 32-bit words. The row stride determines how far apart two adjacent rows are; it is not the same parameter as the bank count.
+- The padding case with stride 33 checks whether the row start changes with the stride; the case with stride 5 and 8 banks further distinguishes the two parameters and prevents both from being hard-coded as 32.
 
-#### TODO 2：用Bank数映射每个字
+#### TODO 2: Map each word using the bank count
 
-- 字地址对Bank数取模，得到对应Bank编号，并保留原有lane顺序。这一步只定位Bank，尚不能区分同字广播与不同字请求。
-- 连续行的编号分散，同列与同字广播却都可得到全零列表；两组相同编号说明后续仍须按字地址分组。空输入则应保留空结果。
+- Take the word address modulo the bank count to obtain the corresponding bank number, and preserve the original lane order. This step only locates the bank; it cannot yet distinguish same-word broadcast from different-word requests.
+- Consecutive rows produce spread-out numbers, while both the same column and same-word broadcast can produce an all-zero list; the same numbers in both groups show that grouping by word address is still required afterward. Empty input should retain an empty result.
 
-#### TODO 3：同一个Bank中，继续区分字地址
+#### TODO 3: Continue distinguishing word addresses inside one bank
 
-- 在Bank内部以字地址为键归并lane，才能保留“同一个字被谁读取”的关系。不能直接把同Bank的所有lane合成一个广播组。
-- 混合用例的四个lane分别读取字0、0、32、32，期望得到两个字组和各自的广播组；逐项比较检查字地址、lane归属与排序，而不只检查分组数量。
+- Merging lanes by word address inside a bank is what preserves the “which lanes read the same word” relationship. All lanes in the same bank cannot simply be merged into one broadcast group.
+- In the mixed case, the four lanes read words 0, 0, 32, and 32, and the expected result has two word groups with their own broadcast groups; the item-by-item comparison checks word addresses, lane membership, and ordering, not just the number of groups.
 
-#### TODO 4：按不同字请求与lane数量判读
+#### TODO 4: Interpret by different-word requests and the number of lanes
 
-- 先看同Bank内是否有多个不同字；只有一个字时，再按请求lane数区分broadcast与single_lane。因此两个广播组仍应归为multiple_words。
-- 同列与同字广播用例有相同Bank列表，却应得到不同类别；混合用例再检查局部广播不会覆盖整体的不同字请求。类别属于本题标量模型，不是设备事务或冲突计数。
+- First check whether there are multiple different words in the same bank; when there is only one word, distinguish broadcast from single_lane by the number of requesting lanes. Two broadcast groups are therefore still classified as multiple_words.
+- The same-column and same-word broadcast cases have the same bank list but should receive different categories; the mixed case further checks that a local broadcast does not override the overall different-word request. The category belongs to this problem's scalar model, not to device transaction or conflict counts.
 
-## 相关阅读
+## Related Reading
 
-将地址推导放回共享数据的加载与消费，再检查填充新增的资源需求。
+Put the address derivation back into the loading and consumption of shared data, then check the resource demand that padding adds.
 
-- [Part 04 · 06 共享内存 GEMM](./06_CUDA_Shared_Memory_Optimization.md)：跨线程加载、复用和两处同步。
-- [Part 04 · 05 线程块资源与驻留](./05_CUDA_Block_Resources_and_Residency.md)：额外共享内存怎样约束可驻留块数。
+- [Part 04 · 06 Shared-Memory GEMM](./06_CUDA_Shared_Memory_Optimization.md): cross-thread loading, reuse, and two synchronization points.
+- [Part 04 · 05 Block Resources and Residency](./05_CUDA_Block_Resources_and_Residency.md): how extra shared memory constrains the number of resident blocks.

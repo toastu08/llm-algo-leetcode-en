@@ -1,5 +1,5 @@
 # 03. Warp Level Primitives | Warp 内归约与线程协作
-**难度：** 进阶 | **环境：** [CPU 主线](#runtime-environment) | **标签：** `Warp`, `Shuffle`, `归约` | **目标人群：** 理解线程块索引、希望分析线程间数据交换
+**Difficulty:** Advanced | **Environment:** [CPU-first](#runtime-environment) | **Tags:** `Warp`, `Shuffle`, `reduction` | **Audience:** learners who understand thread-block indexing and want to analyze data exchange between threads
 
 > 🚀 **云端运行环境**
 >
@@ -9,84 +9,84 @@
 > [![Open In Studio](https://img.shields.io/badge/Open%20In-ModelScope-blueviolet?logo=alibabacloud)](https://modelscope.cn/my/mynotebook) *(国内推荐：魔搭社区免费实例)*
 
 
-## 本节导读
+## Section Guide
 
-32 个线程各有一个数，最后的总和应放到哪里？让每个线程反复读取全部输入会重复做很多工作；树形归约则先交换和合并局部值，再逐步缩小参与范围。沿着单个 Warp 的局部和与多个 Warp 的汇总，可以看清尾部补零、参与线程和跨 Warp 传递分别保护什么。
+32 threads each hold one number; where should the final total go? Making every thread repeatedly read all inputs repeats a lot of work; a tree reduction instead exchanges and merges local values first, then gradually shrinks the participating range. Following the local sums of a single warp and the aggregation of multiple warps makes clear what tail zero-padding, participating threads, and cross-warp transfer each protect.
 
-**关键词：** lane、shuffle、归约、活跃线程
+**Keywords:** lane, shuffle, reduction, active threads
 
 <a id="runtime-environment"></a>
 
-## 运行环境
+## Runtime Environment
 
-- **基础练习：** 使用[基础CPU环境](../guide.md#base-cpu)，运行[题目与测试](#mechanism-practice)。仅需Python标准库，核对列表中的归约数据流。
+- **Base exercise:** Use the [base CPU environment](../guide.md#base-cpu) and run the [problems and tests](#mechanism-practice). Only the Python standard library is required; the reduction data flow over lists is checked.
 
-## 前置阅读
+## Prerequisite Reading
 
-先区分线程块和 Warp 的协作范围，再跟踪局部值如何传给其他线程。
+First distinguish the cooperation scope of thread blocks and warps, then trace how local values are passed to other threads.
 
-- [Part 01 · 16 Warp、Block 与共享内存](../01_Hardware_Math_and_Systems/16_Warp_Block_SharedMemory_Basics.md)
+- [Part 01 · 16 Warps, Blocks, and Shared Memory](../01_Hardware_Math_and_Systems/16_Warp_Block_SharedMemory_Basics.md)
 
-## Step 1：Warp 内归约如何交换局部值
+## Step 1: How a warp reduction exchanges local values
 
-Warp 是一组共同执行指令的线程，组内编号称为 lane；CUDA Warp 的宽度为 32。归约是把多个值按同一种运算合成一个结果，例如把各 lane 的 $x_l$ 合成 $S=\sum_{l=0}^{31}x_l$。Shuffle 让线程取得另一个 lane 的寄存器值，从而在 Warp 内交换局部结果。
+A warp is a group of threads that execute instructions together, and the number within the group is called a lane; a CUDA warp is 32 lanes wide. A reduction combines multiple values into one result with the same operation, for example combining each lane's $x_l$ into $S=\sum_{l=0}^{31}x_l$. Shuffle lets a thread obtain the register value of another lane, thereby exchanging local results within the warp.
 
-用四个 lane 的数值 $[1,2,3,4]$ 缩小观察：先交换相隔 2 的值，前两个 lane 得到 4 和 6；再交换相隔 1 的局部和，lane 0 得到 10。每轮都读取该轮开始时的局部值，而不是依次读取已经被其他线程更新的值；完整 Warp 则使用 16、8、4、2、1 的偏移。
+Shrinking the observation to four lanes with values $[1,2,3,4]$: first exchange values 2 apart, and the first two lanes get 4 and 6; then exchange the local sums 1 apart, and lane 0 gets 10. Each round reads the local values at the start of that round, not values already updated by other threads in sequence; a full warp instead uses offsets 16, 8, 4, 2, and 1.
 
-![Warp 内的树形合并与跨 Warp 的局部和传递](../public/04_CUDA_and_System_Optimization/warp_reduction_and_block_handoff.svg)
+![Tree merge within a warp and local-sum handoff across warps](../public/04_CUDA_and_System_Optimization/warp_reduction_and_block_handoff.svg)
 
-## Step 2：参与掩码与有效数据怎样配合
+## Step 2: How the participation mask works with valid data
 
-参与掩码指定哪些 lane 共同执行交换，它不同于输入有多少个有效元素。以 19 个数放入完整 Warp 为例，lane 0–18 持有输入，lane 19–31 可持有求和的中性值零；全部 32 个 lane 仍参与交换，尾部不会增加总和。
+The participation mask specifies which lanes perform the exchange together, and it is different from how many valid elements the input has. Taking 19 numbers placed into a full warp as an example, lanes 0–18 hold the input, and lanes 19–31 can hold zero, the neutral value for the sum; all 32 lanes still participate in the exchange, and the tail does not increase the total.
 
-若实际只有部分线程参与，就必须按真实参与范围安排交换，不能从未参与的来源 lane 读取有效贡献。屏蔽最终写回无法修复此前已经混入归约的无效值。CPU 数组模型可以检验各轮的数据流，但不会执行设备参与掩码。
+If only some threads actually participate, the exchange must be arranged according to the real participation range, and a valid contribution must not be read from a source lane that does not participate. Masking the final write-back cannot repair invalid values that have already entered the reduction. The CPU array model can check the data flow of each round, but it does not execute the device participation mask.
 
-![十九个有效输入与三十二个参与交换的线程](../public/04_CUDA_and_System_Optimization/03_warp_participation_and_valid_data.svg)
+![Nineteen valid inputs and thirty-two threads participating in the exchange](../public/04_CUDA_and_System_Optimization/03_warp_participation_and_valid_data.svg)
 
-## Step 3：跨 Warp 归约为什么需要块级传递
+## Step 3: Why a cross-warp reduction needs block-level transfer
 
-一个线程块有 40 个有效输入时，可以先形成 32 个输入和 8 个输入的两份局部和。第一个 Warp 得到前 32 个数的和，第二个 Warp 为剩余位置补零后得到另一份局部和；只有把这两份结果合起来，才是整个线程块的结果。
+When a thread block has 40 valid inputs, it can first form two local sums, one over 32 inputs and one over 8 inputs. The first warp obtains the sum of the first 32 numbers, and the second warp pads the remaining positions with zeros to obtain another local sum; only combining these two results gives the result for the whole thread block.
 
-真实块级实现可由各 Warp 写出一个共享内存局部和，等写入完成后，再由一个 Warp 读取并归约。写入前的数据不能提前消费，读取局部和时的无效位置仍要补零；Warp 内交换不能充当跨 Warp 屏障。
+A real block-level implementation can have each warp write one local sum to shared memory, and after the writes complete, have one warp read and reduce them. Data cannot be consumed before it is written, invalid positions must still be zero-padded when reading the local sums, and an intra-warp exchange cannot serve as a cross-warp barrier.
 
-| 阶段 | 协作范围 | 数据位置 | 需要保持的条件 |
+| Phase | Cooperation scope | Data location | Condition that must hold |
 | --- | --- | --- | --- |
-| 局部归约 | 单个 Warp | 寄存器 | 读取本轮开始时的值，补齐项为零 |
-| 局部和传递 | 多个 Warp | 共享内存 | 各 Warp 写入不同位置，读取前等待就绪 |
-| 汇总 | 一个 Warp | 局部和 | 每个局部和只计入一次 |
+| Local reduction | A single warp | Registers | Read the values at the start of the round; padding entries are zero |
+| Local-sum transfer | Multiple warps | Shared memory | Each warp writes a different location; wait until ready before reading |
+| Aggregation | One warp | Local sums | Each local sum is counted exactly once |
 
 <a id="mechanism-practice"></a>
 
-## Step 4：实现单轮交换并汇总多个Warp
+## Step 4: Implement one round of exchange and aggregate multiple warps
 
-先补全`shuffle_down_sum_step`的一轮交换，再完成`block_reduce_sum`的补齐和汇总。后者接收当前轮的完整lane值和偏移，返回同长度新列表；来源越界时保留当前值，不能修改输入。模拟宽度可取正的2的幂，真实CUDA Warp宽度不因此改变。
+First complete one round of exchange in `shuffle_down_sum_step`, then complete the padding and aggregation in `block_reduce_sum`. The latter receives the full lane values of the current round and an offset, and returns a new list of the same length; when a source is out of bounds it keeps the current value, and it must not modify the input. The simulated width can be any positive power of two, and the real CUDA warp width does not change because of it.
 
-测试先逐值检查四lane的两轮结果，再检查完整两级归约。总和相同不代表每轮正确，测试还观察汇总函数是否把当前轮交给交换函数，以及传入的旧状态是否保持不变。
+The tests first check the two-round results for four lanes value by value, then check the complete two-level reduction. The same total does not mean every round is correct; the tests also observe whether the aggregation function hands the current round to the exchange function, and whether the old state passed in stays unchanged.
 
-| TODO / 函数 | 待实现的机制 | 必须满足的约束 | 测试证据 |
+| TODO / function | Mechanism to implement | Constraint that must hold | Test evidence |
 | --- | --- | --- | --- |
-| TODO 1：生成下一轮状态<br>`shuffle_down_sum_step` | 生成`next_lanes` | 各lane读取同一份旧状态，来源越界保留当前值 | 四lane两轮的全部元素、正负混合、不同偏移及旧列表不变 |
-| TODO 2：切分并补齐局部值<br>`block_reduce_sum` | 生成`lanes` | 每份输入只进入一个Warp，末尾补零到模拟宽度 | 空输入、19／32／40元素、输入不变 |
-| TODO 3：汇总局部结果<br>`block_reduce_sum` | 生成`total` | 每个Warp的局部和只累计一次 | 多Warp及不同宽度，实际交换调用和状态序列 |
+| TODO 1: Generate the next round's state<br>`shuffle_down_sum_step` | Generate `next_lanes` | Every lane reads the same old state; an out-of-bounds source keeps the current value | All elements of two rounds over four lanes, mixed signs, different offsets, and the old list unchanged |
+| TODO 2: Split and pad local values<br>`block_reduce_sum` | Generate `lanes` | Each input piece enters exactly one warp, zero-padded at the end to the simulated width | Empty input, 19/32/40 elements, input unchanged |
+| TODO 3: Aggregate the local results<br>`block_reduce_sum` | Generate `total` | Each warp's local sum is accumulated exactly once | Multiple warps and different widths, actual exchange calls, and the state sequence |
 
 
 ```python
-# 本节仅使用Python内置类型和运算，无额外导入。
+# This section uses only Python built-in types and operations; no additional imports.
 
 ```
 
 
 ```python
 def shuffle_down_sum_step(lanes, offset):
-    """模拟一轮向下交换与加法，返回新列表，不改变当前轮输入。"""
+    """Simulate one round of shuffle-down and addition, returning a new list without changing the current round's input."""
     width = len(lanes)
     if width == 0 or width & (width - 1):
         raise ValueError("lane列表长度须为正的2的幂")
     if (isinstance(offset, bool) or not isinstance(offset, int)
             or offset <= 0 or offset >= width or offset & (offset - 1)):
         raise ValueError("偏移须为小于宽度的正的2的幂")
-    # TODO 1：形成所有lane的下一轮值。
-    # next_lanes = ???  # 使用lanes、offset和width；始终从旧列表读，越界来源不贡献。
+    # TODO 1: Form the next-round values for all lanes.
+    # next_lanes = ???  # Use lanes, offset, and width; always read from the old list, and an out-of-bounds source does not contribute.
     next_lanes = None
     if next_lanes is None:
         raise NotImplementedError("请完成 TODO 1：next_lanes")
@@ -94,7 +94,7 @@ def shuffle_down_sum_step(lanes, offset):
 
 
 def block_reduce_sum(values, warp_width=32):
-    """模拟局部归约树，再汇总各Warp的结果；空输入返回零。"""
+    """Simulate the local reduction tree, then aggregate the results of each warp; an empty input returns zero."""
     if (isinstance(warp_width, bool) or not isinstance(warp_width, int)
             or warp_width <= 0 or warp_width & (warp_width - 1)):
         raise ValueError("warp_width必须是正的2的幂整数")
@@ -102,8 +102,8 @@ def block_reduce_sum(values, warp_width=32):
         return 0
     partial_sums = []
     for start in range(0, len(values), warp_width):
-        # TODO 2：切出当前Warp的输入，补齐到模拟宽度。
-        # lanes = ???  # 使用values、start和warp_width，不更改调用方输入。
+        # TODO 2: Slice out the current warp's input and pad it to the simulated width.
+        # lanes = ???  # Use values, start, and warp_width without changing the caller's input.
         lanes = None
         if lanes is None:
             raise NotImplementedError("请完成 TODO 2：lanes")
@@ -112,8 +112,8 @@ def block_reduce_sum(values, warp_width=32):
             lanes = shuffle_down_sum_step(lanes, offset)
             offset //= 2
         partial_sums.append(lanes[0])
-    # TODO 3：每份局部和参与一次最终汇总。
-    # total = ???  # 使用partial_sums，不重新遍历原始输入。
+    # TODO 3: Each local sum participates in one final aggregation.
+    # total = ???  # Use partial_sums and do not traverse the original input again.
     total = None
     if total is None:
         raise NotImplementedError("请完成 TODO 3：total")
@@ -121,12 +121,12 @@ def block_reduce_sum(values, warp_width=32):
 
 ```
 
-## 测试
+## Tests
 
 
 ```python
 def test_block_reduce_sum():
-    """核对归约总和、输入不变、尾部、多Warp和模拟宽度。"""
+    """Verify the reduction total, unchanged input, tail, multiple warps, and simulated width."""
     cases = (
         ([], 32), ([1, 2, 3, 4], 4), ([3, -2, 7, -9, 5], 4),
         (list(range(19)), 32), (list(range(32)), 32),
@@ -146,7 +146,7 @@ def test_block_reduce_sum():
 
 
 def test_shuffle_round_states():
-    """逐lane核对每轮状态，拒绝只返回总和或覆盖旧列表的实现。"""
+    """Check every round's state lane by lane, rejecting implementations that return only the total or overwrite the old list."""
     cases = (
         ([1, 2, 3, 4], 2, [4, 6, 3, 4]),
         ([4, 6, 3, 4], 1, [10, 9, 7, 4]),
@@ -173,7 +173,7 @@ def test_shuffle_round_states():
 
 
 def test_reduction_uses_round_states():
-    """观察真实归约路径中每轮输入，检查两个Warp分别重新开始。"""
+    """Observe each round's input on the real reduction path and check that the two warps each start over."""
     original_step = shuffle_down_sum_step
     observed = []
 
@@ -207,24 +207,24 @@ print("PASS: 8组归约、6组轮次状态、两Warp实际调用及参数约束�
 
 🛑 **STOP HERE** 🛑
 
-先完成题目区，再查看参考实现。
+First complete the exercise section, then look at the reference implementation.
 
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 
 ```python
 def shuffle_down_sum_step(lanes, offset):
-    """模拟一轮向下交换与加法，返回新列表，不改变当前轮输入。"""
+    """Simulate one round of shuffle-down and addition, returning a new list without changing the current round's input."""
     width = len(lanes)
     if width == 0 or width & (width - 1):
         raise ValueError("lane列表长度须为正的2的幂")
     if (isinstance(offset, bool) or not isinstance(offset, int)
             or offset <= 0 or offset >= width or offset & (offset - 1)):
         raise ValueError("偏移须为小于宽度的正的2的幂")
-    # TODO 1：形成所有lane的下一轮值。
-    # next_lanes = ???  # 使用lanes、offset和width；始终从旧列表读，越界来源不贡献。
+    # TODO 1: Form the next-round values for all lanes.
+    # next_lanes = ???  # Use lanes, offset, and width; always read from the old list, and an out-of-bounds source does not contribute.
     next_lanes = [lanes[lane] + lanes[lane + offset] if lane + offset < width
                   else lanes[lane] for lane in range(width)]
     if next_lanes is None:
@@ -233,7 +233,7 @@ def shuffle_down_sum_step(lanes, offset):
 
 
 def block_reduce_sum(values, warp_width=32):
-    """模拟局部归约树，再汇总各Warp的结果；空输入返回零。"""
+    """Simulate the local reduction tree, then aggregate the results of each warp; an empty input returns zero."""
     if (isinstance(warp_width, bool) or not isinstance(warp_width, int)
             or warp_width <= 0 or warp_width & (warp_width - 1)):
         raise ValueError("warp_width必须是正的2的幂整数")
@@ -241,8 +241,8 @@ def block_reduce_sum(values, warp_width=32):
         return 0
     partial_sums = []
     for start in range(0, len(values), warp_width):
-        # TODO 2：切出当前Warp的输入，补齐到模拟宽度。
-        # lanes = ???  # 使用values、start和warp_width，不更改调用方输入。
+        # TODO 2: Slice out the current warp's input and pad it to the simulated width.
+        # lanes = ???  # Use values, start, and warp_width without changing the caller's input.
         lanes = list(values[start:start + warp_width]) + [0] * max(
             0, warp_width - len(values[start:start + warp_width]))
         if lanes is None:
@@ -252,8 +252,8 @@ def block_reduce_sum(values, warp_width=32):
             lanes = shuffle_down_sum_step(lanes, offset)
             offset //= 2
         partial_sums.append(lanes[0])
-    # TODO 3：每份局部和参与一次最终汇总。
-    # total = ???  # 使用partial_sums，不重新遍历原始输入。
+    # TODO 3: Each local sum participates in one final aggregation.
+    # total = ???  # Use partial_sums and do not traverse the original input again.
     total = sum(partial_sums)
     if total is None:
         raise NotImplementedError("请完成 TODO 3：total")
@@ -261,26 +261,26 @@ def block_reduce_sum(values, warp_width=32):
 
 ```
 
-### 解析
+### Analysis
 
-#### TODO 1：整轮都从旧状态读取
+#### TODO 1: Read the entire round from the old state
 
-- 每个lane在来源有效时加上偏移位置的旧值，否则保留自身值，并将结果放入新列表。四lane的两轮状态应为[4,6,3,4]、[10,9,7,4]，而非只返回总和。
-- 逐位置期望和旧列表不变检查共同约束读取与更新顺序；只核对最终和，会放过跳过轮次、直接求和的替代实现。
+- Each lane adds the old value at the offset position when the source is valid, otherwise keeps its own value, and puts the result into a new list. The two-round states for four lanes should be [4,6,3,4] and [10,9,7,4], not just the total.
+- The per-position expectations and the check that the old list stays unchanged jointly constrain the read and update order; checking only the final total would let through alternative implementations that skip rounds and sum directly.
 
-#### TODO 2：让每份输入有唯一归属，再补齐局部槽位
+#### TODO 2: Give each input piece a unique owner, then pad the local slots
 
-- 按起点切出一份局部输入，再补零到模拟宽度；零不改变加法归约，局部列表也不改写调用方输入。
-- 19项配32槽位需补13个零，40项则分成32项和8项；尾部、多Warp及输入不变用例检查切片归属与补齐方式。
+- Slice out one local input by its start, then zero-pad it to the simulated width; zero does not change the additive reduction, and the local list does not overwrite the caller's input.
+- 19 items in 32 slots need 13 zeros of padding, while 40 items are split into 32 items and 8 items; the tail, multi-warp, and unchanged-input cases check the slice ownership and the padding method.
 
-#### TODO 3：每个Warp只交出一份局部和
+#### TODO 3: Each warp hands over exactly one local sum
 
-- 每份局部归约完成后取lane 0，将这些局部和各累计一次；下一份必须从自己的输入重新开始，不能继承上一份状态。
-- 实际调用观察要求第二份从[5,0,0,0]开始，并检查全部轮次与最终和。这是CPU状态模型，不验证设备参与掩码、共享内存可见性或块级屏障。
+- After each local reduction completes, take lane 0 and accumulate these local sums once each; the next piece must start over from its own input and must not inherit the previous piece's state.
+- The actual-call observation requires the second piece to start from [5,0,0,0] and checks all rounds plus the final total. This is a CPU state model; it does not verify the device participation mask, shared-memory visibility, or block-level barriers.
 
-## 相关阅读
+## Related Reading
 
-把局部结果放进共享内存后，还要核对协作读写和可见性。
+After placing local results into shared memory, you also need to check cooperative reads and writes and visibility.
 
-- [Part 04 · 06 共享内存 GEMM](./06_CUDA_Shared_Memory_Optimization.md)：加载、读取与覆盖之间的块级同步。
-- [CUDA 12.8：Warp Shuffle](https://docs.nvidia.com/cuda/archive/12.8.1/cuda-c-programming-guide/index.html#warp-shuffle-functions)：核对参与掩码、来源lane与同步调用条件。
+- [Part 04 · 06 Shared Memory GEMM](./06_CUDA_Shared_Memory_Optimization.md): block-level synchronization between loading, reading, and overwriting.
+- [CUDA 12.8: Warp Shuffle](https://docs.nvidia.com/cuda/archive/12.8.1/cuda-c-programming-guide/index.html#warp-shuffle-functions): check the participation mask, source lane, and conditions for synchronized calls.

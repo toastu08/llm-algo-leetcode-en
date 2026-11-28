@@ -1,6 +1,6 @@
 # 08. Async Data Prefetch and Double Buffering | 异步数据预取与双缓冲
 
-**难度：** 进阶 | **环境：** [CPU 主线](#runtime-environment) | **标签：** `异步传输`、`双缓冲`、`流水线` | **目标人群：** 理解异步执行、希望分析数据等待
+**Difficulty:** Advanced | **Environment:** [CPU-first](#runtime-environment) | **Tags:** `asynchronous transfer`, `double buffering`, `pipeline` | **Audience:** learners who understand asynchronous execution and want to analyze data waits
 
 > 🚀 **云端运行环境**
 >
@@ -10,61 +10,61 @@
 > [![Open In Studio](https://img.shields.io/badge/Open%20In-ModelScope-blueviolet?logo=alibabacloud)](https://modelscope.cn/my/mynotebook) *(国内推荐：魔搭社区免费实例)*
 
 
-## 本节导读
+## Section Guide
 
-一批数据先花 4 ms 传入设备，再花 6 ms 计算；如果下一批必须等这一批全部结束才开始，五批需要 50 ms。把下一批搬运提前，是否就能把总时间降到 30 ms？首批还没有输入、末批还没有算完，这两段不能直接省略。
+A batch of data first takes 4 ms to transfer to the device, then 6 ms to compute; if the next batch can start only after this batch is entirely finished, five batches take 50 ms. If the next batch's transfer is moved earlier, can the total time drop to 30 ms? The first batch has no input yet, and the last batch has not finished computing, so these two segments cannot simply be omitted.
 
-沿着填充、连续处理和排空三个阶段，可以推导理想流水时间，再检查缓冲区何时能被覆盖。相同模型也能帮助理解其他生产者—消费者过程，但传输位置、同步机制与真实耗时需要分别核对。
+Following the three stages of fill, continuous processing, and drain, you can derive the ideal pipeline time and then check when a buffer may be overwritten. The same model also helps understand other producer-consumer processes, but the transfer location, the synchronization mechanism, and the real elapsed time must each be checked separately.
 <a id="runtime-environment"></a>
 
-## 运行环境
+## Runtime Environment
 
-基础练习仅使用 Python 标准库，在 CPU 上计算给定阶段耗时的理想结果，不执行 CUDA。真实主机—设备传输与计算依赖的实现见最后的相关阅读。
-## 前置阅读
+The basic exercise uses only the Python standard library to compute the ideal result for given stage times on the CPU and does not execute CUDA. For real host-device transfer and computation-dependent implementations, see the related reading at the end.
+## Prerequisite Reading
 
-先区分主机提交与设备执行，再分析两个阶段如何在时间线上交错。
+First distinguish host submission from device execution, then analyze how the two stages interleave on the timeline.
 
-- [Part 01 · 17 Stream 与异步执行](../01_Hardware_Math_and_Systems/17_CUDA_Stream_and_Asynchrony.md)
-## Step 1：串行执行为什么要逐批支付两段时间
+- [Part 01 · 17 Streams and Asynchronous Execution](../01_Hardware_Math_and_Systems/17_CUDA_Stream_and_Asynchrony.md)
+## Step 1: Why serial execution pays both times for every batch
 
-把每批拆成主机到设备传输和设备计算，耗时分别为 $T_c$、$T_g$，批次数为正整数 $N$。串行执行时，上一批计算结束后才开始下一批传输，总时间为：
+Split each batch into a host-to-device transfer and device computation, with elapsed times $T_c$ and $T_g$ respectively, and a positive integer number of batches $N$. In serial execution, the next batch's transfer starts only after the previous batch's computation ends, so the total time is:
 
 $$
 T_{\mathrm{serial}}=N(T_c+T_g).
 $$
 
-令 $T_c=4\text{ ms}$、$T_g=6\text{ ms}$、$N=5$，每批耗时 10 ms，五批共 50 ms。这里假设每批耗时相同，未计入主机数据准备、提交和额外同步；下图只用构造值比较这两段任务的安排，不表示 GPU 实测。
+Let $T_c=4\text{ ms}$, $T_g=6\text{ ms}$, and $N=5$. Each batch takes 10 ms, so five batches take 50 ms in total. This assumes every batch takes the same time and does not include host data preparation, submission, or extra synchronization; the figure below uses only constructed values to compare the arrangement of these two tasks and does not represent a GPU measurement.
 
-![相同五批任务的串行与双阶段理想时间线](../public/04_CUDA_and_System_Optimization/prefetch_serial_pipeline_timeline.svg)
-## Step 2：为什么首批与末批不能隐藏
+![Serial and ideal two-stage timelines for the same five batches](../public/04_CUDA_and_System_Optimization/prefetch_serial_pipeline_timeline.svg)
+## Step 2: Why the first and last batches cannot be hidden
 
-传输与计算各自按批次顺序执行，但两种资源可以并行：第 $i+1$ 批传输时，设备可能正在计算第 $i$ 批。第一批仍需先传输再计算，之后每增加一批，完成时间由较慢阶段推进，模型还要求批次独立、数据持续就绪、两种资源可并发且没有新增竞争，因此理想总时间为：
+Transfers and computations each execute in batch order, but the two resources can run in parallel: while batch $i+1$ is transferring, the device may be computing batch $i$. The first batch must still be transferred and then computed; after that, each additional batch advances the completion time by the slower stage. The model also requires that the batches be independent, that the data stay ready, that the two resources can run concurrently, and that no new contention appear, so the ideal total time is:
 
 $$
 T_{\mathrm{pipe}}=T_c+T_g+(N-1)\max(T_c,T_g).
 $$
 
-仍用上例，第一批在 10 ms 完成，后四批各推进 6 ms，总共 34 ms，而不是简单取五次计算的 30 ms。若传输改为 6 ms、计算为 4 ms，传输成为较慢阶段，但总时间仍为 34 ms。只有一批时，两段时间都无法隐藏，流水与串行相同。 双缓冲提供当前批与下一批的不同存储位置；第三块缓冲区可能吸收波动，但不能让固定耗时模型中较慢的阶段本身变快。
+Still using the example above, the first batch finishes at 10 ms, and the remaining four batches each advance by 6 ms, for a total of 34 ms, not simply the 30 ms of five computations. If the transfer becomes 6 ms and the computation 4 ms, the transfer becomes the slower stage, but the total time is still 34 ms. With only one batch, neither segment can be hidden, and the pipeline equals the serial case. Double buffering provides different storage slots for the current batch and the next batch; a third buffer may absorb fluctuations, but it cannot make the slower stage itself faster in a fixed-time model.
 
-## Step 3：两块缓冲区怎样安全复用
+## Step 3: How two buffers are reused safely
 
-A 写入槽 0，B 写入槽 1，C 再使用槽 0。C 的写入必须等 A 的消费结束，而 B 的写入可以与 A 的消费并行。只等待“本批传输完成”还不够：若生产者提前覆盖上一批正在读取的槽位，消费者可能读到混合数据。
+A writes to slot 0, B writes to slot 1, and C uses slot 0 again. C's write must wait for A's consumption to finish, while B's write can proceed in parallel with A's consumption. Waiting only for "this batch's transfer to finish" is not enough: if the producer overwrites the slot that the previous batch is still reading before that read has finished, the consumer may read mixed data.
 
-主机到设备的异步传输还需要合适的设备能力、源内存条件和执行依赖。CPU 提交后能够继续工作，并不表示设备侧已经重叠；一个槽位、串行依赖、输入准备不足或带宽争用都可能让理想收益消失。缓冲策略因此先检查能否并发以及是否至少有两个可用槽位，再通过真实时间线与总耗时判断是否获益。
+An asynchronous host-to-device transfer also needs suitable device capabilities, source-memory conditions, and execution dependencies. The CPU being able to continue working after submission does not mean that the device side is already overlapping; a single slot, serial dependencies, insufficient input preparation, or bandwidth contention can all make the ideal gain disappear. A buffering strategy therefore first checks whether concurrency is possible and whether at least two usable slots exist, and then judges the gain through the real timeline and the total elapsed time.
 
-![两个设备槽位的写入、等待和读取寿命](../public/04_CUDA_and_System_Optimization/prefetch_buffer_lifetime.svg)
+![Write, wait, and read lifetimes of two device slots](../public/04_CUDA_and_System_Optimization/prefetch_buffer_lifetime.svg)
 
 <a id="mechanism-practice"></a>
 
-## Step 4：估算流水线时长并判断缓冲策略
+## Step 4: Estimate the pipeline duration and decide the buffering strategy
 
-补全两个函数中的三个局部变量。输入检查和返回结构已经给出；时间以毫秒计，两个阶段均为有限正数，批次数与槽位数为正整数。并发条件由调用方显式提供，不能从缓冲区数量反推出硬件支持重叠。这里的结果是理想估算，不是 CUDA 测量。
+Complete the three local variables in the two functions. The input checks and the return structure are already given; times are in milliseconds, both stages are finite positive numbers, and the batch count and slot count are positive integers. The concurrency condition is supplied explicitly by the caller, and hardware support for overlap cannot be inferred backward from the number of buffers. The result here is an ideal estimate, not a CUDA measurement.
 
-| TODO / 函数 | 待实现的机制 | 必须满足的约束 | 测试证据 |
+| TODO / function | Mechanism to implement | Constraint to satisfy | Test evidence |
 | --- | --- | --- | --- |
-| TODO 1 / `estimate_pipeline_ms` → `serial` | 累计全部批次的两段时间 | 每批传输和计算均计入 | 单批、五批、传输或计算较慢 |
-| TODO 2 / `estimate_pipeline_ms` → `pipeline` | 计算填充、连续处理与排空 | 首批两段加剩余批次的较慢阶段 | 单批相等、两段对称、理想结果不大于串行 |
-| TODO 3 / `choose_buffering` → `supports_pipeline` | 判断给定条件下是否具备双缓冲能力 | 并发条件成立且槽位至少为两个 | 不可并发、单槽、双槽与更多槽位 |
+| TODO 1 / `estimate_pipeline_ms` → `serial` | Accumulate both stage times over all batches | Every batch's transfer and computation are counted | A single batch, five batches, transfer or computation slower |
+| TODO 2 / `estimate_pipeline_ms` → `pipeline` | Compute fill, continuous processing, and drain | Both stages of the first batch plus the slower stage of the remaining batches | Single-batch equality, symmetry of the two stages, ideal result no greater than serial |
+| TODO 3 / `choose_buffering` → `supports_pipeline` | Decide whether double buffering is possible under the given conditions | The concurrency condition holds and there are at least two slots | No concurrency, one slot, two slots, and more slots |
 
 ```python
 import math
@@ -73,19 +73,19 @@ import math
 
 ```python
 def estimate_pipeline_ms(transfer_ms, compute_ms, batches):
-    """以毫秒估算等长批次的串行与理想双阶段流水总时长。"""
+    """Estimate in milliseconds the serial and ideal two-stage pipeline total time for equal-length batches."""
     times = (transfer_ms, compute_ms)
     if any(isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0 for value in times):
         raise ValueError("两个阶段耗时必须为有限正数")
     if isinstance(batches, bool) or not isinstance(batches, int) or batches < 1:
         raise ValueError("批次数必须为正整数")
-    # TODO 1：计算串行时间。
-    # 提示：serial 中每批都支付 transfer_ms 与 compute_ms。
+    # TODO 1: Compute the serial time.
+    # Hint: in serial, every batch pays both transfer_ms and compute_ms.
     serial = None
     if serial is None:
         raise NotImplementedError("请完成 TODO 1：serial")
-    # TODO 2：计算理想流水时间。
-    # 提示：pipeline 保留首批两段，再累计 batches - 1 个较慢阶段。
+    # TODO 2: Compute the ideal pipeline time.
+    # Hint: pipeline keeps both segments of the first batch, then accumulates batches - 1 slower stages.
     pipeline = None
     if pipeline is None:
         raise NotImplementedError("请完成 TODO 2：pipeline")
@@ -95,24 +95,24 @@ def estimate_pipeline_ms(transfer_ms, compute_ms, batches):
 
 
 def choose_buffering(can_overlap, buffer_count):
-    """按显式并发条件与可用槽位数返回单缓冲或双缓冲策略。"""
+    """Return a single- or double-buffering strategy from the explicit concurrency condition and the number of usable slots."""
     if not isinstance(can_overlap, bool):
         raise ValueError("并发条件必须为布尔值")
     if isinstance(buffer_count, bool) or not isinstance(buffer_count, int) or buffer_count < 1:
         raise ValueError("槽位数必须为正整数")
-    # TODO 3：联合并发条件与槽位容量。
-    # 提示：supports_pipeline 不能仅由 can_overlap 或 buffer_count 单独决定。
+    # TODO 3: Combine the concurrency condition with the slot capacity.
+    # Hint: supports_pipeline cannot be decided by can_overlap or buffer_count alone.
     supports_pipeline = None
     if supports_pipeline is None:
         raise NotImplementedError("请完成 TODO 3：supports_pipeline")
     return "double" if supports_pipeline else "single"
 ```
 
-## 测试
+## Tests
 
 ```python
 def test_pipeline_estimates():
-    """核对首尾阶段、较慢阶段、对称性、增长步长和非法参数。"""
+    """Check the prologue and epilogue stages, the slower stage, symmetry, the growth step, and invalid arguments."""
     cases = ((4, 6, 5, 50, 34), (6, 4, 5, 50, 34),
              (4, 6, 1, 10, 10), (4, 4, 5, 40, 24),
              (0.5, 1.5, 3, 6, 5))
@@ -141,7 +141,7 @@ def test_pipeline_estimates():
 
 
 def test_buffering_choice():
-    """核对两个条件的联合判断，并拒绝隐式真值或非法槽位。"""
+    """Check the joint decision of the two conditions and reject implicit truthiness or invalid slots."""
     for can_overlap in (False, True):
         for count in (1, 2, 3, 8):
             expected = "double" if can_overlap and count >= 2 else "single"
@@ -165,26 +165,26 @@ print("PASS: CPU 流水估算、首尾阶段、不变量与缓冲条件核对通
 
 🛑 **STOP HERE** 🛑
 
-先完成题目区，再查看参考实现。
-## 参考代码与解析
+Complete the exercise section before consulting the reference implementation.
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 ```python
 def estimate_pipeline_ms(transfer_ms, compute_ms, batches):
-    """以毫秒估算等长批次的串行与理想双阶段流水总时长。"""
+    """Estimate in milliseconds the serial and ideal two-stage pipeline total time for equal-length batches."""
     times = (transfer_ms, compute_ms)
     if any(isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0 for value in times):
         raise ValueError("两个阶段耗时必须为有限正数")
     if isinstance(batches, bool) or not isinstance(batches, int) or batches < 1:
         raise ValueError("批次数必须为正整数")
-    # TODO 1：计算串行时间。
-    # 提示：serial 中每批都支付 transfer_ms 与 compute_ms。
+    # TODO 1: Compute the serial time.
+    # Hint: in serial, every batch pays both transfer_ms and compute_ms.
     serial = batches * (transfer_ms + compute_ms)
     if serial is None:
         raise NotImplementedError("请完成 TODO 1：serial")
-    # TODO 2：计算理想流水时间。
-    # 提示：pipeline 保留首批两段，再累计 batches - 1 个较慢阶段。
+    # TODO 2: Compute the ideal pipeline time.
+    # Hint: pipeline keeps both segments of the first batch, then accumulates batches - 1 slower stages.
     pipeline = transfer_ms + compute_ms + (batches - 1) * max(transfer_ms, compute_ms)
     if pipeline is None:
         raise NotImplementedError("请完成 TODO 2：pipeline")
@@ -194,39 +194,39 @@ def estimate_pipeline_ms(transfer_ms, compute_ms, batches):
 
 
 def choose_buffering(can_overlap, buffer_count):
-    """按显式并发条件与可用槽位数返回单缓冲或双缓冲策略。"""
+    """Return a single- or double-buffering strategy from the explicit concurrency condition and the number of usable slots."""
     if not isinstance(can_overlap, bool):
         raise ValueError("并发条件必须为布尔值")
     if isinstance(buffer_count, bool) or not isinstance(buffer_count, int) or buffer_count < 1:
         raise ValueError("槽位数必须为正整数")
-    # TODO 3：联合并发条件与槽位容量。
-    # 提示：supports_pipeline 不能仅由 can_overlap 或 buffer_count 单独决定。
+    # TODO 3: Combine the concurrency condition with the slot capacity.
+    # Hint: supports_pipeline cannot be decided by can_overlap or buffer_count alone.
     supports_pipeline = can_overlap and buffer_count >= 2
     if supports_pipeline is None:
         raise NotImplementedError("请完成 TODO 3：supports_pipeline")
     return "double" if supports_pipeline else "single"
 ```
 
-### 解析
+### Analysis
 
-#### TODO 1：每个批次都支付完整串行成本
+#### TODO 1: Every batch pays the full serial cost
 
-- 串行路径中同批两段相加，不同批再依次累计，因此总时长是批次数乘每批的传输与计算之和。
-- 传输4 ms、计算6 ms、五批应为50 ms；单批与交换阶段时长的用例检查没有漏掉任一阶段，也没有只累计较慢阶段。
+- In the serial path, the two segments of the same batch are added, and different batches are then accumulated in turn, so the total duration is the batch count times the sum of the transfer and computation per batch.
+- With a 4 ms transfer, a 6 ms computation, and five batches, the result should be 50 ms; the single-batch case and the case that swaps the stage times check that no stage is omitted and that the slower stage alone is not accumulated.
 
-#### TODO 2：保留首批成本，再按较慢阶段推进
+#### TODO 2: Keep the first-batch cost, then advance at the slower stage
 
-- 首批必须经历两段，后续批次在理想并发条件下按较慢阶段的节拍完成；这保留了流水的填充和排空成本。
-- 单批结果应与串行相同；传输较慢、计算较慢及每增一批的步长检查，能发现固定选某段或遗漏首尾成本的错误。
+- The first batch must go through both segments, and subsequent batches complete at the pace of the slower stage under ideal concurrency; this retains the pipeline's fill and drain costs.
+- The single-batch result should equal the serial one; checks with slower transfer, slower computation, and the step for each additional batch can expose the error of always choosing one segment or omitting the prologue and epilogue costs.
 
-#### TODO 3：槽位数量不能替代并发能力
+#### TODO 3: The number of slots cannot replace concurrency capability
 
-- 并发条件成立且至少有两个槽位，才选择双缓冲；单槽或不能并发时保留单缓冲。增加槽位本身不改变这个双阶段模型的节拍。
-- 测试交叉组合并发声明与1、2、3、8个槽位，检查两个条件都参与判断；这里选择的是理想模型策略，不是设备重叠验证。
+- Double buffering is chosen only when the concurrency condition holds and there are at least two slots; with a single slot or without concurrency, single buffering is kept. Adding slots does not change the pace of this two-stage model.
+- The tests cross-combine the concurrency declaration with 1, 2, 3, and 8 slots to check that both conditions take part in the decision; what is chosen here is an ideal-model strategy, not device overlap verification.
 
-## 相关阅读
+## Related Reading
 
-将估算与具体执行对照时，先确认搬运范围与同步对象。
+When comparing the estimate with a concrete execution, first confirm the scope of movement and the synchronization object.
 
-- [Part 04 · 10 Stream 与传输](./10_PyTorch_CUDA_Streams_and_Transfer.md)：主机输入、设备槽位、完成事件和真实依赖。
-- [Part 04 · 09 设备内异步拷贝](./09_CUDA_Async_Copy_Pipeline.md)：全局内存到共享内存的线程级阶段；不直接套用主机传输时间。
+- [Part 04 · 10 Streams and Transfer](./10_PyTorch_CUDA_Streams_and_Transfer.md): host inputs, device slots, completion events, and real dependencies.
+- [Part 04 · 09 On-Device Asynchronous Copy](./09_CUDA_Async_Copy_Pipeline.md): the thread-level stages from global memory to shared memory; do not apply host transfer times directly.

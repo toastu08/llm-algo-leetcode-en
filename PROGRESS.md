@@ -1,8 +1,8 @@
 # PROGRESS.md — English Translation Progress
 
 > **Last updated:** 2026-11-28  
-> **Overall:** 235 / 472 source files translated (49.8%)  
-> **Current focus:** M5 — Part 04 — the `04-P` prose batch is complete (6/6). Next: `04-1` (CUDA notebooks 01–10)
+> **Overall:** 245 / 472 source files translated (51.9%)  
+> **Current focus:** M5 — Part 04 — `04-P` (6/6) and `04-1` (10/10) are complete. Next: `04-2` (CUDA notebooks 11–19)
 
 This file is the single source of truth for translation status. Update it
 after every file and every batch. Do not delete completed rows.
@@ -27,14 +27,14 @@ after every file and every batch. Do not delete completed rows.
 | M2 | Part 01 — Hardware, Math, and Systems | 41 | 41 | 0 | 0 | 0 | 100% |
 | M3 | Part 02 — PyTorch Algorithms | 136 | 136 | 0 | 0 | 0 | 100% |
 | M4 | Part 03 — Triton Kernels | 26 | 26 | 0 | 0 | 0 | 100% |
-| M5 | Part 04 — CUDA and System Optimization | 25 | 6 | 0 | 0 | 19 | 24% |
+| M5 | Part 04 — CUDA and System Optimization | 25 | 16 | 0 | 0 | 9 | 64% |
 | M6 | Part 05 — Integrated Projects and Decisions | 13 | 0 | 0 | 0 | 13 | 0% |
 | M7 | Topic discussions | 180 | 0 | 0 | 0 | 180 | 0% |
 | M8 | Team study | 6 | 0 | 0 | 0 | 6 | 0% |
 | M9 | Docs-only pages | 14 | 0 | 0 | 0 | 14 | 0% |
 | M10 | Ancillary development and environment docs (optional) | 5 | 0 | 0 | 0 | 5 | 0% |
 | M11 | Regeneration and final QA | 0 | 0 | 0 | 0 | 0 | — |
-| **Total** | | **472** | **235** | **0** | **0** | **237** | **49.8%** |
+| **Total** | | **472** | **245** | **0** | **0** | **227** | **51.9%** |
 
 Update the counts as you go. A file counts as “Translated” only when it
 meets the definition of done in `AGENTS.md` §13. “Reviewed” means a second
@@ -42,11 +42,11 @@ agent checked it and confirmed the same criteria.
 
 ## Current focus
 
-**M4 — Part 03 — is complete (26/26).** **M5 — Part 04 — has started; the prose batch `04-P` is complete (6/6).**
+**M4 — Part 03 — is complete (26/26).** **M5 — Part 04 — is in progress; `04-P` (6/6) and `04-1` (10/10) are complete.**
 
 Next focus:
 
-- Translate **M5 `04-1`** (CUDA notebooks 01–10), then `04-2` (notebooks 11–19) to close Part 04.
+- Translate **M5 `04-2`** (CUDA notebooks 11–19) to close Part 04.
 - The Part 04 group pages (`4_1.md`–`4_5.md`) are now English and point at the notebooks; each notebook batch completes the reading paths they describe.
 
 ### M0 dry-run notes
@@ -383,16 +383,16 @@ notes. Append `· reviewed`, `· blocked: reason`, or a short note as needed.
 
 #### 04-1 — Notebooks 01–10 (10 files, 22,890 CJK)
 
-- [ ] `04_CUDA_and_System_Optimization/01_CUDA_Custom_Kernel_Intro.ipynb`
-- [ ] `04_CUDA_and_System_Optimization/02_CUDA_Global_Memory_Coalescing.ipynb`
-- [ ] `04_CUDA_and_System_Optimization/03_Warp_Level_Primitives.ipynb`
-- [ ] `04_CUDA_and_System_Optimization/04_Bank_Conflict_Deep_Dive.ipynb`
-- [ ] `04_CUDA_and_System_Optimization/05_CUDA_Block_Resources_and_Residency.ipynb`
-- [ ] `04_CUDA_and_System_Optimization/06_CUDA_Shared_Memory_Optimization.ipynb`
-- [ ] `04_CUDA_and_System_Optimization/07_Tensor_Core_MMA_Programming.ipynb`
-- [ ] `04_CUDA_and_System_Optimization/08_Async_Data_Prefetch_and_Double_Buffering.ipynb`
-- [ ] `04_CUDA_and_System_Optimization/09_CUDA_Async_Copy_Pipeline.ipynb`
-- [ ] `04_CUDA_and_System_Optimization/10_PyTorch_CUDA_Streams_and_Transfer.ipynb`
+- [x] `04_CUDA_and_System_Optimization/01_CUDA_Custom_Kernel_Intro.ipynb`
+- [x] `04_CUDA_and_System_Optimization/02_CUDA_Global_Memory_Coalescing.ipynb`
+- [x] `04_CUDA_and_System_Optimization/03_Warp_Level_Primitives.ipynb`
+- [x] `04_CUDA_and_System_Optimization/04_Bank_Conflict_Deep_Dive.ipynb`
+- [x] `04_CUDA_and_System_Optimization/05_CUDA_Block_Resources_and_Residency.ipynb`
+- [x] `04_CUDA_and_System_Optimization/06_CUDA_Shared_Memory_Optimization.ipynb`
+- [x] `04_CUDA_and_System_Optimization/07_Tensor_Core_MMA_Programming.ipynb`
+- [x] `04_CUDA_and_System_Optimization/08_Async_Data_Prefetch_and_Double_Buffering.ipynb`
+- [x] `04_CUDA_and_System_Optimization/09_CUDA_Async_Copy_Pipeline.ipynb`
+- [x] `04_CUDA_and_System_Optimization/10_PyTorch_CUDA_Streams_and_Transfer.ipynb`
 
 #### 04-2 — Notebooks 11–19 (9 files, 23,810 CJK)
 
@@ -724,6 +724,7 @@ notes. Append `· reviewed`, `· blocked: reason`, or a short note as needed.
 | 2026-11-28 | OpenCode | M4 `03-1` (Triton notebooks 01–10, 10 notebooks) | 10 | Structure/AST (docstrings normalized) per cell, non-docstring literal multiset, heading level + Step/TODO/N.M token alignment, table row/column shapes, link/image target and `<a id>` sets, fence count, blank-line and trailing-newline state, cell ids/metadata/tags/execution_count/output equality, `json.tool` + `nbformat.validate` on all 10, in-page anchor and local-link resolution, mirror CJK scan, mirror check, chapter links | 0 CJK in markdown prose beyond the numbered H1 subtitles and 0 in code comments/docstrings; all 10 H1s byte-identical; the only structural deltas are the six sanctioned `<a id="performance-measurement"></a>` anchors added before the translated `## Performance Measurement (optional)` heading, with the matching `#性能测量-可选` → `#performance-measurement` link update in 01/04/05/07/09/10; remaining code CJK is `tl.static_assert`/`raise`/`print`/`assert` literals, left unchanged; no stored outputs; display metadata translated and audience phrases normalized to `learners who …`; mirrors regenerated for the 10 notebooks only with no out-of-scope rewrites; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by three parallel subagents and independently re-validated |
 | 2026-11-28 | OpenCode | M4 `03-2` (Triton notebooks 11–20, 10 notebooks) + M4 close-out | 10 | Structure/AST (docstrings normalized) per cell, non-docstring literal multiset, heading level + Step/TODO/N.M token alignment, table row/column shapes, link/image target and `<a id>` sets, fence count, blank-line and trailing-newline state, cell ids/metadata/tags/execution_count/output equality, `json.tool` + `nbformat.validate` on all 10, in-page anchor and local-link resolution, mirror CJK scan, mirror check, chapter links | 0 CJK in markdown prose beyond the numbered H1 subtitles and 0 in code comments/docstrings; all 10 H1s byte-identical (including the three whose Chinese half names a different aspect than the English half); the only structural deltas are the two `<a id="performance-measurement"></a>` anchors in 13/14 and the `<a id="view-current-compilation-artifact"></a>` anchor in 18, with matching English link targets; remaining code CJK is `tl.static_assert`/`raise`/`print`/`assert`/label literals, left unchanged; no stored outputs; display metadata translated and audience phrases use `learners who …`; mirrors regenerated for the 10 notebooks only with no out-of-scope rewrites; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by four parallel subagents and independently re-validated. **M4 closed at 26/26.** |
 | 2026-11-28 | OpenCode | M5 `04-P` (Part 04 intro + group pages 4_1–4_5, 6 prose pages) | 6 | Structure diff vs HEAD (heading count and level sequence, table row/column shapes, link/image target multiset, fence/`---`/blank-line counts, line counts, `<a id>` set), residual-CJK scan in source and mirrors, local-link resolution in source and mirrors, mirror check, chapter links | 0 CJK in all six pages; every bilingual heading kept its English half and dropped the Chinese half; tables, link/image targets, blank lines, `<a id>` sets, and line counts match the baseline; no inbound Chinese anchors target these pages, so no compatibility anchors were added; normalized three `Part01·NN`/`Part02·NN` labels to the corpus style `Part 01 · NN`/`Part 02 · NN`, standardized `Intra-block Shared Reuse`, and resolved the ambiguous `2／3进程` as `2 or 3 processes` (notebook 13 runs both scales); mirrors regenerated for the six pages only with no out-of-scope rewrites; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by three parallel subagents and independently re-validated; SVG diagrams remain Chinese (accepted) |
+| 2026-11-28 | OpenCode | M5 `04-1` (CUDA notebooks 01–10, 10 notebooks) | 10 | Structure/AST (docstrings normalized) per cell, non-docstring literal multiset, heading level + Step/TODO token alignment, table row/column shapes, link/image target and `<a id>` sets, fence/`---`/line/trailing-newline state, cell ids/metadata/tags/execution_count/output equality, `json.tool` + `nbformat.validate` on all 10, in-page anchor and local-link resolution, mirror CJK scan, mirror check, chapter links | 0 CJK in markdown prose beyond the numbered H1 subtitles and 0 in code comments/docstrings; all 10 H1s byte-identical; heading levels, table shapes, link/image targets, anchors, fences, and line counts match the baseline; the only authoring change is `Part01·16` → `Part 01 · 16` in notebook 05 for corpus style; remaining code CJK is `raise`/`print`/`assert`/`NotImplementedError` literals plus Chinese `//` comments embedded inside the `CUDA_SOURCE` raw string in 05 (string-literal policy), left unchanged; no stored outputs; display metadata translated with `Difficulty`/`Environment`/`Tags`/`Audience`; mirrors regenerated for the 10 notebooks only with no out-of-scope rewrites; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by four parallel subagents and independently re-validated |
 
 ## Roadblocks and quirks
 
@@ -963,6 +964,12 @@ Add new terms discovered during translation. Later, merge them into
 | 活跃／预留显存 | active / reserved memory | `04_CUDA_and_System_Optimization/4_3.md` | Live allocation versus cached reservation reported by the allocator |
 | 工作集 | working set | `04_CUDA_and_System_Optimization/4_5.md` | Data a deployment must hold at the target business volume |
 | 准备成本 | preparation cost | `04_CUDA_and_System_Optimization/intro.md`, `4_5.md` | One-time conversion and setup cost before steady-state use |
+| 字地址 | word address | `04_CUDA_and_System_Optimization/04` | 32-bit word index used to derive a shared-memory bank number |
+| 行跨度 | row stride | `04_CUDA_and_System_Optimization/04`, `07` | Number of elements between the starts of adjacent rows |
+| bank 映射 | bank mapping | `04_CUDA_and_System_Optimization/04` | Mapping a word address to a shared-memory bank |
+| 驻留上界 | residency upper bound | `04_CUDA_and_System_Optimization/05` | Tightest limit on resident blocks after intersecting resource bounds |
+| 可驻留块数 | resident block count | `04_CUDA_and_System_Optimization/05` | Blocks the device can hold concurrently under a resource configuration |
+| 驱动预留共享空间 | driver-reserved shared space | `04_CUDA_and_System_Optimization/05` | Per-block shared-memory overhead reserved by the driver |
 
 ## Content issues
 
@@ -1106,6 +1113,11 @@ Translate it faithfully anyway; do not fix it.
 | `04_CUDA_and_System_Optimization/4_3.md` | “调整后回到Task6的组件与负载复测” references Task 6, which this page does not link | Kept as plain “Task 6” |
 | `04_CUDA_and_System_Optimization/4_4.md` | “13使用的后端与14的示例算法分别核对” couples the Gloo backend used in 13 with the example ring algorithm in 14, whose timing is not measured on NCCL | Translated as written |
 | `04_CUDA_and_System_Optimization/intro.md`, `4_1.md`, `4_3.md`, `4_4.md` | Embedded `part04_*`/`4_*` SVGs keep Chinese labels | Alt text translated; diagram text out of scope for this phase |
+| `04_CUDA_and_System_Optimization/03_Warp_Level_Primitives.ipynb` | English H1 half is “Warp-Level Reduction” while the Chinese half also names thread cooperation (`Warp 内归约与线程协作`) | H1 preserved byte-identically per §9.1; mismatch left unfixed |
+| `04_CUDA_and_System_Optimization/05_CUDA_Block_Resources_and_Residency.ipynb` | The `CUDA_SOURCE` raw string in cells 6/11 contains Chinese `//` comments; they are string content, not Python comments | Left byte-identical under the string-literal policy; noted for a possible future embedded-source exception |
+| `04_CUDA_and_System_Optimization/06_CUDA_Shared_Memory_Optimization.ipynb` | The `---` separator cell lacks the `🛑 STOP HERE 🛑` marker used by sibling notebooks 07/08 | Translated as written; marker not added |
+| `04_CUDA_and_System_Optimization/07_Tensor_Core_MMA_Programming.ipynb` | Step 4 prose says “four mechanism fragments” while the TODO table lists five TODOs across the CPU plan and CUDA template | Translated as written; count mismatch left unfixed |
+| `04_CUDA_and_System_Optimization/09_CUDA_Async_Copy_Pipeline.ipynb` | Step 3 states the two FP32 buffers occupy `2×128×4 = 1024` bytes, i.e. 1 KiB, which counts both buffers together | Translated literally; arithmetic left unfixed |
 
 ## How to update this file
 
