@@ -1,60 +1,60 @@
-# 04 注意力表示与 KV Cache 演进（Attention Representation Evolution）
+# 04 Attention Representation Evolution
 
-## 学习问题
+## Learning Questions
 
-解码一个新词元时，每个查询头要读取历史键和值。若查询头很多，是否每个头都需要独立的键值表示？头共享与潜在表示分别改变保存的头数和历史编码方式，需要先分清它们怎样读取同一段历史。
+When decoding a new token, every query head reads historical keys and values. If there are many query heads, does every head need an independent key-value representation? Head sharing and latent representation change the number of stored heads and the way history is encoded, respectively, so we must first distinguish how they read the same stretch of history.
 
-查询（Q）与键（K）形成注意力分数，值（V）按归一化权重合成输出。历史键值缓存（KV Cache）保存后续查询需要的 K/V 或相应编码；位置与访问掩码决定怎样计算分数、哪些位置可见，是另外两类选择。
+Queries (Q) and keys (K) form attention scores, and values (V) are combined into the output by normalized weights. The historical key-value cache (KV Cache) stores the K/V that later queries need, or the corresponding encoding; position and the access mask determine how scores are computed and which positions are visible, and these are two other classes of choice.
 
-## 核心机制
+## Core Mechanism
 
-### 每个查询头是否都需要独立的键和值
+### Does every query head need its own keys and values
 
-多头注意力（MHA）为不同头学习各自的投影，并保存对应 K/V；这些值不是同一数据的重复副本。多查询注意力（MQA）让所有查询头共享一组 K/V，分组查询注意力（GQA）则让每组查询头共享一组。查询头仍分别计算输出，共享发生在键和值的表示上。
+Multi-head attention (MHA) learns a separate projection for each head and stores the corresponding K/V; these values are not duplicate copies of the same data. Multi-query attention (MQA) lets all query heads share one set of K/V, and grouped-query attention (GQA) lets each group of query heads share one set. The query heads still compute their outputs separately; the sharing happens in the representation of keys and values.
 
-以单层、单请求为例，若历史长度为 $S$、KV 头数为 $H_{kv}$、K/V 头维度都为 $d$、每元素占 $b$ 字节，逻辑缓存为 $2SH_{kv}db$ 字节。固定 $S=1024,d=64,b=2$，八个 KV 头需要 2 MiB，两个头需要 0.5 MiB，一个头需要 0.25 MiB。这是忽略布局填充、元数据与分配器预留的构造账本，不是显存实测。
+Take a single layer and a single request as an example. If the history length is $S$, the number of KV heads is $H_{kv}$, both K/V head dimensions are $d$, and each element occupies $b$ bytes, the logical cache is $2SH_{kv}db$ bytes. Fixing $S=1024,d=64,b=2$, eight KV heads require 2 MiB, two heads require 0.5 MiB, and one head requires 0.25 MiB. This is a constructed ledger that ignores layout padding, metadata, and allocator reservation; it is not a measured memory footprint.
 
-多头潜在注意力（MLA）改变的是编码方式：把多头需要的键值信息压入共享的低维潜在向量，而非简单地把每个头独立缩小。具体路径还可能保存位置分量，并通过重建或等价改写参与注意力计算。它的状态应按实际潜在维度和位置分量单独计算。
+Multi-head latent attention (MLA) changes the encoding instead: it compresses the key-value information that the heads need into a shared low-dimensional latent vector, rather than simply shrinking each head independently. A concrete path may also store a positional component and participate in the attention computation through reconstruction or an equivalent rewrite. Its state should be computed separately according to the actual latent dimension and positional component.
 
-| 要固定的比较条件 | 观察的对象 | 不能忽略的原因 |
+| Comparison condition to fix | Object observed | Why it cannot be ignored |
 |:---|:---|:---|
-| 层数、隐藏维度、单头维度 | 单层 KV 的表示尺寸 | 否则不同模型规模会掩盖结构差异 |
-| 序列长度、批次、生成长度 | 历史状态的增长 | KV Cache 是随请求生命周期增长的状态 |
-| 数据类型、执行后端、硬件 | 实际显存与延迟 | 理论字节数不等于真实执行代价 |
-| 任务质量约束 | 共享或压缩后的输出质量 | 状态更小不自动表示可用 |
+| Number of layers, hidden dimension, per-head dimension | Representation size of the single-layer KV | Otherwise different model scales mask the structural difference |
+| Sequence length, batch, generation length | Growth of the historical state | The KV Cache is a state that grows over the request lifetime |
+| Data type, execution backend, hardware | Actual memory footprint and latency | Theoretical bytes do not equal the real execution cost |
+| Task quality constraint | Output quality after sharing or compression | A smaller state does not automatically mean usable |
 
-![多头独立表示、查询头共享和潜在表示是并列的历史保存选择](../../docs/public/topic_discussion/llm_architecture_evolution/attention_representation_map.svg)
+![Independent per-head representation, query-head sharing, and latent representation are parallel choices for storing history](../../docs/public/topic_discussion/llm_architecture_evolution/attention_representation_map.svg)
 
-### 头共享与潜在表示分别改变什么
+### What head sharing and latent representation change separately
 
-下表只比较 K/V 的保存方式。这些方案都可以在相同因果掩码下访问历史；“能访问哪些词元”属于局部、窗口和稀疏注意力问题，而不是注意力头共享问题。
+The table below compares only how K/V are stored. All of these schemes can access history under the same causal mask; “which tokens can be accessed” is a question of local, windowed, and sparse attention, not a question of attention-head sharing.
 
-| 结构 | 保存的状态 | 结构变化 | 主要收益 | 需要验证的取舍 |
+| Structure | State stored | Structural change | Main benefit | Trade-off to verify |
 |:---|:---|:---|:---|:---|
-| MHA | 每个注意力头的完整 K/V | Q、K、V 注意力头数相同 | 表达基线明确 | KV 状态与带宽随注意力头数增加 |
-| MQA | 一组共享 K/V | 所有 Q 注意力头读取同一组 K/V | 在同头维度下减少 KV 头数 | 共享后的任务质量需要验证 |
-| GQA | 少量共享 KV 组 | 多个 Q 注意力头对应一个 KV 组 | 在状态成本与质量间折中 | 分组数需要随模型和任务验证 |
-| MLA | 压缩后的潜在 KV | 保存潜在状态，再按需要参与注意力 | 改变每个词元的状态表示尺寸 | 投影、重建和执行后端支持带来额外路径 |
+| MHA | Full K/V for each attention head | The same number of Q, K, and V attention heads | A clear representational baseline | KV state and bandwidth grow with the number of attention heads |
+| MQA | One shared set of K/V | All Q attention heads read the same set of K/V | Fewer KV heads at the same head dimension | Task quality after sharing must be verified |
+| GQA | A small number of shared KV groups | Multiple Q attention heads map to one KV group | A compromise between state cost and quality | The number of groups must be verified per model and task |
+| MLA | Compressed latent KV | Stores a latent state, which then participates in attention as needed | Changes the state representation size per token | Projection, reconstruction, and execution-backend support add extra paths |
 
-MQA/GQA 减少独立 KV 头数，MLA 改变历史信息的编码和计算路径；它们都可以在相同的因果可见范围内工作。缩小访问窗口是另一个变量，不能用它的读取减少来解释头共享本身的收益。
+MQA/GQA reduce the number of independent KV heads, while MLA changes the encoding and computation path of historical information; all of them can work within the same causal visibility range. Shrinking the access window is another variable, and its reduction in reads cannot be used to explain the benefit of head sharing itself.
 
-## 选择条件与验证证据
+## Selection Conditions and Verification Evidence
 
-先用同一组结构参数计算理论状态账本，再决定是否做真实模型比较。对于同家族、训练和实现条件可比的变体，可以讨论相对取舍；对于不同公开模型快照，只能将结果记为跨模型观察，不能把差异归因于某一个注意力改动。
+First compute the theoretical state ledger with one set of structural parameters, then decide whether to run a real model comparison. For variants of the same family whose training and implementation conditions are comparable, relative trade-offs can be discussed; for different public model snapshots, the results can only be recorded as cross-model observations, and the difference cannot be attributed to a single attention change.
 
-| 证据层级 | 可以回答的问题 | 入口与应保留的证据 |
+| Evidence level | Question it can answer | Entry point and evidence to keep |
 |:---|:---|:---|
-| 理论账本 | MHA/GQA/MLA 的 KV 表示为何随长度、注意力头数变化 | [Part 02 · 04](../../02_PyTorch_Algorithms/04_Attention_MHA_GQA.ipynb)：分组关系、状态公式与边界测试 |
-| 表示机制 | 注意力头共享、潜在/位置分量和读取路径是否正确 | [ARCH-MLA](../../02_PyTorch_Algorithms/ARCH-MLA_Multihead_Latent_Attention.ipynb)：配置、状态字节数与表示不变量 |
-| 架构对照 | 状态压缩是否保留质量，并在目标路径中改变容量与成本 | [Part 02 · 71](../../02_PyTorch_Algorithms/71_MLA_KV_Cache_Architecture_Benchmark.ipynb)：基线、候选、证据等级与决策 |
+| Theoretical ledger | Why the KV representation of MHA/GQA/MLA changes with length and number of attention heads | [Part 02 · 04](../../02_PyTorch_Algorithms/04_Attention_MHA_GQA.ipynb): grouping relations, state formula, and boundary tests |
+| Representation mechanism | Whether attention-head sharing, the latent/positional component, and the read path are correct | [ARCH-MLA](../../02_PyTorch_Algorithms/ARCH-MLA_Multihead_Latent_Attention.ipynb): configuration, state byte count, and representation invariants |
+| Architecture comparison | Whether state compression preserves quality and changes capacity and cost in the target path | [Part 02 · 71](../../02_PyTorch_Algorithms/71_MLA_KV_Cache_Architecture_Benchmark.ipynb): baseline, candidate, evidence level, and decision |
 
-真实执行测量还要固定模型版本、数据类型、上下文长度、批次和执行后端。KV 生命周期、TTFT、TPOT 与吞吐由[推理优化](../inference_optimization/intro.md)继续验证，状态、带宽和实现开销由[性能优化](../performance_optimization/intro.md)归因。
+Real execution measurements must also fix the model revision, data type, context length, batch, and execution backend. The KV lifecycle, TTFT, TPOT, and throughput are verified further in [Inference Optimization](../inference_optimization/intro.md), while state, bandwidth, and implementation overhead are attributed in [Performance Optimization](../performance_optimization/intro.md).
 
-## 相关阅读
+## Related Reading
 
-- [Attention Is All You Need](https://arxiv.org/abs/1706.03762)：多头注意力的基线。
-- [Fast Transformer Decoding: One Write-Head is All You Need](https://arxiv.org/abs/1911.02150)：MQA 的原始动机。
-- [GQA: Training Generalized Multi-Query Transformer Models from Multi-Head Checkpoints](https://arxiv.org/abs/2305.13245)：GQA 的共享粒度与训练入口。
-- [DeepSeek-V2](https://arxiv.org/abs/2405.04434)：MLA 的代表架构案例。
-- [Part 02 · 44 局部、滑动窗口与稀疏注意力](../../02_PyTorch_Algorithms/44_Local_Sliding_and_Sparse_Attention.ipynb)：继续学习“哪些历史词元可访问”。
-- [Part 02 · 45 线性注意力与递推状态](../../02_PyTorch_Algorithms/45_Linear_Attention_and_Recurrent_State.ipynb)：继续学习“不保存完整历史时怎样递推”。
+- [Attention Is All You Need](https://arxiv.org/abs/1706.03762): the baseline of multi-head attention.
+- [Fast Transformer Decoding: One Write-Head is All You Need](https://arxiv.org/abs/1911.02150): the original motivation for MQA.
+- [GQA: Training Generalized Multi-Query Transformer Models from Multi-Head Checkpoints](https://arxiv.org/abs/2305.13245): the sharing granularity and training entry point of GQA.
+- [DeepSeek-V2](https://arxiv.org/abs/2405.04434): a representative architecture case of MLA.
+- [Part 02 · 44 Local, Sliding-Window, and Sparse Attention](../../02_PyTorch_Algorithms/44_Local_Sliding_and_Sparse_Attention.ipynb): continue to learn “which historical tokens are accessible”.
+- [Part 02 · 45 Linear Attention and Recurrent State](../../02_PyTorch_Algorithms/45_Linear_Attention_and_Recurrent_State.ipynb): continue to learn “how to recur when the full history is not stored”.

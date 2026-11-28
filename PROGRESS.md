@@ -1,8 +1,8 @@
 # PROGRESS.md — English Translation Progress
 
 > **Last updated:** 2026-11-28  
-> **Overall:** 345 / 472 source files translated (73.1%)  
-> **Current focus:** M7 — Topic discussions — `07-0`…`07-06` are complete (78/78). Next: `07-07` (topic: llm_architecture_evolution, 16 files)
+> **Overall:** 361 / 472 source files translated (76.5%)  
+> **Current focus:** M7 — Topic discussions — `07-0`…`07-07` are complete (94/94). Next: `07-08` (topic: memory_performance_tuning, 1 file)
 
 This file is the single source of truth for translation status. Update it
 after every file and every batch. Do not delete completed rows.
@@ -29,12 +29,12 @@ after every file and every batch. Do not delete completed rows.
 | M4 | Part 03 — Triton Kernels | 26 | 26 | 0 | 0 | 0 | 100% |
 | M5 | Part 04 — CUDA and System Optimization | 25 | 25 | 0 | 0 | 0 | 100% |
 | M6 | Part 05 — Integrated Projects and Decisions | 13 | 13 | 0 | 0 | 0 | 100% |
-| M7 | Topic discussions | 180 | 78 | 0 | 0 | 102 | 43% |
+| M7 | Topic discussions | 180 | 94 | 0 | 0 | 86 | 52% |
 | M8 | Team study | 6 | 0 | 0 | 0 | 6 | 0% |
 | M9 | Docs-only pages | 14 | 0 | 0 | 0 | 14 | 0% |
 | M10 | Ancillary development and environment docs (optional) | 5 | 0 | 0 | 0 | 5 | 0% |
 | M11 | Regeneration and final QA | 0 | 0 | 0 | 0 | 0 | — |
-| **Total** | | **472** | **345** | **0** | **0** | **127** | **73.1%** |
+| **Total** | | **472** | **361** | **0** | **0** | **111** | **76.5%** |
 
 Update the counts as you go. A file counts as “Translated” only when it
 meets the definition of done in `AGENTS.md` §13. “Reviewed” means a second
@@ -42,11 +42,11 @@ agent checked it and confirmed the same criteria.
 
 ## Current focus
 
-**M4 — Part 03 — is complete (26/26).** **M5 — Part 04 — is complete (25/25).** **M6 — Part 05 — is complete (13/13).** **M7 — Topic discussions — `07-0`…`07-06` are complete (78/78).**
+**M4 — Part 03 — is complete (26/26).** **M5 — Part 04 — is complete (25/25).** **M6 — Part 05 — is complete (13/13).** **M7 — Topic discussions — `07-0`…`07-07` are complete (94/94).**
 
 Next focus:
 
-- Translate **M7 `07-07`** (topic: llm_architecture_evolution, 16 files), then continue through `07-08`…`07-15`.
+- Translate **M7 `07-08`** (topic: memory_performance_tuning, 1 file), then continue through `07-09`…`07-15`.
 - Part 05 sub-page `index.md` and notebook mirrors remain deferred to final QA (`SPEC.md` §6.2); only `intro.md` and the two summary pages are synced this phase.
 
 ### M0 dry-run notes
@@ -527,22 +527,22 @@ notes. Append `· reviewed`, `· blocked: reason`, or a short note as needed.
 
 #### 07-07 — Topic: llm_architecture_evolution (16 files, 17,158 CJK)
 
-- [ ] `topic_discussion/llm_architecture_evolution/01_transformer_decoder.md`
-- [ ] `topic_discussion/llm_architecture_evolution/02_tokenization_embedding.md`
-- [ ] `topic_discussion/llm_architecture_evolution/03_norm_evolution.md`
-- [ ] `topic_discussion/llm_architecture_evolution/04_attention_evolution.md`
-- [ ] `topic_discussion/llm_architecture_evolution/05_rope_position_encoding.md`
-- [ ] `topic_discussion/llm_architecture_evolution/06_block_residual_path.md`
-- [ ] `topic_discussion/llm_architecture_evolution/07_mlp_ffn_evolution.md`
-- [ ] `topic_discussion/llm_architecture_evolution/08_representative_models.md`
-- [ ] `topic_discussion/llm_architecture_evolution/09_moe_sparsity_evolution.md`
-- [ ] `topic_discussion/llm_architecture_evolution/10_linear_attention_ssm_and_hybrid.md`
-- [ ] `topic_discussion/llm_architecture_evolution/casebook.md`
-- [ ] `topic_discussion/llm_architecture_evolution/experiment_assets.md`
-- [ ] `topic_discussion/llm_architecture_evolution/glossary.md`
-- [ ] `topic_discussion/llm_architecture_evolution/intro.md`
-- [ ] `topic_discussion/llm_architecture_evolution/quickstart.md`
-- [ ] `topic_discussion/llm_architecture_evolution/walkthrough.md`
+- [x] `topic_discussion/llm_architecture_evolution/01_transformer_decoder.md`
+- [x] `topic_discussion/llm_architecture_evolution/02_tokenization_embedding.md`
+- [x] `topic_discussion/llm_architecture_evolution/03_norm_evolution.md`
+- [x] `topic_discussion/llm_architecture_evolution/04_attention_evolution.md`
+- [x] `topic_discussion/llm_architecture_evolution/05_rope_position_encoding.md`
+- [x] `topic_discussion/llm_architecture_evolution/06_block_residual_path.md`
+- [x] `topic_discussion/llm_architecture_evolution/07_mlp_ffn_evolution.md`
+- [x] `topic_discussion/llm_architecture_evolution/08_representative_models.md`
+- [x] `topic_discussion/llm_architecture_evolution/09_moe_sparsity_evolution.md`
+- [x] `topic_discussion/llm_architecture_evolution/10_linear_attention_ssm_and_hybrid.md`
+- [x] `topic_discussion/llm_architecture_evolution/casebook.md`
+- [x] `topic_discussion/llm_architecture_evolution/experiment_assets.md`
+- [x] `topic_discussion/llm_architecture_evolution/glossary.md`
+- [x] `topic_discussion/llm_architecture_evolution/intro.md`
+- [x] `topic_discussion/llm_architecture_evolution/quickstart.md`
+- [x] `topic_discussion/llm_architecture_evolution/walkthrough.md`
 
 #### 07-08 — Topic: memory_performance_tuning (1 files, 299 CJK)
 
@@ -734,6 +734,7 @@ notes. Append `· reviewed`, `· blocked: reason`, or a short note as needed.
 | 2026-11-28 | OpenCode | M7 `07-04` (topic: data_engineering, 12 prose pages) | 12 | Structure diff vs HEAD (heading levels, table shapes, link/image targets, `<a id>` sets, fences, `---`, line/blank counts, trailing newline), residue scan in sources and mirrors, local-link resolution, mirror check, chapter links, topic sync with `--prune` | 0 CJK in prose and mirrors; `glossary.md` keeps its Chinese term column (50 chars) as a bilingual mapping; H1s `00`–`06` keep their numeric prefixes, while casebook/assets/glossary/intro/walkthrough use natural English titles; all 12 mirrors regenerated with `sync_docs_navigation.py --topic data_engineering --prune`; the regenerated `casebook.md` mirror replaced the older Chinese-mirror drift; all table shapes, links, and line counts match baseline; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by four parallel subagents and independently re-validated |
 | 2026-11-28 | OpenCode | M7 `07-05` (topic: deployment_heterogeneous, 14 prose pages) | 14 | Structure diff vs HEAD (heading levels, table shapes, link/image targets, `<a id>` sets, fences, `---`, line/blank counts, trailing newline), residue scan in sources and mirrors, local-link resolution, mirror check, chapter links, topic sync with `--prune` | 0 CJK in prose and mirrors; `glossary.md` keeps its Chinese primary-term column (70 chars) as a bilingual mapping; H1s `01`–`08` keep numeric prefixes and drop the Chinese half, other pages use natural English titles; standardized the placement term as `device–edge–cloud placement` in the topic pages and the 07-0 overview, changing the 08 H1 to `Device–Edge–Cloud Placement and State Handoff`; all 14 mirrors regenerated with `sync_docs_navigation.py --topic deployment_heterogeneous --prune`, and the one-word 07-0 change was mirrored by re-running the navigation sync and reverting its out-of-scope topic mirrors; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by five parallel subagents and independently re-validated |
 | 2026-11-28 | OpenCode | M7 `07-06` (topic: inference_optimization, 17 prose pages) | 17 | Structure diff vs HEAD (heading levels, table shapes, link/image targets, `<a id>` sets, fences, `---`, line/blank counts, trailing newline), residual-CJK scan in sources and mirrors, math-token comparison, in-page/cross-file anchor resolution, mirror check, chapter links, topic sync with `--prune` | 0 CJK in prose and mirrors except the topic glossary's Chinese primary-term column (169 chars) and preserved Chinese anchors/link fragments (`环境角色`, `环境与实验入口`, `单卡机制验证顺序`, `机制实验注册表`, `项目出口`, `公共结果字段`, `外部服务准备`, `低精度执行分支`, `常见异常`); added two compatibility anchors (`#环境与实验入口`, `#低精度执行分支`) in `experiment_assets.md` so inbound links from `quickstart.md` and `mini_sglang_cache_scheduling.md` keep resolving; standardized `Part02·NN`/`Part05·NN` labels to `Part 01/02/05 · NN`; normalized “accepted prefix length” across `03`/`casebook` and “operating knee” in `experiment_assets`; all heading levels, table shapes, link/image targets, fences, and line counts match the baseline except the two intentional anchors (+4 lines); all 17 mirrors regenerated with `sync_docs_navigation.py --topic inference_optimization --prune`; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by six parallel subagents and independently re-validated; pre-existing missing benchmark JSON targets in `experiment_assets` and the `87_Model_Internal_Parallel_Benchmark.ipynb` target in `08` recorded, not fixed |
+| 2026-11-28 | OpenCode | M7 `07-07` (topic: llm_architecture_evolution, 16 prose pages) | 16 | Structure diff vs HEAD (heading levels, table shapes, link/image targets, `<a id>` sets, fences, line/blank counts, trailing newline), residual-CJK scan in sources and mirrors, math-token comparison, fence-body diff, link resolution, mirror check, chapter links, topic sync with `--prune` | 0 CJK in prose and mirrors except the topic glossary's Chinese primary-term column (155 chars); the only `<a id>` (`arch-cuda-mechanism-quickstart`) is byte-identical and its inbound link resolves; translated the `text` fence (installer stage plan) and the two Chinese comments in bash fences in `quickstart.md` while every command/flag/path stayed byte-identical, and all other fence bodies are unchanged; normalized `Part02·NN`/`Part01·NN`/`Part00·NN` labels to `Part 02 · NN`/`Part 01 · NN`/`Part 00 · NN`; aligned `10`'s shared H2 headings (`Learning Questions`, `Core Mechanism`, `Selection Conditions and Verification Evidence`, `Related Reading`) with chapters `01`–`09`; heading levels, table shapes, link/image targets, fences, and line counts match the baseline exactly; all 16 mirrors regenerated with `sync_docs_navigation.py --topic llm_architecture_evolution --prune`; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by six parallel subagents and independently re-validated; pre-existing link-label drift and absent result JSON paths recorded, not fixed |
 
 ## Roadblocks and quirks
 
@@ -1062,6 +1063,31 @@ Add new terms discovered during translation. Later, merge them into
 | 单项机制归因 | controlled mechanism comparison | `topic_discussion/inference_optimization/glossary` | Comparing one declared mechanism change with all other conditions fixed |
 | 组合方案比较 | configuration comparison | `topic_discussion/inference_optimization/glossary` | Comparing a declared set of configuration differences as a whole |
 | 启动与稳态 | startup / steady state | `topic_discussion/inference_optimization/glossary` | Preparation-inclusive runs versus repeated post-preparation runs |
+| 主干状态 | backbone state | `topic_discussion/llm_architecture_evolution/01`, `walkthrough` | The continuously updated hidden state carried along the residual stream |
+| 前置归一化 | Pre-Norm | `topic_discussion/llm_architecture_evolution/01`, `06` | Normalization applied before each sub-layer branch |
+| 残差主干 | residual stream / residual backbone | `topic_discussion/llm_architecture_evolution/06` | The summed state path that each sub-layer adds back into |
+| 稠密前馈网络 | dense FFN | `topic_discussion/llm_architecture_evolution/07`, `09` | Per-token FFN without sparse expert routing |
+| 门控线性单元 | gated linear unit | `topic_discussion/llm_architecture_evolution/07` | Gated activation family used by SwiGLU-style FFNs |
+| 滑动窗口注意力 | sliding-window attention | `topic_discussion/llm_architecture_evolution/05` | Attention restricted to a nearby window of positions |
+| 递推状态 | recurrent state | `topic_discussion/llm_architecture_evolution/10` | Fixed-shape state updated as new inputs arrive |
+| 状态空间模型 | state space model / SSM | `topic_discussion/llm_architecture_evolution/10` | Recurrent architecture driven by state transition and input injection |
+| 混合记忆架构 | hybrid memory architecture | `topic_discussion/llm_architecture_evolution/10` | Model combining explicit attention layers with recurrent layers |
+| 专家容量 | expert capacity | `topic_discussion/llm_architecture_evolution/09` | Maximum assignments one expert may accept per round |
+| 容量溢出 | capacity overflow | `topic_discussion/llm_architecture_evolution/09` | Assignments that exceed an expert's capacity and need dropping or rerouting |
+| 分发与合并 | dispatch / combine | `topic_discussion/llm_architecture_evolution/09` | Sending tokens to experts and merging their outputs |
+| 声明结构 | declared architecture | `topic_discussion/llm_architecture_evolution/08` | Structure stated by configuration or model card |
+| 实例化模块 | materialized module | `topic_discussion/llm_architecture_evolution/08` | Submodule actually created in the runtime model |
+| 运行路径 | runtime path | `topic_discussion/llm_architecture_evolution/08` | Execution path actually taken at run time |
+| 模型快照 | model snapshot | `topic_discussion/llm_architecture_evolution/experiment_assets` | Fixed model revision, weights, and configuration used as a comparison identity |
+| 模型版本 | model revision | `topic_discussion/llm_architecture_evolution/glossary` | Specific repository revision of a model |
+| 架构审计卡 | architecture audit card | `topic_discussion/llm_architecture_evolution/glossary` | Record of declared architecture, materialized modules, runtime path, cost, evidence, and decision |
+| 长度阶梯 | length ladder | `topic_discussion/llm_architecture_evolution/experiment_assets` | Fixed sequence-length tiers used for one comparison |
+| 吸收式代理 | absorbed proxy | `topic_discussion/llm_architecture_evolution/experiment_assets` | Simplified path that approximates MLA's absorbed computation |
+| 潜在状态重建 | latent-state reconstruction | `topic_discussion/llm_architecture_evolution/experiment_assets` | Rebuilding K/V from MLA's latent representation |
+| 逐层表示账本 | per-layer representation ledger | `topic_discussion/llm_architecture_evolution/experiment_assets` | Per-layer accounting of representation size and state growth |
+| 单因素归因 | single-factor attribution | `topic_discussion/llm_architecture_evolution/04`, `08` | Attributing a difference to one structural change with all else fixed |
+| 长度档 | length tier | `topic_discussion/llm_architecture_evolution/10` | One rung of the length ladder used in a comparison |
+| 层分布 | layer distribution | `topic_discussion/llm_architecture_evolution/10` | Which layers use attention versus recurrent state in a hybrid model |
 
 ## Content issues
 
@@ -1244,6 +1270,14 @@ Translate it faithfully anyway; do not fix it.
 | `topic_discussion/inference_optimization/experiment_assets.md` | The outbound `../quantization_compression/experiment_assets.md#机制实验注册表` link currently has no explicit `<a id>` in that untranslated page and resolves only through its Chinese heading slug | Target preserved; `07-15` will add the compatibility anchor when that page is translated |
 | `topic_discussion/inference_optimization/quickstart.md` | The `#常见异常` anchor has no inbound link anywhere in the repository | Preserved as written for compatibility |
 | `topic_discussion/inference_optimization/04_kv_cache_lifecycle_and_reuse.md` | The source glosses 块表 with the identical English term “block table” | Rendered once as “block table”; redundant gloss not repeated |
+| `topic_discussion/llm_architecture_evolution/08_representative_models.md`, `casebook.md`, `walkthrough.md` | Link labels drift from the target notebooks' English H1s: 08 is labelled “Configuration and Structure Audit” (H1 “Model Configuration Choices”), 61 “Model Architecture Exploration” (H1 “Model Architecture Audit”), 71 “MLA / KV Structure Benchmark” (H1 “MLA / KV Cache Architecture Benchmark”), 44 “Local and Sparse Attention” (H1 “Local, Sliding-Window, and Sparse Attention”) | Labels translated as written; targets unchanged |
+| `topic_discussion/llm_architecture_evolution/10_linear_attention_ssm_and_hybrid.md` | The related-reading label reads “线性注意力与递推状态”, while notebook 45's H1 elsewhere reads “线性 Attention 与递推状态” | Label translated as written; pre-existing wording drift |
+| `topic_discussion/llm_architecture_evolution/quickstart.md` | Quotes the installer success message as “environment installation and pre-check complete”, but `tools/install_environment_profile.py` prints the literal Chinese sentence “环境安装与预检完成……” | Quote translated as written; tool output is out of scope and was not changed |
+| `topic_discussion/llm_architecture_evolution/experiment_assets.md` | Two registered result paths are absent from the repository (`benchmarks/results/44_sparse_attention/gpu_sdpa_window_rtx5070ti_window_ladder_v2.json`, `benchmarks/results/45_linear_recurrent_state_rtx5070ti_recurrent_v2.json`); “Step1–4” leaves it ambiguous whether the range scopes only 00–08 or the whole list; the narrative says “the four experiments” while the execution-order table lists five stages (0 plus 1–4) | Paths and wording preserved; pre-existing ambiguities not fixed |
+| `topic_discussion/llm_architecture_evolution/04_attention_evolution.md` | The English half of the H1 (`Attention Representation Evolution`) omits the KV Cache named in the Chinese half; the source calls position and access mask “two other classes of choice” without enumerating the first classes | H1 English half kept per §9.3; elliptical phrase translated literally |
+| `topic_discussion/llm_architecture_evolution/08_representative_models.md` | Refers to “LLaMA-style” and “a given Qwen snapshot” without pinning concrete revisions, while the surrounding text requires a fixed revision | Translated as written; revisions not invented |
+| `topic_discussion/llm_architecture_evolution/10_linear_attention_ssm_and_hybrid.md` | Two comparison tables sit back to back with no lead-in prose before the second | Structure preserved |
+| `topic_discussion/llm_architecture_evolution/*.md` | Embedded SVGs (`overview_map`, `block_overview`, `attention_representation_map`, `deepseek_attention`, `moe_sparsity`, `representative_models_matrix`, etc.) keep Chinese diagram labels | Alt text translated; diagram text out of scope for this phase |
 
 ## How to update this file
 

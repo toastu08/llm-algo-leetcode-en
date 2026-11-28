@@ -1,53 +1,53 @@
-# 架构演进问题链：从 Transformer 块到模型审计
+# Architecture Evolution Question Chain: From Transformer Blocks to Model Audit
 
-这条问题链把“我看不懂一个新模型改了什么”拆成可连续回答的六个问题。每一段都产出下一段需要的结构证据，而不是按模型名称罗列特性。
+This question chain breaks "I cannot tell what a new model changed" into six questions that can be answered in sequence. Each stage produces the structural evidence the next stage needs, instead of listing features by model name.
 
-![架构专题总览：从输入、Transformer 块到注意力、MoE 和结构审计](../../docs/public/topic_discussion/llm_architecture_evolution/overview_map.svg)
+![Architecture topic overview: from input and Transformer blocks to attention, MoE, and structural audit](../../docs/public/topic_discussion/llm_architecture_evolution/overview_map.svg)
 
-## 如何使用这组图
+## How to use this set of diagrams
 
-先用总览图定位问题所在的结构层，再沿下面的问题链阅读；图中的箭头表示阅读与审计依赖，不代表某个结构一定优于另一个结构。
+First use the overview map to locate the structural layer where the problem lies, then read along the question chain below; the arrows in the diagrams indicate reading and audit dependencies, not that one structure is necessarily better than another.
 
-## 第一段：输入如何成为可计算状态？
+## Stage 1: How does the input become a computable state?
 
-先确认词元、嵌入、位置和隐藏维度：输入张量的形状是什么，位置信息在哪里进入，输出头是否与输入嵌入共享权重。对应 [01 仅解码器主干](./01_transformer_decoder.md) 与 [02 分词和输入表示](./02_tokenization_embedding.md)。
+First confirm the tokens, embeddings, positions, and hidden dimension: what the shape of the input tensor is, where position information enters, and whether the output head shares weights with the input embedding. The corresponding pages are [01 Decoder-Only Backbone](./01_transformer_decoder.md) and [02 Tokenization and Input Representation](./02_tokenization_embedding.md).
 
-**产出：** 一条“词元编号 → 隐状态 → 输出分数”的形状与参数归属记录。
+**Output:** a record of the shapes and parameter ownership for "token ID → hidden state → output scores".
 
-## 第二段：一个 Transformer 块如何保留并更新主干状态？
+## Stage 2: How does a Transformer block retain and update the backbone state?
 
-再沿残差路径检查前置归一化、后置归一化、注意力分支与 MLP 分支的顺序，并确认每个子层读写哪份隐状态。对应 [06 Transformer 块与残差主干](./06_block_residual_path.md) 与 [Part 02 · 05 LLaMA3 Block](../../02_PyTorch_Algorithms/05_LLaMA3_Block_Tutorial.ipynb)。
+Then follow the residual path to check the order of pre-normalization, post-normalization, the attention branch, and the MLP branch, and confirm which hidden state each sublayer reads and writes. The corresponding pages are [06 Transformer Block and Residual Backbone](./06_block_residual_path.md) and [Part 02 · 05 LLaMA3 Block](../../02_PyTorch_Algorithms/05_LLaMA3_Block_Tutorial.ipynb).
 
-![解码器块：归一化、注意力、MLP 与残差的主干关系](../../docs/public/topic_discussion/llm_architecture_evolution/block_overview.svg)
+![Decoder block: backbone relationships among normalization, attention, MLP, and residual](../../docs/public/topic_discussion/llm_architecture_evolution/block_overview.svg)
 
-**产出：** 一个 Transformer 块的数据流图，以及每次残差相加前后的张量契约。
+**Output:** a dataflow diagram of one Transformer block, plus the tensor contract before and after each residual addition.
 
-## 第三段：KV 如何表示，历史词元又如何被访问？
+## Stage 3: How is KV represented, and how are historical tokens accessed?
 
-先把两个问题拆开：MHA、MQA、GQA 与 MLA 改变的是 Q/K/V 注意力头或 KV 的保存表示；RoPE、窗口、局部和稀疏注意力改变的是位置关系与哪些历史词元可见。依次阅读 [04 注意力表示](./04_attention_evolution.md)、[ARCH-MLA](../../02_PyTorch_Algorithms/ARCH-MLA_Multihead_Latent_Attention.ipynb)、[05 RoPE 与位置编码](./05_rope_position_encoding.md)、[Part 02 · 44](../../02_PyTorch_Algorithms/44_Local_Sliding_and_Sparse_Attention.ipynb)。
+First separate the two questions: MHA, MQA, GQA, and MLA change the Q/K/V attention heads or the stored representation of the KV; RoPE, windows, local attention, and sparse attention change the positional relationships and which historical tokens are visible. Read in order [04 Attention Representation](./04_attention_evolution.md), [ARCH-MLA](../../02_PyTorch_Algorithms/ARCH-MLA_Multihead_Latent_Attention.ipynb), [05 RoPE and Position Encoding](./05_rope_position_encoding.md), [Part 02 · 44](../../02_PyTorch_Algorithms/44_Local_Sliding_and_Sparse_Attention.ipynb).
 
-![注意力表示：注意力头、KV 表示与访问范围的结构关系](../../docs/public/topic_discussion/llm_architecture_evolution/deepseek_attention.svg)
+![Attention representation: structural relationships among attention heads, KV representation, and access range](../../docs/public/topic_discussion/llm_architecture_evolution/deepseek_attention.svg)
 
-**产出：** 一份分开的对照：MHA / GQA / MLA 的 KV 表示账本，以及全局 / 局部 / 稀疏访问范围的连接数与信息可达性。
+**Output:** a two-part comparison: the KV representation ledger for MHA / GQA / MLA, plus the connection count and information reachability of global / local / sparse access ranges.
 
-## 第四段：表示怎样被稳定地扩展？
+## Stage 4: How are representations extended stably?
 
-归一化决定尺度与残差的稳定条件；FFN / SwiGLU 决定逐词元的通道变换。把它们放回同一个 Transformer 块，才能解释模型为何使用 RMSNorm、SwiGLU 或特定中间维度。对应 [03 归一化演进](./03_norm_evolution.md) 与 [07 MLP / FFN 演进](./07_mlp_ffn_evolution.md)。
+Normalization determines the scale and the stability conditions of the residual; FFN / SwiGLU determines the per-token channel transformation. Only by putting them back into the same Transformer block can you explain why a model uses RMSNorm, SwiGLU, or a particular intermediate dimension. The corresponding pages are [03 Normalization Evolution](./03_norm_evolution.md) and [07 MLP / FFN Evolution](./07_mlp_ffn_evolution.md).
 
-**产出：** Norm 位置、激活类型、FFN 宽度及其参数 / 计算代价记录。
+**Output:** a record of the Norm placement, activation type, FFN width, and their parameter / compute cost.
 
-## 第五段：容量扩展与记忆替换各自解决什么问题？
+## Stage 5: What problems do capacity expansion and memory replacement each solve?
 
-当稠密 FFN 的总参数继续增长，MoE 用路由器、Top-k 与专家容量控制每个词元的激活路径；这是容量与词元分发问题。当完整 KV 历史成为长序列负担，线性注意力或 SSM 改用递推状态；这是记忆接口问题。对应 [09 MoE 与稀疏化](./09_moe_sparsity_evolution.md)、[10 线性注意力、SSM 与混合记忆](./10_linear_attention_ssm_and_hybrid.md)、[Part 02 · 45](../../02_PyTorch_Algorithms/45_Linear_Attention_and_Recurrent_State.ipynb)、[ARCH-HYBRID-MEMORY](../../02_PyTorch_Algorithms/ARCH-HYBRID-MEMORY_Attention_SSM_Hybrid.ipynb) 与 [77 长序列记忆架构基准](../../02_PyTorch_Algorithms/77_Long_Sequence_Memory_Architecture_Benchmark.ipynb)。
+As the total parameter count of the dense FFN keeps growing, MoE uses a router, Top-k, and expert capacity to control the activation path of each token; this is a capacity and token-dispatch problem. As the full KV history becomes a burden for long sequences, linear attention or an SSM switches to a recurrent state; this is a memory-interface problem. The corresponding pages are [09 MoE and Sparsity](./09_moe_sparsity_evolution.md), [10 Linear Attention, SSM, and Hybrid Memory](./10_linear_attention_ssm_and_hybrid.md), [Part 02 · 45](../../02_PyTorch_Algorithms/45_Linear_Attention_and_Recurrent_State.ipynb), [ARCH-HYBRID-MEMORY](../../02_PyTorch_Algorithms/ARCH-HYBRID-MEMORY_Attention_SSM_Hybrid.ipynb), and [77 Long-Sequence Memory Architecture Benchmark](../../02_PyTorch_Algorithms/77_Long_Sequence_Memory_Architecture_Benchmark.ipynb).
 
-![MoE 稀疏化：路由器、专家与词元路径](../../docs/public/topic_discussion/llm_architecture_evolution/moe_sparsity.svg)
+![MoE sparsity: router, experts, and token path](../../docs/public/topic_discussion/llm_architecture_evolution/moe_sparsity.svg)
 
-**产出：** 两张可比较的账本：稠密 FFN / MoE 的容量、溢出与通信取舍；显式 KV / 递推状态的长度、质量与成本取舍。
+**Output:** two comparable ledgers: the capacity, overflow, and communication trade-offs of the dense FFN / MoE, and the length, quality, and cost trade-offs of explicit KV / recurrent state.
 
-## 第六段：如何把结构描述变成可复查的判断？
+## Stage 6: How do you turn a structural description into a reviewable judgment?
 
-最后不要只说“模型使用了某结构”。用模型配置、论文或源码确认它替换了哪个组件，再记录这项替换影响的质量指标、资源成本和证据等级。进入 [08 代表模型与结构审计](./08_representative_models.md)、[架构问题排查手册](./casebook.md) 与 [Part 02 · 61](../../02_PyTorch_Algorithms/61_Model_Architecture_Exploration.ipynb)。
+Finally, do not just say "the model uses a certain structure". Use the model configuration, paper, or source code to confirm which component it replaced, then record the quality metrics, resource cost, and evidence level that this replacement affects. Continue with [08 Representative Models and Structural Audit](./08_representative_models.md), the [Architecture Troubleshooting Handbook](./casebook.md), and [Part 02 · 61](../../02_PyTorch_Algorithms/61_Model_Architecture_Exploration.ipynb).
 
-![代表模型矩阵：将组件替换写成可比较的结构字段](../../docs/public/topic_discussion/llm_architecture_evolution/representative_models_matrix.svg)
+![Representative model matrix: writing component replacements as comparable structural fields](../../docs/public/topic_discussion/llm_architecture_evolution/representative_models_matrix.svg)
 
-**产出：** 一份模型结构审计卡：`基线组件 → 实际替换 → 预期收益 → 代价 → 已验证证据 → 待验证问题`。
+**Output:** a model architecture audit card: `baseline component → actual replacement → expected gain → cost → verified evidence → open question`.

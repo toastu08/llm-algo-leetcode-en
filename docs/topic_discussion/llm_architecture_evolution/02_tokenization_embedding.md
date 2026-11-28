@@ -1,43 +1,43 @@
-# 02 分词与输入表示（Tokenization and Embedding）
+# 02 Tokenization and Embedding
 
-## 学习问题
+## Learning Questions
 
-同一段文字为什么在两个模型中占用不同的上下文长度？分词器（tokenizer）先按规则把文字切成词元并赋予编号，模型再查嵌入表得到向量。切分、编号和查表必须配套，否则相同文字会变成不同的输入或错误的特征。
+Why does the same piece of text occupy different context lengths in two models? A tokenizer first splits text into tokens according to fixed rules and assigns them IDs, and the model then looks up an embedding table to obtain vectors. Splitting, numbering, and table lookup must form a matched set; otherwise, the same text becomes different inputs or incorrect features.
 
-## 核心机制
+## Core Mechanism
 
-### 词表覆盖与序列长度如何平衡
+### How vocabulary coverage and sequence length balance
 
-整词切分往往需要很大的词表，未收录的词还需额外处理；字符或字节切分使用更小单元，通常产生更长序列。子词（Subword）用可组合的片段折中词表规模和序列长度，具体片段由训练语料与切分规则决定。
+Whole-word splitting often requires a very large vocabulary, and words not in the vocabulary still need extra handling; character or byte splitting uses smaller units and usually produces longer sequences. Subword tokenization strikes a compromise between vocabulary size and sequence length using composable fragments, and the specific fragments are determined by the training corpus and the splitting rules.
 
-| 表示粒度 | 优势 | 主要代价 |
+| Representation granularity | Advantage | Main cost |
 |:---|:---|:---|
-| 词级 | 序列较短、语义单位直观 | 词表膨胀，稀有词与多语言覆盖差 |
-| 子词（Subword） | 词表与长度较均衡，工程成熟 | 切分仍依赖训练语料与规则 |
-| 字符 / 字节 | 细粒度表达；字节编码可覆盖任意字节序列 | 字符表仍需覆盖输入，细粒度序列通常更长 |
+| Word level | Shorter sequences and intuitive semantic units | Vocabulary bloat and poor coverage of rare words and multiple languages |
+| Subword | A better balance between vocabulary and length; mature engineering practice | Splitting still depends on the training corpus and rules |
+| Character / byte | Fine-grained representation; byte encoding can cover any byte sequence | The character table still needs to cover the input, and fine-grained sequences are usually longer |
 
-![文本到模型状态：切分、编号、查表与 Transformer 块输入](../../public/topic_discussion/llm_architecture_evolution/token_embedding_flow.svg)
+![From text to model state: splitting, numbering, table lookup, and Transformer block input](../../public/topic_discussion/llm_architecture_evolution/token_embedding_flow.svg)
 
-### 词元编号如何进入模型
+### How token IDs enter the model
 
-设词表大小为 $V$、隐藏维度为 $d$，嵌入表形状为 $V\times d$；编号为 $j$ 的词元读取第 $j$ 行。两个词元编号 3、7 因而变成两个 $d$ 维向量，批量输入再组织成“批量、序列位置、特征”的张量。配置中的 `vocab_size` 和 `hidden_size` 分别对应 $V$、$d$。输入嵌入与输出词表头还可能共享权重，位置机制则继续让顺序参与模型计算。
+Let the vocabulary size be $V$ and the hidden dimension be $d$; the embedding table has shape $V\times d$, and a token with ID $j$ reads row $j$. Token IDs 3 and 7 thus become two $d$-dimensional vectors, and a batch input is then organized into a "batch, sequence position, feature" tensor. The `vocab_size` and `hidden_size` configuration entries correspond to $V$ and $d$, respectively. The input embedding and the output vocabulary head may also share weights, while the position mechanism continues to let order participate in model computation.
 
-序列起始、结束和填充常分别使用 BOS、EOS、PAD 等特殊词元；聊天模板还规定角色标记与消息如何拼接。这些编号、截断方向、填充规则与嵌入行数共同构成输入契约。任一项改变，都可能让相同文本对应不同的预测目标、停止条件或计算长度。
+Sequence start, end, and padding often use special tokens such as BOS, EOS, and PAD, respectively; the chat template also specifies role markers and how messages are concatenated. These IDs, the truncation direction, the padding rules, and the number of embedding rows together form the input contract. Changing any one of them can make the same text correspond to different prediction targets, stopping conditions, or computation lengths.
 
-| 契约对象 | 必须固定的事实 | 漂移后的直接影响 |
+| Contract object | Fact that must be fixed | Direct impact after drift |
 |:---|:---|:---|
-| 分词器资产 | 词表、合并规则、规范化规则与版本 | 词元序列和长度改变 |
-| 特殊词元 | BOS、EOS、PAD 与对话边界编号 | 停止条件、填充掩码或监督边界错误 |
-| 聊天模板 | 角色标记与消息拼接规则 | 训练格式与推理输入不一致 |
-| 嵌入 / 输出头 | `vocab_size × hidden_size` 与权重共享关系 | 加载失败、未训练词元或输出空间错位 |
+| Tokenizer asset | Vocabulary, merge rules, normalization rules, and version | Token sequences and lengths change |
+| Special token | BOS, EOS, PAD, and dialogue boundary IDs | Incorrect stopping conditions, padding masks, or supervision boundaries |
+| Chat template | Role markers and message concatenation rules | Training format and inference input become inconsistent |
+| Embedding / output head | `vocab_size × hidden_size` and the weight-sharing relationship | Load failure, untrained tokens, or a misaligned output space |
 
-## 选择条件与验证证据
+## Selection Conditions and Verification Evidence
 
-比较模型时必须同时记录分词器版本、模板、词元数和上下文截断策略。相同文本在不同分词器下可能产生不同长度，进而改变训练词元预算、KV Cache 容量、预填充延迟与计费结果；不能用字符数替代词元数比较上下文成本。
+When comparing models, you must record the tokenizer version, template, token count, and context truncation strategy together. The same text may produce different lengths under different tokenizers, which in turn changes the training token budget, KV Cache capacity, prefill latency, and billing results; character counts cannot replace token counts when comparing context cost.
 
-需要回补注意力输入时阅读 [Part 00 · 16](../../00_Prerequisites/16_Attention_Mechanism_Intro.md)；输入契约在 [Part 02 · 00](../../02_PyTorch_Algorithms/00_PyTorch_Warmup.md)验证，并在 [Part 02 · 05](../../02_PyTorch_Algorithms/05_LLaMA3_Block_Tutorial.md)接入完整 Transformer 块。
+To revisit the attention input, read [Part 00 · 16](../../00_Prerequisites/16_Attention_Mechanism_Intro.md); the input contract is verified in [Part 02 · 00](../../02_PyTorch_Algorithms/00_PyTorch_Warmup.md) and connected to the complete Transformer block in [Part 02 · 05](../../02_PyTorch_Algorithms/05_LLaMA3_Block_Tutorial.md).
 
-## 相关阅读
+## Related Reading
 
 - [Neural Machine Translation of Rare Words with Subword Units](https://arxiv.org/abs/1508.07909)
 - [SentencePiece](https://arxiv.org/abs/1808.06226)

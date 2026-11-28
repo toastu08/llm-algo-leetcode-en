@@ -1,30 +1,30 @@
-# 大模型架构演进实验 Quickstart
+# LLM Architecture Evolution Experiment Quickstart
 
-首次运行按本页创建环境，重新进入环境或安装中断时使用对应恢复命令。模型、工作负载、结果路径、实际环境和硬件快照见[实验资产表](./experiment_assets.md)及结果 JSON；Profile 与隔离关系见[环境资产索引](../../docs/gpu_environment_assets.md)。以下命令均在仓库根目录执行。
+Create the environment according to this page on the first run; when re-entering the environment or when an installation is interrupted, use the corresponding recovery command. For models, workloads, result paths, actual environments, and hardware snapshots, see the [experiment asset table](./experiment_assets.md) and the result JSON; for Profiles and isolation relationships, see the [environment asset index](../../docs/gpu_environment_assets.md). All commands below are run from the repository root.
 
 <a id="arch-cuda-mechanism-quickstart"></a>
 
-## ARCH-CUDA-MECHANISM：单卡架构机制环境
+## ARCH-CUDA-MECHANISM: single-GPU architecture mechanism environment
 
-44、45、ARCH-MLA 与 ARCH-HYBRID-MEMORY 的机制 GPU 实验使用这一环境。需要真实模型快照、推理服务后端或多卡 MoE 时，切换到对应的环境配置（Profile）。
+The mechanism GPU experiments for 44, 45, ARCH-MLA, and ARCH-HYBRID-MEMORY use this environment. When a real model snapshot, an inference serving backend, or multi-GPU MoE is required, switch to the corresponding environment configuration (Profile).
 
-### 安装阶段
+### Installation stages
 
-安装器按环境配置中登记的顺序完成以下阶段：
+The installer completes the following stages in the order registered in the environment configuration:
 
 ```text
-创建 Conda 环境并启用路径隔离
-→ requirements/torch-cu128.txt：PyTorch 与 CUDA 12.8 运行时
-→ requirements/architecture.txt：Transformers、数据工具与专题依赖
-  └─ requirements/base.txt：JupyterLab、ipykernel 与通用 Notebook 依赖
-→ 注册仓库 tools 运行时
-→ pip check 与 ARCH-CUDA-MECHANISM 预检
-→ 注册同名 Jupyter 内核
+Create the Conda environment and enable path isolation
+→ requirements/torch-cu128.txt: PyTorch and the CUDA 12.8 runtime
+→ requirements/architecture.txt: Transformers, data tools, and topic dependencies
+  └─ requirements/base.txt: JupyterLab, ipykernel, and general Notebook dependencies
+→ Register the repository tools runtime
+→ pip check and ARCH-CUDA-MECHANISM pre-check
+→ Register a Jupyter kernel with the same name
 ```
 
-日志停在某个 `pip install -r` 时仍处于依赖安装阶段；出现覆盖 `PYTHONPATH` 的警告表示安装器正在清除系统或 ROS 路径污染，不是安装失败。只有看到“环境安装与预检完成”，才表示以上阶段全部结束。
+When the log stops at some `pip install -r`, it is still in the dependency installation stage; a warning about overriding `PYTHONPATH` means the installer is clearing system or ROS path pollution, not an installation failure. Only when “environment installation and pre-check complete” appears do all the stages above finish.
 
-### 一键创建（推荐）
+### One-click creation (recommended)
 
 ```bash
 python tools/install_environment_profile.py \
@@ -35,21 +35,21 @@ conda activate llm_arch_cu128
 python -m jupyter lab
 ```
 
-安装器会创建隔离环境、安装环境配置登记的依赖、注册仓库运行时、执行 `pip check` 和环境预检，并注册同名 Jupyter 内核。先检查计划时添加 `--dry-run`；依赖已经混装时创建新环境，不在旧环境逐包覆盖。
+The installer creates the isolated environment, installs the dependencies registered in the environment configuration, registers the repository runtime, runs `pip check` and the environment pre-check, and registers a Jupyter kernel with the same name. Add `--dry-run` to check the plan first; when dependencies have already been mixed, create a new environment rather than overwriting packages one by one in the old environment.
 
-### 中断后续装
+### Resuming after an interruption
 
-若环境已经创建，但在 PyTorch 或专题依赖安装期间被中断，先激活同一环境并从中断阶段续装，再让安装器完成注册、预检和 Jupyter 内核安装：
+If the environment has already been created but the installation was interrupted during PyTorch or topic dependency installation, first activate the same environment and resume from the interrupted stage, then let the installer complete registration, the pre-check, and Jupyter kernel installation:
 
 ```bash
 conda activate llm_arch_cu128
 
-# 在 torch-cu128.txt 阶段中断时先执行这一行；已经完成可跳过。
+# Run this line first if interrupted during the torch-cu128.txt stage; skip it if already complete.
 python -m pip install -r requirements/torch-cu128.txt \
   --timeout 120 \
   --retries 8
 
-# 在 architecture.txt 阶段中断时执行；它同时安装 base.txt 中的 Jupyter 依赖。
+# Run this if interrupted during the architecture.txt stage; it also installs the Jupyter dependencies in base.txt.
 python -m pip install -r requirements/architecture.txt \
   --timeout 120 \
   --retries 8
@@ -60,9 +60,9 @@ python tools/install_environment_profile.py \
   --reuse
 ```
 
-只有确认 `llm_arch_cu128` 原本就是这一环境配置时才使用 `--reuse`。若 `pip check` 出现无法解释的跨栈冲突，改用新环境名重新创建，不在旧环境逐包覆盖。
+Use `--reuse` only when `llm_arch_cu128` is confirmed to belong to this environment configuration. If `pip check` reports an unexplained cross-stack conflict, recreate with a new environment name instead of overwriting packages one by one in the old environment.
 
-### 手动创建
+### Manual creation
 
 ```bash
 conda create -n llm_arch_cu128 python=3.12 -y
@@ -86,9 +86,9 @@ python -m ipykernel install --user \
 python -m jupyter lab
 ```
 
-只有 `pip check` 无冲突、环境预检返回 `status=ok`，且 Notebook 的 `sys.executable` 指向该环境，才能把页面的 `RUN_MODE` 从 `dry_run` 改为 `real_gpu`。
+Only when `pip check` reports no conflicts, the environment pre-check returns `status=ok`, and the Notebook's `sys.executable` points to this environment can the page's `RUN_MODE` be changed from `dry_run` to `real_gpu`.
 
-完成后在 Notebook 中选择 `Python (llm_arch_cu128)`，并执行以下最小核对：
+After completion, select `Python (llm_arch_cu128)` in the Notebook and run the following minimal check:
 
 ```python
 import sys
@@ -98,7 +98,7 @@ print(sys.executable)
 print(torch.__version__, torch.version.cuda, torch.cuda.is_available())
 ```
 
-### 后续复测
+### Subsequent re-testing
 
 ```bash
 conda activate llm_arch_cu128
@@ -107,17 +107,17 @@ python tools/environment_preflight.py --profile ARCH-CUDA-MECHANISM
 python -m jupyter lab
 ```
 
-## 项目与推理服务环境
+## Project and inference serving environments
 
-60、71、77、78、61 复用机制页的结构身份，但项目必须重新固定模型快照、分词器、输入、长度阶梯和执行栈。需要 vLLM、SGLang、专用稀疏计算内核或多卡 MoE 时使用独立环境配置；不要向 `ARCH-CUDA-MECHANISM` 追加项目后端依赖。
+60, 71, 77, 78, and 61 reuse the structural identity of the mechanism pages, but projects must re-fix the model snapshot, tokenizer, inputs, length ladder, and execution stack. When vLLM, SGLang, dedicated sparse compute kernels, or multi-GPU MoE are required, use a separate environment configuration; do not append project backend dependencies to `ARCH-CUDA-MECHANISM`.
 
-## 常见异常入口
+## Common issue entry points
 
-| 现象 | 处理方式 |
+| Symptom | Action |
 |:---|:---|
-| Notebook 无法导入 `tools` | 在仓库根目录运行 `python tools/register_notebook_runtime.py`，重启 Jupyter 内核 |
-| `pip check` 报跨环境冲突 | 停止实验，按本页环境配置创建新环境 |
-| CUDA 或 PyTorch 预检失败 | 保持 `RUN_MODE=dry_run`，检查驱动与 cu128 构建兼容性 |
-| 模型或数据下载失败 | 检查代理传输依赖和缓存目录，不在 Notebook 记录凭据 |
-| 稀疏、MLA 或 SSM 路径不受支持 | 记录能力检查失败，不在回退后继续声明目标机制已执行 |
-| 结果只有环境信息 | 该结果仍是预检，不是机制基准测试 |
+| The Notebook cannot import `tools` | Run `python tools/register_notebook_runtime.py` from the repository root and restart the Jupyter kernel |
+| `pip check` reports a cross-environment conflict | Stop the experiment and create a new environment according to the environment configuration on this page |
+| The CUDA or PyTorch pre-check fails | Keep `RUN_MODE=dry_run` and check driver compatibility with the cu128 build |
+| The model or data download fails | Check the proxy transfer dependency and cache directory; do not record credentials in the Notebook |
+| The sparse, MLA, or SSM path is not supported | Record the capability check failure; do not continue to claim the target mechanism has executed after a fallback |
+| The result contains only environment information | The result is still a pre-check, not a mechanism benchmark |

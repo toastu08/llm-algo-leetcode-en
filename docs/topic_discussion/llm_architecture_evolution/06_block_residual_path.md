@@ -1,20 +1,20 @@
-# 06 Transformer 块与残差主干（Block and Residual Stream）
+# 06 Block and Residual Stream
 
-## 学习问题
+## Learning Questions
 
-一个块的输入输出形状相同，为什么堆叠很多层后数值仍可能变得不稳定？残差连接把注意力与前馈网络的输出加到已有隐状态上；每次相加的增量、归一化位置与层数共同影响状态和梯度的传播。
+The input and output of a block have the same shape, so why can the values still become unstable after many layers are stacked? The residual connection adds the outputs of attention and the feed-forward network to the existing hidden state; the increment of each addition, the normalization placement, and the number of layers jointly affect how state and gradients propagate.
 
-## 核心机制
+## Core Mechanism
 
-### 子层怎样修改已有隐状态
+### How a sub-layer modifies the existing hidden state
 
-如果每个子层都直接覆盖隐状态，深层模型难以保留已有信息，也更容易出现梯度衰减或放大。残差流让子层学习增量更新，前置归一化则在分支读取主干前控制尺度。
+If every sub-layer overwrote the hidden state directly, a deep model would find it hard to preserve existing information and would be more prone to gradient attenuation or amplification. The residual stream lets sub-layers learn incremental updates, while Pre-Norm controls the scale before the branch reads the main stream.
 
-![单个 Pre-Norm 块先完成注意力残差相加，再计算前馈增量并完成第二次相加](../../public/topic_discussion/llm_architecture_evolution/block_residual_stability.svg)
+![A single Pre-Norm block first completes the attention residual addition, then computes the feed-forward increment and completes the second addition](../../public/topic_discussion/llm_architecture_evolution/block_residual_stability.svg)
 
-### 一个前置归一化块包含两次残差更新
+### A Pre-Norm block contains two residual updates
 
-设进入第 $l$ 个块的隐状态为 $h_l$，$l$ 是块编号，$\mathrm{Norm}$ 表示该分支前的归一化，$\mathrm{Attn}$ 和 $\mathrm{MLP}$ 分别表示注意力与逐词元前馈。先得到注意力增量 $a_l$，再用已经更新的状态计算前馈增量 $m_l$：
+Let the hidden state entering block $l$ be $h_l$, where $l$ is the block index, $\mathrm{Norm}$ denotes the normalization before that branch, and $\mathrm{Attn}$ and $\mathrm{MLP}$ denote attention and the per-token feed-forward, respectively. First obtain the attention increment $a_l$, then compute the feed-forward increment $m_l$ from the already updated state:
 
 $$
 a_l=\mathrm{Attn}(\mathrm{Norm}(h_l)),\qquad
@@ -22,23 +22,23 @@ m_l=\mathrm{MLP}(\mathrm{Norm}(h_l+a_l)),\qquad
 h_{l+1}=h_l+a_l+m_l.
 $$
 
-第二个分支读取的是 $h_l+a_l$，不是原始 $h_l$。三者形状能够相加，只说明接口匹配；增量相对主干的大小还会随深度变化。表中的范数衡量张量整体大小，均方根（RMS）衡量元素平方均值的平方根，用于比较各层的数值尺度。
+The second branch reads $h_l+a_l$, not the original $h_l$. That the three shapes can be added only shows that the interfaces match; the size of the increment relative to the main stream also changes with depth. The norm in the table measures the overall size of a tensor, and the root mean square (RMS) measures the square root of the mean of squared elements, used to compare the numerical scale of each layer.
 
-残差缩放、分支初始化和额外归一化都在控制增量写入速度。比较块变体时应固定深度、隐藏维度、参数预算和训练批次，再观察稳定性；只跑单个块无法暴露深度累积问题。
+Residual scaling, branch initialization, and extra normalization all control how fast the increment is written. When comparing block variants, fix the depth, hidden dimension, parameter budget, and training batch, then observe stability; running a single block cannot expose depth-accumulation problems.
 
-| 阶段 | 主干状态变化 | 应观察的量 | 关键约束 |
+| Stage | Change of the main-stream state | Quantity to observe | Key constraint |
 |:---|:---|:---|:---|
-| 注意力更新 | `h ← h + a` | `‖a‖ / ‖h‖`、注意力输出范围 | 上下文访问、位置机制、注意力表示 |
-| MLP 更新 | `h ← h + m` | `‖m‖ / ‖h+a‖`、门控激活范围 | 通道扩张、门控激活、稠密 FFN 或 MoE |
-| 多层堆叠 | 重复两次增量更新 | 层间激活 RMS、梯度范数、非有限值 | 残差缩放、深度、初始化和数值精度 |
+| Attention update | `h ← h + a` | `‖a‖ / ‖h‖`, attention output range | Context access, position mechanism, attention representation |
+| MLP update | `h ← h + m` | `‖m‖ / ‖h+a‖`, gated activation range | Channel expansion, gated activation, dense FFN or MoE |
+| Multi-layer stacking | Repeat the two incremental updates | Inter-layer activation RMS, gradient norm, non-finite values | Residual scaling, depth, initialization, and numerical precision |
 
-## 选择条件与验证证据
+## Selection Conditions and Verification Evidence
 
-Transformer 块变体要同时检查结构合法性、参数量/FLOPs、激活与梯度尺度、训练稳定性和目标任务质量。残差缩放或额外归一化只有在相同训练口径下，才能形成较强的稳定性证据。
+A Transformer block variant must be checked simultaneously for structural validity, parameter count/FLOPs, activation and gradient scale, training stability, and target-task quality. Residual scaling or extra normalization forms strong stability evidence only under the same training protocol.
 
-组件到 Transformer 块的映射见 [Part 00 · 13](../../00_Prerequisites/13_Transformer_Block_Dataflow_and_Residual_Stream.md)，两次残差更新和配置审计分别进入 [Part 02 · 05](../../02_PyTorch_Algorithms/05_LLaMA3_Block_Tutorial.md)与 [Part 02 · 08](../../02_PyTorch_Algorithms/08_Architecture_Tricks.md)；多层稳定性证据由 [Part 02 · 60](../../02_PyTorch_Algorithms/60_Decoder_Block_Stability_Benchmark.md)承接。
+For the mapping from components to a Transformer block, see [Part 00 · 13](../../00_Prerequisites/13_Transformer_Block_Dataflow_and_Residual_Stream.md); the two residual updates and the configuration audit are covered in [Part 02 · 05](../../02_PyTorch_Algorithms/05_LLaMA3_Block_Tutorial.md) and [Part 02 · 08](../../02_PyTorch_Algorithms/08_Architecture_Tricks.md), respectively; multi-layer stability evidence is taken up by [Part 02 · 60](../../02_PyTorch_Algorithms/60_Decoder_Block_Stability_Benchmark.md).
 
-## 相关阅读
+## Related Reading
 
 - [On Layer Normalization in the Transformer Architecture](https://arxiv.org/abs/2002.04745)
 - [DeepNet](https://arxiv.org/abs/2203.00555)

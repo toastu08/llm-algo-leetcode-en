@@ -1,39 +1,39 @@
-# 05 RoPE 与长上下文位置机制（RoPE and Long-Context Positioning）
+# 05 RoPE and Long-Context Positioning
 
-## 学习问题
+## Learning Questions
 
-只看查询与键的内容分数，并没有直接写入词元索引和距离。位置机制让顺序参与计算；超过训练长度后，还需要检查模型怎样处理此前少见的位置关系。旋转位置编码（RoPE）、位置向量与相对位置偏置采用不同做法，长度扩展的条件也不同。
+Content scores computed only from queries and keys do not directly encode token indices and distances. A position mechanism lets order participate in the computation; beyond the training length, it is also necessary to check how the model handles position relations it has rarely seen. Rotary position embedding (RoPE), position vectors, and relative position bias take different approaches, and their conditions for length extension also differ.
 
-## 核心机制
+## Core Mechanism
 
-### 顺序信息如何进入注意力分数
+### How order information enters the attention scores
 
-绝对位置可以将位置向量加入输入，相对位置偏置则直接按距离调整注意力分数。RoPE 旋转查询（Q）与键（K）的特征，使旋转引入的位置项由相对距离决定。改变位置或频率映射虽然能调整长距离下的角度变化，也可能改变训练时形成的位置关系，需要重新验证质量。
+Absolute position can add a position vector to the input, while relative position bias adjusts the attention scores directly by distance. RoPE rotates the features of queries (Q) and keys (K), so that the position term introduced by the rotation is determined by relative distance. Changing the position or frequency mapping can adjust the angular change at long distances, but it may also change the position relations formed during training, so quality must be re-verified.
 
-![RoPE 长度扩展：训练范围、频率缩放与外推证据](../../docs/public/topic_discussion/llm_architecture_evolution/rope_extension_paths.svg)
+![RoPE length extension: training range, frequency scaling, and extrapolation evidence](../../docs/public/topic_discussion/llm_architecture_evolution/rope_extension_paths.svg)
 
-### 旋转频率与距离共同决定角度
+### Rotation frequency and distance jointly determine the angle
 
-RoPE 按实现规定的配对方式，把特征分成二维旋转子空间；配对不一定是存储中相邻的两维。设第 $i$ 对特征的旋转频率为 $\theta_i$，位置 $p$ 对应角度 $p\theta_i$。例如位置 2 的查询与位置 5 的键，旋转带来的相对角度对应 $3\theta_i$；绝对位置都平移时，这个位置差不变。
+RoPE divides the features into two-dimensional rotation subspaces according to the pairing rule specified by the implementation; a pair is not necessarily two adjacent dimensions in storage. Let the rotation frequency of the $i$-th feature pair be $\theta_i$; position $p$ then corresponds to the angle $p\theta_i$. For example, for a query at position 2 and a key at position 5, the relative angle introduced by the rotation corresponds to $3\theta_i$; when all absolute positions are shifted, this position difference does not change.
 
-同一距离下，低频子空间的角度变化较慢，高频子空间变化较快。缩放位置或调整频率会改变不同距离下的分辨方式，但某组频率是否保留任务所需信息，仍要通过长度阶梯上的质量观察。
+At the same distance, the angle in a low-frequency subspace changes more slowly, while a high-frequency subspace changes faster. Scaling positions or adjusting frequencies changes the way different distances are resolved, but whether a given set of frequencies preserves the information the task requires still has to be observed through quality on a length ladder.
 
-长度扩展不能只比较配置中的最大长度。至少要区分训练长度内、刚越过训练长度和目标最大长度三个区间，并固定相同文本、分词器和访问模式；否则位置机制、稀疏注意力和 KV 容量变化会混在同一个结果中。
+Length extension cannot be judged by comparing only the maximum length in the configuration. At minimum, distinguish three ranges — within the training length, just beyond the training length, and the target maximum length — and fix the same text, tokenizer, and access pattern; otherwise changes in the position mechanism, sparse attention, and KV capacity are mixed into the same result.
 
-| 路径 | 改变什么 | 主要收益 | 主要风险 |
+| Path | What it changes | Main benefit | Main risk |
 |:---|:---|:---|:---|
-| 绝对位置编码 | 输入位置向量 | 实现直观 | 固定表难以外推 |
-| 相对位置偏置 | 注意力分数 | 直接表达距离 | 形式与实现路径较多 |
-| RoPE | Q/K 各维旋转角 | 与注意力计算紧密结合 | 超出训练长度后频率行为变化 |
-| 插值 / 缩放 | 位置或频率映射 | 扩大可用上下文 | 短程分辨率和长程质量需重新验证 |
+| Absolute position encoding | The input position vector | Intuitive to implement | A fixed table extrapolates poorly |
+| Relative position bias | The attention scores | Expresses distance directly | Many forms and implementation paths |
+| RoPE | The rotation angle of each Q/K dimension | Tightly integrated with the attention computation | Frequency behavior changes beyond the training length |
+| Interpolation / scaling | The position or frequency mapping | Expands the usable context | Short-range resolution and long-range quality must be re-verified |
 
-## 选择条件与验证证据
+## Selection Conditions and Verification Evidence
 
-长上下文判断至少需要长度阶梯、训练长度内外标记、检索或推理质量、预填充成本和 KV/状态容量。仅验证模型“能够接收”长输入，不能证明它仍能可靠利用远处信息。
+A long-context judgment requires at least a length ladder, markers for inside and outside the training length, retrieval or reasoning quality, prefill cost, and KV/state capacity. Verifying only that the model “can accept” a long input does not prove that it can still use distant information reliably.
 
-先在 [Part 02 · 03 RoPE](../../02_PyTorch_Algorithms/03_RoPE_Tutorial.ipynb)验证旋转与频率维度，再由 [Part 02 · 44 局部与稀疏注意力](../../02_PyTorch_Algorithms/44_Local_Sliding_and_Sparse_Attention.ipynb)隔离访问范围变量。[Part 02 · 78 注意力访问模式](../../02_PyTorch_Algorithms/78_Attention_Access_Pattern_Benchmark.ipynb)比较访问范围，[Part 02 · 77 长序列记忆架构](../../02_PyTorch_Algorithms/77_Long_Sequence_Memory_Architecture_Benchmark.ipynb)比较记忆接口；真实长度扩展结论还需固定模型的位置设置与质量评测。
+First verify the rotation and frequency dimensions in [Part 02 · 03 RoPE](../../02_PyTorch_Algorithms/03_RoPE_Tutorial.ipynb), then isolate the access-range variable with [Part 02 · 44 Local and Sparse Attention](../../02_PyTorch_Algorithms/44_Local_Sliding_and_Sparse_Attention.ipynb). [Part 02 · 78 Attention Access Patterns](../../02_PyTorch_Algorithms/78_Attention_Access_Pattern_Benchmark.ipynb) compares access ranges, and [Part 02 · 77 Long-Sequence Memory Architectures](../../02_PyTorch_Algorithms/77_Long_Sequence_Memory_Architecture_Benchmark.ipynb) compares memory interfaces; a real conclusion about length extension also requires fixing the model's position settings and quality evaluation.
 
-## 相关阅读
+## Related Reading
 
 - [RoFormer](https://arxiv.org/abs/2104.09864)
 - [ALiBi](https://arxiv.org/abs/2108.12409)

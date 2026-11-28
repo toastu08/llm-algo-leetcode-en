@@ -1,46 +1,46 @@
-# 大模型架构演进专题术语表
+# LLM Architecture Evolution Topic Glossary
 
-全教程写作遵循[术语表与中英文写作规范](../../docs/terminology.md)。本表只解释架构语境中容易混淆的机制身份；代码标识符、配置键、模型名和结果 JSON 字段保留原始英文。
+The whole tutorial follows the [Terminology and Bilingual Writing Conventions](../../docs/terminology.md). This table explains only mechanism identities that are easily confused in an architecture context; code identifiers, configuration keys, model names, and result JSON fields keep their original English.
 
-| 中文主称 | 英文 / 缩写 | 本专题含义 | 容易混淆之处 | 学习入口 |
+| Chinese primary term | English or abbreviation | Meaning in this topic | Easily confused boundaries | Learning entry |
 |:---|:---|:---|:---|:---|
-| 词元 | token | 分词器按固定规则产生、供模型处理的离散单位 | 不等于字符、单词或请求中的文本长度 | [02 分词与输入表示](./02_tokenization_embedding.md) |
-| 分词器 | tokenizer | 固定词表、切分规则、特殊词元和输入模板的模型资产 | 相同文本在不同分词器下可能产生不同词元序列 | [02 分词与输入表示](./02_tokenization_embedding.md) |
-| 仅解码器主干 | Decoder-only backbone | 由因果解码器块堆叠形成的语言模型主干 | 不等于一次生成请求的解码阶段 | [01 仅解码器主干](./01_transformer_decoder.md) |
-| 主状态 | hidden state | 词元在各层之间传递并被残差更新的表示 | 不等于 KV Cache 或递推状态 | [06 Transformer 块与残差主干](./06_block_residual_path.md) |
-| 前置归一化 | Pre-Norm | 在注意力或 MLP 更新前归一化主状态 | RMSNorm 是归一化形式，Pre-Norm 是放置位置 | [03 归一化演进](./03_norm_evolution.md) |
-| 残差主干 | residual stream | 跨层保留并累积子层更新的主状态路径 | 不是 KV Cache 的残留窗口 | [06 Transformer 块与残差主干](./06_block_residual_path.md) |
-| 多头注意力 | MHA | Q、K、V 使用相同数量的注意力头 | 与多查询注意力、分组查询注意力的 KV 共享方式不同 | [04 注意力演进](./04_attention_evolution.md) |
-| 多查询注意力 | MQA | 多个 Q 注意力头共享一组 K/V 注意力头 | 不是把所有注意力头合并成一个 | [04 注意力演进](./04_attention_evolution.md) |
-| 分组查询注意力 | GQA | 多组 Q 注意力头分别共享 K/V 注意力头 | 共享粒度介于 MHA 与 MQA 之间 | [04 注意力演进](./04_attention_evolution.md) |
-| 多头潜在注意力 | MLA | 将历史 K/V 表示压缩为潜在状态，并按需要重建计算表示 | 不等于普通低比特 KV Cache 量化 | [ARCH-MLA](../../02_PyTorch_Algorithms/ARCH-MLA_Multihead_Latent_Attention.ipynb) |
-| 键值缓存 | KV Cache | 在自回归生成中保存历史词元的 K/V 表示 | 表示格式、存储管理和访问范围是三个不同问题 | [04 注意力演进](./04_attention_evolution.md) |
-| 解耦位置分量 | decoupled positional component | 将位置相关分量与可压缩内容分量分开保存或计算 | 不等于完全移除 RoPE | [04 注意力演进](./04_attention_evolution.md) |
-| 旋转位置编码 | RoPE | 通过旋转 Q/K 成对维度表达相对位置关系 | 位置缩放改变外推条件，不自动保证长上下文质量 | [05 RoPE](./05_rope_position_encoding.md) |
-| 稠密前馈网络 | Dense FFN | 每个词元经过同一组前馈网络参数 | 与 MoE 的“总参数稀疏激活”不同 | [07 MLP / FFN](./07_mlp_ffn_evolution.md) |
-| 门控线性单元 | GLU / SwiGLU | 用门控分支调制值分支的逐词元通道变换 | 门控激活不是 MoE 路由器 | [07 MLP / FFN](./07_mlp_ffn_evolution.md) |
-| 访问范围 | attention access pattern | 每个查询位置允许读取哪些历史位置 | 与 K/V 使用何种表示、存储格式是两个问题 | [Part 02 · 44](../../02_PyTorch_Algorithms/44_Local_Sliding_and_Sparse_Attention.ipynb) |
-| 滑动窗口注意力 | sliding-window attention | 每个位置只访问有限邻近历史窗口 | 显式布尔掩码不代表命中专用稀疏计算内核 | [Part 02 · 44](../../02_PyTorch_Algorithms/44_Local_Sliding_and_Sparse_Attention.ipynb) |
-| 递推状态 | recurrent state | 用固定或受控大小状态逐步汇总历史 | 不支持任意历史精确回读时，不能等同完整 KV Cache | [Part 02 · 45](../../02_PyTorch_Algorithms/45_Linear_Attention_and_Recurrent_State.ipynb) |
-| 状态空间模型 | SSM | 用状态转移与输入映射处理序列的模型族 | Mamba 是选择性 SSM 路线，不是所有线性注意力的统称 | [10 混合记忆](./10_linear_attention_ssm_and_hybrid.md) |
-| 混合记忆架构 | hybrid memory architecture | 在不同层组合注意力与递推/SSM 状态 | 不等于把两个模型输出简单相加 | [ARCH-HYBRID-MEMORY](../../02_PyTorch_Algorithms/ARCH-HYBRID-MEMORY_Attention_SSM_Hybrid.ipynb) |
-| 路由器 | Router | 根据词元表示产生专家选择分数并执行 Top-k 选择 | 选择专家不等于完成词元分发 | [Part 02 · 06](../../02_PyTorch_Algorithms/06_MoE_Router.ipynb) |
-| 专家 | Expert | MoE 中可被独立选择的 FFN 参数分支 | 专家总数不等于每个词元的激活专家数 | [09 MoE](./09_moe_sparsity_evolution.md) |
-| 共享专家 | shared expert | 对所有或大部分词元保持激活的公共专家分支 | 不能计入稀疏 Top-k 后假装每个词元成本不变 | [09 MoE](./09_moe_sparsity_evolution.md) |
-| 专家容量 | expert capacity | 单个专家在当前批次允许处理的词元上限 | 专家总参数量不等于每个词元的激活容量 | [09 MoE](./09_moe_sparsity_evolution.md) |
-| 容量溢出 | overflow | 路由词元超出专家容量后的状态 | 丢弃、回退和重路由具有不同质量与通信代价 | [Part 02 · 06](../../02_PyTorch_Algorithms/06_MoE_Router.ipynb) |
-| 分发与合并 | dispatch / combine | 按专家归属搬运词元，并将专家输出恢复到原词元顺序 | 路由器只给出归属，不承担跨设备搬运 | [Part 02 · 46](../../02_PyTorch_Algorithms/46_MoE_Expert_Parallel.ipynb) |
-| 声明结构 | declared architecture | 论文、模型卡或配置文件声称采用的结构 | 不能证明当前模型快照已按该结构实例化 | [08 结构审计](./08_representative_models.md) |
-| 实例化模块 | materialized module | 加载模型快照后实际存在的模块、参数和权重形状 | 不保证目标后端真正执行预期计算内核 | [08 结构审计](./08_representative_models.md) |
-| 运行路径 | runtime path | 目标输入和后端下真正执行的算子、状态与回退路径 | 不能仅由配置字段推断 | [08 结构审计](./08_representative_models.md) |
-| 模型快照 | model snapshot / checkpoint | 固定版本的配置、权重和相关模型资产 | 模型家族名称不能唯一确定当前快照的结构 | [08 结构审计](./08_representative_models.md) |
-| 模型版本 | model revision | 用提交哈希或等价不可变标识固定模型快照 | `main` 是可移动引用，不能单独保证复测时资产不变 | [实验资产表](./experiment_assets.md) |
-| 执行后端 | execution backend | 实际加载模型并调度算子或计算内核的软件路径 | 语义正确不代表命中目标优化路径 | [实验资产表](./experiment_assets.md) |
-| 架构审计卡 | architecture audit card | 记录声明结构、实例化模块、运行路径、资源影响、证据等级和决策的结构化报告 | 不替代局部机制实验和真实质量基准 | [08 结构审计](./08_representative_models.md) |
+| 词元 | token | A discrete unit produced by the tokenizer according to fixed rules and processed by the model | Not equal to characters, words, or the text length in a request | [02 Tokenization and Input Representation](./02_tokenization_embedding.md) |
+| 分词器 | tokenizer | A model asset consisting of a fixed vocabulary, splitting rules, special tokens, and an input template | The same text may produce different token sequences under different tokenizers | [02 Tokenization and Input Representation](./02_tokenization_embedding.md) |
+| 仅解码器主干 | Decoder-only backbone | A language model backbone formed by stacking causal decoder blocks | Not equal to the decode stage of a single generation request | [01 Decoder-only Backbone](./01_transformer_decoder.md) |
+| 主状态 | hidden state | The representation that tokens carry between layers and that is updated by residuals | Not equal to the KV Cache or the recurrent state | [06 Transformer Block and Residual Backbone](./06_block_residual_path.md) |
+| 前置归一化 | Pre-Norm | Normalize the hidden state before the attention or MLP update | RMSNorm is a normalization form; Pre-Norm is a placement position | [03 Normalization Evolution](./03_norm_evolution.md) |
+| 残差主干 | residual stream | The main state path that retains and accumulates sublayer updates across layers | Not the residual window of the KV Cache | [06 Transformer Block and Residual Backbone](./06_block_residual_path.md) |
+| 多头注意力 | MHA | Q, K, and V use the same number of attention heads | Differs from multi-query attention and grouped-query attention in how K/V are shared | [04 Attention Evolution](./04_attention_evolution.md) |
+| 多查询注意力 | MQA | Multiple Q attention heads share one set of K/V attention heads | Not merging all attention heads into one | [04 Attention Evolution](./04_attention_evolution.md) |
+| 分组查询注意力 | GQA | Multiple groups of Q attention heads each share K/V attention heads | The sharing granularity lies between MHA and MQA | [04 Attention Evolution](./04_attention_evolution.md) |
+| 多头潜在注意力 | MLA | Compress historical K/V representations into a latent state and reconstruct the computational representation as needed | Not equal to ordinary low-bit KV Cache quantization | [ARCH-MLA](../../02_PyTorch_Algorithms/ARCH-MLA_Multihead_Latent_Attention.ipynb) |
+| 键值缓存 | KV Cache | Store the K/V representations of historical tokens during autoregressive generation | Representation format, storage management, and access range are three different problems | [04 Attention Evolution](./04_attention_evolution.md) |
+| 解耦位置分量 | decoupled positional component | Store or compute position-related components separately from compressible content components | Not equal to completely removing RoPE | [04 Attention Evolution](./04_attention_evolution.md) |
+| 旋转位置编码 | RoPE | Express relative position relationships by rotating paired dimensions of Q/K | Position scaling changes the extrapolation conditions and does not automatically guarantee long-context quality | [05 RoPE](./05_rope_position_encoding.md) |
+| 稠密前馈网络 | Dense FFN | Every token passes through the same set of feed-forward network parameters | Different from MoE's “sparse activation of the total parameter count” | [07 MLP / FFN](./07_mlp_ffn_evolution.md) |
+| 门控线性单元 | GLU / SwiGLU | A per-token channel transform that modulates the value branch with a gating branch | The gated activation is not the MoE router | [07 MLP / FFN](./07_mlp_ffn_evolution.md) |
+| 访问范围 | attention access pattern | Which historical positions each query position is allowed to read | Which representation and storage format K/V use is a separate problem | [Part 02 · 44](../../02_PyTorch_Algorithms/44_Local_Sliding_and_Sparse_Attention.ipynb) |
+| 滑动窗口注意力 | sliding-window attention | Each position accesses only a limited window of nearby history | An explicit boolean mask does not mean a dedicated sparse compute kernel is hit | [Part 02 · 44](../../02_PyTorch_Algorithms/44_Local_Sliding_and_Sparse_Attention.ipynb) |
+| 递推状态 | recurrent state | Summarize history step by step with a fixed or controlled-size state | When arbitrary historical exact readback is not supported, it cannot be equated with a full KV Cache | [Part 02 · 45](../../02_PyTorch_Algorithms/45_Linear_Attention_and_Recurrent_State.ipynb) |
+| 状态空间模型 | SSM | A model family that processes sequences with state transitions and input mappings | Mamba is a selective SSM route, not an umbrella term for all linear attention | [10 Hybrid Memory](./10_linear_attention_ssm_and_hybrid.md) |
+| 混合记忆架构 | hybrid memory architecture | Combine attention with recurrent/SSM state at different layers | Not equal to simply adding the outputs of two models | [ARCH-HYBRID-MEMORY](../../02_PyTorch_Algorithms/ARCH-HYBRID-MEMORY_Attention_SSM_Hybrid.ipynb) |
+| 路由器 | Router | Produce expert selection scores from the token representation and perform Top-k selection | Selecting experts is not the same as completing token dispatch | [Part 02 · 06](../../02_PyTorch_Algorithms/06_MoE_Router.ipynb) |
+| 专家 | Expert | An FFN parameter branch in MoE that can be selected independently | The total number of experts is not the number of activated experts per token | [09 MoE](./09_moe_sparsity_evolution.md) |
+| 共享专家 | shared expert | A common expert branch kept active for all or most tokens | It cannot be counted into the sparse Top-k while pretending the per-token cost is unchanged | [09 MoE](./09_moe_sparsity_evolution.md) |
+| 专家容量 | expert capacity | The upper limit of tokens a single expert may process in the current batch | The total parameter count of experts is not the activation capacity per token | [09 MoE](./09_moe_sparsity_evolution.md) |
+| 容量溢出 | overflow | The state after routed tokens exceed expert capacity | Dropping, falling back, and rerouting have different quality and communication costs | [Part 02 · 06](../../02_PyTorch_Algorithms/06_MoE_Router.ipynb) |
+| 分发与合并 | dispatch / combine | Move tokens according to expert assignment and restore expert outputs to the original token order | The router only gives the assignment and does not handle cross-device transfer | [Part 02 · 46](../../02_PyTorch_Algorithms/46_MoE_Expert_Parallel.ipynb) |
+| 声明结构 | declared architecture | The architecture claimed by the paper, model card, or configuration file | Cannot prove that the current model snapshot has been instantiated with that architecture | [08 Architecture Audit](./08_representative_models.md) |
+| 实例化模块 | materialized module | The modules, parameters, and weight shapes that actually exist after loading the model snapshot | Does not guarantee that the target backend actually executes the expected compute kernel | [08 Architecture Audit](./08_representative_models.md) |
+| 运行路径 | runtime path | The operators, states, and fallback paths actually executed under the target input and backend | Cannot be inferred from configuration fields alone | [08 Architecture Audit](./08_representative_models.md) |
+| 模型快照 | model snapshot / checkpoint | A fixed version of the configuration, weights, and related model assets | A model family name cannot uniquely determine the architecture of the current snapshot | [08 Architecture Audit](./08_representative_models.md) |
+| 模型版本 | model revision | Pin the model snapshot with a commit hash or an equivalent immutable identifier | `main` is a movable reference and cannot by itself guarantee that assets stay unchanged at re-measurement | [Experiment Asset Table](./experiment_assets.md) |
+| 执行后端 | execution backend | The software path that actually loads the model and schedules operators or compute kernels | Semantic correctness does not mean the target optimization path is hit | [Experiment Asset Table](./experiment_assets.md) |
+| 架构审计卡 | architecture audit card | A structured report recording the declared architecture, materialized modules, runtime path, resource impact, evidence level, and decision | Does not replace local mechanism experiments and real quality benchmarks | [08 Architecture Audit](./08_representative_models.md) |
 
-## 使用规则
+## Usage Rules
 
-- 首次出现使用“中文主称（English）”，后续使用中文主称或表中通用缩写。
-- `MHA`、`MQA`、`GQA`、`MLA`、`RoPE`、`MoE`、`SSM` 可直接使用；普通叙述优先使用“工作负载、基线、候选、执行后端”等中文主称。
-- 注意力的表示、访问范围、存储管理和执行内核分属不同层次，不用一个“注意力优化”概括。
-- 术语修改逐页判断，不对 Notebook JSON、代码变量或模型配置执行无上下文批量替换。
+- On first occurrence, use “Chinese primary term (English)”; afterward, use the Chinese primary term or the common abbreviation in the table.
+- `MHA`, `MQA`, `GQA`, `MLA`, `RoPE`, `MoE`, and `SSM` can be used directly; ordinary narrative prefers Chinese primary terms such as “workload, baseline, candidate, execution backend”.
+- The representation, access range, storage management, and execution kernel of attention belong to different layers; do not summarize them with a single “attention optimization”.
+- Terminology changes are judged page by page; do not perform context-free bulk replacement on Notebook JSON, code variables, or model configurations.
