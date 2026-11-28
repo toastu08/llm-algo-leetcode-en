@@ -1,37 +1,37 @@
-# 09 · 在线训练交付与执行系统
+# 09 · Online Training Delivery and Execution System
 
-生成回答、计算奖励、更新参数，任何一段过慢都可能让其他阶段等待。承担这些阶段的程序称为工作进程，其中执行参数更新的角色称为学习器；角色、进程与物理设备并非一一对应。增加采样进程不一定提高训练吞吐：如果奖励计算已经跟不上，新增回答会继续留在队列里，生成版本与学习器版本之间的差距也可能扩大。
+Generating answers, computing rewards, and updating parameters — any one of these stages being too slow can make the other stages wait. The programs that take on these stages are called workers, and the role that executes parameter updates is called the learner; roles, processes, and physical devices do not map one-to-one. Adding sampling processes does not necessarily raise training throughput: if reward computation can no longer keep up, newly added answers keep sitting in the queue, and the gap between the generation version and the learner version may also widen.
 
-## 将阶段速度换算到同一单位
+## Convert Stage Speeds to a Common Unit
 
-采样引擎常用输出词元数描述速度，训练器可能报告每步时间，奖励服务则按回答计数。需要结合回答长度、组大小与更新批量，换算成同一批工作所需的时间或等价轨迹处理率。例如，平均每条回答输出 20 个词元，采样速度为每秒 200 个输出词元，就约为每秒 10 条回答；同一轨迹若按计划参与多轮更新，训练侧还要计入这些复用的总成本。
+The sampling engine usually describes speed in output tokens, the trainer may report time per step, and the reward service counts by answer. You need to combine answer length, group size, and update batch to convert them into the time needed for the same batch of work or an equivalent trajectory processing rate. For example, if each answer outputs 20 tokens on average and the sampling speed is 200 output tokens per second, that is about 10 answers per second; if the same trajectory participates in multiple update rounds according to plan, the training side must also count the total cost of these reuses.
 
-举一个固定处理能力的示意例子：各阶段可并行执行，忽略无效样本、传输和同步开销，并把训练复用成本折算到每条轨迹后，采样、奖励、训练的处理能力分别是每秒 30、20、25 条轨迹。流水线的理想吞吐上限为每秒 20 条。若采样持续按每秒 30 条送入、不作限流或丢弃，奖励前的队列就会每秒增加 10 条，而不是达到稳定队列。继续增加采样能力不会突破这个瓶颈；共用设备时，还需另外计入阶段争用和切换时间。
+Here is a schematic example with fixed processing capacity: if the stages can run in parallel, invalid samples, transfer, and synchronization overhead are ignored, and the training reuse cost is amortized per trajectory, the processing capacities of sampling, reward, and training are 30, 20, and 25 trajectories per second. The pipeline's ideal throughput ceiling is 20 per second. If sampling keeps delivering 30 per second with no rate limiting or dropping, the queue in front of the reward stage grows by 10 per second instead of reaching a steady queue. Continuing to add sampling capacity will not break through this bottleneck; when devices are shared, stage contention and switch time must also be counted separately.
 
-![轨迹采样、奖励、更新、候选交付与恢复的阶段关系](../../docs/public/topic_discussion/post_training_optimization/rl_engineering_loop.svg)
+![Stage relationships among trajectory sampling, reward, update, candidate delivery, and recovery](../../docs/public/topic_discussion/post_training_optimization/rl_engineering_loop.svg)
 
-## 共用 GPU 与分开部署
+## Shared GPUs and Separate Deployment
 
-共置时，采样与训练使用相同设备或设备池，权重交接可能更直接，但两者争用计算和显存。生成需要 KV 缓存，即保留历史词元的键和值，供后续解码复用；更新则需要用于反向的激活、梯度和优化器状态。阶段切换时哪些资源释放、哪些继续驻留，会改变可用容量和等待时间。
+When co-located, sampling and training use the same devices or device pool, so the weight handoff may be more direct, but the two contend for compute and VRAM. Generation needs the KV Cache, that is, the keys and values of historical tokens kept for reuse during later decoding; the update needs activations, gradients, and optimizer state for the backward pass. Which resources are released and which stay resident during a stage switch changes the available capacity and the waiting time.
 
-分开部署后，采样、奖励与训练可以分别扩容，但更新后的权重需要传到采样侧。采样侧继续使用旧版本期间，产生的是旧版本轨迹；传输耗时、同步频率和队列积压共同影响轨迹陈旧程度。混合部署则需要沿具体资源放置分析这些竞争与交接，不能只凭拓扑名称推断收益。
+With separate deployment, sampling, reward, and training can each scale out independently, but updated weights must be transferred to the sampling side. While the sampling side keeps using the old version, it produces old-version trajectories; transfer time, synchronization frequency, and queue backlog together determine how stale the trajectories become. Hybrid deployment requires analyzing these contentions and handoffs along the concrete resource placement and cannot infer benefit from a topology name alone.
 
-## 队列为什么还需要版本与消费状态
+## Why the Queue Also Needs Version and Consumption State
 
-对上面的速度例子，排在奖励队列后面的轨迹会等待更久，而学习器可能继续更新。队列不仅存回答，还要保留生成版本、奖励状态与消费身份，才能决定积压后哪些轨迹仍适合使用。
+In the speed example above, trajectories waiting behind the reward queue wait longer while the learner may keep updating. The queue must store not only answers but also the generation version, reward state, and consumption identity, so that it can decide which trajectories are still suitable for use after a backlog.
 
-重试又带来另一类问题：采样重试可能重复生成任务，奖励重试可能留下多个评分结果，训练重试可能重复提交更新。轨迹 ID、评分版本和批次提交记录用于区分这些情况。检查点则保存可恢复的参数与训练进度；读取未完整写入的检查点，无法保证参数、优化器和队列消费进度对应。
+Retries bring another class of problem: a sampling retry may regenerate a task, a reward retry may leave multiple scoring results, and a training retry may commit an update twice. The trajectory ID, scoring version, and batch commit records distinguish these cases. A checkpoint saves recoverable parameters and training progress; reading a checkpoint that was not fully written cannot guarantee that the parameters, the optimizer, and the queue consumption progress correspond.
 
-## 引擎、训练器与编排层的分工
+## Division of Labor Among the Engine, Trainer, and Orchestration Layer
 
-引擎负责执行生成，训练器组织损失与参数更新，编排层安排各阶段的资源和任务。不同系统可能将这些职责组合在一起。分析等待时，可以把设备上的生成、评分、同步和更新区间，与工作进程的提交及队列记录对应起来，定位哪一步推迟了后续计算。
+The engine executes generation, the trainer organizes the loss and parameter updates, and the orchestration layer arranges resources and tasks for each stage. Different systems may combine these responsibilities. When analyzing waits, you can map the generation, scoring, synchronization, and update intervals on the device against the workers' commit and queue records to locate which step delayed the subsequent computation.
 
-| 执行工作 | 常见组件 | 承担的部分 |
+| Execution work | Common components | Part it takes on |
 |:---|:---|:---|
-| 奖励建模与策略目标 | TRL 等训练器 | 组织相应目标的训练 |
-| 批量轨迹生成 | vLLM、SGLang 等 | 生成、KV 缓存与批量调度 |
-| 多角色协作 | verl、OpenRLHF 等 | 连接采样、奖励、更新与权重同步 |
-| 资源放置与重试 | Ray 或框架内置调度器 | 分配设备与执行任务 |
-| 训练状态或模型切分 | PyTorch FSDP（全分片数据并行）、DeepSpeed、Megatron Core 等 | 分担状态、计算与通信 |
+| Reward modeling and policy objectives | Trainers such as TRL | Organize training for the corresponding objectives |
+| Batch trajectory generation | vLLM, SGLang, and others | Generation, KV Cache, and batch scheduling |
+| Multi-role collaboration | verl, OpenRLHF, and others | Connect sampling, reward, update, and weight synchronization |
+| Resource placement and retries | Ray or the framework's built-in scheduler | Allocate devices and execute tasks |
+| Training state or model sharding | PyTorch FSDP (fully sharded data parallelism), DeepSpeed, Megatron Core, and others | Share state, computation, and communication |
 
-阶段处理率与资源放置见[Part 02 · PT-RL-SYSTEM 采样、训练与奖励系统](../../02_PyTorch_Algorithms/PT-RL-SYSTEM_Rollout_Training_and_Reward_System.ipynb)，实际环境与结果见[实验资产表](./experiment_assets.md)。定位跨阶段等待可结合[性能分析](../performance_analysis/intro.md)；系统恢复和执行效率核对后，再通过[独立评测](./10_evaluation_and_adoption_decision.md)判断策略是否真正改善任务表现。
+For stage processing rates and resource placement, see [Part 02 · PT-RL-SYSTEM Sampling, Training, and Reward System](../../02_PyTorch_Algorithms/PT-RL-SYSTEM_Rollout_Training_and_Reward_System.ipynb); for the actual environment and results, see the [experiment assets table](./experiment_assets.md). To locate cross-stage waits, combine with [performance analysis](../performance_analysis/intro.md); after checking system recovery and execution efficiency, use [independent evaluation](./10_evaluation_and_adoption_decision.md) to judge whether the policy really improves task performance.

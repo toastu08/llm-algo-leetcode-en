@@ -1,44 +1,44 @@
-# 05 · DPO、KTO 与离线反馈优化
+# 05 · DPO, KTO, and Offline Feedback Optimization
 
-同一个问题的两条回答，一条正确但简短，另一条流畅却答错。偏好标注选择了前者，训练就需要让模型更倾向于这种选择。直接偏好优化（DPO）使用同提示下的回答对；只有单条回答的正负反馈时，KTO 提供另一种目标。
+Two responses to the same question: one is correct but short, the other is fluent but answers wrongly. The preference annotation chose the former, and training then needs to make the model lean toward this choice. Direct preference optimization (DPO) uses pairs of responses under the same prompt; when there is only positive or negative feedback on a single response, KTO provides another objective.
 
-## 偏好对怎样改变相对概率
+## How Preference Pairs Change Relative Probabilities
 
-这里的策略是模型在给定上下文下生成下一词元的概率分布。整条回答的概率，是沿回答位置将这些条件概率连乘；取对数后，连乘变成求和。提示作为条件保留，不计入回答自身的概率。
+The policy here is the probability distribution with which the model generates the next token given a context. The probability of a whole response is the product of these conditional probabilities along the response positions; after taking the logarithm, the product becomes a sum. The prompt is kept as a condition and is not counted in the response's own probability.
 
-设提示为 $x$，优选回答为 $y^+$，非优选回答为 $y^-$。当前策略 $\pi_\theta$ 会随训练改变，参考策略 $\pi_{\mathrm{ref}}$ 是固定的比较起点。对每条回答，先计算当前与参考策略的回答对数概率之差：
+Let the prompt be $x$, the preferred response be $y^+$, and the non-preferred response be $y^-$. The current policy $\pi_\theta$ changes with training, while the reference policy $\pi_{\mathrm{ref}}$ is a fixed starting point for comparison. For each response, first compute the difference in response log probability between the current and the reference policy:
 
 $$
 d^+=\log\pi_\theta(y^+\mid x)-\log\pi_{\mathrm{ref}}(y^+\mid x),\qquad
 d^-=\log\pi_\theta(y^-\mid x)-\log\pi_{\mathrm{ref}}(y^-\mid x).
 $$
 
-DPO 再比较优选与非优选回答的这两个变化量。令 $\beta>0$ 为目标尺度系数，$\sigma(z)=1/(1+e^{-z})$ 为 Sigmoid 函数，则一条偏好对的损失为：
+DPO then compares these two changes of the preferred and non-preferred responses. Let $\beta>0$ be the objective scale coefficient and $\sigma(z)=1/(1+e^{-z})$ be the sigmoid function; the loss of one preference pair is then:
 
 $$
 z=\beta(d^+-d^-),\qquad L_{\mathrm{DPO}}=-\log\sigma(z).
 $$
 
-例如，参考策略给两条回答的对数概率分别为 -10 和 -12，当前策略给出 -9 和 -12。此时 $d^+=1$、$d^-=0$，优选回答相对参考策略获得了更大的提升。若取 $\beta=1$，损失约为 0.313；两个变化量相同时，损失约为 0.693。这是目标计算示例，不是实际训练结果。
+For example, the reference policy gives log probabilities of -10 and -12 for the two responses, and the current policy gives -9 and -12. Then $d^+=1$ and $d^-=0$, and the preferred response has gained a larger improvement relative to the reference policy. If $\beta=1$ is taken, the loss is about 0.313; when the two changes are equal, the loss is about 0.693. This is an objective calculation example, not an actual training result.
 
-损失取决于两个变化量的差，因此优选回答的绝对概率并不保证每次都增加：非优选回答下降得更多，也可能使目标改善。这也是训练损失下降后仍要观察实际生成回答的原因。
+The loss depends on the difference between the two changes, so the absolute probability of the preferred response is not guaranteed to increase every time: the non-preferred response dropping more can also improve the objective. This is also why the actual generated responses still have to be observed after the training loss falls.
 
-![DPO 在固定参考策略下扩大优选与非优选回答的相对边际](../../public/topic_discussion/post_training_optimization/dpo_pairwise_objective.svg)
+![DPO enlarges the relative margin of the preferred and non-preferred responses under a fixed reference policy](../../public/topic_discussion/post_training_optimization/dpo_pairwise_objective.svg)
 
-## 参考策略与系数 β
+## The Reference Policy and the Coefficient β
 
-参考策略提供固定的概率比较起点。训练中换掉参考模型，同一对回答的 $d^+,d^-$ 就可能改变，前后的损失也不再具有相同含义。参考策略通常来自可用的指令模型或 SFT 检查点，它与正在更新的模型承担不同角色。
+The reference policy provides a fixed starting point for comparing probabilities. If the reference model is swapped during training, $d^+,d^-$ for the same pair of responses may change, and the losses before and after no longer carry the same meaning. The reference policy usually comes from an available instruction model or SFT checkpoint, and it plays a different role from the model being updated.
 
-$\beta$ 缩放偏好边际，也影响损失与梯度。在 DPO 的推导中它还关联相对参考策略的正则化强度；实际调整效果不能只由“数值更大”推断。对同一批偏好对比较时，应同时观察生成质量和原有任务表现。
+$\beta$ scales the preference margin and also affects the loss and the gradients. In the DPO derivation it is also associated with the regularization strength relative to the reference policy; the actual effect of an adjustment cannot be inferred only from “a larger value”. When comparing on the same batch of preference pairs, generation quality and performance on the original tasks should be observed at the same time.
 
-## 单条正负标签为什么不直接组成偏好对
+## Why Single Positive and Negative Labels Do Not Directly Form a Preference Pair
 
-假设日志中只有“回答 A 获赞”和“回答 B 被点踩”，但它们回答的是不同问题。直接配对会把问题难度与上下文差异混入排序。KTO 使用单条回答的正向或负向标签，将其相对参考策略的对数概率变化与一个 KL 基线比较，再按标签构造目标。KL 散度衡量两个概率分布的偏离；这里的基线由独立样本估计，提供总体偏移的参照，而不是某条回答的正确性分数。正负样本数量及类别权重还会影响总体损失。
+Suppose the logs contain only “response A was liked” and “response B was disliked”, but they answer different questions. Pairing them directly would mix question difficulty and context differences into the ranking. KTO uses the positive or negative label of a single response, compares its change in log probability relative to the reference policy with a KL baseline, and then constructs the objective according to the label. KL divergence measures the deviation between two probability distributions; the baseline here is estimated from independent samples and provides a reference for the overall shift, not a correctness score for a particular response. The numbers of positive and negative samples and the class weights also affect the overall loss.
 
-DPO 与 KTO 都能使用已有离线反馈，不要求每次更新都重新采样。若需要判断当前模型新生成的行为，就要另外组织采样和反馈；偏好形式、更新目标与采样方式是三个相关但不同的选择。
+Both DPO and KTO can use existing offline feedback and do not require resampling for every update. If the behavior newly generated by the current model needs to be judged, sampling and feedback have to be organized separately; the preference form, the update objective, and the sampling method are three related but different choices.
 
-## 偏好拟合与实际回答的差距
+## The Gap Between Preference Fitting and Actual Responses
 
-如果标注持续偏好更长的回答，模型可能学到长度偏好，而不是正确性。若同一问题的选择理由互相矛盾，降低损失也不能消除反馈冲突。独立任务评测用来区分偏好对拟合与实际能力变化；原有能力与安全要求也不能只由训练稳定性代替。
+If the annotations consistently prefer longer responses, the model may learn a length preference rather than correctness. If the reasons for the choices on the same question contradict each other, lowering the loss cannot eliminate the feedback conflict. Independent task evaluation is used to separate preference-pair fitting from actual capability changes; the original capabilities and safety requirements also cannot be replaced by training stability alone.
 
-成对目标见[Part 02 · 17 DPO](../../02_PyTorch_Algorithms/17_DPO_Loss_Tutorial.md)，单条反馈与 KL 基线见[Part 02 · PT-KTO](../../02_PyTorch_Algorithms/PT-KTO_Binary_Feedback_Alignment.md)，符号与归约见[公式索引](./formula_reference.md)。离线候选可以直接进入[独立评测](./10_evaluation_and_adoption_decision.md)；需要当前模型生成新回答并获得奖励时，再进入[在线奖励更新](./06_rlhf_and_ppo_system_cost.md)。
+For the pairwise objective, see [Part 02 · 17 DPO](../../02_PyTorch_Algorithms/17_DPO_Loss_Tutorial.md); for single-response feedback and the KL baseline, see [Part 02 · PT-KTO](../../02_PyTorch_Algorithms/PT-KTO_Binary_Feedback_Alignment.md); for the symbols and the reduction, see the [formula index](./formula_reference.md). An offline candidate can go directly to [independent evaluation](./10_evaluation_and_adoption_decision.md); when the current model needs to generate new responses and obtain rewards, continue to [online reward updates](./06_rlhf_and_ppo_system_cost.md).

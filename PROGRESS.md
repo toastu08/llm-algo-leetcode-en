@@ -1,8 +1,8 @@
 # PROGRESS.md — English Translation Progress
 
-> **Last updated:** 2026-11-28  
-> **Overall:** 417 / 472 source files translated (88.3%)  
-> **Current focus:** M7 — Topic discussions — `07-0`…`07-13` are complete (150/150). Next: `07-14` (topic: post_training_optimization, 17 files)
+> **Last updated:** 2026-11-29  
+> **Overall:** 434 / 472 source files translated (91.9%)  
+> **Current focus:** M7 — Topic discussions — `07-0`…`07-14` are complete (167/167). Next: `07-15` (topic: quantization_compression, 13 files)
 
 This file is the single source of truth for translation status. Update it
 after every file and every batch. Do not delete completed rows.
@@ -29,12 +29,12 @@ after every file and every batch. Do not delete completed rows.
 | M4 | Part 03 — Triton Kernels | 26 | 26 | 0 | 0 | 0 | 100% |
 | M5 | Part 04 — CUDA and System Optimization | 25 | 25 | 0 | 0 | 0 | 100% |
 | M6 | Part 05 — Integrated Projects and Decisions | 13 | 13 | 0 | 0 | 0 | 100% |
-| M7 | Topic discussions | 180 | 150 | 0 | 0 | 30 | 83% |
+| M7 | Topic discussions | 180 | 167 | 0 | 0 | 13 | 93% |
 | M8 | Team study | 6 | 0 | 0 | 0 | 6 | 0% |
 | M9 | Docs-only pages | 14 | 0 | 0 | 0 | 14 | 0% |
 | M10 | Ancillary development and environment docs (optional) | 5 | 0 | 0 | 0 | 5 | 0% |
 | M11 | Regeneration and final QA | 0 | 0 | 0 | 0 | 0 | — |
-| **Total** | | **472** | **417** | **0** | **0** | **55** | **88.3%** |
+| **Total** | | **472** | **434** | **0** | **0** | **38** | **91.9%** |
 
 Update the counts as you go. A file counts as “Translated” only when it
 meets the definition of done in `AGENTS.md` §13. “Reviewed” means a second
@@ -42,11 +42,11 @@ agent checked it and confirmed the same criteria.
 
 ## Current focus
 
-**M4 — Part 03 — is complete (26/26).** **M5 — Part 04 — is complete (25/25).** **M6 — Part 05 — is complete (13/13).** **M7 — Topic discussions — `07-0`…`07-13` are complete (150/150).**
+**M4 — Part 03 — is complete (26/26).** **M5 — Part 04 — is complete (25/25).** **M6 — Part 05 — is complete (13/13).** **M7 — Topic discussions — `07-0`…`07-14` are complete (167/167).**
 
 Next focus:
 
-- Translate **M7 `07-14`** (topic: post_training_optimization, 17 files), then `07-15`.
+- Translate **M7 `07-15`** (topic: quantization_compression, 13 files) — the last topic-discussion batch.
 - Part 05 sub-page `index.md` and notebook mirrors remain deferred to final QA (`SPEC.md` §6.2); only `intro.md` and the two summary pages are synced this phase.
 
 ### M0 dry-run notes
@@ -620,23 +620,23 @@ notes. Append `· reviewed`, `· blocked: reason`, or a short note as needed.
 
 #### 07-14 — Topic: post_training_optimization (17 files, 31,849 CJK)
 
-- [ ] `topic_discussion/post_training_optimization/01_sft_data_and_loss.md`
-- [ ] `topic_discussion/post_training_optimization/02_lora_peft_design.md`
-- [ ] `topic_discussion/post_training_optimization/03_training_control.md`
-- [ ] `topic_discussion/post_training_optimization/04_end_to_end_experiment.md`
-- [ ] `topic_discussion/post_training_optimization/05_dpo_and_preference_optimization.md`
-- [ ] `topic_discussion/post_training_optimization/06_rlhf_and_ppo_system_cost.md`
-- [ ] `topic_discussion/post_training_optimization/07_grpo_and_groupwise_alignment.md`
-- [ ] `topic_discussion/post_training_optimization/08_trajectory_lifecycle_and_environment_interaction.md`
-- [ ] `topic_discussion/post_training_optimization/09_rl_execution_system_and_efficiency.md`
-- [ ] `topic_discussion/post_training_optimization/10_evaluation_and_adoption_decision.md`
-- [ ] `topic_discussion/post_training_optimization/casebook.md`
-- [ ] `topic_discussion/post_training_optimization/experiment_assets.md`
-- [ ] `topic_discussion/post_training_optimization/formula_reference.md`
-- [ ] `topic_discussion/post_training_optimization/glossary.md`
-- [ ] `topic_discussion/post_training_optimization/intro.md`
-- [ ] `topic_discussion/post_training_optimization/quickstart.md`
-- [ ] `topic_discussion/post_training_optimization/walkthrough.md`
+- [x] `topic_discussion/post_training_optimization/01_sft_data_and_loss.md`
+- [x] `topic_discussion/post_training_optimization/02_lora_peft_design.md`
+- [x] `topic_discussion/post_training_optimization/03_training_control.md`
+- [x] `topic_discussion/post_training_optimization/04_end_to_end_experiment.md`
+- [x] `topic_discussion/post_training_optimization/05_dpo_and_preference_optimization.md`
+- [x] `topic_discussion/post_training_optimization/06_rlhf_and_ppo_system_cost.md`
+- [x] `topic_discussion/post_training_optimization/07_grpo_and_groupwise_alignment.md`
+- [x] `topic_discussion/post_training_optimization/08_trajectory_lifecycle_and_environment_interaction.md`
+- [x] `topic_discussion/post_training_optimization/09_rl_execution_system_and_efficiency.md`
+- [x] `topic_discussion/post_training_optimization/10_evaluation_and_adoption_decision.md`
+- [x] `topic_discussion/post_training_optimization/casebook.md`
+- [x] `topic_discussion/post_training_optimization/experiment_assets.md`
+- [x] `topic_discussion/post_training_optimization/formula_reference.md`
+- [x] `topic_discussion/post_training_optimization/glossary.md`
+- [x] `topic_discussion/post_training_optimization/intro.md`
+- [x] `topic_discussion/post_training_optimization/quickstart.md`
+- [x] `topic_discussion/post_training_optimization/walkthrough.md`
 
 #### 07-15 — Topic: quantization_compression (13 files, 17,445 CJK)
 
@@ -741,6 +741,7 @@ notes. Append `· reviewed`, `· blocked: reason`, or a short note as needed.
 | 2026-11-28 | OpenCode | M7 `07-11` (topic: operator_optimization, 14 prose pages) | 14 | Structure diff vs HEAD (heading levels, table shapes, link/image targets, fences, line/blank counts, trailing newline), residual-CJK scan in sources and mirrors (stripping link targets and anchors), math-span comparison, link and anchor resolution, mirror check, chapter links, topic sync with `--prune` | 0 CJK in prose in 12 of 14 pages; `glossary.md` intentionally keeps its Chinese primary-term column (350 chars) as a bilingual mapping, and the remaining CJK is confined to preserved Chinese `#fragment` targets (casebook 118, formula_reference 279, quickstart/experiment_assets 12 each); added 18 compatibility `<a id="…">` anchors before the translated headings that inbound Chinese fragments target (`加速比与耗时降幅怎样计算`, `每块资源怎样限制同时驻留的任务`, `环境与实验入口`, `原生cuda工具链`, etc.), so all 21 distinct fragments and every intra-topic link resolve; heading levels, table shapes, link/image target multisets, fence counts, and blank-line structure match the baseline exactly, with the only line-count deltas being the 18 anchors; H1s `01`–`07` keep numeric prefixes and the English half, other pages use natural English titles; `Part03`/`Part04·16` labels normalized to `Part 03`/`Part 04 · 16`; all 14 mirrors regenerated with `sync_docs_navigation.py --topic operator_optimization --prune` (0 stale pruned, 0 out-of-scope rewrites) and contain the Chinese fragments/anchors only; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by six parallel subagents and independently re-validated; the missing `05_Operator_Optimization_Delivery` link target and Chinese SVG labels are recorded, not fixed |
 | 2026-11-28 | OpenCode | M7 `07-12` (topic: performance_analysis, 14 prose pages) | 14 | Structure diff vs HEAD (heading levels, table shapes, link/image targets, fences, line/blank counts, trailing newline), residual-CJK scan in sources and mirrors (stripping link targets and anchors), math-span and fence-body comparison, link/anchor resolution, mirror check, chapter links, topic sync with `--prune` | 0 CJK in prose in 13 of 14 pages; `glossary.md` intentionally keeps its Chinese primary-term column (86 chars) as a bilingual mapping, and the remaining CJK is confined to 10 preserved Chinese `#fragment` targets (formula_reference 212, 03/04/05 20/19/24, 06 34) plus the glossary's one fragment; added 10 compatibility `<a id="…">` anchors before the translated headings those fragments target (`建立可比较的时间基线`, `同一时间窗口怎样汇总`, `先定位峰值与生命周期`, `用驻留区间解释峰值`, `用算术强度比较计算与带宽约束`, `通信何时延长完成时间`, `配对比值怎样变成回归判断`, `为什么要配对、记录顺序和失败`, `结果如何进入下一步`, `配对回归、收益与失败分母`), so all fragments and every intra-topic link resolve in sources and mirrors; the pre-existing `perf-cuda-mechanism-quickstart` anchor is unchanged and all external `#perf-cuda-mechanism-quickstart` links still resolve; heading levels, table shapes, link/image target multisets, fence bodies, math spans, and blank-line structure match the baseline exactly, with the only line-count deltas being the 10 anchors; H1s `01`–`07` keep numeric prefixes with natural English titles, `casebook`/`walkthrough` keep only their English H1 halves, and other pages use natural English titles; `Part00`/`Part02`/`Part05·03` labels normalized to `Part 00`/`Part 02`/`Part 05 · 03`; all 14 mirrors regenerated with `sync_docs_navigation.py --topic performance_analysis --prune` (0 stale pruned, 0 out-of-scope rewrites); `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by five parallel subagents and independently re-validated; SVG labels and two pre-existing label/claim drifts recorded, not fixed |
 | 2026-11-28 | OpenCode | M7 `07-13` (topic: performance_optimization, 13 prose pages) | 13 | Structure diff vs HEAD (heading levels, table shapes/link/image targets, fences, HTML tag counts, line/blank counts), residual-CJK scan in sources and mirrors, anchor-resolution sweep across the whole source tree, mirror check, chapter links, topic sync with `--prune` | 0 CJK in prose in 11 of 13 pages; `glossary.md` intentionally keeps its Chinese primary-term column (111 chars) as a bilingual mapping plus 8 chars in two `#机制实验` fragments, `experiment_assets.md` has 8 chars in two added compatibility anchors, `07` has 4 chars in the `#项目实验` fragment, and `quickstart.md` has 22 chars in three `#_3-中断续装与重新进入` / `#_4-手动创建-可选` / `#_5-验证与常见问题` fragments pointing into the performance_analysis Quickstart; added `<a id="机制实验"></a>` and `<a id="项目实验"></a>` in `experiment_assets.md` so those inbound fragments resolve, and repaired three anchors in `topic_discussion/performance_analysis/quickstart.md` (`_3-中断续装与重新进入`, `_4-手动创建-可选`, `_5-验证与常见问题`) that the `07-12` batch had left unresolved after translating those headings, so a repo-wide fragment-link sweep now reports zero broken links; the pre-existing `<a id="perf-delivery-quickstart"></a>` anchor is unchanged and `docs/gpu_environment_assets.md` still resolves; heading level sequences, table shapes, link/image target multisets, fence counts, and HTML tag counts match the baseline, with the only structural deltas being the two added anchors (+4 lines) in `experiment_assets.md`; `intro.md` keeps the source U+3000 ideographic space in the topic-type blockquote, matching the `agent`/`memory_performance_tuning` precedent; H1s `01`–`07` keep numeric prefixes with natural English titles, `intro` uses `# Performance Optimization`, and `casebook`/`glossary`/`walkthrough`/`quickstart` use natural English titles; terminology follows `performance_analysis` (guardrail, exposed time, critical path, capacity gate, fixed-workload gain, single-candidate gate); all 13 mirrors regenerated with `sync_docs_navigation.py --topic performance_optimization --prune` (0 stale pruned, 0 out-of-scope rewrites) plus `--topic performance_analysis` for the anchor repair (only its `quickstart.md` mirror changed); `check_source_docs_mirror.py` and `check_chapter_links.py` pass, `check_docs_links.py` skipped (no vitepress deps); translated by five parallel subagents and independently re-validated; SVG labels and documented content drift recorded, not fixed |
+| 2026-11-29 | OpenCode | M7 `07-14` (topic: post_training_optimization, 17 prose pages) | 17 | Structure diff vs HEAD (heading sequences, per-table row×column shapes, alignment rows, fence counts/bodies, link/image target multisets, math-span multisets, line/blank counts), residual-CJK scan in sources and mirrors, repo-wide fragment-link sweep, mirror check, chapter links, topic sync with `--prune` | 0 CJK in prose in 12 of 17 pages; `glossary.md` keeps its Chinese primary-term column (331 chars over 70 rows, verified byte-identical to baseline; only the five `中文主称` header cells translated) plus its `#教师反馈与独立学生训练` fragment (11); `10` (15), `casebook` (15), `experiment_assets` (29), `formula_reference` (11) and `intro` (4) / `quickstart` (7) carry only preserved link fragments and the four added compatibility anchors; added `<a id="能力提升与学生压缩使用不同参照"></a>` before the translated heading in `10`, `<a id="教师反馈与独立学生训练"></a>` in `formula_reference`, and `<a id="项目实验"></a>` / `<a id="结果版本与复现"></a>` in `experiment_assets`, so every intra-topic fragment (`casebook`→10, `glossary`→formula_reference, `intro`→experiment_assets, `quickstart`→experiment_assets) resolves; preserved the existing `sft-upgrade-conditions` (04), `verl-共享系统记录` and `stage-selection` (walkthrough) anchors and all six externally linked `pt-cpu`/`pt-sft-cuda`/`pt-rl-cuda`/`pt-verl-cuda`/`pt-distill-cuda`/`pt-delivery-cuda-quickstart` anchors referenced from dozens of Part 02 notebooks and `docs/gpu_environment_assets.md`; a repo-wide fragment sweep reports zero broken links; heading sequences, table shapes, fence bodies, link/image target multisets, and 164 inline math spans match the baseline, with the only structural deltas being the four added anchors (+2 lines each in `10` and `formula_reference`, +4 in `experiment_assets`); `intro.md` keeps the source U+3000 ideographic space in the topic-type blockquote; `01`–`10` keep the `# NN · ` prefix with natural English titles, and `intro`/`casebook`/`walkthrough` use only their English H1 halves; five ASCII double-quote pairs introduced in prose by subagents were normalized to the repository's curly-quote style; all 17 mirrors regenerated with `sync_docs_navigation.py --topic post_training_optimization --prune` (0 stale pruned, 0 out-of-scope rewrites); `check_source_docs_mirror.py` and `check_chapter_links.py` pass, `check_docs_links.py` skipped (no vitepress deps); translated by six parallel subagents and independently re-validated; SVG labels and documented content drift recorded, not fixed |
 
 ## Roadblocks and quirks
 
@@ -1154,6 +1155,25 @@ Add new terms discovered during translation. Later, merge them into
 | 回退目标 / 回退条件 | rollback target / rollback condition | `topic_discussion/performance_optimization/glossary`, `07` | Object restored after a failed combination and the condition that triggers restoration |
 | 条件化结论 | conditional conclusion | `topic_discussion/performance_optimization/glossary` | Conclusion valid only for the verified model, input, hardware, backend, and measurement method |
 | 资源账本 / 工作量账本 | resource ledger / work ledger | `topic_discussion/performance_optimization/03`, `intro` | Ledger of inputs, state, and time/capacity trade-offs; kept distinct from the Part 02 memory ledger |
+| 监督位置 | supervision position | `topic_discussion/post_training_optimization/01` | Sequence position whose prediction is included in the loss |
+| 标签掩码 | label mask | `topic_discussion/post_training_optimization/01` | Which predictions enter the loss, distinct from the attention mask |
+| 有效监督词元 | valid supervised token | `topic_discussion/post_training_optimization/01`, `03`, `formula_reference` | Token counted in the loss denominator |
+| 长样本处理 | long-sample handling | `topic_discussion/post_training_optimization/01` | Truncation, window extension, and packing for over-length samples |
+| 微批量 / 累积窗口 | micro-batch / accumulation window | `topic_discussion/post_training_optimization/03` | Samples per forward-backward pass and the number of passes per update |
+| 成功更新计数 / 跳过步 | successful update count / skipped step | `topic_discussion/post_training_optimization/03` | Updates that passed the numeric check versus steps dropped by overflow |
+| 参数适配 | parameter adaptation | `topic_discussion/post_training_optimization/02`, `casebook` | LoRA/PEFT-style update of a small parameter subset |
+| 偏好对 | preference pair | `topic_discussion/post_training_optimization/05`, `formula_reference` | Preferred/non-preferred response pair on the same prompt |
+| 参考策略 / 旧策略 / 行为策略 | reference policy / old policy / behavior policy | `topic_discussion/post_training_optimization/05`–`07`, `formula_reference` | Three distinct probability roles; kept separate rather than collapsed into “reference model” |
+| 组内基线 | in-group baseline | `topic_discussion/post_training_optimization/07` | GRPO mean or RLOO leave-one-out mean over responses to one prompt |
+| 留一均值 | leave-one-out mean | `topic_discussion/post_training_optimization/07` | Average of the other rewards, excluding the current response |
+| 可验证奖励 | verifiable reward | `topic_discussion/post_training_optimization/07` | Reward from tests, rules, or a verifier rather than a learned model |
+| 轨迹生命周期 | trajectory lifecycle | `topic_discussion/post_training_optimization/08` | Admission, reservation, commit, retry, and expiry of one trajectory |
+| 策略新鲜度 | policy freshness | `topic_discussion/post_training_optimization/08`, `09` | Whether the policy that generated a trajectory matches the updating policy |
+| 消费状态 | consumption state | `topic_discussion/post_training_optimization/09` | Queue record of which trajectories an update has consumed |
+| 独立评测 | independent evaluation | `topic_discussion/post_training_optimization/10` | Evaluation isolated from training data and frozen before the comparison |
+| 能力回归 | capability regression | `topic_discussion/post_training_optimization/10` | Loss of previously held capability after an update |
+| 学生压缩 | student compression | `topic_discussion/post_training_optimization/10` | Distilled student used to cut deployment cost, judged against different references |
+| 教师反馈 / 独立学生训练 | teacher feedback / independent student training | `topic_discussion/post_training_optimization/formula_reference`, `glossary` | Fixed-trajectory KD versus student on-policy training |
 
 ## Content issues
 
@@ -1372,6 +1392,21 @@ Translate it faithfully anyway; do not fix it.
 | `topic_discussion/performance_optimization/intro.md`, `01`–`07` | Some notebook labels abbreviate their target H1s (e.g. “02 Resource Constraints and Candidate Cost” vs the file name; “06 Single-Candidate Admission” short form in the casebook); `79` is cited by bare number | Labels translated as written; targets unchanged |
 | `topic_discussion/performance_optimization/*.md` | Embedded SVGs (`performance_optimization_roadmap`, `performance_optimization_knowledge_map`, `performance_comparison_contract`, `attribution_to_candidate_hypothesis`, `training_state_peak_overlap`, `post_training_resource_paths`, `kv_capacity_concurrency_latency`, `io_critical_path`, `production_admission_gate`, `strategy_combination_decision`) keep Chinese labels | Alt text translated; diagram text out of scope for this phase |
 | `topic_discussion/performance_analysis/quickstart.md` | The `07-12` batch translated the headings `## 3. 中断续装与重新进入`, `## 4. 手动创建（可选）`, `## 5. 验证与常见问题` without compatibility anchors, so the three inbound links from `performance_optimization/quickstart.md` no longer resolved | Repaired during `07-13` by adding `<a id="_3-中断续装与重新进入">`, `<a id="_4-手动创建-可选">`, `<a id="_5-验证与常见问题">`; link targets left byte-identical |
+| `topic_discussion/post_training_optimization/01_sft_data_and_loss.md` | Uses an em dash in 指令—回答; the illustrative dialogue (“1+1 等于几”) is localized as “What is 1+1?” | Em dash kept as `instruction—response`; example translated literally |
+| `topic_discussion/post_training_optimization/02_lora_peft_design.md` | H1 term 训练对象 (“training objects”) has no direct English noun phrase and must stay distinct from 训练目标 (“training objective”) | Rendered “the Objects Being Trained” |
+| `topic_discussion/post_training_optimization/03_training_control.md` | Uses 梯度累计 (a variant of 梯度累积) in one paragraph; 一种16位浮点格式 has no space between the Chinese and the digits | Both rendered “gradient accumulation” and “a 16-bit floating-point format”; the source variant noted, not “fixed” |
+| `topic_discussion/post_training_optimization/05_dpo_and_preference_optimization.md` | 参考策略 (reference policy) and 参考模型 (reference model) are used interchangeably for the same fixed comparison role | Translated literally as both terms rather than unified |
+| `topic_discussion/post_training_optimization/07_grpo_and_groupwise_alignment.md` | Refers to “本专题的 GRPO 练习 / RLOO 练习” without naming the target notebooks | Rendered “the GRPO exercise in this topic”; no target invented |
+| `topic_discussion/post_training_optimization/08_trajectory_lifecycle_and_environment_interaction.md` | Leaves “the range the algorithm allows” unnamed and gives no clipping threshold | Translated as written |
+| `topic_discussion/post_training_optimization/09_rl_execution_system_and_efficiency.md` | Title 在线训练交付与执行系统 is broader than both the file name (`rl_execution_system_and_efficiency`) and the body, which covers only the RL loop; the illustrative pipeline numbers (30/20/25 per second, ceiling 20/s) are carried with a “schematic” caveat | Title translated as written; numbers preserved |
+| `topic_discussion/post_training_optimization/10_evaluation_and_adoption_decision.md` | Heading 能力提升与学生压缩使用不同参照 is terse; 学生压缩 is read as distillation-for-compression, consistent with the following paragraph | Rendered “Capability Gains and Student Compression Use Different References”; Chinese anchor preserved |
+| `topic_discussion/post_training_optimization/casebook.md` | Link labels drift from target titles: `32 数据审计` → “Data Audit” (target H1 “SFT Dataset Contract and Leakage Audit”), `04 基线与训练交付` vs `04 SFT 实验与交付`, `03 训练控制` vs `03 低资源训练`, `08 轨迹生命周期` vs `08 轨迹状态`, `09 在线执行系统` vs `09 执行恢复`; 02 is listed twice with different labels | Labels translated as printed; targets unchanged |
+| `topic_discussion/post_training_optimization/experiment_assets.md` | One source cell (`格把 聊天模板…`) reads ungrammatically; the `v9_3` paragraph says “32 responses in each round” while describing v9_2/v9_3 pairs; several source double spaces around CJK | Rendered literally with normal spacing; values untouched |
+| `topic_discussion/post_training_optimization/formula_reference.md` | `$T$` denotes the terminal reward position without being redefined in the preference/reward section; `$\lambda$` (GAE) and `$\lambda_{on}$` (distillation), and `$\varepsilon$` versus `$\epsilon$`, are distinguished only in prose; one source link ran straight into the following prose | All symbols and formulas preserved; one English colon inserted for readability |
+| `topic_discussion/post_training_optimization/glossary.md` | Section heading 教师反馈与学生蒸馏 differs from the formula page section 教师反馈与独立学生训练; “Agent Infra” is kept as an unexpanded team name; the usage rules describe the Chinese-first writing convention | Anchor bridges the differing wording; term column and rules preserved |
+| `topic_discussion/post_training_optimization/quickstart.md` | §1 `PT-DISTILL-CUDA` row says “fixed-trajectory KD and online distillation” while §2 and the walkthrough use “student on-policy distillation”; §5 requires a same-name Jupyter kernel but exempts `PT-VERL-CUDA` from kernel registration | Rendered literally; self-tension preserved |
+| `topic_discussion/post_training_optimization/intro.md` | Task0 labels notebook 33 “Post-Training Admission” (its H1 is “Post-Training Admission and Stage Selection”; other translated pages use “Fine-Tuning Admission”) | Short label kept as written |
+| `topic_discussion/post_training_optimization/*.md` | Embedded SVGs (`post_training_roadmap`, `sft_prediction_and_label_alignment`, `sft_data_supervision_pipeline`, `lora_peft_decision`, `sft_training_control_timeline`, `dpo_pairwise_objective`, `rlhf_ppo_system_loop`, and the walkthrough diagrams) keep Chinese labels | Alt text translated; diagram text out of scope for this phase |
 
 ## How to update this file
 

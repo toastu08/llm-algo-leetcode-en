@@ -1,44 +1,44 @@
-# 06 · 奖励信号、PPO 与 RLHF
+# 06 · Reward Signals, PPO, and RLHF
 
-模型对当前问题生成新回答后，奖励可以告诉训练过程“这次结果好不好”。但同样一个分数，对容易的问题和困难的问题未必代表同样的进步。近端策略优化（PPO）将奖励与价值估计联系起来，构造相对预期的优势，再用它调整回答中动作的概率。
+After the model generates a new answer to the current question, the reward can tell the training process “whether this result is good this time”. But the same score does not necessarily represent the same progress for easy and hard questions. Proximal policy optimization (PPO) relates the reward to a value estimate, constructs an advantage relative to the expectation, and then uses it to adjust the probability of the actions in the answer.
 
-策略是模型在给定上下文下生成下一词元的概率分布。纯文本生成时，一个动作就是选择下一个词元，之前的提示与已生成内容构成当前状态；这些状态、动作及其反馈组成一次采样轨迹。
+The policy is the probability distribution with which the model generates the next token under a given context. In plain text generation, an action is the choice of the next token, and the preceding prompt together with the already-generated content forms the current state; these states, actions, and their feedback make up one sampling trajectory.
 
-## 回答分数与动作上的奖励
+## Answer Scores and Rewards on Actions
 
-任务反馈可以来自人类偏好训练出的奖励模型，也可以来自测试、规则或环境。来源决定了分数的含义：格式规则能判断格式，代码测试能判断已覆盖测试是否通过，奖励模型则学习其标注数据中的偏好。
+Task feedback can come from a reward model trained on human preferences, or from tests, rules, or the environment. The source determines the meaning of the score: a format rule can judge format, a code test can judge whether the covered tests pass, and a reward model learns the preferences in its annotation data.
 
-回答级奖励通常要落到轨迹中的位置上。例如，只在回答结束时给任务奖励，前面的词元虽然没有即时任务分数，仍可通过后续回报获得更新信号。回报是从当前动作开始累计的奖励，采用折扣时会降低较远奖励的权重。过程奖励则在相应动作处提供反馈。超时或无法判定表示反馈没有正常完成，应与已确认的任务失败分开处理。
+An answer-level reward usually has to be placed on positions in the trajectory. For example, when the task reward is given only at the end of the answer, the preceding tokens have no immediate task score but can still receive update signals through the subsequent return. The return is the reward accumulated from the current action onward, and discounting lowers the weight of more distant rewards. A process reward instead provides feedback at the corresponding action. A timeout or an undeterminable result means the feedback did not complete normally, and should be handled separately from a confirmed task failure.
 
-多个分量相加时，总分可能掩盖冲突：格式分增加、答案正确性下降，仍可能使总分提高。保留各分量，才能解释模型究竟改善了什么。
+When multiple components are added, the total score may mask a conflict: the format score rises while answer correctness falls, and the total score may still improve. Keeping the components separate is the only way to explain what the model actually improved.
 
-## 从奖励到价值与优势
+## From Reward to Value and Advantage
 
-价值模型估计当前状态下的预期回报，优势则衡量实际结果相对这一预期的好坏。先看一个简化的终局位置：假设此处之后真实终止、没有额外奖励项，任务奖励为 1，价值估计为 0.4，那么该位置的回报为 1，优势可以取 $1-0.4=0.6$。若任务奖励是 0，同样的价值估计会给出 $-0.4$ 的优势。
+The value model estimates the expected return in the current state, while the advantage measures how good the actual result is relative to this expectation. Consider a simplified terminal position first: assume that real termination follows here with no additional reward terms, the task reward is 1, and the value estimate is 0.4; then the return at this position is 1, and the advantage can be taken as $1-0.4=0.6$. If the task reward is 0, the same value estimate gives an advantage of $-0.4$.
 
-多词元、多步轨迹还要处理奖励的传播与终止边界。广义优势估计（GAE）先比较“当前奖励加折扣后的下一状态价值”与“当前状态价值”，其差值称为时序差分残差；再将当前及后续残差衰减加权，得到优势估计。真实终止后不再计入后续价值；因时间上限而截断、任务却未终止时，是否用末状态价值补足回报，应按采集协议处理。
+Multi-token, multi-step trajectories additionally have to handle reward propagation and the termination boundary. Generalized advantage estimation (GAE) first compares “the current reward plus the discounted value of the next state” with “the value of the current state”, and their difference is called the temporal-difference residual; it then weights the current and subsequent residuals with decay to obtain the advantage estimate. After real termination, no further value is counted; when a time limit truncates the trajectory while the task has not terminated, whether the final-state value is used to fill in the return should follow the collection protocol.
 
-## 一次 PPO 更新中的三种概率角色
+## The Three Probability Roles in One PPO Update
 
-生成回答的模型称为行为策略。以下以行为策略就是比率分母所用旧策略的配置为例：采样时保存动作的旧对数概率，更新时由当前策略在同一动作和上下文上重新计算概率，两者形成策略比率。优势决定提高还是降低该动作的倾向。旧概率和已构造优势在这轮更新中按固定数据使用，参考策略则另行提供偏离约束。
+The model that generates the answers is called the behavior policy. The following takes the configuration in which the behavior policy is the old policy used as the ratio denominator as an example: the old log probability of the action is saved during sampling, the current policy recomputes the probability on the same action and context during the update, and the two form the policy ratio. The advantage decides whether to raise or lower the tendency toward that action. The old probabilities and the already-constructed advantages are used as fixed data in this round of updates, while the reference policy separately provides the deviation constraint.
 
-| 对象 | 在这轮计算中的作用 | 是否随当前策略更新而改变 |
+| Object | Role in this round of computation | Whether it changes with the current policy update |
 |:---|:---|:---|
-| 行为策略留下的旧概率 | 描述动作生成时的概率，作为比率分母 | 保存值固定 |
-| 当前策略概率 | 形成比率与可训练目标 | 改变 |
-| 冻结参考策略概率 | 衡量相对参考分布的偏移 | 参考模型固定 |
-| 价值估计 | 构造优势，并拟合回报目标 | 价值模型通过自己的目标更新 |
+| Old probabilities left by the behavior policy | Describe the probability when the action was generated, and serve as the ratio denominator | The saved value is fixed |
+| Current policy probability | Forms the ratio and the trainable objective | Changes |
+| Frozen reference policy probability | Measures the deviation relative to the reference distribution | The reference model is fixed |
+| Value estimate | Constructs the advantage and fits the return target | The value model updates through its own objective |
 
-例如，取裁剪范围为 0.2，某动作优势为正。比率从 1 增至 1.1 时，裁剪目标仍会鼓励这方向的变化；增至 1.5 时，目标会与按 1.2 裁剪后的增益比较，限制继续增大比率所带来的目标收益。裁剪作用在目标上，并非保证所有动作概率比率始终处于区间内。
+For example, take a clipping range of 0.2 and a positive advantage for some action. When the ratio rises from 1 to 1.1, the clipped objective still encourages changes in this direction; when it rises to 1.5, the objective is compared with the gain after clipping at 1.2, which limits the objective benefit of continuing to increase the ratio. Clipping acts on the objective, and does not guarantee that all action probability ratios always stay within the interval.
 
-KL 散度衡量概率分布的偏离，参考 KL 约束将这种偏离纳入训练目标。它比较当前策略与冻结参考策略，而 PPO 比率比较当前策略与旧策略，两者的比较对象不同。轨迹上已采样词元的对数概率差可参与相应估计，但不是逐位置完整词表 KL 的精确值。若奖励把错误答案排在正确答案之前，更新信号仍会偏向错误答案；KL 约束也不会替代奖励排序检查。
+KL divergence measures the deviation of probability distributions, and the reference KL constraint brings this deviation into the training objective. It compares the current policy with the frozen reference policy, whereas the PPO ratio compares the current policy with the old policy; the two have different comparison objects. The log-probability differences of the tokens already sampled on the trajectory can take part in the corresponding estimate, but they are not the exact value of a full-vocabulary KL at each position. If the reward ranks wrong answers ahead of correct ones, the update signal will still favor wrong answers; the KL constraint also does not replace a check of the reward ranking.
 
-![PPO 中策略生成、轨迹、奖励价值、受约束更新与独立评测的循环](../../public/topic_discussion/post_training_optimization/rlhf_ppo_system_loop.svg)
+![The PPO loop of policy generation, trajectory, reward and value, constrained update, and independent evaluation](../../public/topic_discussion/post_training_optimization/rlhf_ppo_system_loop.svg)
 
-## 为什么在线更新需要协调多个模型角色
+## Why Online Updates Need to Coordinate Multiple Model Roles
 
-采样要保存回复、动作位置与行为概率；打分要运行奖励模型或验证器；价值估计和策略更新又需要相应模型与训练状态。即使这些工作分阶段执行，也可能因模型驻留、轨迹缓存和权重同步争用资源。旧概率可以保存为数据，不需要为此始终额外驻留一份完整旧模型。
+Sampling must save the response, action positions, and behavior probabilities; scoring must run the reward model or the verifier; value estimation and policy updates again need the corresponding models and training state. Even if this work is executed in stages, it may still contend for resources through model residency, trajectory caching, and weight synchronization. Old probabilities can be saved as data, so there is no need to keep an extra full copy of the old model resident all the time for this purpose.
 
-基于人类反馈的强化学习（RLHF）描述利用人类反馈的训练路线，PPO 是可采用的更新方法之一。已有偏好对能够覆盖目标行为时，离线方法可以省去持续采样与打分；需要探索当前模型的新行为时，在线方法则增加了这部分计算与状态管理。各角色的峰值是否同时出现，取决于实际调度，不能把独立峰值直接相加。
+Reinforcement learning from human feedback (RLHF) describes the training route that uses human feedback, and PPO is one of the update methods that can be adopted. When existing preference pairs can cover the target behavior, offline methods can save the continuous sampling and scoring; when new behavior of the current model needs to be explored, online methods add this computation and state management. Whether the peaks of the various roles occur at the same time depends on the actual scheduling, and independent peaks cannot be added directly.
 
-回报与优势见[Part 02 · PT-REWARD-SIGNAL](../../02_PyTorch_Algorithms/PT-REWARD-SIGNAL_Reward_Model_Value_and_Advantage.md)，使用学习型评分时再进入[Part 02 · PT-REWARD-MODEL 奖励模型与校准](../../02_PyTorch_Algorithms/PT-REWARD-MODEL_Reward_Model_Training_and_Calibration.md)，概率角色与裁剪见[Part 02 · 16 PPO](../../02_PyTorch_Algorithms/16_RLHF_PPO_Memory.md)。需要用同一提示的回答组构造基线时，继续比较[GRPO 与 RLOO](./07_grpo_and_groupwise_alignment.md)；确定更新方法后，再进入[轨迹生命周期](./08_trajectory_lifecycle_and_environment_interaction.md)。
+For returns and advantages, see [Part 02 · PT-REWARD-SIGNAL](../../02_PyTorch_Algorithms/PT-REWARD-SIGNAL_Reward_Model_Value_and_Advantage.md); when using a learned score, go on to [Part 02 · PT-REWARD-MODEL Reward Model and Calibration](../../02_PyTorch_Algorithms/PT-REWARD-MODEL_Reward_Model_Training_and_Calibration.md), and for probability roles and clipping, see [Part 02 · 16 PPO](../../02_PyTorch_Algorithms/16_RLHF_PPO_Memory.md). When a baseline needs to be constructed from a group of answers to the same prompt, continue with [GRPO and RLOO](./07_grpo_and_groupwise_alignment.md); after the update method is decided, go on to [Trajectory Lifecycle](./08_trajectory_lifecycle_and_environment_interaction.md).

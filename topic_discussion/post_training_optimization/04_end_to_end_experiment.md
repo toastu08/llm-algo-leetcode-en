@@ -1,40 +1,40 @@
-# 04 · SFT 基线、升级条件与训练交付
+# 04 · SFT Baseline, Upgrade Conditions, and Training Delivery
 
-训练结束时内存中的模型可以正常回答，保存后重新加载却可能因模板变化或基座不匹配而表现不同；继续训练时，遗漏优化器状态又可能改变后续更新。完成一轮 SFT，需要分别确认任务表现、推理加载和训练恢复。
+A model that still answers correctly in memory when training ends may behave differently after it is saved and reloaded, because of a template change or a base-model mismatch; when training continues, a missing optimizer state can likewise change subsequent updates. Completing one round of SFT requires confirming task performance, inference loading, and training resumption separately.
 
-## 保存推理模型与恢复训练的区别
+## The Difference Between Saving a Model for Inference and Resuming Training
 
-用于推理时，模型需要还原权重、分词器、特殊词元、模板与生成设置；适配器还依赖对应基座。重新加载后，用同一组输入、固定的解码设置与随机条件比较输出，可以发现漏载参数或模板变化造成的差异。
+For inference, the model needs its weights, tokenizer, special tokens, template, and generation settings restored; an adapter also depends on the matching base model. After reloading, comparing outputs on the same set of inputs, with fixed decoding settings and random conditions, reveals differences caused by parameters that were not loaded or by a template change.
 
-继续训练还需要保存一个检查点，即与某个训练进度对应的参数和恢复状态。以 Adam 类优化器为例，一阶、二阶矩记录历史梯度及其平方的滑动统计；若重新初始化这些统计，即使读入相同权重，下一步更新也可能不同。数据游标记录样本读取进度，随机状态记录当前随机数生成器的位置，两者共同影响接下来读到什么、使用什么随机结果。单独保留最初随机种子不能代替中途状态。
+Resuming training additionally requires saving a checkpoint, that is, the parameters and resumption state corresponding to a given point in training progress. Taking an Adam-family optimizer as an example, the first and second moments record the moving statistics of historical gradients and their squares; if these statistics are re-initialized, the next update may still differ even when the same weights are read in. The data cursor records sample-reading progress, and the random state records the current position of the random number generator; together they affect what is read next and which random results are used. Keeping only the original random seed cannot substitute for the mid-run state.
 
-| 使用方式 | 需要还原的主要内容 | 要比较的行为 |
+| Usage | Main content to restore | Behavior to compare |
 |:---|:---|:---|
-| 重新加载推理 | 模型或适配器、匹配基座、分词器、模板与生成设置 | 同输入下的生成行为 |
-| 从检查点继续训练 | 上述训练所需参数，加优化器、调度器、成功更新步、数据进度与随机状态 | 后续批次与更新是否符合恢复安排 |
+| Reloading for inference | Model or adapter, matching base model, tokenizer, template, and generation settings | Generation behavior under the same inputs |
+| Resuming training from a checkpoint | The parameters needed for training above, plus the optimizer, scheduler, successful update steps, data progress, and random state | Whether subsequent batches and updates match the resumption plan |
 
-![SFT 从固定输入、有效更新和独立验证进入恢复产物与推理交付](../../docs/public/topic_discussion/post_training_optimization/sft_artifact_delivery.svg)
+![SFT moving from fixed inputs, effective updates, and independent verification into resumption artifacts and inference delivery](../../docs/public/topic_discussion/post_training_optimization/sft_artifact_delivery.svg)
 
 <a id="sft-upgrade-conditions"></a>
 
-## SFT 何时完成，何时升级
+## When SFT Is Complete and When to Upgrade
 
-SFT 通过示范学习任务接口、输出格式、指令遵循与答案内容。如果同类错误仍能通过更好的示范和覆盖得到改善，继续 SFT 往往比立即增加奖励系统更直接。已有指令模型若已满足这些要求，可先复测，再决定直接采用还是作为偏好或奖励优化的起点。
+SFT learns the task interface, output format, instruction following, and answer content from demonstrations. If the same kind of error can still be improved by better demonstrations and coverage, continuing SFT is often more direct than immediately adding a reward system. If an existing instruction model already meets these requirements, it can be re-measured first, and then a decision can be made to adopt it directly or use it as the starting point for preference or reward optimization.
 
-另一类问题是“能生成合理答案，却不稳定地选择更合适的行为”。同提示下的优选与非优选回答可以用于离线偏好训练；需要当前策略尝试新解法、且结果可以评分时，则可以考虑在线更新。反馈能否区分回答，以及评分是否与真实任务一致，决定了这种升级有没有可学习的方向。
+Another kind of problem is “being able to generate reasonable answers, yet not stably choosing the more suitable behavior”. Preferred and non-preferred responses under the same prompt can be used for offline preference training; when the current policy needs to try new solutions and the results can be scored, an online update can be considered. Whether the feedback can distinguish between responses, and whether the score agrees with the real task, determines whether such an upgrade has a learnable direction.
 
-| 主要剩余问题 | 可比较的下一步 | 选择依据 |
+| Main remaining problem | Comparable next step | Basis for the choice |
 |:---|:---|:---|
-| 目标任务和能力保持已满足要求 | 进入独立评测与采用判断 | 确认预设质量、安全及资源条件，无须为升级而继续训练 |
-| 格式或基本任务行为不稳定 | 补充示范并继续 SFT | 观察独立任务是否随示范改善 |
-| 已有可复查的回答对 | DPO 等离线偏好优化 | 同提示下的排序能表达目标偏好 |
-| 单条回答有可靠正负标签 | KTO 等二元反馈方法 | 标签含义明确且无需强行配对 |
-| 需要探索当前策略的新行为 | PPO、GRPO、RLOO 等在线方法 | 奖励能区分任务表现，并配合所选方法构造优势 |
-| 规则奖励大量同分或与成功率背离 | 调整采样、验证器或任务难度 | 先恢复反馈区分度与任务含义 |
-| 外部事实或领域知识缺失 | 比较检索增强生成（RAG）、数据补充或持续预训练 | 区分检索可解决的问题与参数内知识缺口 |
+| The target task and capability retention already meet the requirements | Move to independent evaluation and the adoption decision | Confirm the preset quality, safety, and resource conditions; there is no need to keep training in order to upgrade |
+| Format or basic task behavior is unstable | Add demonstrations and continue SFT | Observe whether independent tasks improve with the demonstrations |
+| Reviewable response pairs already exist | Offline preference optimization such as DPO | The ranking under the same prompt can express the target preference |
+| A single response has reliable positive and negative labels | Binary-feedback methods such as KTO | The label meaning is clear and there is no need to force pairing |
+| New behavior of the current policy needs to be explored | Online methods such as PPO, GRPO, and RLOO | The reward can distinguish task performance and, together with the chosen method, construct advantages |
+| Rule rewards tie on many samples or diverge from the success rate | Adjust sampling, the verifier, or task difficulty | First restore the discriminative power of the feedback and the task meaning |
+| External facts or domain knowledge are missing | Compare retrieval-augmented generation (RAG), data supplementation, or continual pretraining | Separate problems that retrieval can solve from gaps in parametric knowledge |
 
-## 基线用于后续哪些比较
+## Which Later Comparisons the Baseline Serves
 
-可重新加载、可以评测的 SFT 模型，为后续方法提供共同起点。将其冻结，还可以作为参考策略来源：这里的策略是模型在给定上下文下生成下一词元的概率分布，参考策略在当前一轮训练中保持固定，用于衡量更新后的模型偏离了多少。后续候选与共同起点在相同任务上比较，才能区分增加了偏好、奖励或探索后实际改变的能力。
+A reloadable, evaluable SFT model provides a common starting point for later methods. Freezing it also yields a source of the reference policy: the policy here is the probability distribution with which the model generates the next token under a given context, and the reference policy stays fixed within the current round of training, to measure how far the updated model has deviated. Only when later candidates are compared with the common starting point on the same tasks can we separate the capabilities that actually changed after adding preference, reward, or exploration.
 
-阶段选择见[Part 02 · 33 后训练准入](../../02_PyTorch_Algorithms/33_Fine_Tuning_Readiness.ipynb)，有效更新见[Part 02 · 15 SFT 有效更新与训练闭环](../../02_PyTorch_Algorithms/15_End_to_End_Fine_Tuning_Experiment.ipynb)。需要继续训练时，分别进入[离线偏好](./05_dpo_and_preference_optimization.md)或[在线奖励更新](./06_rlhf_and_ppo_system_cost.md)；基线与训练候选都使用[独立评测](./10_evaluation_and_adoption_decision.md)判断任务收益与采用条件。
+For stage selection, see [Part 02 · 33 Fine-Tuning Admission](../../02_PyTorch_Algorithms/33_Fine_Tuning_Readiness.ipynb), and for effective updates, see [Part 02 · 15 End-to-End Fine-Tuning](../../02_PyTorch_Algorithms/15_End_to_End_Fine_Tuning_Experiment.ipynb). When further training is needed, go to [Offline Preference](./05_dpo_and_preference_optimization.md) or [Online Reward Update](./06_rlhf_and_ppo_system_cost.md) respectively; both the baseline and the training candidates use [Independent Evaluation](./10_evaluation_and_adoption_decision.md) to judge task gains and adoption conditions.

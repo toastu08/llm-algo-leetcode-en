@@ -1,38 +1,38 @@
-# 01 · SFT 数据、监督位置与长样本处理
+# 01 · SFT Data, Supervision Positions, and Long-Sample Handling
 
-监督微调（SFT）用示范回答训练模型在给定输入下生成期望内容。一条指令—回答样本可以完整地送进模型，却只对回答部分计算训练损失：提示保留为上下文，是否要求模型预测提示，则由监督目标决定。模板、标签和截断会共同决定这条样本实际上教给模型什么。
+Supervised fine-tuning (SFT) uses demonstration responses to train the model to generate the expected content under a given input. An instruction—response sample can be fed into the model in full, yet the training loss is computed only on the response part: the prompt stays as context, and whether the model is required to predict the prompt is decided by the supervision objective. The template, the labels, and truncation together determine what this sample actually teaches the model.
 
-## 从对话到预测位置
+## From a Dialogue to Prediction Positions
 
-以“问题：1+1 等于几？回答：2”为例，对话模板先标明用户和助手角色，分词器再把整段对话转成模型使用的词元。标签记录各位置要预测的目标词元。用 $[p_1,p_2,a_1,a_2,\mathrm{EOS},\mathrm{PAD}]$ 表示一条简化序列：$p_1,p_2$ 表示提示部分，$a_1,a_2$ 表示回答，EOS 是回答结束标记，PAD 是批处理填充。这些记号只说明位置关系，不对应实际分词结果。
+Take “Question: What is 1+1? Answer: 2” as an example. The dialogue template first marks the user and assistant roles, and the tokenizer then converts the whole dialogue into the tokens the model uses. The labels record the target token to be predicted at each position. Let $[p_1,p_2,a_1,a_2,\mathrm{EOS},\mathrm{PAD}]$ denote a simplified sequence: $p_1,p_2$ denote the prompt part, $a_1,a_2$ denote the response, EOS is the end-of-response marker, and PAD is batch padding. These symbols only describe positional relations and do not correspond to actual tokenization results.
 
-在自回归训练中，每个位置预测下一个词元。因此，第一个回答词元由提示末尾位置的输出预测；第二个回答词元由第一个回答位置的输出预测。若采用“仅回答监督，并包含结束标记”的方案，这条样本提供三个目标位置。
+In autoregressive training, each position predicts the next token. Therefore, the first response token is predicted by the output at the last prompt position, and the second response token is predicted by the output at the first response position. With the “response-only supervision, including the end marker” scheme, this sample provides three target positions.
 
-注意力掩码控制哪些位置可被关注，标签掩码决定哪些预测进入损失。忽略提示的损失，并不意味着遮住提示；否则回答失去问题上下文。标签与输出还要按“预测下一个词元”对齐，错移一位就会训练不同的目标。
+The attention mask controls which positions may be attended to, and the label mask decides which predictions enter the loss. Ignoring the prompt in the loss does not mean masking the prompt; otherwise the response loses the question context. The labels and the outputs must also be aligned by “predict the next token”; shifting by one position trains a different target.
 
-| 序列部分 | 是否作为可用上下文 | 是否作为本例的预测目标 |
+| Sequence part | Whether it serves as available context | Whether it is a prediction target in this example |
 |:---|:---|:---|
-| 提示词元与角色标记 | 是，按因果顺序提供上下文 | 否 |
-| 两个回答词元 | 是，已出现的词元可供后续位置使用 | 是 |
-| 回答结束标记 | 是，按模板处理 | 是 |
-| 为批处理补入的填充 | 由填充与注意力规则排除 | 否 |
+| Prompt tokens and role markers | Yes, they provide context in causal order | No |
+| The two response tokens | Yes, tokens already produced are available to later positions | Yes |
+| The end-of-response marker | Yes, handled according to the template | Yes |
+| Padding added for batching | Excluded by the padding and attention rules | No |
 
-![SFT 输入位置、下一词元目标与损失选择对齐](../../public/topic_discussion/post_training_optimization/sft_prediction_and_label_alignment.svg)
+![SFT input positions, next-token targets, and loss-selection alignment](../../public/topic_discussion/post_training_optimization/sft_prediction_and_label_alignment.svg)
 
-## 损失分母与截断后的监督量
+## The Loss Denominator and the Supervision Amount After Truncation
 
-模型为下一个词元给出概率，目标词元的负对数概率用于衡量这一次预测的损失：目标概率越低，损失越大。仅回答监督的平均损失，是有效回答位置的损失之和除以有效目标数。本例的分母为 3，而不是整段输入长度。若截断删去了大部分回答，提示仍可能很长，但可用于训练的目标已经很少；回答被全部截掉时，样本就没有有效监督。
+The model gives a probability for the next token, and the negative log probability of the target token measures the loss of this prediction: the lower the target probability, the larger the loss. The average loss under response-only supervision is the sum of the losses at valid response positions divided by the number of valid targets. In this example the denominator is 3, not the length of the whole input. If truncation removes most of the response, the prompt may still be long, but few targets remain available for training; when the response is cut off completely, the sample has no valid supervision.
 
-因此，长样本处理要同时看输入长度和回答保留量。把两条短样本拼接到一个窗口可以减少填充，但原本相互独立的样本还需要相应的注意力边界；目标标签也要保留各自的回答范围。延长窗口、截断和拼接改变的是不同部分，不能只用“窗口装满了”衡量训练数据利用率。
+Long-sample handling must therefore look at both the input length and how much of the response is retained. Packing two short samples into one window can reduce padding, but samples that were originally independent still need the corresponding attention boundaries; the target labels must also keep their respective response spans. Extending the window, truncation, and packing change different parts, so “the window is full” alone cannot measure training-data utilization.
 
-## 重复、错误答案与数据配比
+## Duplicates, Wrong Answers, and the Data Mixture
 
-如果同一个问题换了模板后同时进入训练集和评测集，模型可能凭记忆取得高分。这里的指纹是按固定规则处理文本后计算的内容标识：只对任务输入计算，可检查规范化内容相同的同题重叠；对完整样本计算，则用于检查整条记录重复。改写或近重复还需要相似度或人工复核。保留来源与版本，才能追查重复是来自采集、转换还是合成。
+If the same question enters both the training set and the evaluation set after its template is changed, the model may score high from memorization. The fingerprint here is a content identifier computed after processing the text with fixed rules: computed only on the task input, it can check for overlap on the same task with identical normalized content; computed on the full sample, it is used to check whether an entire record is duplicated. Rewrites or near-duplicates still require similarity checks or manual review. Only by keeping the source and the version can you trace whether a duplicate came from collection, conversion, or synthesis.
 
-重复样本还会改变训练权重：某类简单问题出现得更多，即使采样程序对每条记录等权，这类问题也会获得更多更新。增加困难或领域样本可能改善覆盖，但错误答案也会被作为监督学习。合成数据同样要检查答案、任务可完成性和多样性，并与评测数据隔离；去重并不能替代答案验证。
+Duplicate samples also change the training weights: when one kind of easy question appears more often, that kind receives more updates even if the sampling procedure weights every record equally. Adding difficult or domain samples may improve coverage, but wrong answers are also learned as supervision. Synthetic data likewise needs its answers, task completability, and diversity checked, and must be isolated from the evaluation data; deduplication cannot replace answer validation.
 
-![样本通过质量与隔离检查后形成有效监督位置](../../public/topic_discussion/post_training_optimization/sft_data_supervision_pipeline.svg)
+![Samples form valid supervision positions after passing the quality and isolation checks](../../public/topic_discussion/post_training_optimization/sft_data_supervision_pipeline.svg)
 
-## 从样本检查到训练
+## From Sample Checks to Training
 
-样本来源与隔离见[Part 02 · 32 数据与泄漏审计](../../02_PyTorch_Algorithms/32_Data_Engineering_for_SFT.md)，监督位置与损失见[Part 02 · 13 SFT 训练循环](../../02_PyTorch_Algorithms/13_SFT_Training_Loop.md)；截断和拼接可结合[Part 02 · 30 长上下文微调](../../02_PyTorch_Algorithms/30_Long_Context_Fine_Tuning.md)比较。需要补充示范时，再使用[Part 02 · PT-SYNTHETIC-DATA 合成指令生成与验证](../../02_PyTorch_Algorithms/PT-SYNTHETIC-DATA_Instruction_Generation_and_Verifier_Admission.md)。确定有效监督后，继续选择[参数更新范围](./02_lora_peft_design.md)，两者在训练控制中汇合。
+Sample sources and isolation are covered in [Part 02 · 32 Data and Leakage Audit](../../02_PyTorch_Algorithms/32_Data_Engineering_for_SFT.md), and supervision positions and loss in [Part 02 · 13 SFT Training Loop](../../02_PyTorch_Algorithms/13_SFT_Training_Loop.md); truncation and packing can be compared with [Part 02 · 30 Long-Context Fine-Tuning](../../02_PyTorch_Algorithms/30_Long_Context_Fine_Tuning.md). When demonstrations need to be supplemented, use [Part 02 · PT-SYNTHETIC-DATA Synthetic Instruction Generation and Verifier Admission](../../02_PyTorch_Algorithms/PT-SYNTHETIC-DATA_Instruction_Generation_and_Verifier_Admission.md). After valid supervision is determined, continue by choosing the [parameter update scope](./02_lora_peft_design.md); the two meet in training control.

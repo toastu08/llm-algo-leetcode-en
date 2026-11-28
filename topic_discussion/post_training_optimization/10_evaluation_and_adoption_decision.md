@@ -1,43 +1,45 @@
-# 10 · 独立评测、能力回归与采用决策
+# 10 · Independent Evaluation, Capability Regression, and Adoption Decisions
 
-偏好损失与奖励反映模型在训练目标上的表现，独立评测则用未参与该候选训练的任务和固定评分方式比较回答。它要同时检查目标任务改善、能力回归和运行成本；这里的能力回归指原有任务表现出现退化。
+Preference losses and rewards reflect how the model performs on the training objective, whereas independent evaluation compares answers on tasks that did not take part in the training of that candidate, using a fixed scoring method. It has to check target-task improvement, capability regression, and running cost at the same time; capability regression here means that the performance of original tasks degrades.
 
-## 总分提高时，哪些错误可能被平均掉
+## When the Total Score Rises, Which Errors May Be Averaged Away
 
-假设一个示意评测集含 100 个任务，其中 20 个需要工具调用。基线在工具任务中答对 15 个，其他任务中答对 60 个，总共 75 个；候选分别答对 10 个和 70 个，总共 80 个。总体成功率从 75% 提高到 80%，工具任务却从 75% 降到 50%。
+Suppose an illustrative evaluation set contains 100 tasks, 20 of which require tool calls. The baseline answers 15 of the tool tasks correctly and 60 of the other tasks, for a total of 75; the candidate answers 10 and 70 correctly, for a total of 80. The overall success rate rises from 75% to 80%, yet the tool tasks drop from 75% to 50%.
 
-这类平均值需要按任务、长度、语言或安全类别继续拆开，逐组检查失败；这些子集就是后文的失败切片。安全与拒答还要同时观察：拒答更多可能减少不安全回答，也可能误拒正常任务。延迟、显存与失败率则描述模型在实际运行中的另一部分代价。
+Such averages need to be broken down further by task, length, language, or safety category, and the failures checked group by group; these subsets are the failure slices mentioned later. Safety and refusals also have to be observed together: more refusals may reduce unsafe answers, and may also wrongly refuse normal tasks. Latency, VRAM, and the failure rate describe another part of the cost of the model in actual operation.
 
-![后训练评测冲突如何进入决策](../../docs/public/topic_discussion/post_training_optimization/post_training_decision_conflicts.svg)
+![How post-training evaluation conflicts enter the decision](../../docs/public/topic_discussion/post_training_optimization/post_training_decision_conflicts.svg)
 
-## 相同任务、解码与评分方式
+## The Same Tasks, Decoding, and Scoring Method
 
-基线是固定的比较起点，候选是待判断的模型或适配器。两者应回答同一组冻结任务，即固定题目及其版本，并采用相同的解码与评分设置。若一边采样更多次、另一边只生成一次，或评分规则中途变化，成功率差异就混入了评测方法差异。重复运行还可以观察差异是否稳定；一次分数上升不能自动排除采样波动。
+The baseline is a fixed comparison starting point, and the candidate is the model or adapter to be judged. Both should answer the same frozen set of tasks, that is, fixed problems and their versions, and adopt the same decoding and scoring settings. If one side samples more times while the other generates only once, or if the scoring rules change midway, the difference in success rate is mixed with differences in evaluation method. Repeated runs can also show whether the difference is stable; a single score increase cannot automatically rule out sampling fluctuation.
 
-开发数据用于调整训练与参数，验证集按预先约定的方式用于筛选，最终留出集在候选冻结后使用。训练、在线反馈和反复调参若持续接触最终测试题，留出集就逐渐失去独立性。来源、去重与去污染因此要覆盖新增反馈，而不仅是最初训练数据。
+Development data is used to adjust training and parameters, the validation set is used for screening in a pre-agreed way, and the final holdout set is used after the candidate is frozen. If training, online feedback, and repeated tuning keep touching the final test questions, the holdout set gradually loses its independence. Provenance, deduplication, and decontamination therefore have to cover newly added feedback, not just the initial training data.
 
-模型评审器使用另一个模型按约定准则判分，规则验证器则检查已编码的答案条件、测试或环境结果。它们与人工抽检发生分歧时，应回到具体回答：是评分理解了不同要求，还是规则漏掉了答案错误？评审模型、评分提示和回答展示顺序也应固定，才能解释分歧来自哪里。
+Model judges use another model to score according to agreed criteria, while rule verifiers check encoded answer conditions, tests, or environment results. When they disagree with manual spot checks, go back to the specific answers: did the scoring understand a different requirement, or did the rules miss an answer error? The judge model, the scoring prompt, and the display order of answers should also be fixed, so that where the disagreement comes from can be explained.
 
-## 能力提升与学生压缩使用不同参照
+<a id="能力提升与学生压缩使用不同参照"></a>
 
-能力提升实验要求达到事先设定的增益。学生蒸馏用教师的回答或概率分布监督学生；用于压缩时，可能允许一定质量损失，以换取更小产物或更低部署成本。质量容差和最低资源收益需要在看到结果前确定，成本则按目标设备、后端和批量测量。
+## Capability Gains and Student Compression Use Different References
 
-比较不同蒸馏方法时，学生从相同参数起点开始，数据或轨迹来源、教师反馈与训练剂量分别控制。学生相对教师的任务质量差距用于衡量能力保持，与训练前学生的比较用于衡量训练收益；额外训练量带来的变化也需要单独区分。
+A capability-improvement experiment requires a preset gain to be reached. Student distillation supervises the student with the teacher's answers or probability distributions; when used for compression, it may allow some quality loss in exchange for a smaller artifact or lower deployment cost. The quality tolerance and the minimum resource gain need to be decided before the results are seen, and cost is measured for the target device, backend, and batch size.
 
-| 训练目标 | 主要比较对象 | 需要解释的变化 |
+When comparing different distillation methods, the student starts from the same parameter starting point, and the data or trajectory source, the teacher feedback, and the training dose are controlled separately. The task-quality gap of the student relative to the teacher measures capability retention, the comparison with the student before training measures the training gain; the change brought by the extra training amount also needs to be separated out.
+
+| Training goal | Main comparison object | Change to explain |
 |:---|:---|:---|
-| SFT 任务适配 | 更新前模型与监督训练后模型 | 目标任务改善与原有能力保持 |
-| 偏好或在线奖励优化 | 共同起点与各训练候选 | 训练反馈是否转化为真实任务收益 |
-| 独立学生蒸馏 | 共同训练前学生与蒸馏学生；另与冻结教师比较 | 学生训练收益、相对教师的质量差距与部署成本 |
+| SFT task adaptation | The model before the update and the model after supervised training | Target-task improvement and retention of existing capabilities |
+| Preference or online reward optimization | The common starting point and each training candidate | Whether the training feedback turns into real task gains |
+| Independent student distillation | The student before joint training and the distilled student; additionally compared with the frozen teacher | The student's training gain, the quality gap relative to the teacher, and the deployment cost |
 
-## 从评测结果决定保留、调整或拒绝
+## Deciding to Keep, Adjust, or Reject from the Evaluation Results
 
-复测已有模型时，先判断它是否达到任务、能力保持、安全与资源要求；若已满足目标，可以保留现有方案。比较新增训练候选时，再按下表检查预设收益与硬约束。结论针对已测任务和运行条件，推理重载、故障恢复或跨后端用途还需相应验证。
+When re-measuring an existing model, first judge whether it meets the task, capability-retention, safety, and resource requirements; if the goal is already met, the existing plan can be kept. When comparing newly trained candidates, then check the preset gains and hard constraints according to the table below. The conclusion applies to the tested tasks and running conditions; inference reloading, failure recovery, or cross-backend uses still need corresponding verification.
 
-| 决策 | 成立条件 | 后续处理 |
+| Decision | Condition for it to hold | Follow-up handling |
 |:---|:---|:---|
-| 保留（accept） | 达到预设能力增益，或在质量容差内达到压缩收益；安全、能力保持与资源要求通过 | 保存候选身份、适用范围与可用回滚点 |
-| 调整（tune） | 存在可修复问题，或缺少可以补齐的评测证据，尚不能采用 | 围绕具体失败组调整数据、奖励或配置，补齐所缺检查后按相同协议复测 |
-| 拒绝（reject） | 比较无效、未达到必须满足的质量要求，或触发安全、资源硬约束 | 保留原基线，记录拒绝原因 |
+| Keep (accept) | Reaches the preset capability gain, or reaches the compression gain within the quality tolerance; safety, capability retention, and resource requirements pass | Save the candidate identity, the applicable scope, and an available rollback point |
+| Adjust (tune) | There is a fixable problem, or evaluation evidence that could be completed is missing, so adoption is not yet possible | Adjust the data, reward, or configuration around the specific failure group, complete the missing checks, and then re-measure under the same protocol |
+| Reject (reject) | The comparison is invalid, a quality requirement that must be met is not reached, or a safety or resource hard constraint is triggered | Keep the original baseline and record the reason for rejection |
 
-具体实验入口、已登记结果及产物见[实验资产表](./experiment_assets.md)，计算约定见[公式索引](./formula_reference.md)。训练是否正确完成参数更新，可回查[反向传播专题的正确性说明](../backpropagation_training_mechanism/06_correctness_and_performance_evidence.md)。
+For specific experiment entries, registered results, and artifacts, see the [experiment asset table](./experiment_assets.md), and for computation conventions, the [formula reference](./formula_reference.md). Whether training actually completes parameter updates can be checked against the [correctness note in the backpropagation topic](../backpropagation_training_mechanism/06_correctness_and_performance_evidence.md).

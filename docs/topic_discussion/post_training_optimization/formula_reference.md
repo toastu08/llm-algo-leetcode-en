@@ -1,110 +1,112 @@
-# 后训练优化公式索引与符号约定
+# Post-Training Optimization Formula Reference and Symbol Conventions
 
-本页汇总监督、偏好、奖励、轨迹和教师—学生训练中使用的公式，说明计算对象、有效位置和归约分母。各机制页解释推导与验证；梯度、累计窗口和有效更新见[反向传播与训练机制公式索引](../backpropagation_training_mechanism/formula_reference.md)，蒸馏分布目标见[在策略蒸馏与 GKD 机制](../../02_PyTorch_Algorithms/DISTILL-OPD_On_Policy_Distillation_and_GKD.md)。
+This page collects the formulas used in supervision, preference, reward, trajectory, and teacher–student training, and explains the computation object, valid positions, and reduction denominator. The mechanism pages explain the derivations and verification; for gradients, accumulation windows, and effective updates, see the [Backpropagation and Training Mechanics Formula Index](../backpropagation_training_mechanism/formula_reference.md); for distillation distribution objectives, see [On-Policy Distillation and GKD Mechanisms](../../02_PyTorch_Algorithms/DISTILL-OPD_On_Policy_Distillation_and_GKD.md).
 
-## 使用方法
+## How to Use This Page
 
-阅读公式时依次确认四件事：计算对象是 Token、回答、偏好对还是候选组；哪些位置由掩码排除；先在哪个维度求和；最后使用什么分母。本页负责后训练目标及其归约粒度；反向传播专题负责这些标量目标怎样形成梯度并提交更新。
+When reading a formula, confirm four things in order: whether the computation object is a token, a response, a preference pair, or a candidate group; which positions are excluded by a mask; which dimension is summed first; and what denominator is used last. This page covers post-training objectives and their reduction granularity; the backpropagation topic covers how these scalar objectives form gradients and commit updates.
 
-## 共用符号
+## Shared Symbols
 
-| 符号 | 含义 | 常见粒度 |
+| Symbol | Meaning | Common granularity |
 |:---|:---|:---|
-| $x$ / $q$ | 输入序列或提示 | 样本 |
-| $y$ | 回答；$y^+$、$y^-$ 分别表示优选与非优选回答 | 回答 |
-| $b,t$ | 批次索引与序列位置 | Token |
-| $m_{b,t}$ | 有效目标或动作掩码，取值为 0 或 1 | Token |
-| $\pi_\theta$ | 当前可训练策略 | Token 条件分布 |
-| $\pi_{\mathrm{ref}}$ | 冻结参考策略 | Token 条件分布 |
-| $\pi_{\mathrm{old}}$ | 生成当前轨迹或更新前保存的旧策略 | Token 条件分布 |
-| $r_t,G_t,V_t,A_t$ | 即时奖励、折扣回报、状态价值与优势；部分机制页把回报记为 $R_t$ | 时间步 / Token |
-| $T,\gamma,\lambda$ | 奖励序列的最后一个有效位置、折扣因子与 GAE 衰减系数；后两者取值为 $[0,1]$ | 有效动作序列 |
-| $\sigma(z),\mathbf1(E)$ | Sigmoid 函数 $1/(1+e^{-z})$；条件 $E$ 成立时为 1、否则为 0 | 标量 |
-| $c$ | 二元反馈标签；1 表示 desirable，0 表示 undesirable | 回答 |
-| $g,i,K$ | 提示组、组内回答索引与每组回答数 | 回答组 |
-| $S_g$ | 提示组 $g$ 中可评分回答的索引集合 | 回答组 |
-| $z_{KL}$ | KTO 从独立 KL 样本估计并停止梯度的非负基线 | 批次 |
-| $\beta$ | 参考约束或偏好目标的系数，含义由所属目标确定 | 目标函数 |
-| $\epsilon,\epsilon_l,\epsilon_h$ | 对称、下侧和上侧裁剪范围；$\varepsilon>0$ 单独表示数值稳定项 | 目标函数 |
+| $x$ / $q$ | Input sequence or prompt | Sample |
+| $y$ | Response; $y^+$ and $y^-$ denote the preferred and non-preferred responses, respectively | Response |
+| $b,t$ | Batch index and sequence position | Token |
+| $m_{b,t}$ | Valid-target or action mask, taking the value 0 or 1 | Token |
+| $\pi_\theta$ | Current trainable policy | Token conditional distribution |
+| $\pi_{\mathrm{ref}}$ | Frozen reference policy | Token conditional distribution |
+| $\pi_{\mathrm{old}}$ | The old policy that generated the current trajectory or was saved before the update | Token conditional distribution |
+| $r_t,G_t,V_t,A_t$ | Immediate reward, discounted return, state value, and advantage; some mechanism pages denote the return as $R_t$ | Time step / Token |
+| $T,\gamma,\lambda$ | The last valid position of the reward sequence, the discount factor, and the GAE decay coefficient; the latter two take values in $[0,1]$ | Valid action sequence |
+| $\sigma(z),\mathbf1(E)$ | The Sigmoid function $1/(1+e^{-z})$; 1 when condition $E$ holds, otherwise 0 | Scalar |
+| $c$ | Binary feedback label; 1 means desirable and 0 means undesirable | Response |
+| $g,i,K$ | Prompt group, intra-group response index, and number of responses per group | Response group |
+| $S_g$ | Index set of scorable responses in prompt group $g$ | Response group |
+| $z_{KL}$ | The non-negative baseline that KTO estimates from independent KL samples with gradients stopped | Batch |
+| $\beta$ | Coefficient of the reference constraint or preference objective; its meaning is determined by the objective it belongs to | Objective function |
+| $\epsilon,\epsilon_l,\epsilon_h$ | Symmetric, lower-side, and upper-side clipping ranges; $\varepsilon>0$ alone denotes a numerical-stability term | Objective function |
 
-## 监督微调与参数适配
+## Supervised Fine-Tuning and Parameter Adaptation
 
-自回归损失先选定要预测的位置，再按有效监督词元归约。下表的 $x_{1:T}$ 是长度为 $T$ 的序列，$x_{\le0}$ 表示起始上下文；$b$ 是样本索引。LoRA 中 $W_0$ 是冻结权重，$W'$ 是适配后的权重，$d_{in},d_{out}$ 是输入、输出维度，$r$ 是低秩维度，$\alpha$ 是缩放参数。长度统计中 $L_i$ 为第 $i$ 条样本的长度，$N>0$ 为样本数，$C$ 为窗口上限，$\#$ 表示计数。
+The autoregressive loss first selects the positions to predict, then reduces over the valid supervision tokens. In the table below, $x_{1:T}$ is a sequence of length $T$, $x_{\le0}$ denotes the starting context, and $b$ is the sample index. In LoRA, $W_0$ is the frozen weight, $W'$ is the adapted weight, $d_{in},d_{out}$ are the input and output dimensions, $r$ is the low-rank dimension, and $\alpha$ is the scaling parameter. In the length statistics, $L_i$ is the length of sample $i$, $N>0$ is the number of samples, $C$ is the window upper limit, and $\#$ denotes a count.
 
-| 机制 | 规范表达 | 粒度与归约 | 正文与代码观察量 |
+| Mechanism | Canonical expression | Granularity and reduction | Body text and code observables |
 |:---|:---|:---|:---|
-| 自回归分解 | $p_\theta(x_{1:T})=\prod_{t=0}^{T-1}p_\theta(x_{t+1}\mid x_{\le t})$ | 位置 $t$ 的输出预测位置 $t+1$ | [13 SFT 监督边界与损失](../../02_PyTorch_Algorithms/13_SFT_Training_Loop.md)：`shift_logits`、`shift_labels` |
-| SFT 有效目标损失 | $L_{\mathrm{SFT}}=-\dfrac{\sum_{b,t}m_{b,t}\log p_\theta(x_{b,t+1}\mid x_{b,\le t})}{\sum_{b,t}m_{b,t}}$ | 有效词元总数必须大于 0；先汇总分子和分母，再统一归约 | [13 SFT 监督边界与损失](../../02_PyTorch_Algorithms/13_SFT_Training_Loop.md)：`loss_sum`、`valid_token_count` |
-| 样本等权评测损失 | $L_{\mathrm{sample}}=\dfrac1N\sum_{i=1}^N\dfrac{\sum_t m_{i,t}\ell_{i,t}}{\sum_t m_{i,t}}$ | $\ell_{i,t}$ 为目标词元负对数概率；每条样本的有效目标数及 $N$ 均大于 0。先对每条样本的词元平均，再对样本平均 | [Part 02 · 63 LoRA 选型](../../02_PyTorch_Algorithms/63_LoRA_Variants_Benchmark.md)历史评测采用此口径；不能与 Part 02 · 13 / 15 的全词元加权指标直接混比，切换口径需重定门槛并以新标签复测 |
-| LoRA 权重增量 | $W'=W_0+sBA$，其中 $A\in\mathbb{R}^{r\times d_{in}}$、$B\in\mathbb{R}^{d_{out}\times r}$ | 线性模块；标准 LoRA 常用 $s=\alpha/r$ | [14 LoRA](../../02_PyTorch_Algorithms/14_LoRA_Tutorial.md)：可训练参数、旁路输出、合并误差 |
-| LoRA 参数量 | $N_{\mathrm{LoRA}}=r(d_{in}+d_{out})$ | 按目标模块逐项累计 | [31 LoRA 变体](../../02_PyTorch_Algorithms/31_LoRA_Variants_Theory.md)：`trainable_params`、`parameter_budget` |
-| 长度溢出率 | $r_{\mathrm{overflow}}=\#\{L_i>C\}/N$ | 样本级统计，$C$ 为目标窗口 | [30 长上下文微调](../../02_PyTorch_Algorithms/30_Long_Context_Fine_Tuning.md)：长度分布、监督保留量 |
+| Autoregressive decomposition | $p_\theta(x_{1:T})=\prod_{t=0}^{T-1}p_\theta(x_{t+1}\mid x_{\le t})$ | The output at position $t$ predicts position $t+1$ | [13 SFT Supervision Boundary and Loss](../../02_PyTorch_Algorithms/13_SFT_Training_Loop.md): `shift_logits`, `shift_labels` |
+| SFT valid-target loss | $L_{\mathrm{SFT}}=-\dfrac{\sum_{b,t}m_{b,t}\log p_\theta(x_{b,t+1}\mid x_{b,\le t})}{\sum_{b,t}m_{b,t}}$ | The total number of valid tokens must be greater than 0; sum the numerator and denominator first, then reduce once | [13 SFT Supervision Boundary and Loss](../../02_PyTorch_Algorithms/13_SFT_Training_Loop.md): `loss_sum`, `valid_token_count` |
+| Sample-equal-weight evaluation loss | $L_{\mathrm{sample}}=\dfrac1N\sum_{i=1}^N\dfrac{\sum_t m_{i,t}\ell_{i,t}}{\sum_t m_{i,t}}$ | $\ell_{i,t}$ is the negative log probability of the target token; each sample's valid-target count and $N$ are both greater than 0. Average over tokens within each sample first, then over samples | [Part 02 · 63 LoRA Variant Selection](../../02_PyTorch_Algorithms/63_LoRA_Variants_Benchmark.md): historical evaluation used this convention; it cannot be mixed directly with the all-token weighted metric of Part 02 · 13 / 15, and switching conventions requires redefining the threshold and re-measuring with new labels |
+| LoRA weight increment | $W'=W_0+sBA$, where $A\in\mathbb{R}^{r\times d_{in}}$ and $B\in\mathbb{R}^{d_{out}\times r}$ | Linear module; standard LoRA commonly uses $s=\alpha/r$ | [14 LoRA](../../02_PyTorch_Algorithms/14_LoRA_Tutorial.md): trainable parameters, bypass output, merge error |
+| LoRA parameter count | $N_{\mathrm{LoRA}}=r(d_{in}+d_{out})$ | Accumulate item by item over the target modules | [31 LoRA Variants](../../02_PyTorch_Algorithms/31_LoRA_Variants_Theory.md): `trainable_params`, `parameter_budget` |
+| Length overflow rate | $r_{\mathrm{overflow}}=\#\{L_i>C\}/N$ | Sample-level statistic; $C$ is the target window | [30 Long-Context Fine-Tuning](../../02_PyTorch_Algorithms/30_Long_Context_Fine_Tuning.md): length distribution, retained supervision |
 
-## 偏好、奖励与策略更新
+## Preferences, Rewards, and Policy Updates
 
-奖励先确定反馈方向，再通过回报和基线形成优势。以下奖励序列包含终局位置 $T$，真实终止后的价值 $V_{T+1}=0$；因时间上限截断而未终止时，是否使用后续价值由采集协议决定。$r_\theta(x,y)$ 是奖励模型分数，$\Delta r_i$ 是成对分数差，$z_i\in\{0,1\}$ 是偏好标签，$M>0$ 是校准对数；校准温度另记为 $\tau>0$。
+The reward first determines the feedback direction, then forms the advantage through the return and a baseline. The reward sequences below include the terminal position $T$, and the value after true termination is $V_{T+1}=0$; when a run is truncated by the time limit without terminating, whether to use the subsequent value is decided by the collection protocol. $r_\theta(x,y)$ is the reward model score, $\Delta r_i$ is the pairwise score difference, $z_i\in\{0,1\}$ is the preference label, and $M>0$ is the number of calibration pairs; the calibration temperature is denoted separately as $\tau>0$.
 
-策略对数概率均在同一回答或动作及其上下文上计算。KTO 中 $s_\theta,s_{\mathrm{ref}}$ 是当前回答的序列对数概率，$d_j^{\mathrm{KL}}$ 是第 $j$ 条独立 KL 样本的序列偏移，$B_{\mathrm{KL}}>0$ 为其数量。GRPO 中 $\mu_g,\sigma_g$ 是组内奖励均值、标准差；$s_{i,t}$ 是 PPO 形式的裁剪增益，$\widehat D_{\mathrm{KL},i,t}$ 是参考约束估计量。$\operatorname{clip}$ 将输入裁剪到给定区间，$\mathbb E$ 表示按声明的有效位置或样本分布取均值。
+Policy log probabilities are all computed on the same response or action and its context. In KTO, $s_\theta,s_{\mathrm{ref}}$ are the sequence log probabilities of the current response, $d_j^{\mathrm{KL}}$ is the sequence offset of the $j$-th independent KL sample, and $B_{\mathrm{KL}}>0$ is their count. In GRPO, $\mu_g,\sigma_g$ are the intra-group reward mean and standard deviation; $s_{i,t}$ is the PPO-style clipped gain, and $\widehat D_{\mathrm{KL},i,t}$ is the reference-constraint estimator. $\operatorname{clip}$ clips the input to the given interval, and $\mathbb E$ denotes the mean over the declared valid positions or sample distribution.
 
-| 机制 | 规范表达 | 粒度与归约 | 正文与代码观察量 |
+| Mechanism | Canonical expression | Granularity and reduction | Body text and code observables |
 |:---|:---|:---|:---|
-| 成对奖励目标 | $L_{\mathrm{RM}}=-\log\sigma(r_\theta(x,y^+)-r_\theta(x,y^-))$ | 同一提示内的回答对 | [奖励模型](../../02_PyTorch_Algorithms/PT-REWARD-MODEL_Reward_Model_Training_and_Calibration.md)：分数、边际、成对损失 |
-| 奖励概率校准 | $\hat p_i(\tau)=\sigma(\Delta r_i/\tau)$，$\operatorname{Brier}(\tau)=M^{-1}\sum_i(\hat p_i(\tau)-z_i)^2$ | 独立留出偏好对；正温度只调整置信度，不改变分数排序 | [奖励模型](../../02_PyTorch_Algorithms/PT-REWARD-MODEL_Reward_Model_Training_and_Calibration.md)：温度、Brier 误差、隐藏质量 |
-| 受约束 Token 奖励 | $r_t=m_t[\mathbf1(t=T)r^{task}-\beta_{KL}(\log\pi_\theta-\log\pi_{ref})]$ | 有效动作 Token；终局任务反馈只写入终止位置 | [奖励信号](../../02_PyTorch_Algorithms/PT-REWARD-SIGNAL_Reward_Model_Value_and_Advantage.md)：任务反馈、策略偏移、动作掩码 |
-| 折扣回报 | $G_t=\sum_{k=t}^{T}\gamma^{k-t}r_k=r_t+\gamma G_{t+1}$，$G_{T+1}=0$ | 包含终局奖励；填充、提示及非动作位置不进入有效序列 | [奖励信号](../../02_PyTorch_Algorithms/PT-REWARD-SIGNAL_Reward_Model_Value_and_Advantage.md)：Token 奖励、回报 |
-| GAE | $\delta_t=r_t+\gamma V_{t+1}-V_t$，$A_t=\sum_{l=0}^{T-t}(\gamma\lambda)^l\delta_{t+l}$ | $\delta_t$ 为时序差分残差；在真实终止点停止累计，不跨越轨迹边界 | [奖励信号](../../02_PyTorch_Algorithms/PT-REWARD-SIGNAL_Reward_Model_Value_and_Advantage.md) / [16 PPO](../../02_PyTorch_Algorithms/16_RLHF_PPO_Memory.md)：TD 残差、优势、价值目标 |
-| DPO | $z=\beta[(\log\pi_\theta(y^+\mid x)-\log\pi_{\mathrm{ref}}(y^+\mid x))-(\log\pi_\theta(y^-\mid x)-\log\pi_{\mathrm{ref}}(y^-\mid x))]$<br>$L_{\mathrm{DPO}}=-\log\sigma(z)$ | 先在回答 Token 范围聚合对数概率，再对偏好对求损失 | [17 DPO](../../02_PyTorch_Algorithms/17_DPO_Loss_Tutorial.md)：回答 log-prob、隐式奖励、偏好边际 |
-| KTO 二元反馈目标 | $d_\theta=s_\theta-s_{\mathrm{ref}}$<br>$z_{\mathrm{KL}}=\max(0,B_{\mathrm{KL}}^{-1}\sum_j d_j^{\mathrm{KL}})$<br>$\ell^+=1-\sigma(\beta(d_\theta-z_{\mathrm{KL}})),\quad \ell^-=1-\sigma(\beta(z_{\mathrm{KL}}-d_\theta))$ | 当前回答与独立 KL 样本分开；$z_{\mathrm{KL}}$ 停止梯度，正负样本权重和数量分别记录 | [PT-KTO](../../02_PyTorch_Algorithms/PT-KTO_Binary_Feedback_Alignment.md)：回答聚合、独立 KL 基线、二元目标与奖励诊断 |
-| PPO 策略比率与裁剪目标 | $\rho_t=\exp(\log\pi_\theta-\log\pi_{old})$，$L_t^{clip}=\min(\rho_tA_t,\operatorname{clip}(\rho_t,1-\epsilon,1+\epsilon)A_t)$ | 最大化该增益；最小化损失时使用 $-\mathbb E_t[L_t^{clip}]$；旧概率与优势停止梯度 | [16 PPO](../../02_PyTorch_Algorithms/16_RLHF_PPO_Memory.md)：策略比率、裁剪目标、裁剪比例 |
-| PPO 价值目标 | $L_V=\frac12\mathbb E_t[(V_\phi(s_t)-G_t)^2]$ | $\phi$ 为价值模型参数，$s_t$ 为状态；回报目标在价值模型更新中固定 | [16 PPO](../../02_PyTorch_Algorithms/16_RLHF_PPO_Memory.md)：策略、价值与状态账本 |
-| GRPO 组内优势 | $A_i=(r_i-\mu_g)/\max(\sigma_g,\varepsilon)$ | 同一提示的候选组；必须记录使用总体标准差还是样本标准差；零方差组不应制造方向 | [奖励信号](../../02_PyTorch_Algorithms/PT-REWARD-SIGNAL_Reward_Model_Value_and_Advantage.md) / [18 GRPO](../../02_PyTorch_Algorithms/18_GRPO_Loss_Tutorial.md)：组均值、组标准差、候选优势 |
-| GRPO 受约束目标 | $L=\dfrac{1}{K}\sum_{i=1}^{K}\dfrac{\sum_t m_{i,t}[-s_{i,t}+\beta\widehat D_{\mathrm{KL},i,t}]}{\sum_t m_{i,t}}$ | $K$ 个候选分别按有效回答 Token 求均值，再在组内等权；$s_{i,t}$ 是裁剪后的策略增益 | [18 GRPO](../../02_PyTorch_Algorithms/18_GRPO_Loss_Tutorial.md)：裁剪目标、Reference KL、候选等权 |
-| RLOO 奖励塑形 | $R_i=r_i^{ext}-\beta\sum_t m_{i,t}(\log\pi_{old}-\log\pi_{ref})$ | KL 在回答 Token 上求和后进入奖励；不可评分回答保持缺失 | [PT-RLOO](../../02_PyTorch_Algorithms/PT-RLOO_Leave_One_Out_Policy_Optimization.md)：外部奖励、Reference KL 与有效回答范围 |
-| RLOO 留一优势 | $b_{g,-i}=(\lvert S_g\rvert-1)^{-1}\sum_{j\in S_g,j\ne i}R_{g,j}$，$A_{g,i}=R_{g,i}-b_{g,-i}$ | $R_{g,i}$ 为塑形后回答奖励；要求 $\lvert S_g\rvert\ge2$。不足时不计算该式，练习将优势置零并记录无有效比较 | [PT-RLOO](../../02_PyTorch_Algorithms/PT-RLOO_Leave_One_Out_Policy_Optimization.md)：组边界、缺失奖励与留一优势 |
-| RLOO 序列裁剪目标 | $\rho_i=\exp[\log\pi_\theta(y_i\mid x_i)-\log\pi_{\mathrm{old}}(y_i\mid x_i)]$<br>$L_i=-\min[\rho_iA_i,\operatorname{clip}(\rho_i,1-\epsilon_l,1+\epsilon_h)A_i]$ | 先聚合回答 Token 得到序列得分；旧策略与优势停止梯度 | [PT-RLOO](../../02_PyTorch_Algorithms/PT-RLOO_Leave_One_Out_Policy_Optimization.md)：序列比率、非对称裁剪与梯度隔离 |
+| Pairwise reward objective | $L_{\mathrm{RM}}=-\log\sigma(r_\theta(x,y^+)-r_\theta(x,y^-))$ | Response pairs within the same prompt | [Reward model](../../02_PyTorch_Algorithms/PT-REWARD-MODEL_Reward_Model_Training_and_Calibration.md): scores, margin, pairwise loss |
+| Reward probability calibration | $\hat p_i(\tau)=\sigma(\Delta r_i/\tau)$, $\operatorname{Brier}(\tau)=M^{-1}\sum_i(\hat p_i(\tau)-z_i)^2$ | Independent held-out preference pairs; a positive temperature adjusts only confidence and does not change score ordering | [Reward model](../../02_PyTorch_Algorithms/PT-REWARD-MODEL_Reward_Model_Training_and_Calibration.md): temperature, Brier error, hidden quality |
+| Constrained token reward | $r_t=m_t[\mathbf1(t=T)r^{task}-\beta_{KL}(\log\pi_\theta-\log\pi_{ref})]$ | Valid action tokens; terminal task feedback is written only at the terminal position | [Reward signal](../../02_PyTorch_Algorithms/PT-REWARD-SIGNAL_Reward_Model_Value_and_Advantage.md): task feedback, policy shift, action mask |
+| Discounted return | $G_t=\sum_{k=t}^{T}\gamma^{k-t}r_k=r_t+\gamma G_{t+1}$, $G_{T+1}=0$ | Includes the terminal reward; padding, prompt, and non-action positions do not enter the valid sequence | [Reward signal](../../02_PyTorch_Algorithms/PT-REWARD-SIGNAL_Reward_Model_Value_and_Advantage.md): token reward, return |
+| GAE | $\delta_t=r_t+\gamma V_{t+1}-V_t$, $A_t=\sum_{l=0}^{T-t}(\gamma\lambda)^l\delta_{t+l}$ | $\delta_t$ is the temporal-difference residual; accumulation stops at the true termination point and does not cross trajectory boundaries | [Reward signal](../../02_PyTorch_Algorithms/PT-REWARD-SIGNAL_Reward_Model_Value_and_Advantage.md) / [16 PPO](../../02_PyTorch_Algorithms/16_RLHF_PPO_Memory.md): TD residual, advantage, value target |
+| DPO | $z=\beta[(\log\pi_\theta(y^+\mid x)-\log\pi_{\mathrm{ref}}(y^+\mid x))-(\log\pi_\theta(y^-\mid x)-\log\pi_{\mathrm{ref}}(y^-\mid x))]$<br>$L_{\mathrm{DPO}}=-\log\sigma(z)$ | Log probabilities are first aggregated over the response token range, then the loss is computed over preference pairs | [17 DPO](../../02_PyTorch_Algorithms/17_DPO_Loss_Tutorial.md): response log-prob, implicit reward, preference margin |
+| KTO binary feedback objective | $d_\theta=s_\theta-s_{\mathrm{ref}}$<br>$z_{\mathrm{KL}}=\max(0,B_{\mathrm{KL}}^{-1}\sum_j d_j^{\mathrm{KL}})$<br>$\ell^+=1-\sigma(\beta(d_\theta-z_{\mathrm{KL}})),\quad \ell^-=1-\sigma(\beta(z_{\mathrm{KL}}-d_\theta))$ | The current response and the independent KL samples are kept separate; $z_{\mathrm{KL}}$ stops the gradient, and the positive and negative sample weights and counts are recorded separately | [PT-KTO](../../02_PyTorch_Algorithms/PT-KTO_Binary_Feedback_Alignment.md): response aggregation, independent KL baseline, binary objective and reward diagnostics |
+| PPO policy ratio and clipped objective | $\rho_t=\exp(\log\pi_\theta-\log\pi_{old})$, $L_t^{clip}=\min(\rho_tA_t,\operatorname{clip}(\rho_t,1-\epsilon,1+\epsilon)A_t)$ | Maximize this gain; when minimizing the loss, use $-\mathbb E_t[L_t^{clip}]$; the old probabilities and advantages stop the gradient | [16 PPO](../../02_PyTorch_Algorithms/16_RLHF_PPO_Memory.md): policy ratio, clipped objective, clip fraction |
+| PPO value objective | $L_V=\frac12\mathbb E_t[(V_\phi(s_t)-G_t)^2]$ | $\phi$ is the value model parameter and $s_t$ is the state; the return target is frozen in the value model update | [16 PPO](../../02_PyTorch_Algorithms/16_RLHF_PPO_Memory.md): policy, value, and state ledger |
+| GRPO intra-group advantage | $A_i=(r_i-\mu_g)/\max(\sigma_g,\varepsilon)$ | Candidate group under the same prompt; whether the population or sample standard deviation is used must be recorded; a zero-variance group should not create a direction | [Reward signal](../../02_PyTorch_Algorithms/PT-REWARD-SIGNAL_Reward_Model_Value_and_Advantage.md) / [18 GRPO](../../02_PyTorch_Algorithms/18_GRPO_Loss_Tutorial.md): group mean, group standard deviation, candidate advantage |
+| GRPO constrained objective | $L=\dfrac{1}{K}\sum_{i=1}^{K}\dfrac{\sum_t m_{i,t}[-s_{i,t}+\beta\widehat D_{\mathrm{KL},i,t}]}{\sum_t m_{i,t}}$ | Each of the $K$ candidates is averaged over valid response tokens, then weighted equally within the group; $s_{i,t}$ is the clipped policy gain | [18 GRPO](../../02_PyTorch_Algorithms/18_GRPO_Loss_Tutorial.md): clipped objective, Reference KL, candidate equal weighting |
+| RLOO reward shaping | $R_i=r_i^{ext}-\beta\sum_t m_{i,t}(\log\pi_{old}-\log\pi_{ref})$ | The KL is summed over response tokens before it enters the reward; unscorable responses remain missing | [PT-RLOO](../../02_PyTorch_Algorithms/PT-RLOO_Leave_One_Out_Policy_Optimization.md): external reward, Reference KL, and valid response range |
+| RLOO leave-one-out advantage | $b_{g,-i}=(\lvert S_g\rvert-1)^{-1}\sum_{j\in S_g,j\ne i}R_{g,j}$, $A_{g,i}=R_{g,i}-b_{g,-i}$ | $R_{g,i}$ is the shaped response reward; requires $\lvert S_g\rvert\ge2$. When the requirement is not met, the expression is not computed; the exercise sets the advantage to zero and records that no valid comparison exists | [PT-RLOO](../../02_PyTorch_Algorithms/PT-RLOO_Leave_One_Out_Policy_Optimization.md): group boundary, missing reward, leave-one-out advantage |
+| RLOO sequence clipped objective | $\rho_i=\exp[\log\pi_\theta(y_i\mid x_i)-\log\pi_{\mathrm{old}}(y_i\mid x_i)]$<br>$L_i=-\min[\rho_iA_i,\operatorname{clip}(\rho_i,1-\epsilon_l,1+\epsilon_h)A_i]$ | Aggregate the response tokens first to obtain the sequence score; the old policy and advantage stop the gradient | [PT-RLOO](../../02_PyTorch_Algorithms/PT-RLOO_Leave_One_Out_Policy_Optimization.md): sequence ratio, asymmetric clipping, and gradient isolation |
 
-## 评测、在线治理与系统账本
+## Evaluation, Online Governance, and System Ledger
 
-先按样本数计算覆盖和胜率，再将阶段吞吐换算到同一工作单位。$n_{expected},n_{evaluated}$ 是计划、完成评测数，$n_{candidate},n_{baseline}$ 是两侧获胜数；各分母必须大于 0，无有效判决时记为缺失。$j_i^{(1)},j_i^{(2)}$ 是同一对回答的两次判分，$\widetilde j_i^{(swap)}$ 是交换位置后还原到原方向的判分，$N$ 是参与一致性比较的样本数。
+First compute coverage and win rate by sample count, then convert stage throughput to the same work unit. $n_{expected},n_{evaluated}$ are the planned and completed evaluation counts, and $n_{candidate},n_{baseline}$ are the win counts on each side; every denominator must be greater than 0, and no valid decision is recorded as missing. $j_i^{(1)},j_i^{(2)}$ are two scorings of the same response pair, $\widetilde j_i^{(swap)}$ is the scoring after swapping positions and restoring the original direction, and $N$ is the number of samples participating in the consistency comparison.
 
-在线候选中，下标 $c,b$ 表示候选、基线，$W,R,S,C$ 分别表示胜率、重复性、安全和成本指标，具体定义随固定评测协议记录。版本差 $\Delta v$ 仅用于可排序的更新计数；动作 $a_t$、状态 $s_t$ 与掩码 $m_t$ 用于同一冻结轨迹的概率比较。
+For online candidates, the subscripts $c,b$ denote the candidate and baseline, and $W,R,S,C$ denote the win-rate, repeatability, safety, and cost metrics, with the specific definitions recorded with the fixed evaluation protocol. The version gap $\Delta v$ is used only for orderable update counts; the action $a_t$, state $s_t$, and mask $m_t$ are used for probability comparisons on the same frozen trajectory.
 
-系统阶段 $j$ 的原始处理率为 $q_j$，每个公共工作单位在该阶段展开 $m_j>0$ 个对象，$\lambda$ 是公共单位的到达率。边 $e$ 上单对象大小为 $z_e$ 字节，倍率为 $m_e$，到达率为 $\lambda_e$，链路带宽为 $B_e>0$ 字节/秒，重叠比例为 $o_e\in[0,1]$；$f$ 是共享互连域，$b_e$ 为字节率，$u_e,x_e,X_f$ 为无量纲占用估计，不是端到端秒数。
+The raw processing rate of system stage $j$ is $q_j$, each common work unit expands into $m_j>0$ objects at that stage, and $\lambda$ is the arrival rate of common units. On edge $e$, the per-object size is $z_e$ bytes, the multiplier is $m_e$, the arrival rate is $\lambda_e$, the link bandwidth is $B_e>0$ bytes/second, and the overlap ratio is $o_e\in[0,1]$; $f$ is the shared fabric domain, $b_e$ is the byte rate, and $u_e,x_e,X_f$ are dimensionless occupancy estimates, not end-to-end seconds.
 
-| 机制 | 规范表达 | 粒度与归约 | 正文与代码观察量 |
+| Mechanism | Canonical expression | Granularity and reduction | Body text and code observables |
 |:---|:---|:---|:---|
-| 偏好评测覆盖与胜率 | $C_{eval}=n_{evaluated}/n_{expected}$，$R_{decision}=(n_{candidate}+n_{baseline})/n_{evaluated}$，$W_{non\text{-}tie}=n_{candidate}/(n_{candidate}+n_{baseline})$ | 偏好对；平局属于已完成评测，但不进入非平局胜率分母 | [50 偏好数据与评测](../../02_PyTorch_Algorithms/50_Preference_Data_and_Evaluation.md)：计划数、完成数、胜负平与明确判决数 |
-| 判分一致性 | $C_{repeat}=N^{-1}\sum_i\mathbf1(j_i^{(1)}=j_i^{(2)})$，$C_{swap}=N^{-1}\sum_i\mathbf1(j_i^{(1)}=\widetilde j_i^{(swap)})$，$C_{judge}=\min(C_{repeat},C_{swap})$ | 同一批偏好对；交换回答位置后的判分先还原到原方向 | [50 偏好数据与评测](../../02_PyTorch_Algorithms/50_Preference_Data_and_Evaluation.md)：重复一致性、交换一致性与保守一致性 |
-| 在线候选变化量 | $\Delta W=W_c-W_b$，$\Delta R=R_c-R_b$，$\Delta S=S_c-S_b$，$\rho_C=(C_c-C_b)/C_b$ | 同一冻结评测协议下的候选与基线；$C_b>0$ | [51 在线 DPO](../../02_PyTorch_Algorithms/51_Online_DPO.md)：质量、重复性、安全与成本门槛 |
-| 策略版本与行为偏离 | $\Delta v=v_{\mathrm{current}}-v_{\mathrm{behavior}}$，$D_{\mathrm{beh}}=\dfrac{\sum_t m_t\lvert\log\pi_{\mathrm{current}}(a_t\mid s_t)-\log\pi_{\mathrm{behavior}}(a_t\mid s_t)\rvert}{\sum_t m_t}$ | 单条轨迹的有效动作位置；版本差和行为偏离必须同时检查 | [轨迹生命周期](../../02_PyTorch_Algorithms/PT-ROLLOUT-LIFECYCLE_Rollout_and_Policy_Freshness.md)：版本状态、动作位置平均偏离与准入原因 |
-| 流水线容量与队列余量 | $c_j=q_j/m_j$，$C_{pipe}=\min_j c_j$，$s_j=c_j-\lambda$ | 所有阶段先换算到同一工作单位；$s_j<0$ 表示队列增长 | [RL 系统](../../02_PyTorch_Algorithms/PT-RL-SYSTEM_Rollout_Training_and_Reward_System.md)：阶段等价处理率、瓶颈与队列余量 |
-| 跨池传输暴露 | $b_e=z_em_e\lambda_e$，$u_e=b_e/B_e$，$x_e=u_e(1-o_e)$，$X_f=\sum_{e\in f}x_e$ | 边级载荷先按共享互连域聚合；不同互连域不直接串行相加 | [RL 系统](../../02_PyTorch_Algorithms/PT-RL-SYSTEM_Rollout_Training_and_Reward_System.md)：字节率、带宽占用、暴露占用与关键互连域 |
+| Preference evaluation coverage and win rate | $C_{eval}=n_{evaluated}/n_{expected}$, $R_{decision}=(n_{candidate}+n_{baseline})/n_{evaluated}$, $W_{non\text{-}tie}=n_{candidate}/(n_{candidate}+n_{baseline})$ | Preference pairs; a tie counts as a completed evaluation but does not enter the non-tie win-rate denominator | [50 Preference Data and Evaluation](../../02_PyTorch_Algorithms/50_Preference_Data_and_Evaluation.md): planned count, completed count, win/loss/tie, and decisive-decision count |
+| Scoring consistency | $C_{repeat}=N^{-1}\sum_i\mathbf1(j_i^{(1)}=j_i^{(2)})$, $C_{swap}=N^{-1}\sum_i\mathbf1(j_i^{(1)}=\widetilde j_i^{(swap)})$, $C_{judge}=\min(C_{repeat},C_{swap})$ | The same batch of preference pairs; a scoring after swapping response positions is first restored to the original direction | [50 Preference Data and Evaluation](../../02_PyTorch_Algorithms/50_Preference_Data_and_Evaluation.md): repeat consistency, swap consistency, and conservative consistency |
+| Online candidate deltas | $\Delta W=W_c-W_b$, $\Delta R=R_c-R_b$, $\Delta S=S_c-S_b$, $\rho_C=(C_c-C_b)/C_b$ | The candidate and baseline under the same frozen evaluation protocol; $C_b>0$ | [51 Online DPO](../../02_PyTorch_Algorithms/51_Online_DPO.md): quality, repeatability, safety, and cost thresholds |
+| Policy version and behavior deviation | $\Delta v=v_{\mathrm{current}}-v_{\mathrm{behavior}}$, $D_{\mathrm{beh}}=\dfrac{\sum_t m_t\lvert\log\pi_{\mathrm{current}}(a_t\mid s_t)-\log\pi_{\mathrm{behavior}}(a_t\mid s_t)\rvert}{\sum_t m_t}$ | Valid action positions of a single trajectory; the version gap and behavior deviation must be checked together | [Trajectory lifecycle](../../02_PyTorch_Algorithms/PT-ROLLOUT-LIFECYCLE_Rollout_and_Policy_Freshness.md): version state, mean deviation over action positions, and admission reasons |
+| Pipeline capacity and queue slack | $c_j=q_j/m_j$, $C_{pipe}=\min_j c_j$, $s_j=c_j-\lambda$ | All stages are first converted to the same work unit; $s_j<0$ means the queue is growing | [RL system](../../02_PyTorch_Algorithms/PT-RL-SYSTEM_Rollout_Training_and_Reward_System.md): stage equivalent processing rate, bottleneck, and queue slack |
+| Cross-pool transfer exposure | $b_e=z_em_e\lambda_e$, $u_e=b_e/B_e$, $x_e=u_e(1-o_e)$, $X_f=\sum_{e\in f}x_e$ | Edge-level load is first aggregated by shared fabric domain; different fabric domains are not added serially | [RL system](../../02_PyTorch_Algorithms/PT-RL-SYSTEM_Rollout_Training_and_Reward_System.md): byte rate, bandwidth occupancy, exposed occupancy, and critical fabric domain |
 
-## Agent 环境轨迹与奖励归因
+## Agent Environment Trajectories and Reward Attribution
 
-这里将 $T$ 统一为最后一个动作位置：动作 $a_t$ 在状态 $s_t$ 下执行，返回观察 $o_{t+1}$ 和奖励 $r_t$，最终状态为 $s_{T+1}$。任务、过程、安全与成本分量分别记为 $r_t^{task},r_t^{process},r_t^{safety},r_t^{cost}$，后两项按非负惩罚记录；回报沿有效动作序列累计。
+Here $T$ is uniformly the last action position: action $a_t$ is executed in state $s_t$, returns observation $o_{t+1}$ and reward $r_t$, and the final state is $s_{T+1}$. The task, process, safety, and cost components are denoted $r_t^{task},r_t^{process},r_t^{safety},r_t^{cost}$ respectively, with the last two recorded as non-negative penalties; the return accumulates along the valid action sequence.
 
-| 机制 | 规范表达 | 粒度与归约 | 正文与代码观察量 |
+| Mechanism | Canonical expression | Granularity and reduction | Body text and code observables |
 |:---|:---|:---|:---|
-| 多步环境轨迹 | $\tau=(s_0,a_0,o_1,r_0,\ldots,s_T,a_T,o_{T+1},r_T,s_{T+1})$ | 成功、失败、超时和截断分别记录；观察与动作保留不同来源 | [Agentic RL 机制页](../../02_PyTorch_Algorithms/PT-AGENTIC-RL_Environment_Trajectory_and_Credit_Assignment.md)：环境版本、动作、观察、奖励与终止原因 |
-| 奖励分量与轨迹回报 | $r_t=r_t^{task}+r_t^{process}-r_t^{safety}-r_t^{cost}$，$G_t=\sum_{k=t}^{T}\gamma^{k-t}r_k$ | 奖励只归因到有效模型动作；工具观察保留为状态证据，不冒充策略动作 | [Agentic RL 机制页](../../02_PyTorch_Algorithms/PT-AGENTIC-RL_Environment_Trajectory_and_Credit_Assignment.md)：分量账本、动作掩码与折扣回报 |
+| Multi-step environment trajectory | $\tau=(s_0,a_0,o_1,r_0,\ldots,s_T,a_T,o_{T+1},r_T,s_{T+1})$ | Success, failure, timeout, and truncation are recorded separately; observations and actions keep distinct sources | [Agentic RL mechanism page](../../02_PyTorch_Algorithms/PT-AGENTIC-RL_Environment_Trajectory_and_Credit_Assignment.md): environment version, actions, observations, rewards, and termination reasons |
+| Reward components and trajectory return | $r_t=r_t^{task}+r_t^{process}-r_t^{safety}-r_t^{cost}$, $G_t=\sum_{k=t}^{T}\gamma^{k-t}r_k$ | The reward is attributed only to valid model actions; tool observations are kept as state evidence and do not pose as policy actions | [Agentic RL mechanism page](../../02_PyTorch_Algorithms/PT-AGENTIC-RL_Environment_Trajectory_and_Credit_Assignment.md): component ledger, action mask, and discounted return |
 
-## 教师反馈与独立学生训练
+<a id="教师反馈与独立学生训练"></a>
 
-蒸馏先确定谁生成回答，再确定教师怎样监督这些位置。$\mu_{off}$ 是冻结轨迹分布，$\pi_S$ 是当前学生策略，$\lambda_{on}\in[0,1]$ 是学生在线轨迹比例；它与 GAE 的 $\lambda$ 不同。$d_t$ 是同一上下文位置的教师—学生分布差异，$m_t$ 标记有效回答词元。教师参数冻结；采样得到的离散轨迹按常量使用，梯度通过学生分布计算。
+## Teacher Feedback and Independent Student Training
 
-| 机制 | 规范表达 | 粒度与归约 | 正文与代码观察量 |
+Distillation first determines who generates the responses, then determines how the teacher supervises those positions. $\mu_{off}$ is the frozen-trajectory distribution, $\pi_S$ is the current student policy, and $\lambda_{on}\in[0,1]$ is the share of student on-policy trajectories; it differs from the $\lambda$ of GAE. $d_t$ is the teacher–student distribution difference at the same context position, and $m_t$ marks valid response tokens. The teacher parameters are frozen; sampled discrete trajectories are used as constants, and gradients are computed through the student distribution.
+
+| Mechanism | Canonical expression | Granularity and reduction | Body text and code observables |
 |:---|:---|:---|:---|
-| 轨迹来源 | $\mu_{\lambda_{on}}=(1-\lambda_{on})\mu_{off}+\lambda_{on}\pi_S$ | 固定轨迹与当前学生轨迹混合；教师反馈来源与轨迹生成者分别记录 | [DISTILL-OPD](../../02_PyTorch_Algorithms/DISTILL-OPD_On_Policy_Distillation_and_GKD.md)：轨迹来源、学生版本、冻结教师 |
-| 回答位置归约 | $L_{KD}=\dfrac{\sum_t m_t d_t}{\sum_t m_t}$ | 有效位置数大于 0；跨样本采用词元等权还是样本等权需单独声明 | [DISTILL-OPD](../../02_PyTorch_Algorithms/DISTILL-OPD_On_Policy_Distillation_and_GKD.md)：回答掩码、差异分子与分母 |
-| KL 方向与 GKD 分布目标 | 前向、反向 KL 与 GJS 的定义见[在策略蒸馏与 GKD 机制](../../02_PyTorch_Algorithms/DISTILL-OPD_On_Policy_Distillation_and_GKD.md) | 分布目标、轨迹混合比例和训练步数分别控制；名称相同不足以证明配置一致 | [Part 02 · 88 蒸馏学生交付](../../02_PyTorch_Algorithms/88_Distilled_Student_Delivery_Project.md)：共同学生起点、路线与独立评测 |
+| Trajectory source | $\mu_{\lambda_{on}}=(1-\lambda_{on})\mu_{off}+\lambda_{on}\pi_S$ | Fixed trajectories are mixed with current student trajectories; the teacher feedback source and the trajectory generator are recorded separately | [DISTILL-OPD](../../02_PyTorch_Algorithms/DISTILL-OPD_On_Policy_Distillation_and_GKD.md): trajectory source, student version, frozen teacher |
+| Response-position reduction | $L_{KD}=\dfrac{\sum_t m_t d_t}{\sum_t m_t}$ | The number of valid positions is greater than 0; whether cross-sample reduction uses token-equal or sample-equal weighting must be declared separately | [DISTILL-OPD](../../02_PyTorch_Algorithms/DISTILL-OPD_On_Policy_Distillation_and_GKD.md): response mask, difference numerator and denominator |
+| KL direction and GKD distribution objective | The definitions of forward KL, reverse KL, and GJS are given in [On-Policy Distillation and GKD Mechanisms](../../02_PyTorch_Algorithms/DISTILL-OPD_On_Policy_Distillation_and_GKD.md) | The distribution objective, trajectory mixing ratio, and number of training steps are controlled separately; identical names are not enough to prove identical configuration | [Part 02 · 88 Distilled Student Delivery](../../02_PyTorch_Algorithms/88_Distilled_Student_Delivery_Project.md): common student starting point, routes, and independent evaluation |
 
-## 容易混淆的计算单位与归约方式
+## Easily Confused Computation Units and Reduction Methods
 
-| 容易混淆的对象 | 区别 |
+| Easily confused object | Difference |
 |:---|:---|
-| Attention mask 与目标 / 动作掩码 | 前者控制模型可见位置，后者决定哪些位置进入训练目标。 |
-| Token 平均与样本平均 | 回答长度不同时，两种分母会产生不同的损失和梯度权重。 |
-| 参考策略、行为策略与旧策略 | 参考策略提供固定的偏离参照；行为策略描述实际采样分布；旧策略是更新目标使用的固定比较快照。行为策略与旧策略是否一致，需核对采样设置和概率计算方式。 |
-| 采样 Token 上的对数概率差与完整 KL | 前者是已采样动作上的估计，不能直接称为完整词表分布的精确 KL。 |
-| 候选级优势与 Token 级策略比率 | GRPO 可把一个候选优势应用到该回答的有效 Token，但二者粒度不同。 |
+| Attention mask and target / action mask | The former controls which positions the model can see; the latter determines which positions enter the training objective. |
+| Token averaging and sample averaging | When response lengths differ, the two denominators produce different losses and gradient weights. |
+| Reference policy, behavior policy, and old policy | The reference policy provides a fixed deviation reference; the behavior policy describes the actual sampling distribution; the old policy is the fixed comparison snapshot used by the update objective. Whether the behavior policy and the old policy are consistent requires checking the sampling settings and the probability computation. |
+| Log-probability difference on sampled tokens and full KL | The former is an estimate on already-sampled actions and cannot directly be called the exact KL of the full vocabulary distribution. |
+| Candidate-level advantage and token-level policy ratio | GRPO can apply one candidate advantage to the valid tokens of that response, but the two have different granularities. |
