@@ -1,46 +1,57 @@
-# 01. Why Parallel and Communication | 为什么需要并行与通信
+# 01. Why Parallel and Communication
 
-## 学习问题
+## Learning Questions
 
-单卡走向多卡通常由容量、吞吐或模型结构约束触发。切分解决局部约束，也会把原本位于设备内部的数据依赖变成跨 rank 的通信、等待和调度问题。学习并行的起点不是记住框架参数，而是先判断“什么必须被切开”。
+Moving from a single GPU to multiple GPUs is usually triggered by a capacity, throughput, or model-structure constraint. Partitioning relieves a local constraint, but it also turns data dependencies that were originally inside a device into cross-rank communication, waiting, and scheduling problems. The starting point for learning about parallelism is not memorizing framework parameters, but first deciding “what must be split.”
 
-![并行问题如何从单卡约束走向多卡证据](../../public/topic_discussion/communication_parallelism/parallel_overview.svg)
+![How the parallelism problem moves from a single-GPU constraint to multi-GPU evidence](../../public/topic_discussion/communication_parallelism/parallel_overview.svg)
 
-## 核心机制
+## Core Mechanics
 
-### 从约束选择切分对象
+### Identifying the partition target from the constraint
 
-同一种性能现象可能对应不同切分方式。先确认受限对象，再估计切分后的交换内容，才能避免用加卡掩盖真正瓶颈。
+The same performance symptom may correspond to different partitioning schemes. Only by first confirming the constrained object and then estimating what will be exchanged after partitioning can you avoid using more GPUs to mask the real bottleneck.
 
-| 首要约束 | 优先观察的切分对象 | 通信随之出现在哪里 | 典型机制 |
+| Primary constraint | Partition target to inspect first | Where communication then appears | Typical mechanism |
 |:---|:---|:---|:---|
-| 训练状态装不下 | 参数、梯度、优化器状态 | 参数收集、梯度归约、状态同步 | FSDP、ZeRO |
-| 模型层序列装不下 | 连续 Block / stage | stage 间 activation 与梯度 | Pipeline Parallel |
-| 单层矩阵或 Head 太大 | 特征维、Head、权重矩阵 | 层内 All-Reduce / Gather / Scatter | Tensor Parallel |
-| 长序列状态太大 | sequence / context | K/V 或中间状态的环式交换 | Context Parallel |
-| 稀疏专家规模扩大 | expert 与 token | dispatch / combine 的 All-to-All | Expert Parallel |
-| Serving 请求规模扩大 | 请求与模型副本 | 路由、队列与缓存局部性 | Replica Serving |
+| Training state does not fit | parameters, gradients, optimizer state | parameter gathering, gradient reduction, state synchronization | FSDP, ZeRO |
+| The model's layer sequence does not fit | consecutive Blocks / stages | activations and gradients between stages | pipeline parallelism (PP) |
+| A single-layer matrix or Head is too large | feature dimension, Head, weight matrix | intra-layer All-Reduce / Gather / Scatter | tensor parallelism (TP) |
+| Long-sequence state is too large | sequence / context | ring exchange of K/V or intermediate state | context parallelism (CP) |
+| Sparse expert scale grows | expert and token | All-to-All for dispatch / combine | expert parallelism (EP) |
+| Serving request scale grows | requests and model replicas | routing, queues, and cache locality | serving replica (Replica) |
 
-### 并行收益必须扣除协同代价
+### Parallel gains must be net of coordination costs
 
-并行方案的收益不能只看单卡显存下降。至少需要同时检查容量、关键路径和系统输出；其中任一项失败，都可能让“能够运行”无法转化为“值得采用”。
+The benefit of a parallel scheme cannot be judged only by the drop in per-GPU memory. At a minimum, you must check capacity, the critical path, and system output at the same time; if any one of them fails, “it can run” may never become “it is worth adopting.”
 
-| 证据层 | 需要回答的问题 | 代表指标 |
+| Evidence layer | Question to answer | Representative metrics |
 |:---|:---|:---|
-| 容量 | 切分后每个 rank 真正少保存了什么 | peak memory、可承载模型 / batch / context |
-| 通信 | 交换了多少数据，发生多少次，是否落在关键路径 | payload、frequency、collective time、exposed communication |
-| 系统 | 加卡后是否得到稳定的规模或速度收益 | throughput、step time、P95/P99、scaling efficiency |
+| Capacity | What does each rank genuinely store less of after partitioning | peak memory, supportable model / batch / context |
+| Communication | How much data is exchanged, how many times, and whether it falls on the critical path | payload, call frequency, collective communication time, exposed communication time |
+| System | Whether adding GPUs yields a stable scale or speed benefit | throughput, per-step time, P95/P99, scaling efficiency |
 
-## 选择条件与验证证据
+### The partition target must map onto the topology
 
-| 目的 | 入口 |
+The partitioning scheme determines the exchanged objects, and the topology determines which links the exchange traverses. High-frequency, strongly synchronous communication should preferentially stay inside a low-latency, high-bandwidth topology domain; cross-node links are better suited to exchanges that are less frequent, can be batched, or can be covered by computation.
+
+| Communication characteristic | Preferred placement | Fact to verify |
+|:---|:---|:---|
+| High-frequency intra-layer synchronization, such as TP | Prefer the intra-node high-speed interconnect domain | rank-to-GPU mapping, link bandwidth, collective communication latency |
+| Dynamic large-payload exchange, such as EP | Place frequently exchanged experts on closer links | send/receive counts, hotspot links, slowest rank |
+| Point-to-point transfer between stages, such as PP | Make the transfer path between adjacent stages explainable | activation bytes, P2P latency, stage waiting |
+| Data-parallel or state-sharding synchronization | Decide whether to cross nodes based on payload and frequency | bucket, synchronization frequency, effective cross-machine bandwidth |
+
+## Selection Conditions and Verification Evidence
+
+| Purpose | Entry point |
 |:---|:---|
-| 建立硬件和拓扑直觉 | [Part 01 · 03 GPU 架构与显存](../../01_Hardware_Math_and_Systems/03_GPU_Architecture_and_Memory.md)、[05 通信拓扑](../../01_Hardware_Math_and_Systems/05_Communication_Topologies.md) |
-| 比较切分策略 | [Part 01 · 26 并行策略决策](../../01_Hardware_Math_and_Systems/26_Parallel_Strategy_Decision_Framework.md) |
-| 进入机制实现 | [Part 02 · 27–29](../../02_PyTorch_Algorithms/2_9.md)、[46–49](../../02_PyTorch_Algorithms/2_9.md) |
-| 形成多卡结论 | [07 Benchmark 与并行决策](./07_benchmark_and_parallel_decision.md) |
+| Build hardware and topology intuition | [Part 01 · 03 GPU Architecture and Memory](../../01_Hardware_Math_and_Systems/03_GPU_Architecture_and_Memory.md), [05 Communication Topologies](../../01_Hardware_Math_and_Systems/05_Communication_Topologies.md) |
+| Continue learning synchronization semantics | [02 Data Parallel and Synchronization](./02_data_parallel_and_synchronization.md) |
+| Screen candidates after mechanism study | [Part 01 · 26 Parallel Strategy Decision](../../01_Hardware_Math_and_Systems/26_Parallel_Strategy_Decision_Framework.md) |
+| Reach a multi-GPU conclusion | [07 Multi-GPU Benchmarking and Parallel Decision](./07_benchmark_and_parallel_decision.md) |
 
-## 相关阅读
+## Related Reading
 
 - [PyTorch Distributed Overview](https://pytorch.org/tutorials/beginner/dist_overview.html)
-- [NCCL 官方文档](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/)
+- [NCCL official documentation](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/)

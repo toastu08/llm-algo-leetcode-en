@@ -1,53 +1,53 @@
-# 04. Model and Context Partitioning | 模型与上下文切分
+# 04. Model and Context Partitioning
 
-## 学习问题
+## Learning Questions
 
-状态分片主要改变训练状态的驻留方式；PP、TP 和 CP 则分别沿层、张量和序列切分模型内部工作。三者可以组合，但切分对象、通信位置和判断指标不能混用。请求到副本的动态分发进入下一节，与静态 Device Mesh 分开判断。
+State sharding mainly changes how training state resides; PP, TP, and CP instead split the model's internal work along layers, tensors, and sequences, respectively. The three can be combined, but the partitioned object, the communication location, and the decision metrics cannot be conflated. Dynamic request-to-replica dispatch is covered in the next section and is judged separately from the static Device Mesh.
 
-![层、张量与序列三种模型内部切分维度](../../public/topic_discussion/communication_parallelism/partition_axes.svg)
+![Three model-internal partitioning axes: layers, tensors, and sequences](../../public/topic_discussion/communication_parallelism/partition_axes.svg)
 
-## 核心机制
+## Core Mechanics
 
-### 三种模型内部切分维度
+### The Three Model-Internal Partitioning Axes
 
-选择切分方案时，先写清每种方案切开什么、在哪里交换，以及应读取哪组证据，再判断多种切分能否放入同一个 Device Mesh。
+When choosing a partitioning scheme, first write down what each scheme splits apart, where it exchanges data, and which set of evidence should be read, then decide whether multiple partitionings can fit into the same Device Mesh.
 
-| 机制 | 切分对象 | 主要通信 | 首先观察的代价 | 适用信号 |
+| Mechanism | Partitioned object | Main communication | Cost to observe first | Applicable signal |
 |:---|:---|:---|:---|:---|
-| Pipeline Parallel（PP） | 连续层 / stage | stage 间 activation 与 backward gradient | bubble、stage 不均衡 | 模型很深，单卡放不下层序列 |
-| Tensor Parallel（TP） | 单层矩阵、特征维、Attention Head | All-Reduce、All-Gather、Reduce-Scatter | 高频层内同步 | 单层矩阵或 Attention 本身过大 |
-| Context Parallel（CP） | sequence / context | K/V 或中间状态的环式交换 | 通信随上下文增长 | 长序列状态无法由单卡承载 |
+| Pipeline Parallel (PP) | consecutive layers / stages | activation and backward gradient between stages | bubble, stage imbalance | the model is very deep, and a single GPU cannot hold the layer sequence |
+| Tensor Parallel (TP) | single-layer matrices, feature dimension, attention heads | All-Reduce, All-Gather, Reduce-Scatter | high-frequency intra-layer synchronization | a single layer's matrix or the attention itself is too large |
+| Context Parallel (CP) | sequence / context | ring exchange of K/V or intermediate state | communication grows with context | long-sequence state cannot be carried by a single GPU |
 
-### CP 如何在不复制完整上下文时计算 Attention
+### How CP Computes Attention Without Replicating the Full Context
 
-CP 先让每个 rank 保留一段 Query 和对应的本地 K/V，再通过环式点对点交换或 All-Gather 逐步取得远端 K/V。每轮计算只处理当前可见的 K/V 分片，并把局部 Attention 统计合并为与未切分计算一致的结果。它减少单卡常驻的序列状态，但不会消除读取历史 K/V 的工作量。
+CP first has each rank keep a segment of Query and the corresponding local K/V, then gradually obtains remote K/V through ring-style point-to-point exchange or All-Gather. Each round of computation processes only the currently visible K/V shard, and merges the local attention statistics into a result consistent with the unsplit computation. It reduces the sequence state resident on a single GPU, but does not eliminate the work of reading historical K/V.
 
-| 阶段 | 本地状态 | 跨 rank 动作 | 必须验证 |
+| Stage | Local state | Cross-rank action | Must verify |
 |:---|:---|:---|:---|
-| 初始布局 | 本地 Query 与一段 K/V | 按序列位置建立分片归属 | 分片连续、无遗漏且位置编码一致 |
-| 分轮计算 | 本地 Query 与当前 K/V 分片 | 环式发送、接收下一段 K/V | 每轮 payload、调用次数与依赖顺序 |
-| 统计合并 | 局部最大值、指数和与加权输出 | 合并分块 Softmax 统计 | 输出与未切分 Attention 数值一致 |
-| 结束与复用 | 本地输出与下一层所需状态 | 按后续布局保留或重分片 | 峰值状态、交换字节和端到端延迟 |
+| Initial layout | local Query and one segment of K/V | establish shard ownership by sequence position | shards are contiguous and complete, and position encoding is consistent |
+| Round-by-round computation | local Query and the current K/V shard | ring send and receive of the next K/V segment | per-round payload, call count, and dependency order |
+| Statistics merge | local maximum, exponential sum, and weighted output | merge blockwise Softmax statistics | output matches the unsplit attention numerically |
+| Finish and reuse | local output and the state needed by the next layer | retain or re-shard according to the subsequent layout | peak state, exchanged bytes, and end-to-end latency |
 
-### 组合并行先写 Device Mesh
+### Combined Parallelism Starts by Writing the Device Mesh
 
-组合策略应先写出 world size 如何分解，再为每个 mesh 维度指定切分对象和进程组。`DP × TP × PP × CP / EP` 不是越多越好；每增加一个维度，就增加一种通信模式和配置约束。
+A combined strategy should first write down how the world size decomposes, then assign a partitioned object and a process group to each mesh dimension. `DP × TP × PP × CP / EP` is not a case of the more the better; each added dimension adds a communication pattern and a configuration constraint.
 
-| 组合 | 主要收益 | 新的组合约束 |
+| Combination | Main benefit | New combination constraint |
 |:---|:---|:---|
-| PP + TP | 同时切深度和单层宽度 | stage 内 collective 与 stage 间 P2P 可能同时暴露 |
-| TP + CP | 同时扩展模型宽度和上下文 | Head 映射、序列布局和通信组必须兼容 |
-| DP/FSDP + TP | 扩吞吐并切单层状态 | 数据并行组与 TP 组不能混淆 |
+| PP + TP | splits both depth and single-layer width | intra-stage collectives and inter-stage P2P may be exposed at the same time |
+| TP + CP | scales both model width and context | head mapping, sequence layout, and communication group must be compatible |
+| DP/FSDP + TP | scales throughput and shards single-layer state | the data-parallel group and the TP group must not be conflated |
 
-## 选择条件与验证证据
+## Selection Conditions and Verification Evidence
 
-| 切分问题 | 机制页 | 真实证据出口 |
+| Partitioning question | Mechanism page | Real evidence exit |
 |:---|:---|:---|
-| stage 与 micro-batch | [Part 02 · 28 Pipeline](../../02_PyTorch_Algorithms/28_Pipeline_Parallelism_MicroBatch.md) | [87 `PAR-MODEL-INTERNAL`](../../02_PyTorch_Algorithms/87_Model_Internal_Parallel_Benchmark.md) 的 PP 分支 |
-| Column / Row 与 Head 布局 | [Part 02 · 29 Tensor Parallel](../../02_PyTorch_Algorithms/29_Tensor_Parallelism_Sim.md) | [87 `PAR-MODEL-INTERNAL`](../../02_PyTorch_Algorithms/87_Model_Internal_Parallel_Benchmark.md) 的 TP 分支 |
-| 长上下文序列切分 | [PAR-CONTEXT](../../02_PyTorch_Algorithms/PAR-CONTEXT_Context_and_Sequence_Parallelism.md) | [87 `PAR-MODEL-INTERNAL`](../../02_PyTorch_Algorithms/87_Model_Internal_Parallel_Benchmark.md) 的 CP 分支 |
+| stage and micro-batch | [Part 02 · 28 Pipeline](../../02_PyTorch_Algorithms/28_Pipeline_Parallelism_MicroBatch.md) | the PP branch of [87 `PAR-MODEL-INTERNAL`](../../02_PyTorch_Algorithms/87_Model_Internal_Parallel_Benchmark.md) |
+| Column / Row and head layout | [Part 02 · 29 Tensor Parallel](../../02_PyTorch_Algorithms/29_Tensor_Parallelism_Sim.md) | the TP branch of [87 `PAR-MODEL-INTERNAL`](../../02_PyTorch_Algorithms/87_Model_Internal_Parallel_Benchmark.md) |
+| Long-context sequence partitioning | [PAR-CONTEXT](../../02_PyTorch_Algorithms/PAR-CONTEXT_Context_and_Sequence_Parallelism.md) | the CP branch of [87 `PAR-MODEL-INTERNAL`](../../02_PyTorch_Algorithms/87_Model_Internal_Parallel_Benchmark.md) |
 
-## 相关阅读
+## Related Reading
 
 - [PyTorch Tensor Parallel](https://pytorch.org/docs/stable/distributed.tensor.parallel.html)
 - [PyTorch Context Parallel tutorial](https://pytorch.org/tutorials/unstable/context_parallel.html)

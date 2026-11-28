@@ -1,56 +1,56 @@
-# 02. Data Parallel and Synchronization | 数据并行与同步
+# 02. Data Parallel and Synchronization
 
-## 学习问题
+## Learning Questions
 
-数据并行让每个 rank 处理不同样本，却要求参数更新保持一致。计算可以复制，更新语义不能分叉，因此梯度同步构成多卡训练最基础的通信基线，也提供了理解 All-Reduce、payload 与同步等待的入口。
+Data parallelism lets each rank process different samples, yet requires parameter updates to stay consistent. Computation can be replicated, but the update semantics must not diverge; gradient synchronization therefore forms the most basic communication baseline for multi-GPU training and also provides the entry point for understanding All-Reduce, payload, and synchronization waiting.
 
-![数据并行中的局部计算与梯度同步](../../public/topic_discussion/communication_parallelism/data_parallel_sync.svg)
+![Local computation and gradient synchronization in data parallelism](../../public/topic_discussion/communication_parallelism/data_parallel_sync.svg)
 
-## 核心机制
+## Core Mechanics
 
-### 从局部梯度到一致更新
+### From local gradients to a consistent update
 
-每个 rank 持有完整模型并独立完成前向与反向；在 optimizer step 之前，局部梯度必须经过归约。同步频率由 optimizer step 决定，而不是简单等于 micro-batch 数量。
+Each rank holds the full model and independently completes the forward and backward passes; before the optimizer step, the local gradients must be reduced. The synchronization frequency is determined by the optimizer step, not simply equal to the number of micro-batches.
 
-| 阶段 | 每个 rank 的状态 | 是否需要通信 | 关键约束 |
+| Stage | State on each rank | Requires communication | Key constraint |
 |:---|:---|:---|:---|
-| 取样与前向 | 不同 mini-batch、相同参数版本 | 通常不需要 | 数据分片不能重复或遗漏 |
-| 反向 | 产生局部梯度 | 可与 backward bucket 重叠 | bucket 大小影响启动次数和重叠机会 |
-| 梯度累积 | 多个 micro-batch 累积局部梯度 | 非同步轮可延后归约 | 必须保持有效 batch 与 loss scaling 一致 |
-| optimizer step | 所有 rank 使用一致梯度更新 | 需要完成同步 | 任一慢 rank 都会延迟全局更新 |
+| Sampling and forward pass | different mini-batches, the same parameter version | usually no | data shards must not overlap or be missed |
+| Backward pass | produces local gradients | can overlap with the backward bucket | bucket size affects the number of launches and the overlap opportunities |
+| Gradient accumulation | multiple micro-batches accumulate local gradients | rounds without synchronization can defer the reduction | the effective batch and loss scaling must stay consistent |
+| optimizer step | all ranks update with consistent gradients | synchronization must complete | any slow rank delays the global update |
 
-### Collective、Payload 与拓扑
+### Collective communication, payload, and synchronization frequency
 
-All-Reduce 是数据并行的常见同步原语，但真实性能由消息大小、调用频率、world size 和拓扑共同决定。小 payload 更容易受启动延迟影响，大 payload 更依赖链路带宽。
+All-Reduce is the common synchronization primitive for data parallelism, but real performance is jointly determined by message size, call frequency, world size, and topology. Small payloads are more susceptible to launch latency, while large payloads depend more on link bandwidth.
 
-不同并行机制需要不同的数据交换语义。先回答“结果要回到哪些 rank”，再选择 Collective，不能只按 API 名称记忆。
+Different parallel mechanisms require different data-exchange semantics. First answer “which ranks must the result return to”, then choose the collective primitive; do not rely only on memorizing API names.
 
-| Collective | 数据语义 | 常见落点 | 首要代价 |
+| Collective primitive | Data semantics | Common use | Primary cost |
 |:---|:---|:---|:---|
-| All-Reduce | 聚合后把完整结果返回所有 rank | DDP 梯度同步、部分 TP 输出归约 | 每个 rank 都参与并接收完整结果 |
-| Reduce-Scatter | 聚合后把结果分片留在不同 rank | ZeRO/FSDP 梯度分片 | 结果布局必须与后续状态分片一致 |
-| All-Gather | 收集各 rank 分片并恢复完整输入 | ZeRO-3/FSDP 参数恢复、部分 TP/CP 路径 | 临时完整状态可能抬高峰值 |
-| All-to-All | 按目标 rank 重新分发不同数据 | EP token dispatch/combine | 消息不均与最慢 rank 决定完成时间 |
-| P2P Send/Recv | 在指定 rank 间传递数据 | Pipeline stage、KV handoff | 依赖关系和流水线空转 |
+| All-Reduce | aggregates and returns the full result to all ranks | DDP gradient synchronization, partial TP output reduction | every rank participates and receives the full result |
+| Reduce-Scatter | aggregates and leaves the result sharded across different ranks | ZeRO/FSDP gradient sharding | the result layout must match the subsequent state sharding |
+| All-Gather | collects the shards of each rank and restores the full input | ZeRO-3/FSDP parameter restoration, partial TP/CP paths | a temporary full state may raise the peak |
+| All-to-All | redistributes different data by destination rank | EP token dispatch/combine | uneven messages and the slowest rank determine the completion time |
+| P2P Send/Recv | transfers data between specified ranks | Pipeline stage, KV handoff | dependencies and pipeline idling |
 
-| 观察项 | 说明 | 对应实验 |
+| Observation | Description | Corresponding experiment |
 |:---|:---|:---|
-| payload bytes | 每次同步传输的数据规模 | Part 02 · 47 的 payload matrix |
-| collective frequency | 每个 step 触发多少次同步 | backward bucket 与 accumulation 配置 |
-| max-rank time | 最慢 rank 决定同步完成时间 | 每 rank 时间与负载差异 |
-| overlap ratio | 通信有多少被 backward 计算覆盖 | trace 中通信与计算时间线 |
-| scaling efficiency | 增加 rank 后实际吞吐相对理想值的比例 | 固定 global workload 的多卡对照 |
+| `payload_bytes` | the size of data transferred per synchronization | the payload matrix in Part 02 · 47 |
+| `collective_frequency` | how many synchronizations each step triggers | backward bucket and gradient accumulation configuration |
+| `max_rank_time` | the slowest rank determines when synchronization completes | per-rank time and load differences |
+| `overlap_ratio` | how much communication is covered by the backward computation | the communication and computation timelines in the trace |
+| `scaling_efficiency` | the ratio of actual throughput to the ideal value after adding ranks | a multi-GPU comparison at a fixed global workload |
 
-## 选择条件与验证证据
+## Selection Conditions and Verification Evidence
 
-| 目的 | 入口 |
+| Purpose | Entry point |
 |:---|:---|
-| 理解通信原语 | [Part 01 · 20 NCCL 与 AllReduce](../../01_Hardware_Math_and_Systems/20_NCCL_and_AllReduce_Basics.md) |
-| 实测 collective | [Part 02 · 47 通信 Profiling](../../02_PyTorch_Algorithms/47_Communication_Profiling_with_NCCL.md) |
-| 从复制转向状态分片 | [03 状态分片与 ZeRO](./03_state_sharding_and_zero.md) |
-| 进入真实训练项目 | [Part 02 · 79 分布式并行基准](../../02_PyTorch_Algorithms/79_Distributed_Parallel_Benchmark.md) |
+| Understand communication primitives | [Part 01 · 20 NCCL and AllReduce](../../01_Hardware_Math_and_Systems/20_NCCL_and_AllReduce_Basics.md) |
+| Measure collective communication | [Part 02 · 47 NCCL Communication Profiling](../../02_PyTorch_Algorithms/47_Communication_Profiling_with_NCCL.md) |
+| Move from replication to state sharding | [03 State Sharding and ZeRO](./03_state_sharding_and_zero.md) |
+| Enter a real training project | [Part 02 · 79 Distributed Parallel Benchmark](../../02_PyTorch_Algorithms/79_Distributed_Parallel_Benchmark.md) |
 
-## 相关阅读
+## Related Reading
 
 - [PyTorch DistributedDataParallel](https://pytorch.org/docs/stable/generated/torch.nn.parallel.DistributedDataParallel.html)
 - [PyTorch Distributed collectives](https://pytorch.org/docs/stable/distributed.html)

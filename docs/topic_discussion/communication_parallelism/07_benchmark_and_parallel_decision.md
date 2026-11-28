@@ -1,55 +1,60 @@
-# 07. Benchmark and Parallel Decision | Benchmark 与并行决策
+# 07. Benchmark and Parallel Decision
 
-## 学习问题
+## Learning Questions
 
-多卡项目的结论不是“成功启动”，而是在固定 workload 和硬件下，额外复杂度是否换来了可复查的容量、速度或服务收益。训练状态并行、模型内部并行、MoE 和分布式推理使用不同指标，但共享同一条证据链。
+A multi-GPU project needs to judge, under a fixed workload and hardware, whether the additional complexity has bought reviewable capacity, speed, or serving gains. Before adopting a candidate, also check the device count, topology, state recovery, and failure scope.
 
-![从固定 workload 到并行策略决策](../../public/topic_discussion/communication_parallelism/parallel_benchmark_decision.svg)
+![From a fixed workload to a parallel-strategy decision](../../public/topic_discussion/communication_parallelism/parallel_benchmark_decision.svg)
 
-## 核心机制
+## Core Mechanism
 
-### 先固定比较契约
+### Pass the Combination and Recovery Gates First
 
-| 契约 | 必须记录的内容 |
-|:---|:---|
-| workload | 模型与 revision、tokenizer、输入 manifest、长度、batch / concurrency |
-| hardware | GPU、world size、拓扑、驱动、CUDA、NCCL |
-| strategy | DDP / FSDP / ZeRO / PP / TP / CP / EP / Replica 及并行度 |
-| execution | backend、dtype、warmup、repeats、随机种子 |
-| result | metrics、artifact、failure、`evidence_level`、decision |
+A single parallel mechanism running does not mean it is still feasible after combination. Before entering a multi-GPU benchmark, first check the parallelism product, per-rank capacity, process-group topology, and checkpoint recovery conditions.
 
-### 四类项目分别形成结论
-
-训练状态、模型内部切分、MoE 和分布式推理分别形成独立结论；比较时复用公共身份、硬件和证据字段，不把四类专属指标堆进同一份报告。
-
-| 项目角色 | 当前入口 | 核心指标 | 主要决策 |
-|:---|:---|:---|:---|
-| 训练状态并行 | Part 02 · 79 | peak memory、step time、throughput、communication、scaling efficiency | DDP、FSDP/ZeRO 是否值得采用 |
-| 模型内部并行 | [87 `PAR-MODEL-INTERNAL`](../../02_PyTorch_Algorithms/87_Model_Internal_Parallel_Benchmark.md) | stage/head/sequence 布局、bubble、collective、scaling efficiency | PP、TP、CP 与 Device Mesh 如何组合 |
-| MoE 并行 | Part 02 · 80 | expert load、overflow、All-to-All、max-rank time、quality | EP 路由和容量是否稳定 |
-| 分布式推理 | Part 02 · 81 | TTFT、TPOT、throughput、P95/P99、queue、KV handoff | TP、Replica 或 PD 是否满足服务目标 |
-
-## 选择条件与验证证据
-
-### 决策规则
-
-`accept` 要求收益经过重复测量并通过正确性或质量门槛；`tune` 表示机制方向成立但仍有可定位的通信、负载或配置问题；`reject` 表示失败、不可比或新增代价吞掉了收益。
-
-| 结论 | 证据条件 | 下一步 |
+| Gate | Facts that must be fixed | Failure symptom |
 |:---|:---|:---|
-| `accept` | workload 可比，结果稳定，容量或性能收益达到目标，质量正确 | 固化配置与 artifact，进入回归测试 |
-| `tune` | 已出现收益，但 overlap、负载、并行度或长尾仍不稳定 | 一次只调整一个候选因素并复测 |
-| `reject` | 运行失败、结果不可比、正确性失败或通信吞掉收益 | 保留 failure，回退 baseline 或更换切分方式 |
+| Devices and parallelism degree | The degrees of DP, TP, PP, CP, EP, or Replica and the available ranks | The ranks the combination needs exceed the resources, or the process-group layout is wrong |
+| Capacity | Per-rank resident state, temporary aggregation, and peak memory | A single shard fits, but the aggregation stage overflows |
+| Topology | The nodes, links, and bandwidth where high-frequency communication groups live | TP / EP is placed in a link domain that does not meet the requirements |
+| Recovery | Checkpoint ID, manifest, shard coverage, and commit status | The files exist, but the training state cannot be recovered consistently |
 
-### 项目入口
+Candidate screening uses [Part 01 · 26 Parallel Strategy Decision](../../01_Hardware_Math_and_Systems/26_Parallel_Strategy_Decision_Framework.md), and recovery conditions use [Part 01 · 28 Fault Tolerance and Checkpointing](../../01_Hardware_Math_and_Systems/28_Fault_Tolerance_and_Checkpointing.md).
 
-- [Part 02 · 79 分布式并行基准](../../02_PyTorch_Algorithms/79_Distributed_Parallel_Benchmark.md)
-- [87 `PAR-MODEL-INTERNAL` 模型内部并行项目](../../02_PyTorch_Algorithms/87_Model_Internal_Parallel_Benchmark.md)
-- [Part 02 · 80 MoE 专家并行基准](../../02_PyTorch_Algorithms/80_MoE_Expert_Parallel_Benchmark.md)
-- [Part 02 · 81 分布式推理项目](../../02_PyTorch_Algorithms/81_Distributed_Inference_Project.md)
-- [通信与并行案例集](./casebook.md)
+### Fix the Comparison Contract First
 
-## 相关阅读
+| Contract | What must be recorded |
+|:---|:---|
+| Workload | Model and revision, tokenizer, input manifest, lengths, batch / concurrency |
+| Hardware | GPU, world size, topology, driver, CUDA, NCCL |
+| Strategy | DDP / FSDP / ZeRO / PP / TP / CP / EP / Replica and their parallelism degrees |
+| Execution | Communication backend, data type, warmup, repetition count, random seed |
+| Results | Metrics, artifacts, failure records, `evidence_level`, decision |
+
+### Four Project Types Form Conclusions Separately
+
+Training state, model-internal sharding, MoE, and distributed inference each form an independent conclusion; when comparing, reuse the common identity, hardware, and evidence fields, and do not pile the dedicated metrics of the four types into a single report.
+
+| Project role | Current entry point | Core metrics | Main decision |
+|:---|:---|:---|:---|
+| Training-state parallelism | [Part 02 · 79](../../02_PyTorch_Algorithms/79_Distributed_Parallel_Benchmark.md) | Peak memory, step time, throughput, communication, scaling efficiency | Whether DDP or FSDP / ZeRO is worth adopting |
+| Model-internal parallelism | [87 `PAR-MODEL-INTERNAL`](../../02_PyTorch_Algorithms/87_Model_Internal_Parallel_Benchmark.md) | Stage/head/sequence layout, bubble, collective, scaling efficiency | How PP, TP, CP, and Device Mesh combine |
+| MoE parallelism | [Part 02 · 80](../../02_PyTorch_Algorithms/80_MoE_Expert_Parallel_Benchmark.md) | Expert load, overflow, All-to-All, max-rank time, quality | Whether EP routing and capacity are stable |
+| Distributed inference | [Part 02 · 81](../../02_PyTorch_Algorithms/81_Distributed_Inference_Project.md) | TTFT, TPOT, throughput, P95/P99, queues, KV handoff | Whether TP, Replica, or PD meets the serving target |
+
+## Selection Conditions and Verification Evidence
+
+### Decision Rules
+
+`accept` requires the gain to have been measured repeatedly and to pass the correctness or quality gate; `tune` means the mechanism direction holds but locatable communication, load, or configuration problems remain; `reject` means a failure, a non-comparable result, or an added cost that swallows the gain.
+
+| Conclusion | Evidence condition | Next step |
+|:---|:---|:---|
+| `accept` | The workload is comparable, the results are stable, the capacity or performance gain meets the target, and quality is correct | Freeze the configuration and artifact, and enter regression testing |
+| `tune` | A gain has appeared, but overlap, load, parallelism degree, or the long tail is still unstable | Adjust only one candidate factor at a time and re-measure |
+| `reject` | The run fails, the results are not comparable, correctness fails, or communication swallows the gain | Keep the failure, roll back to the baseline, or change the sharding approach |
+
+## Related Reading
 
 - [PyTorch Distributed Overview](https://pytorch.org/tutorials/beginner/dist_overview.html)
 - [Hugging Face Accelerate](https://huggingface.co/docs/accelerate/index)

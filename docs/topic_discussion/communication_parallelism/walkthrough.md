@@ -1,53 +1,53 @@
-# 通信与并行问题链：从切分对象到多卡决策
+# Communication and Parallelism Question Chain: From Partitioning Object to Multi-GPU Decision
 
-多卡并行不是单纯增加设备，而是把原本位于单卡内部的状态与计算拆开，再通过通信恢复正确结果。学习时应沿着同一条因果链推进：
+Multi-GPU parallelism is not simply adding devices; it splits apart the state and computation that originally lived inside a single GPU, and then restores correct results through communication. When studying, advance along the same causal chain:
 
-`单卡约束 → 切分对象 → Collective 与 Payload → 同步和负载 → 暴露通信 → 扩展效率与决策`
+`Single-card constraint → partitioning object and topology → collective communication and payload → synchronization and load → exposed communication → reliability and decision`
 
-下面沿训练状态、模型内部切分、专家路由和分布式推理，追踪切分对象如何产生通信，再进入热点与系统决策。总览路线和知识索引见[专题入口](./intro.md)。
+Below, follow training state, model-internal partitioning, expert routing, and distributed inference to trace how a partitioning object generates communication, and then move on to hotspots and system decisions. For the overview path and knowledge index, see the [topic entry](./intro.md).
 
-## 第一段：从单卡约束选择切分对象
+## Stage 1: Choosing the Partitioning Object from Single-Card Constraints
 
-先判断限制来自训练状态、模型深度、单层宽度、长上下文、专家规模还是请求规模。不同对象分别对应 ZeRO/FSDP、PP、TP、CP、EP 和 Serving Replica；切分对象没有确定时，不能仅凭框架参数选择并行方案。
+First determine whether the limitation comes from training state, model depth, single-layer width, long context, expert scale, or request scale. Different objects correspond to ZeRO / FSDP, PP, TP, CP, EP, and serving replicas respectively; when the partitioning object has not been determined, a parallelism plan cannot be chosen based on framework parameters alone.
 
-对应 [01 为什么需要并行与通信](./01_why_parallel_and_communication.md)。
+See [01 Why Parallel and Communication](./01_why_parallel_and_communication.md).
 
-![并行问题如何从单卡约束走向多卡证据](../../public/topic_discussion/communication_parallelism/parallel_overview.svg)
+![How the parallelism problem moves from single-card constraints to multi-GPU evidence](../../public/topic_discussion/communication_parallelism/parallel_overview.svg)
 
-## 第二段：用 Collective、Payload 与拓扑解释同步
+## Stage 2: Explaining Synchronization with Collective Communication, Payload, and Topology
 
-切分后要确认交换语义：All-Reduce 返回完整聚合结果，Reduce-Scatter 留下分片，All-Gather 恢复完整输入，All-to-All 按目标 rank 重排数据，P2P 连接指定阶段。实际代价同时取决于 payload、调用频率、world size 和拓扑。
+After partitioning, confirm the exchange semantics: All-Reduce returns the complete aggregated result, Reduce-Scatter leaves shards, All-Gather restores the complete input, All-to-All rearranges data by destination rank, and P2P connects specified stages. The actual cost depends simultaneously on the payload, call frequency, world size, and topology.
 
-对应 [02 数据并行与同步](./02_data_parallel_and_synchronization.md)。数据并行提供最基础的同步基线，也为后续状态分片和模型切分建立通信语言。
+See [02 Data Parallel and Synchronization](./02_data_parallel_and_synchronization.md). Data parallelism provides the most basic synchronization baseline and also establishes the communication language for subsequent state sharding and model partitioning.
 
-![数据并行中的局部计算与梯度同步](../../public/topic_discussion/communication_parallelism/data_parallel_sync.svg)
+![Local computation and gradient synchronization in data parallelism](../../public/topic_discussion/communication_parallelism/data_parallel_sync.svg)
 
-## 第三段：区分训练状态分片与模型内部切分
+## Stage 3: Distinguishing Training-State Sharding from Model-Internal Partitioning
 
-DDP、FSDP 和 ZeRO 改变参数、梯度和优化器状态的复制方式；PP、TP 与 CP 则分别切层、张量和上下文。前者重点检查常驻状态、临时聚合和 checkpoint 生命周期，后者重点检查 bubble、层内同步、Head 布局与序列通信。
+DDP, FSDP, and ZeRO change how parameters, gradients, and optimizer state are replicated; PP, TP, and CP partition layers, tensors, and context respectively. The former focuses on checking resident state, temporary aggregation, and checkpoint lifecycle; the latter focuses on checking pipeline bubbles, intra-layer synchronization, Head layout, and sequence communication.
 
-对应 [03 状态分片与 ZeRO](./03_state_sharding_and_zero.md)和[04 模型与上下文切分](./04_pipeline_and_tensor_parallel.md)。
+See [03 State Sharding and ZeRO](./03_state_sharding_and_zero.md) and [04 Model and Context Partitioning](./04_pipeline_and_tensor_parallel.md).
 
-![层、张量、序列与请求四种切分维度](../../public/topic_discussion/communication_parallelism/partition_axes.svg)
+![Four partitioning dimensions: layers, tensors, sequences, and requests](../../public/topic_discussion/communication_parallelism/partition_axes.svg)
 
-## 第四段：比较两类动态路由
+## Stage 4: Comparing the Two Types of Dynamic Routing
 
-EP 的 payload 由本批次 token 路由决定，route、capacity、dispatch、expert compute 和 combine 共同形成 All-to-All、overflow 与热点 rank。Serving Replica 则把请求分给模型实例，队列、Prefix Cache 和 Session 局部性共同决定尾延迟。两者都要观察最慢执行单元，但不能混用专家容量和请求队列指标。
+The payload of EP is determined by the token routing of the current batch; route, capacity, dispatch, expert compute, and combine jointly form All-to-All, overflow, and hotspot ranks. Serving replicas, in turn, distribute requests to model instances, and the queue, Prefix Cache, and Session locality jointly determine tail latency. Both must observe the slowest execution unit, but expert capacity and request queue metrics cannot be mixed.
 
-对应 [05 动态路由与负载](./05_expert_parallel_and_communication_hotspots.md)。
+See [05 Dynamic Routing and Load](./05_expert_parallel_and_communication_hotspots.md).
 
-![专家路由如何形成 All-to-All 与负载热点](../../public/topic_discussion/communication_parallelism/expert_parallel_hotspots.svg)
+![How expert routing forms All-to-All and load hotspots](../../public/topic_discussion/communication_parallelism/expert_parallel_hotspots.svg)
 
-## 第五段：从通信总时长转向暴露通信
+## Stage 5: Moving from Total Communication Time to Exposed Communication
 
-所有 NCCL Kernel 的总时长不能直接解释 step 或请求变慢。需要把 Collective 放回时间线，检查哪些通信已被有效计算覆盖、哪些仍位于关键路径，并同时观察 max-rank 时间、调用频率和负载不均。
+The total duration of all NCCL kernels cannot directly explain a slower step or request. Collective communication must be placed back on the timeline to check which communication has been effectively covered by computation and which is still on the critical path, while also observing the slowest rank time, call frequency, and load imbalance.
 
-对应 [06 通信 Profiling 与 Overlap](./06_communication_profiling_and_overlap.md)。
+See [06 Communication Profiling and Communication–Computation Overlap](./06_communication_profiling_and_overlap.md).
 
-![从通信总时长到暴露通信时间](../../public/topic_discussion/communication_parallelism/communication_overlap_timeline.svg)
+![From total communication time to exposed communication time](../../public/topic_discussion/communication_parallelism/communication_overlap_timeline.svg)
 
-## 第六段：按四类项目形成决策
+## Stage 6: Checking Combination, Recovery, and Multi-GPU Benefit
 
-训练状态并行、模型内部并行、MoE 专家并行和分布式推理拥有不同指标，但都要固定模型、输入、硬件、拓扑和执行条件。最终结论应同时解释容量收益、通信代价、系统输出和失败范围，而不是只报告“多卡能够运行”。
+First check the product of parallelism degrees, per-rank capacity, process group topology, and checkpoint recovery conditions for a candidate, and then move on to real multi-GPU measurement. Training-state parallelism, model-internal parallelism, MoE expert parallelism, and distributed inference have different metrics, but all must fix the model, input, hardware, topology, and execution conditions. The final conclusion must simultaneously explain capacity benefit, communication cost, recovery conditions, and failure scope.
 
-对应 [07 Benchmark 与并行决策](./07_benchmark_and_parallel_decision.md)。遇到具体异常时，使用[通信与并行问题排查手册](./casebook.md)回到对应机制页。
+See [07 Benchmark and Parallel Decision](./07_benchmark_and_parallel_decision.md). When encountering a specific anomaly, use the [communication and parallelism troubleshooting manual](./casebook.md) to return to the corresponding mechanism page.

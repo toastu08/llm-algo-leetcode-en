@@ -1,8 +1,8 @@
 # PROGRESS.md — English Translation Progress
 
 > **Last updated:** 2026-11-28  
-> **Overall:** 289 / 472 source files translated (61.2%)  
-> **Current focus:** M7 — Topic discussions — `07-0`…`07-02` are complete (22/22). Next: `07-03` (topic: communication_parallelism, 13 files)
+> **Overall:** 302 / 472 source files translated (64.0%)  
+> **Current focus:** M7 — Topic discussions — `07-0`…`07-03` are complete (35/35). Next: `07-04` (topic: data_engineering, 12 files)
 
 This file is the single source of truth for translation status. Update it
 after every file and every batch. Do not delete completed rows.
@@ -29,12 +29,12 @@ after every file and every batch. Do not delete completed rows.
 | M4 | Part 03 — Triton Kernels | 26 | 26 | 0 | 0 | 0 | 100% |
 | M5 | Part 04 — CUDA and System Optimization | 25 | 25 | 0 | 0 | 0 | 100% |
 | M6 | Part 05 — Integrated Projects and Decisions | 13 | 13 | 0 | 0 | 0 | 100% |
-| M7 | Topic discussions | 180 | 22 | 0 | 0 | 158 | 12% |
+| M7 | Topic discussions | 180 | 35 | 0 | 0 | 145 | 19% |
 | M8 | Team study | 6 | 0 | 0 | 0 | 6 | 0% |
 | M9 | Docs-only pages | 14 | 0 | 0 | 0 | 14 | 0% |
 | M10 | Ancillary development and environment docs (optional) | 5 | 0 | 0 | 0 | 5 | 0% |
 | M11 | Regeneration and final QA | 0 | 0 | 0 | 0 | 0 | — |
-| **Total** | | **472** | **289** | **0** | **0** | **183** | **61.2%** |
+| **Total** | | **472** | **302** | **0** | **0** | **170** | **64.0%** |
 
 Update the counts as you go. A file counts as “Translated” only when it
 meets the definition of done in `AGENTS.md` §13. “Reviewed” means a second
@@ -42,11 +42,11 @@ agent checked it and confirmed the same criteria.
 
 ## Current focus
 
-**M4 — Part 03 — is complete (26/26).** **M5 — Part 04 — is complete (25/25).** **M6 — Part 05 — is complete (13/13).** **M7 — Topic discussions — `07-0`…`07-02` are complete (22/22).**
+**M4 — Part 03 — is complete (26/26).** **M5 — Part 04 — is complete (25/25).** **M6 — Part 05 — is complete (13/13).** **M7 — Topic discussions — `07-0`…`07-03` are complete (35/35).**
 
 Next focus:
 
-- Translate **M7 `07-03`** (topic: communication_parallelism, 13 files), then continue through `07-04`…`07-15`.
+- Translate **M7 `07-04`** (topic: data_engineering, 12 files), then continue through `07-05`…`07-15`.
 - Part 05 sub-page `index.md` and notebook mirrors remain deferred to final QA (`SPEC.md` §6.2); only `intro.md` and the two summary pages are synced this phase.
 
 ### M0 dry-run notes
@@ -459,19 +459,19 @@ notes. Append `· reviewed`, `· blocked: reason`, or a short note as needed.
 
 #### 07-03 — Topic: communication_parallelism (13 files, 11,388 CJK)
 
-- [ ] `topic_discussion/communication_parallelism/01_why_parallel_and_communication.md`
-- [ ] `topic_discussion/communication_parallelism/02_data_parallel_and_synchronization.md`
-- [ ] `topic_discussion/communication_parallelism/03_state_sharding_and_zero.md`
-- [ ] `topic_discussion/communication_parallelism/04_pipeline_and_tensor_parallel.md`
-- [ ] `topic_discussion/communication_parallelism/05_expert_parallel_and_communication_hotspots.md`
-- [ ] `topic_discussion/communication_parallelism/06_communication_profiling_and_overlap.md`
-- [ ] `topic_discussion/communication_parallelism/07_benchmark_and_parallel_decision.md`
-- [ ] `topic_discussion/communication_parallelism/casebook.md`
-- [ ] `topic_discussion/communication_parallelism/experiment_assets.md`
-- [ ] `topic_discussion/communication_parallelism/glossary.md`
-- [ ] `topic_discussion/communication_parallelism/intro.md`
-- [ ] `topic_discussion/communication_parallelism/quickstart.md`
-- [ ] `topic_discussion/communication_parallelism/walkthrough.md`
+- [x] `topic_discussion/communication_parallelism/01_why_parallel_and_communication.md`
+- [x] `topic_discussion/communication_parallelism/02_data_parallel_and_synchronization.md`
+- [x] `topic_discussion/communication_parallelism/03_state_sharding_and_zero.md`
+- [x] `topic_discussion/communication_parallelism/04_pipeline_and_tensor_parallel.md`
+- [x] `topic_discussion/communication_parallelism/05_expert_parallel_and_communication_hotspots.md`
+- [x] `topic_discussion/communication_parallelism/06_communication_profiling_and_overlap.md`
+- [x] `topic_discussion/communication_parallelism/07_benchmark_and_parallel_decision.md`
+- [x] `topic_discussion/communication_parallelism/casebook.md`
+- [x] `topic_discussion/communication_parallelism/experiment_assets.md`
+- [x] `topic_discussion/communication_parallelism/glossary.md`
+- [x] `topic_discussion/communication_parallelism/intro.md`
+- [x] `topic_discussion/communication_parallelism/quickstart.md`
+- [x] `topic_discussion/communication_parallelism/walkthrough.md`
 
 #### 07-04 — Topic: data_engineering (12 files, 9,598 CJK)
 
@@ -730,6 +730,7 @@ notes. Append `· reviewed`, `· blocked: reason`, or a short note as needed.
 | 2026-11-28 | OpenCode | M7 `07-0` (topic roadmap overview, 1 prose page) | 1 | Structure diff vs HEAD (heading count/levels, table shapes, link/image targets, fence/blank-line counts, line counts), residual-CJK scan in source and mirror, local-link resolution, anchor verification, mirror check, chapter links | 0 CJK in the source and mirror; added two compatibility anchors (`#横向工程专题`, `#领域专题`) before the translated Cross-Cutting and Domain headings because `README.md` and `docs/index.md` link to those Chinese anchors; the third nav anchor `#基础与诊断入口` was already broken before translation and has no matching section, so none was invented (recorded below); all 12 tables, link/image targets, heading levels, and fences match the baseline; line count grew by 4 (two anchors plus their blank lines); only `docs/topic_discussion/intro.md` was mirrored — `sync_docs_navigation.py --part topic_discussion` was run for the overview, then its out-of-scope changes to the other 179 topic mirror files (about 50 modified and 26 newly created) were reverted/removed; `check_source_docs_mirror.py` and `check_chapter_links.py` pass |
 | 2026-11-28 | OpenCode | M7 `07-01` (topic: agent, 8 prose pages) | 8 | Structure diff vs HEAD (heading levels, table shapes, link/image targets, `<a id>` sets, fences, `---`, line/blank counts, trailing newline), residual-CJK scan in sources and mirrors, cross-file anchor resolution, mirror check, chapter links, topic sync with `--topic agent --prune` | 0 CJK in `casebook`, `experiment_assets` (outside the preserved link fragment), and all five explanatory pages; `glossary.md` intentionally keeps the Chinese primary-term column (36 chars) and the `#小模型-agentic-rl-扩展` link fragment as a bilingual terminology mapping, analogous to `docs/terminology.md`; added four compatibility anchors in `walkthrough.md` (`#多步任务怎样调度和恢复`, `#怎样同时评估质量可靠性和成本`, `#什么时候需要改变协议或编排框架`, `#什么时候才进入-agentic-rl`) because `intro.md` links to those Chinese headings, and all four targets now resolve; heading levels, table shapes, link targets, and line counts otherwise match the baseline; all 8 mirrors regenerated with `sync_docs_navigation.py --topic agent --prune` (4 new mirror files added, 0 stale pruned); `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by three parallel subagents and independently re-validated |
 | 2026-11-28 | OpenCode | M7 `07-02` (topic: backpropagation_training_mechanism, 13 prose pages) | 13 | Structure diff vs HEAD (heading levels, table shapes, link/image targets, `<a id>` sets, fences, `---`, line/blank counts, trailing newline), residue scan in sources and mirrors, math-token comparison, local-link/anchor resolution, mirror check, chapter links, topic sync with `--prune` | 0 CJK in prose, mirrors, and fenced-code comments/commands; `glossary.md` intentionally keeps its Chinese primary-term column (108 chars) as a bilingual mapping; both `quickstart.md` anchors (`#train-cpu-quickstart`, `#train-cuda-mechanism-quickstart`) are byte-identical and inbound links from Part 02 still resolve; notebook H1s `01`–`06` keep their numbers and drop the Chinese half; all table shapes, headings, links, and line counts match baseline except two benign inline-math order swaps in 02 (`$\bar x$`/`$\bar y$`) and 03 (`$i$`/`$k$`) caused by English clause order, with identical formulas and meaning; all 13 mirrors regenerated with `sync_docs_navigation.py --topic backpropagation_training_mechanism --prune`; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by five parallel subagents and independently re-validated |
+| 2026-11-28 | OpenCode | M7 `07-03` (topic: communication_parallelism, 13 prose pages) | 13 | Structure diff vs HEAD (heading levels, table shapes, link/image targets, `<a id>` sets, fences, `---`, line/blank counts, trailing newline), residue scan in sources and mirrors, math-token comparison, local-link/anchor resolution, mirror check, chapter links, topic sync with `--prune` | 0 CJK in prose, mirrors, and fenced blocks; `glossary.md` keeps its Chinese primary-term column (129 chars) as a bilingual mapping; both `quickstart.md` anchors (`#par-cpu-quickstart`, `#par-cuda-mechanism-quickstart`) are byte-identical and Part 04/operator-topic inbound links still resolve; H1s `01`–`07` keep their numbers and drop the Chinese half; all 13 mirrors regenerated with `sync_docs_navigation.py --topic communication_parallelism --prune`; the only broken links are the pre-existing `87_Model_Internal_Parallel_Benchmark.ipynb` targets in 04/07/intro (already recorded for notebook 2_9); `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by five parallel subagents and independently re-validated |
 
 ## Roadblocks and quirks
 
@@ -1014,6 +1015,12 @@ Add new terms discovered during translation. Later, merge them into
 | 峰值账本 | peak ledger | `topic_discussion/backpropagation_training_mechanism/04` | Accounting of state that coexists at the memory peak |
 | 重算 | recomputation | `topic_discussion/backpropagation_training_mechanism/05` | Recomputing forward state instead of keeping it resident |
 | 领域续训 | domain continued training | `topic_discussion/backpropagation_training_mechanism/06` | Continued pretraining on domain data, distinct from general continual pretraining |
+| 并行度乘积 | parallelism product | `topic_discussion/communication_parallelism` | Product of DP, TP, PP, and other parallel axes |
+| 最慢 rank 时间 | max-rank time | `topic_discussion/communication_parallelism` | Completion time of the slowest participating rank |
+| 整组调度 | gang scheduling | `topic_discussion/communication_parallelism` | Scheduling all ranks of a job together so none starts without the others |
+| 放置组 | placement group | `topic_discussion/communication_parallelism` | Grouping of ranks or resources for coordinated placement |
+| 链路域 | link domain | `topic_discussion/communication_parallelism` | Scope of devices sharing a communication link or fabric |
+| 扩展效率 | scaling efficiency | `topic_discussion/communication_parallelism` | Achieved multi-device gain relative to the single-device baseline |
 
 ## Content issues
 
@@ -1179,6 +1186,8 @@ Translate it faithfully anyway; do not fix it.
 | `topic_discussion/backpropagation_training_mechanism/experiment_assets.md` | Says “the six mechanism-level GPU experiments”, but the registry lists more GPU-relevant entries; “the short-sequence case is `tune`” is also ambiguous in the source | Translated literally; counts and ambiguity left unfixed |
 | `topic_discussion/backpropagation_training_mechanism/04_training_state_lifecycle.md` | Prose calls the Part 01 · 06 page “VRAM and ZeRO” while its actual title is “VRAM Calculation and ZeRO” | Both renderings preserved as written |
 | `topic_discussion/backpropagation_training_mechanism/glossary.md` | Usage rules describe Chinese-first writing conventions, which read oddly on an English page; the Chinese term column is retained as a bilingual mapping | Translated literally; term column preserved intentionally |
+| `topic_discussion/communication_parallelism/experiment_assets.md` | Says two RTX 3080s cover “the two-GPU baselines of the three projects”, while the topic registers four project interfaces (79, 87, 80, 81) | Translated as written; count left unfixed |
+| `topic_discussion/communication_parallelism/glossary.md` | Uses `进程总数` for “world size”, while `docs/terminology.md` uses `全局进程数`; the closing line describes the Chinese-first writing convention | Chinese term column preserved verbatim; English column kept as `world size` |
 
 ## How to update this file
 

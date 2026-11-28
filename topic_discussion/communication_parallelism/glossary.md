@@ -1,41 +1,41 @@
-# 通信与并行专题术语表
+# Communication and Parallelism Topic Glossary
 
-全教程中英文写作遵循[术语表与写作规范](../../docs/terminology.md)。本表只补充通信与并行语境中容易混淆的概念。
+Chinese and English writing across the tutorial follows the [terminology and writing conventions](../../docs/terminology.md). This table only supplements concepts that are easily confused in communication and parallelism contexts.
 
-| 中文主称 | 英文 / 缩写 | 本专题含义 | 容易混淆之处 |
+| Chinese primary term | English / abbreviation | Meaning in this topic | Easily confused concepts |
 |:---|:---|:---|:---|
-| 进程编号 | rank | 分布式进程在进程组中的编号 | 不一定等于物理 GPU 编号 |
-| 进程总数 | world size | 参与指定分布式作业或进程组的 rank 数量 | 不一定等于机器数，也不自动等于全部可见 GPU 数 |
-| 进程组 | process group | 参与同一组通信操作的 rank 集合 | world group 只是默认进程组 |
-| 拓扑域 | topology domain | 共享某类链路与带宽条件的一组设备或 rank | 进程组描述通信成员，拓扑域描述物理连接条件，两者不一定相同 |
-| 通信后端 | communication backend | 实现分布式通信语义的运行时；GPU 场景通常使用 NCCL | PyTorch Distributed 是编程接口，NCCL 是常用 GPU 通信后端 |
-| 点对点通信 | P2P communication | 一个 rank 向另一个 rank 发送或接收数据 | 与要求多个 rank 共同参与的集合通信不同 |
-| 集合通信 | collective | 多个 rank 以约定语义共同完成的数据交换 | 不是任意点对点消息 |
-| 载荷 | payload | 一次通信传输或聚合的有效数据字节数 | 不等于总链路流量或模型大小 |
-| All-Reduce | All-Reduce | 对所有 rank 的输入归约，并把完整结果返回每个 rank | Reduce-Scatter 只保留结果分片 |
-| Reduce-Scatter | Reduce-Scatter | 先归约，再把结果分片留给不同 rank | 常与 All-Gather 组成分片状态流程 |
-| All-Gather | All-Gather | 收集各 rank 分片并恢复完整张量 | 不执行数值归约 |
-| All-to-All | All-to-All | 按目标 rank 重排并交换不同数据片段 | EP 中 payload 随路由分布变化 |
-| 通信—计算重叠 | overlap | 通信与无依赖计算在时间线上并发执行 | 总通信时间没有消失，只减少暴露部分 |
-| 暴露通信时间 | exposed communication time | 未被有效计算覆盖、仍落在关键路径上的通信时间 | 不等于 NCCL Kernel 总时长 |
-| 数据并行 | DP | 多个 worker 持有模型副本并处理不同数据 | 训练 DP 通常同步梯度，Serving Replica 主要分发请求 |
-| 分布式数据并行 | DDP | 复制模型并通过梯度同步保持参数更新一致 | 不切分参数、梯度和优化器状态的常驻归属 |
-| 全分片数据并行 | FSDP | 按进程分片参数、梯度和优化器状态，并按执行需要聚合 | 与 ZeRO 思路相关，但 API、执行时机和状态字典契约不同 |
-| 零冗余优化 | ZeRO | 按阶段逐步分片优化器状态、梯度和参数 | 阶段编号描述状态归属，不直接代表端到端速度 |
-| 张量并行 | TP | 在层内切分矩阵、Head 或中间表示 | 与切层的 PP 不同 |
-| 流水线并行 | PP | 按层或 Block 切分 stage | micro-batch 用于填充流水线，不是梯度累积本身 |
-| 流水线气泡 | pipeline bubble | stage 因依赖尚未满足而处于空闲的时间或槽位 | 不能只用 micro-batch 数量推断，仍受最慢 stage 限制 |
-| 上下文并行 | CP | 沿序列或上下文维切分 Attention 状态与计算 | 与 TP 的 Head/隐藏维切分不同 |
-| 专家并行 | EP | 将 MoE 专家放置到不同 rank，并交换 token | 与静态 TP 不同，负载由路由动态决定 |
-| 设备网格 | Device Mesh | 用多个命名维度组织 rank 与进程组，承载组合并行布局 | 只是拓扑和分组抽象，不自动给出最优切分策略 |
-| 整组调度 | gang scheduling | 只有所需 worker 资源全部就绪时才启动分布式任务 | 解决资源一致启动，不证明集合通信或扩展效率 |
-| 放置组 | placement group | 为一组 worker 声明资源打包与放置约束 | 属于编排层概念，不等于 PyTorch 进程组 |
-| 专家容量 | expert capacity | 单个专家在一批输入中允许接收的 token 上限 | 容量过小会溢出，过大可能放大内存和负载不均 |
-| 容量溢出 | overflow | 路由到专家的 token 超出其容量后的状态 | 丢弃、回退或重路由会产生不同质量和性能结果 |
-| 服务副本 | serving replica | 每个实例持有可独立处理请求的模型副本 | 不同步训练梯度，不等于训练数据并行 |
-| 最慢进程时间 | max-rank time | 同一步骤中所有 rank 用时的最大值 | 全局同步性能由最慢 rank 决定，rank 平均值会隐藏热点 |
-| 扩展效率 | scaling efficiency | 增加设备后实际收益相对理想线性收益的比例 | “能运行”或总吞吐增加不代表效率高 |
-| 检查点清单 | checkpoint manifest | 登记检查点标识、状态角色、分片、大小和提交状态的清单 | 文件存在不代表状态完整或已经原子提交 |
-| 可恢复性 | recoverability | 检查点能否在声明的 rank 布局和训练状态下恢复一致执行 | 与仅加载模型权重进行推理不同 |
+| 进程编号 | rank | The number of a distributed process within a process group | Not necessarily equal to the physical GPU number |
+| 进程总数 | world size | The number of ranks participating in a given distributed job or process group | Not necessarily the number of machines, and not automatically the number of all visible GPUs |
+| 进程组 | process group | The set of ranks that participate in the same set of communication operations | The world group is only the default process group |
+| 拓扑域 | topology domain | A set of devices or ranks that share a certain class of link and bandwidth conditions | A process group describes communication members, while a topology domain describes physical connection conditions; the two are not necessarily the same |
+| 通信后端 | communication backend | The runtime that implements distributed communication semantics; GPU scenarios usually use NCCL | PyTorch Distributed is the programming interface, and NCCL is a commonly used GPU communication backend |
+| 点对点通信 | P2P communication | One rank sends data to or receives data from another rank | Different from collective communication, which requires multiple ranks to participate jointly |
+| 集合通信 | collective | A data exchange that multiple ranks complete jointly under agreed semantics | Not an arbitrary point-to-point message |
+| 载荷 | payload | The number of effective data bytes in one communication transfer or aggregation | Not equal to total link traffic or model size |
+| All-Reduce | All-Reduce | Reduces the inputs of all ranks and returns the complete result to every rank | Reduce-Scatter keeps only result shards |
+| Reduce-Scatter | Reduce-Scatter | Reduces first, then leaves result shards with different ranks | Often combined with All-Gather to form a sharded-state flow |
+| All-Gather | All-Gather | Collects each rank's shard and restores the full tensor | Does not perform numerical reduction |
+| All-to-All | All-to-All | Rearranges and exchanges different data fragments by target rank | In EP, the payload changes with the routing distribution |
+| 通信—计算重叠 | overlap | Communication and independent computation execute concurrently on the timeline | Total communication time does not disappear; only the exposed part is reduced |
+| 暴露通信时间 | exposed communication time | Communication time that is not covered by effective computation and still lies on the critical path | Not equal to the total NCCL Kernel duration |
+| 数据并行 | DP | Multiple workers hold model replicas and process different data | Training DP usually synchronizes gradients, whereas a Serving Replica mainly distributes requests |
+| 分布式数据并行 | DDP | Replicates the model and keeps parameter updates consistent through gradient synchronization | Does not shard the resident ownership of parameters, gradients, and optimizer state |
+| 全分片数据并行 | FSDP | Shards parameters, gradients, and optimizer state by process, and aggregates them as execution requires | Related to the ZeRO approach, but the API, execution timing, and state-dict contract differ |
+| 零冗余优化 | ZeRO | Gradually shards optimizer state, gradients, and parameters by stage | Stage numbers describe state ownership and do not directly represent end-to-end speed |
+| 张量并行 | TP | Splits matrices, heads, or intermediate representations within a layer | Different from PP, which splits layers |
+| 流水线并行 | PP | Splits stages by layer or block | A micro-batch is used to fill the pipeline; it is not gradient accumulation itself |
+| 流水线气泡 | pipeline bubble | Time or slots in which a stage is idle because its dependencies are not yet satisfied | Cannot be inferred from the micro-batch count alone; it is still limited by the slowest stage |
+| 上下文并行 | CP | Splits attention state and computation along the sequence or context dimension | Different from TP's head/hidden-dimension splitting |
+| 专家并行 | EP | Places MoE experts on different ranks and exchanges tokens | Unlike static TP, the load is determined dynamically by routing |
+| 设备网格 | Device Mesh | Organizes ranks and process groups with multiple named dimensions to carry composite parallel layouts | Only a topology and grouping abstraction; it does not automatically provide an optimal partitioning strategy |
+| 整组调度 | gang scheduling | Starts a distributed job only when all required worker resources are ready | Solves consistent resource startup; it does not prove collective communication or scaling efficiency |
+| 放置组 | placement group | Declares resource packing and placement constraints for a group of workers | An orchestration-layer concept, not equal to a PyTorch process group |
+| 专家容量 | expert capacity | The upper limit of tokens a single expert may receive in one batch of inputs | Too small a capacity causes overflow; too large a capacity may amplify memory use and load imbalance |
+| 容量溢出 | overflow | The state after the tokens routed to an expert exceed its capacity | Dropping, falling back, or rerouting produces different quality and performance results |
+| 服务副本 | serving replica | Each instance holds a model replica that can process requests independently | Training gradients are not synchronized; not equal to training data parallelism |
+| 最慢进程时间 | max-rank time | The maximum of the time used by all ranks in the same step | Global synchronization performance is determined by the slowest rank; averaging across ranks hides hotspots |
+| 扩展效率 | scaling efficiency | The ratio of the actual gain after adding devices to the ideal linear gain | "It runs" or an increase in total throughput does not mean high efficiency |
+| 检查点清单 | checkpoint manifest | A manifest that records checkpoint identifiers, state roles, shards, sizes, and commit status | A file's existence does not mean the state is complete or has been atomically committed |
+| 可恢复性 | recoverability | Whether a checkpoint can restore consistent execution under the declared rank layout and training state | Different from loading only model weights for inference |
 
-正文使用中文主称；代码、Profiler 事件、环境变量和 JSON 字段保留原始英文标识符。
+Body text uses the Chinese primary term; code, Profiler events, environment variables, and JSON fields keep their original English identifiers.
