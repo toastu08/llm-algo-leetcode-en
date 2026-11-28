@@ -1,6 +1,6 @@
 # 83. Quantized Serving Profile Benchmark | 量化服务 Profile 基准
 
-**难度：** Hard | **环境：** [CPU 主线，GPU 可选](#runtime-environment) | **标签：** `量化压缩`、`部署` | **目标人群：** 掌握推理指标与量化基础的读者
+**Difficulty:** Hard | **Environment:** [CPU mainline, GPU optional](#runtime-environment) | **Tags:** `quantization compression`, `deployment` | **Audience:** readers who understand inference metrics and quantization basics
 
 > 🚀 **云端运行环境**
 >
@@ -12,70 +12,70 @@
 
 ---
 
-## 本节导读
+## Section Guide
 
-一个量化候选通过固定工作负载的部署验证后，还需要面对不同请求压力。交互式请求更关心首 Token 延迟，混合流量需要兼顾生成延迟与吞吐，离线任务则允许更高并发来换取总吞吐。
+A quantized candidate that has passed deployment validation under a fixed workload still has to face different request pressures. Interactive requests care more about first-token latency, mixed traffic needs to balance generation latency and throughput, and offline tasks allow higher concurrency in exchange for total throughput.
 
-本节固定 67 已接受的量化部署资产，在同一后端上分别运行延迟优先、均衡和吞吐优先三类 Profile（请求压力与服务目标的组合）。SLO 是可接受的指标上限或下限；TTFT 是提交至首 Token 的时间，TPOT 是生成阶段平均每个后续 Token 的耗时。通过的场景生成稳定引用，供 72 结合其他候选复测。
+This section fixes the quantized deployment asset accepted in 67 and runs three kinds of Profile (a combination of request pressure and service goal) on the same backend: latency-first, balanced, and throughput-first. SLO is an acceptable upper or lower bound on a metric; TTFT is the time from submission to the first token, and TPOT is the average time per subsequent token in the generation stage. A passing scenario produces a stable reference for 72 to re-measure together with other candidates.
 
-**关键词：** `服务 Profile`, `SLO`, `TTFT`, `TPOT`, `吞吐`, `尾延迟`
+**Keywords:** `serving Profile`, `SLO`, `TTFT`, `TPOT`, `throughput`, `tail latency`
 
-## 运行环境
+## Runtime Environment
 
-- **CPU 练习：** [BASE-CPU](../topic_discussion/inference_optimization/quickstart.md)，验证血缘、服务目标与候选选择。
-- **真实实验：** [INF-VLLM-011-CU128](../topic_discussion/inference_optimization/quickstart.md)，需要 NVIDIA GPU 和已准备好的量化产物；创建与检查命令见 Quickstart。
-- **结果入口：** Step 5 按 `prepare → measure → close` 运行；prepare／close只检查磁盘证据，不启动后端。
+- **CPU exercise:** [BASE-CPU](../topic_discussion/inference_optimization/quickstart.md), which validates lineage, service goals, and candidate selection.
+- **Real experiment:** [INF-VLLM-011-CU128](../topic_discussion/inference_optimization/quickstart.md), which requires an NVIDIA GPU and a prepared quantized artifact; see Quickstart for creation and check commands.
+- **Result entry:** Step 5 runs as `prepare → measure → close`; prepare and close only check on-disk evidence and do not start the backend.
 
-## 前置阅读
+## Prerequisite Reading
 
-- [67. 量化推理与部署](./67_Quantized_Inference_and_Deployment.md)：提供本节唯一必需的量化部署稳定引用。
-- [36. 请求选择、准入与公平性](./36_Decode_Scheduling.md)：需要解释排队、并发和尾延迟时选读。
+- [67. Quantized Inference and Deployment](./67_Quantized_Inference_and_Deployment.md): Provides the only required stable reference for quantized deployment in this section.
+- [36. Request Selection, Admission, and Fairness](./36_Decode_Scheduling.md): Optional reading when you need to explain queueing, concurrency, and tail latency.
 
-## Step 1：沿用已接受的部署血缘
+## Step 1: Carry forward the accepted deployment lineage
 
-服务压力比较从已经通过配对部署验证的量化候选开始。上游记录需同时证明产物来源、低精度执行路径和当前环境，才能把后续差异归因于请求压力与服务配置。
+The serving pressure comparison starts from a quantized candidate that has already passed paired deployment validation. The upstream record must prove the artifact source, the low-precision execution path, and the current environment at the same time, so that later differences can be attributed to request pressure and service configuration.
 
-| 固定对象 | 上游证据 | 作用 |
+| Fixed object | Upstream evidence | Role |
 |:---|:---|:---|
-| 产物血缘 | 产物身份、模型版本、准入引用与哈希 | 保证三类服务配置使用同一候选 |
-| 执行路径 | 量化格式、执行后端、回退状态和日志证据 | 防止不同加载路径混入比较 |
-| 环境身份 | GPU、CUDA、PyTorch 与执行后端版本 | 解释性能变化是否来自环境 |
-| 基准入口 | 请求集版本、模型与分词器 | 生成三类服务压力配置 |
+| Artifact lineage | Artifact identity, model version, admission reference, and hash | Ensure the three service configurations use the same candidate |
+| Execution path | Quantization format, execution backend, fallback status, and log evidence | Prevent different loading paths from entering the comparison |
+| Environment identity | GPU, CUDA, PyTorch, and execution backend versions | Explain whether performance changes come from the environment |
+| Benchmark entry | Request set version, model, and tokenizer | Generate the three service pressure configurations |
 
-![量化产物到服务 Profile 的证据链](../public/02_PyTorch_Algorithms/83_serving_profile_flow.svg)
+![Evidence chain from quantized artifact to serving Profile](../public/02_PyTorch_Algorithms/83_serving_profile_flow.svg)
 
-## Step 2：用三类 Profile 表达不同服务目标
+## Step 2: Express different service goals with three kinds of Profile
 
-三类 Profile 改变的是请求数量、并发和生成长度，不改变模型能力与量化产物。每类 Profile 都声明主指标及其方向，避免把低延迟和高吞吐配置放进同一个排序。
+The three kinds of Profile change the request count, concurrency, and generation length, not the model capability or the quantized artifact. Each Profile declares its primary metric and its direction, avoiding placing low-latency and high-throughput configurations in the same ranking.
 
-| Profile | 请求压力 | 主指标 | 约束指标 |
+| Profile | Request pressure | Primary metric | Constraint metrics |
 |:---|:---|:---|:---|
-| 延迟优先 | 低并发、短生成 | TTFT P95，越低越好 | TTFT上限、失败率 |
-| 均衡 | 中等并发和生成长度 | TPOT P95，越低越好 | TPOT上限、吞吐下限、失败率 |
-| 吞吐优先 | 较高并发和较长生成 | 输出 Token 吞吐，越高越好 | 吞吐下限、失败率 |
+| Latency-first | Low concurrency, short generation | TTFT P95, lower is better | TTFT upper limit, failure rate |
+| Balanced | Medium concurrency and generation length | TPOT P95, lower is better | TPOT upper limit, throughput lower limit, failure rate |
+| Throughput-first | Higher concurrency and longer generation | Output token throughput, higher is better | Throughput lower limit, failure rate |
 
-![服务目标决定比较指标](../public/02_PyTorch_Algorithms/83_serving_profile_metrics.svg)
+![Service goals determine the comparison metrics](../public/02_PyTorch_Algorithms/83_serving_profile_metrics.svg)
 
-## Step 3：在 Profile 内检查 SLO 并选择配置
+## Step 3: Check the SLO within a Profile and select a configuration
 
-每个服务配置内部保持请求集、并发、生成上限和重复次数一致。候选先通过失败状态、产物血缘和请求负载可比性检查，再按各项服务目标的上限或下限过滤，最后依据主指标选择结果。
+Within each service configuration, the request set, concurrency, generation cap, and repeat count stay consistent. A candidate first passes the failure status, artifact lineage, and request-load comparability checks, then is filtered by the upper or lower limits of each service goal, and is finally selected according to the primary metric.
 
-| 判断顺序 | 必须满足的条件 | 不满足时的状态 |
+| Judgment order | Condition that must be met | Status when not met |
 |:---|:---|:---|
-| 可比性 | 同一 artifact、Profile 和 workload | 排除该记录并保留原因 |
-| 完整性 | 三类压力均完成，主指标和全部 SLO 指标有限且有效 | `pending`：补齐证据后再判断 |
-| SLO | `max` 指标不超上限，`min` 指标不低于下限 | 当前 Profile 不可接受 |
-| 证据等级 | 来自真实后端重复测量 | CPU 或配置记录不能 `accept` |
+| Comparability | Same artifact, Profile, and workload | Exclude the record and keep the reason |
+| Completeness | All three pressures are complete, and the primary metric and all SLO metrics are finite and valid | `pending`: judge after the evidence is complete |
+| SLO | `max` metrics do not exceed the upper limit, `min` metrics do not fall below the lower limit | The current Profile is unacceptable |
+| Evidence level | From repeated measurement on a real backend | CPU or configuration records cannot `accept` |
 
-## Step 4：实现部署血缘、Profile 契约与 SLO 选择
+## Step 4: Implement deployment lineage, Profile contracts, and SLO selection
 
-题目区将服务决策拆成三个动作：确认 67 交接资产完整，检查 Profile 是否明确指标方向，再从同一 Profile 的真实记录中筛选满足 SLO 的候选。
+The problem area splits the service decision into three actions: confirm that the 67 handoff asset is complete, check whether the Profile clearly states the metric direction, and then screen candidates that meet the SLO from real records of the same Profile.
 
-| 任务与目的 | 已知条件 | 完成标准 | 测试验证 |
+| Task and purpose | Given conditions | Completion criterion | Test verification |
 |:---|:---|:---|:---|
-| TODO 1：组合部署血缘门禁 | 已提取的接受状态、产物身份和 82 血缘 | 三项条件使用合取关系形成总状态 | 合格记录与缺血缘反例 |
-| TODO 2：检查 Profile 契约 | workload、主指标和方向化 SLO | 三类 Profile 均能独立解释 | 非法方向与缺字段反例 |
-| TODO 3：在合格候选中排序 | 已完成可比性和 SLO 过滤的记录 | 先按主指标方向选择，持平时优先余量更大的候选 | 延迟、吞吐与主指标持平反例 |
+| TODO 1: Combine the deployment lineage gate | The extracted acceptance status, artifact identity, and 82 lineage | The three conditions use a conjunction to form the overall status | Valid record and a counterexample with missing lineage |
+| TODO 2: Check the Profile contract | workload, primary metric, and directional SLO | All three kinds of Profile can be interpreted independently | Counterexamples with an invalid direction and a missing field |
+| TODO 3: Rank among eligible candidates | Records that have completed comparability and SLO filtering | First select by the primary metric direction; on a tie, prefer the candidate with more headroom | Counterexamples for latency, throughput, and a primary-metric tie |
 
 
 ```python
@@ -92,10 +92,10 @@ SUPPORTED_DIRECTIONS = {"max", "min"}
 
 
 def validate_deployment_lineage(deployment: Dict[str, Any]) -> Dict[str, Any]:
-    """检查 67 部署记录是否可以作为服务 Profile 的唯一上游资产。"""
+    """Check whether the 67 deployment record can serve as the sole upstream asset for the serving Profile."""
     artifact = deployment.get("artifact", {})
     lineage = deployment.get("lineage", {})
-    # 给定实现：提取 67 接受状态、产物身份和 82 血缘事实。
+    # Given implementation: extract the 67 acceptance status, artifact identity, and 82 lineage facts.
     accepted = (
         deployment.get("stage") == "quantized_deployment"
         and deployment.get("decision", {}).get("decision") == "accept"
@@ -104,8 +104,8 @@ def validate_deployment_lineage(deployment: Dict[str, Any]) -> Dict[str, Any]:
     gate_lineage_ready = bool(
         lineage.get("artifact_gate_reference") and lineage.get("artifact_gate_sha256")
     )
-    # TODO 1（部署血缘）：组合三个不可互相替代的准入条件。
-    # lineage_ready = ???  # 接受状态、产物身份和 82 血缘必须同时成立。
+    # TODO 1 (deployment lineage): combine three admission conditions that cannot substitute for each other.
+    # lineage_ready = ???  # The acceptance status, artifact identity, and 82 lineage must all hold at the same time.
     if "lineage_ready" not in locals():
         raise NotImplementedError("TODO 1：请完成部署血缘合取规则")
     issues = []
@@ -119,7 +119,7 @@ def validate_deployment_lineage(deployment: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _positive_workload(workload: Dict[str, Any]) -> bool:
-    """给定实现：检查请求数、并发、生成上限和重复次数是否为正。"""
+    """Given implementation: check whether the request count, concurrency, generation cap, and repeat count are positive."""
     return all(
         _positive_int(workload.get(key))
         for key in ("num_prompts", "concurrency", "max_tokens", "repeats")
@@ -127,7 +127,7 @@ def _positive_workload(workload: Dict[str, Any]) -> bool:
 
 
 def _valid_slo_rules(slo: Dict[str, Any]) -> bool:
-    """给定实现：检查每项 SLO 是否声明合法方向和数值阈值。"""
+    """Given implementation: check whether each SLO declares a valid direction and numeric threshold."""
     return all(
         isinstance(rule, dict) and rule.get("direction") in SUPPORTED_DIRECTIONS
         and _finite_number(rule.get("limit")) and rule["limit"] >= 0
@@ -136,13 +136,13 @@ def _valid_slo_rules(slo: Dict[str, Any]) -> bool:
 
 
 def validate_serving_profile(profile: Dict[str, Any]) -> Dict[str, Any]:
-    """检查 workload、主指标和带方向 SLO 是否构成完整 Profile。"""
+    """Check whether the workload, primary metric, and directional SLO form a complete Profile."""
     workload = profile.get("workload", {})
     slo = profile.get("slo", {})
-    # TODO 2（Profile 契约）：组合 workload、SLO 和主指标约束。
-    # workload_ready = ???  # workload ID 存在，且四项规模参数均为正。
-    # slo_ready = ???  # SLO 非空，且每项规则都通过方向与阈值检查。
-    # primary_ready = ???  # 主指标必须出现在当前 Profile 的 SLO 中。
+    # TODO 2 (Profile contract): combine the workload, SLO, and primary-metric constraints.
+    # workload_ready = ???  # The workload ID exists, and all four size parameters are positive.
+    # slo_ready = ???  # The SLO is non-empty, and every rule passes the direction and threshold checks.
+    # primary_ready = ???  # The primary metric must appear in the SLO of the current Profile.
     if not all(name in locals() for name in ("workload_ready", "slo_ready", "primary_ready")):
         raise NotImplementedError("TODO 2：请完成三个 Profile 契约判断")
     issues = []
@@ -158,7 +158,7 @@ def validate_serving_profile(profile: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _meets_slo(metrics: Dict[str, Any], slo: Dict[str, Any]) -> bool:
-    """按每项指标声明的 max/min 方向检查 SLO。"""
+    """Check the SLO according to the max/min direction declared for each metric."""
     for metric, rule in slo.items():
         value = metrics.get(metric)
         if not _finite_number(value) or value < 0:
@@ -171,7 +171,7 @@ def _meets_slo(metrics: Dict[str, Any], slo: Dict[str, Any]) -> bool:
 
 
 def _slo_headroom(metrics: Dict[str, Any], slo: Dict[str, Any]) -> float:
-    """给定实现：计算已合格记录相对各项 SLO 的归一化余量之和。"""
+    """Given implementation: compute the sum of normalized headroom of an eligible record against each SLO."""
     headroom = 0.0
     for metric, rule in slo.items():
         value, limit = metrics[metric], rule["limit"]
@@ -183,14 +183,14 @@ def _slo_headroom(metrics: Dict[str, Any], slo: Dict[str, Any]) -> float:
 def choose_primary_record(
     records: List[Dict[str, Any]], primary_metric: str, direction: str, slo: Dict[str, Any]
 ) -> Dict[str, Any] | None:
-    """按主指标方向选择候选；过滤和 SLO 检查已由调用方完成。"""
+    """Select a candidate by the primary metric direction; filtering and SLO checks have already been done by the caller."""
     if not records:
         return None
     best = records[0]
     for candidate in records[1:]:
         candidate_value = candidate["metrics"][primary_metric]
         best_value = best["metrics"][primary_metric]
-        # TODO 3（候选排序）：先比主指标；主指标持平时比较整体 SLO 余量。
+        # TODO 3 (candidate ranking): compare the primary metric first; when the primary metric ties, compare the overall SLO headroom.
         # candidate_is_better = ???
         if "candidate_is_better" not in locals():
             raise NotImplementedError("TODO 3：请完成方向化比较规则")
@@ -202,7 +202,7 @@ def choose_primary_record(
 def select_serving_candidate(
     records: List[Dict[str, Any]], profile: Dict[str, Any], *, expected_artifact_id: str | None = None
 ) -> Dict[str, Any]:
-    """在同一 Profile 内过滤不可比记录、检查 SLO 并选择主指标最优候选。"""
+    """Within the same Profile, filter incomparable records, check the SLO, and select the candidate with the best primary metric."""
     if not validate_serving_profile(profile)["ready"]:
         raise ValueError("Profile 契约不完整")
     expected_artifact = expected_artifact_id or next((record.get("artifact_id") for record in records if record.get("artifact_id")), None)
@@ -235,7 +235,7 @@ def select_serving_candidate(
 
 ```python
 def _deployment_record():
-    """构造已通过 67、且携带 82 血缘的部署记录。"""
+    """Build a deployment record that has passed 67 and carries 82 lineage."""
     return {
         "stage": "quantized_deployment",
         "artifact": {"artifact_id": "qwen-awq-r1", "path": "/tmp/qwen-awq-r1"},
@@ -245,7 +245,7 @@ def _deployment_record():
 
 
 def _latency_profile():
-    """构造使用上限型延迟 SLO 的交互式 Profile。"""
+    """Build an interactive Profile that uses an upper-limit latency SLO."""
     return {
         "name": "latency",
         "workload": {"id": "fixed-chat", "num_prompts": 8, "concurrency": 1, "max_tokens": 64, "repeats": 3},
@@ -258,14 +258,14 @@ def _latency_profile():
 
 
 def test_deployment_lineage():
-    """验证 67 接受状态和 82 血缘缺一不可。"""
+    """Verify that neither the 67 acceptance status nor the 82 lineage can be missing."""
     deployment = _deployment_record()
     assert validate_deployment_lineage(deployment)["ready"]
     assert not validate_deployment_lineage({**deployment, "lineage": {}})["ready"]
 
 
 def test_serving_profile_contract():
-    """验证 workload、主指标和 SLO 方向组成完整契约。"""
+    """Verify that the workload, primary metric, and SLO direction form a complete contract."""
     profile = _latency_profile()
     assert validate_serving_profile(profile)["ready"]
     bad = {**profile, "slo": {"ttft_p95_ms": {"direction": "smaller", "limit": 500.0}}}
@@ -276,7 +276,7 @@ def test_serving_profile_contract():
 
 
 def test_profile_candidate_selection():
-    """验证上限型延迟和下限型吞吐使用相反选择方向。"""
+    """Verify that upper-limit latency and lower-limit throughput use opposite selection directions."""
     latency = _latency_profile()
     records = [
         {"name": "c1", "status": "ok", "artifact_id": "qwen-awq-r1", "profile_name": "latency", "workload_id": "fixed-chat", "evidence_level": "real_project_benchmark", "metrics": {"ttft_p95_ms": 420.0, "failure_rate": 0.0}},
@@ -314,7 +314,7 @@ def test_profile_candidate_selection():
 
 
 def run_serving_profile_tests():
-    """按项目顺序运行血缘、Profile 契约与候选选择测试。"""
+    """Run the lineage, Profile contract, and candidate selection tests in project order."""
     test_deployment_lineage()
     test_serving_profile_contract()
     test_profile_candidate_selection()
@@ -327,7 +327,7 @@ run_serving_profile_tests()
 
 ---
 
-## 参考代码与解析
+## Reference Code and Analysis
 
 
 ```python
@@ -336,10 +336,10 @@ SUPPORTED_DIRECTIONS = {"max", "min"}
 
 
 def validate_deployment_lineage(deployment: Dict[str, Any]) -> Dict[str, Any]:
-    """检查 67 部署记录是否可以作为服务 Profile 的唯一上游资产。"""
+    """Check whether the 67 deployment record can serve as the sole upstream asset for the serving Profile."""
     artifact = deployment.get("artifact", {})
     lineage = deployment.get("lineage", {})
-    # 给定实现：提取 67 接受状态、产物身份和 82 血缘事实。
+    # Given implementation: extract the 67 acceptance status, artifact identity, and 82 lineage facts.
     accepted = (
         deployment.get("stage") == "quantized_deployment"
         and deployment.get("decision", {}).get("decision") == "accept"
@@ -348,7 +348,7 @@ def validate_deployment_lineage(deployment: Dict[str, Any]) -> Dict[str, Any]:
     gate_lineage_ready = bool(
         lineage.get("artifact_gate_reference") and lineage.get("artifact_gate_sha256")
     )
-    # TODO 1（部署血缘）：组合三个不可互相替代的准入条件。
+    # TODO 1 (deployment lineage): combine three admission conditions that cannot substitute for each other.
     lineage_ready = accepted and artifact_ready and gate_lineage_ready
     issues = []
     if not accepted:
@@ -361,7 +361,7 @@ def validate_deployment_lineage(deployment: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _positive_workload(workload: Dict[str, Any]) -> bool:
-    """给定实现：检查请求数、并发、生成上限和重复次数是否为正。"""
+    """Given implementation: check whether the request count, concurrency, generation cap, and repeat count are positive."""
     return all(
         _positive_int(workload.get(key))
         for key in ("num_prompts", "concurrency", "max_tokens", "repeats")
@@ -369,7 +369,7 @@ def _positive_workload(workload: Dict[str, Any]) -> bool:
 
 
 def _valid_slo_rules(slo: Dict[str, Any]) -> bool:
-    """给定实现：检查每项 SLO 是否声明合法方向和数值阈值。"""
+    """Given implementation: check whether each SLO declares a valid direction and numeric threshold."""
     return all(
         isinstance(rule, dict) and rule.get("direction") in SUPPORTED_DIRECTIONS
         and _finite_number(rule.get("limit")) and rule["limit"] >= 0
@@ -378,10 +378,10 @@ def _valid_slo_rules(slo: Dict[str, Any]) -> bool:
 
 
 def validate_serving_profile(profile: Dict[str, Any]) -> Dict[str, Any]:
-    """检查 workload、主指标和带方向 SLO 是否构成完整 Profile。"""
+    """Check whether the workload, primary metric, and directional SLO form a complete Profile."""
     workload = profile.get("workload", {})
     slo = profile.get("slo", {})
-    # TODO 2（Profile 契约）：组合 workload、SLO 和主指标约束。
+    # TODO 2 (Profile contract): combine the workload, SLO, and primary-metric constraints.
     workload_ready = bool(workload.get("id")) and _positive_workload(workload)
     slo_ready = bool(slo) and _valid_slo_rules(slo)
     primary_ready = profile.get("primary_metric") in slo
@@ -398,7 +398,7 @@ def validate_serving_profile(profile: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _meets_slo(metrics: Dict[str, Any], slo: Dict[str, Any]) -> bool:
-    """按每项指标声明的 max/min 方向检查 SLO。"""
+    """Check the SLO according to the max/min direction declared for each metric."""
     for metric, rule in slo.items():
         value = metrics.get(metric)
         if not _finite_number(value) or value < 0:
@@ -411,7 +411,7 @@ def _meets_slo(metrics: Dict[str, Any], slo: Dict[str, Any]) -> bool:
 
 
 def _slo_headroom(metrics: Dict[str, Any], slo: Dict[str, Any]) -> float:
-    """给定实现：计算已合格记录相对各项 SLO 的归一化余量之和。"""
+    """Given implementation: compute the sum of normalized headroom of an eligible record against each SLO."""
     headroom = 0.0
     for metric, rule in slo.items():
         value, limit = metrics[metric], rule["limit"]
@@ -423,7 +423,7 @@ def _slo_headroom(metrics: Dict[str, Any], slo: Dict[str, Any]) -> float:
 def choose_primary_record(
     records: List[Dict[str, Any]], primary_metric: str, direction: str, slo: Dict[str, Any]
 ) -> Dict[str, Any] | None:
-    """TODO 3：按主指标方向选择已经满足 SLO 的候选。"""
+    """TODO 3: Select among candidates that already meet the SLO by the primary metric direction."""
     if not records:
         return None
     best = records[0]
@@ -444,7 +444,7 @@ def choose_primary_record(
 def select_serving_candidate(
     records: List[Dict[str, Any]], profile: Dict[str, Any], *, expected_artifact_id: str | None = None
 ) -> Dict[str, Any]:
-    """在同一 Profile 内过滤不可比记录、检查 SLO 并选择主指标最优候选。"""
+    """Within the same Profile, filter incomparable records, check the SLO, and select the candidate with the best primary metric."""
     if not validate_serving_profile(profile)["ready"]:
         raise ValueError("Profile 契约不完整")
     expected_artifact = expected_artifact_id or next((record.get("artifact_id") for record in records if record.get("artifact_id")), None)
@@ -474,50 +474,50 @@ def select_serving_candidate(
 
 ```
 
-### 解析
+### Analysis
 
-先确认输入部署可以追溯，再检查服务目标，最后在相同压力内选择合格配置。
+First confirm that the input deployment is traceable, then check the service goal, and finally select an eligible configuration under the same pressure.
 
-#### TODO 1：检查 67 部署血缘
+#### TODO 1: Check the 67 deployment lineage
 
-- 骨架已分别检查 67 接受状态、产物身份和 82 引用；TODO 使用合取关系形成部署血缘门禁。
-- `test_deployment_lineage` 验证删除嵌入血缘后不能开始 Profile 比较。
+- The skeleton has separately checked the 67 acceptance status, the artifact identity, and the 82 reference; the TODO uses a conjunction to form the deployment lineage gate.
+- `test_deployment_lineage` verifies that Profile comparison cannot start after the embedded lineage is deleted.
 
-#### TODO 2：检查 Profile 契约
+#### TODO 2: Check the Profile contract
 
-- workload 数量必须为正；每项 SLO 都显式声明 `max` 或 `min`，主指标也必须出现在 SLO 中。
-- `test_serving_profile_contract` 使用非标准方向名称验证契约不会静默通过。
+- The workload quantities must be positive; each SLO explicitly declares `max` or `min`, and the primary metric must also appear in the SLO.
+- `test_serving_profile_contract` uses a non-standard direction name to verify that the contract does not pass silently.
 
-#### TODO 3：在合格候选中排序
+#### TODO 3: Rank among eligible candidates
 
-- 骨架负责排除失败、产物不一致或非真实后端记录，并完成 SLO 过滤；TODO 先按主指标方向比较，持平时再比较整体 SLO 余量。
-- `test_profile_candidate_selection` 分别验证延迟取更小值、吞吐取更大值，以及主指标持平时优先约束余量更大的候选。
+- The skeleton excludes failed records, artifact-inconsistent records, or non-real-backend records, and completes SLO filtering; the TODO first compares by the primary metric direction, and on a tie compares the overall SLO headroom.
+- `test_profile_candidate_selection` separately verifies that latency takes the smaller value, throughput takes the larger value, and a primary-metric tie prefers the candidate with more constraint headroom.
 
-## Step 5：测量量化服务压力
+## Step 5: Measure quantized serving pressure
 
-| 路径 | 验证对象 | 输出 |
+| Path | Object validated | Output |
 |---|---|---|
-| CPU | 部署血缘、带方向的SLO和配置选择 | 决策规则与边界测试 |
-| GPU／真实后端 | 同一量化产物下延迟、均衡和吞吐三类请求压力 | 原始请求结果、后端日志及运行身份 |
-| 登记与交接 | 重读来源、哈希、固定调用与完整性 | 逐场景达标范围、汇总报告与回执 |
+| CPU | Deployment lineage, directional SLOs, and configuration selection | Decision rules and boundary tests |
+| GPU / real backend | Latency, balanced, and throughput request pressures under the same quantized artifact | Raw request results, backend logs, and run identity |
+| Registration and handoff | Re-read sources, hashes, fixed calls, and completeness | Per-scenario compliance ranges, summary report, and receipt |
 
-三类场景都需完成；每类在自身负载和SLO内判断。至少一类达标时accept只适用于达标场景，不表示三类均达标，也不比较不同场景的指标排名。
+All three scenarios must be completed; each is judged within its own load and SLO. When at least one kind meets the target, accept applies only to the scenarios that meet the target; it does not mean all three meet it, and it does not compare metric rankings across different scenarios.
 
-### 5.1 本次运行配置
+### 5.1 Configuration for this run
 
-使用 **INF-VLLM-011-CU128**，环境创建与检查见[推理优化Quickstart](../topic_discussion/inference_optimization/quickstart.md)。默认prepare，模型、请求和门槛由5.2加载固定合同。
+Use **INF-VLLM-011-CU128**; see the [inference optimization Quickstart](../topic_discussion/inference_optimization/quickstart.md) for environment creation and checks. The default is prepare; the model, requests, and thresholds are loaded from the fixed contract in 5.2.
 
 
 ```python
-RUN_LABEL = 'replace_with_unique_label'  # 本次唯一标签；不覆盖既有结果。
-RUN_STAGE = 'prepare'  # prepare / measure / close；默认只读预检。
-UPSTREAM_RUN_LABEL = 'replace_with_upstream_label'  # 67部署已接受结果的唯一标签。
+RUN_LABEL = 'replace_with_unique_label'  # Unique label for this run; existing results are not overwritten.
+RUN_STAGE = 'prepare'  # prepare / measure / close; by default only a read-only preflight.
+UPSTREAM_RUN_LABEL = 'replace_with_upstream_label'  # Unique label of the accepted 67 deployment result.
 
 ```
 
-### 5.2 环境与唯一上游预检
+### 5.2 Environment and unique upstream preflight
 
-从67部署引用读取来源，核对SHA256、接受状态、嵌入的候选清单、实际产物文件与固定请求集。只有首次measure会检查GPU环境；prepare、close和已有测量的读取不初始化GPU。
+Read the source from the 67 deployment reference and verify the SHA256, acceptance status, embedded candidate manifest, actual artifact files, and fixed request set. Only the first measure checks the GPU environment; prepare, close, and reads of existing measurements do not initialize the GPU.
 
 
 ```python
@@ -535,9 +535,9 @@ print({'ready': prepared['ready'], 'issues': prepared['issues'],
 
 ```
 
-### 5.3 核对压力矩阵与固定条件
+### 5.3 Verify the pressure matrix and fixed conditions
 
-三类场景共用产物、后端、硬件和请求来源；每类明确请求数、并发、输出上限、重复次数、主指标和SLO。重复实验的p95采用各轮p95均值，不能解释为合并所有请求后的p95。
+The three scenarios share the artifact, backend, hardware, and request source; each scenario specifies the request count, concurrency, output cap, repeat count, primary metric, and SLO. For repeated experiments, the p95 uses the mean of the per-round p95 values and cannot be interpreted as the p95 after merging all requests.
 
 
 ```python
@@ -547,9 +547,9 @@ print({'fixed_contract': plan['contract'],
 
 ```
 
-### 5.4 真实执行并保存原始证据
+### 5.4 Execute for real and save raw evidence
 
-measure按固定矩阵执行，逐项保存来源身份、原始请求结果、完整日志和失败。完整成员可在中断后复用；后端输出已存在但成员记录未完成时保留现场并使用新标签，避免覆盖。此处不生成稳定引用。
+measure executes the fixed matrix and saves the source identity, raw request results, complete logs, and failures item by item. A complete member can be reused after an interruption; when the backend output already exists but the member record is incomplete, preserve the site and use a new label to avoid overwriting. This step does not generate a stable reference.
 
 
 ```python
@@ -563,9 +563,9 @@ else:
 
 ```
 
-### 5.5 只读核对已保存证据
+### 5.5 Read-only verification of saved evidence
 
-重新定位本标签的记录，逐项检查来源、固定合同、成员数量、身份、实际请求数及文件哈希，再重算决策。已有报告、交接和回执必须与原始证据一致；读取不会启动后端或补写结果。
+Relocate the records of this label, check the source, fixed contract, member count, identity, actual request count, and file hashes item by item, and then recompute the decision. Existing reports, handoffs, and receipts must match the raw evidence; reading does not start the backend or backfill results.
 
 
 ```python
@@ -579,18 +579,18 @@ print({'status': checked['status'], 'decision': checked['decision'],
 
 ```
 
-### 5.6 形成决策、登记与交接
+### 5.6 Form the decision, register, and hand off
 
-close只消费已保存证据，生成报告和SHA256回执；内容一致时复用，中断时补齐缺失资产，冲突时停止。三类压力完整后再判断各场景是否达标，不以单类成功掩盖缺测。
+close only consumes saved evidence and generates a report and SHA256 receipt; it reuses them when the content is consistent, fills in missing assets when interrupted, and stops on a conflict. Judge whether each scenario meets the target only after all three pressures are complete, and do not let a single successful kind hide missing measurements.
 
-| 已核对证据 | 决策 | 下一动作 |
+| Verified evidence | Decision | Next action |
 |---|---|---|
-| 测量不完整、失败或关键指标缺失 | pending | 补齐证据；失败复测使用新标签 |
-| 场景间的后端、硬件或精度身份发生变化 | reject | 保留报告，修复比较条件 |
-| 三类均完成，但没有一类达到自身SLO | tune | 调整后用新标签复测 |
-| 三类均完成，至少一类达到自身SLO | accept | 仅登记实际达标的服务场景 |
+| Measurement incomplete, failed, or key metrics missing | pending | Complete the evidence; use a new label for a failed re-measurement |
+| Backend, hardware, or precision identity changes between scenarios | reject | Keep the report and fix the comparison conditions |
+| All three are complete, but none meets its own SLO | tune | Adjust and re-measure with a new label |
+| All three are complete, and at least one meets its own SLO | accept | Register only the serving scenarios that actually meet the target |
 
-**当前登记结果**：尚无本页新协议的真实GPU结果；临时目录CPU测试不作为实测登记。进度见[实验资产表](../topic_discussion/quantization_compression/experiment_assets.md)。
+**Current registration result:** There are no real GPU results yet for the new protocol on this page; CPU tests in a temporary directory are not counted as measured registration. See the [experiment assets table](../topic_discussion/quantization_compression/experiment_assets.md) for progress.
 
 
 ```python
@@ -602,7 +602,7 @@ else:
 
 ```
 
-## 相关阅读
+## Related Reading
 
-- [vLLM Benchmarking](https://docs.vllm.ai/en/latest/contributing/benchmarks.html)：核对请求并发、重复测量和服务指标。
-- [SGLang Benchmark](https://docs.sglang.ai/developer_guide/bench_serving.html)：需要增加同口径后端对照时使用。
+- [vLLM Benchmarking](https://docs.vllm.ai/en/latest/contributing/benchmarks.html): Check request concurrency, repeated measurement, and service metrics.
+- [SGLang Benchmark](https://docs.sglang.ai/developer_guide/bench_serving.html): Use when you need to add a backend comparison on the same basis.

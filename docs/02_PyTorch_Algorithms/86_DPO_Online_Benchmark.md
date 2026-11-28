@@ -1,6 +1,6 @@
 # 86. DPO Online Benchmark | 在线后训练生命周期与恢复
 
-**难度：** Hard | **环境：** CPU + 真实产物 | **标签：** `策略版本`, `恢复`, `回滚`, `交接状态` | **目标人群：** 后训练交付学习者
+**Difficulty:** Hard | **Environment:** CPU + real artifact | **Tags:** `policy version`, `recovery`, `rollback`, `handoff status` | **Audience:** post-training delivery learners
 
 > 🚀 **云端运行环境**
 >
@@ -12,70 +12,70 @@
 
 ---
 
-## 本节导读
+## Section Guide
 
-本节接收 84 的 DPO 候选或 85 的 GRPO/RLVR 候选，检查候选是否来自当前 SFT 基线、反馈或轨迹是否仍然有效、各阶段失败后能否恢复，并把通过生命周期检查的候选交给 Part 05 独立评测。
+This section receives the DPO candidate from 84 or the GRPO/RLVR candidate from 85, checks whether the candidate comes from the current SFT baseline, whether the feedback or trajectories are still valid, and whether each stage can recover after a failure, and hands the candidates that pass the lifecycle check to Part 05 for independent evaluation.
 
-**关键词：** `策略版本`、`证据新鲜度`、`恢复`、`回滚`、`交接状态`
-
----
-## 前置阅读
-
-- [Part 02 · 51 在线 DPO 与反馈窗口](./51_Online_DPO.md)
-- [Part 02 · PT-RL-SYSTEM Rollout、训练与奖励系统](./PT-RL-SYSTEM_Rollout_Training_and_Reward_System.md)
-- [Part 02 · PT-ROLLOUT-LIFECYCLE 轨迹生命周期与策略新鲜度](./PT-ROLLOUT-LIFECYCLE_Rollout_and_Policy_Freshness.md)
-- [Part 02 · 84 DPO 偏好优化项目](./84_DPO_Preference_Project.md)
-- [Part 02 · 85 GRPO 组内奖励优化项目](./85_GRPO_Groupwise_Alignment_Project.md)
+**Keywords:** `policy version`, `evidence freshness`, `recovery`, `rollback`, `handoff status`
 
 ---
-## Step 1：把并列候选送入生命周期交接流程
+## Prerequisite Reading
 
-DPO 与 GRPO/RLVR 是从同一 SFT 基线派生的并列候选，而不是连续训练阶段。项目读取各分支已经形成的候选清单，核对候选血缘、证据新鲜度、产物完整性和回滚基线，并在失败时选择最晚可信恢复点。输出是 `ready_for_evaluation`、`tune` 或 `reject` 交接状态，不在本节比较不同任务指标，也不形成最终采用结论。
+- [Part 02 · 51 Online DPO and Feedback Windows](./51_Online_DPO.md)
+- [Part 02 · PT-RL-SYSTEM Rollout, Training, and Reward System](./PT-RL-SYSTEM_Rollout_Training_and_Reward_System.md)
+- [Part 02 · PT-ROLLOUT-LIFECYCLE Trajectory Lifecycle and Policy Freshness](./PT-ROLLOUT-LIFECYCLE_Rollout_and_Policy_Freshness.md)
+- [Part 02 · 84 DPO Preference Optimization Project](./84_DPO_Preference_Project.md)
+- [Part 02 · 85 GRPO Groupwise Reward Optimization Project](./85_GRPO_Groupwise_Alignment_Project.md)
 
-| 阶段 | 输入 | 关键动作 | 输出或失败处理 |
+---
+## Step 1: Send parallel candidates into the lifecycle handoff flow
+
+DPO and GRPO/RLVR are parallel candidates derived from the same SFT baseline, not consecutive training stages. The project reads the candidate manifest already formed by each branch, verifies the candidate lineage, evidence freshness, artifact integrity, and rollback baseline, and chooses the latest trustworthy recovery point on failure. The output is a `ready_for_evaluation`, `tune`, or `reject` handoff status; this section does not compare metrics across tasks or form a final adoption conclusion.
+
+| Stage | Input | Key action | Output or failure handling |
 |:---|:---|:---|:---|
-| 分支状态 | DPO 或 GRPO/RLVR 候选清单 | 核对上游状态、候选产物和分支结论 | `reject` 排除；`tune` 保留调优；`accept` 进入生命周期检查 |
-| 身份核对 | 当前 SFT 基线、评测版本和候选血缘 | 比较源策略、评测与产物身份 | 输出新鲜度报告；身份失配则 `reject` |
-| 产物检查 | 候选适配器与 SFT 回滚基线 | 重新计算哈希并核对磁盘产物 | 产物或回滚失配则 `reject` |
-| 恢复与交接 | 失败阶段和已保存状态 | 选择最晚可信恢复点并汇总检查结果 | 输出恢复动作与交接状态 |
+| Branch status | DPO or GRPO/RLVR candidate manifest | Verify the upstream status, candidate artifacts, and branch conclusion | `reject` excludes; `tune` retains tuning; `accept` enters the lifecycle check |
+| Identity verification | Current SFT baseline, evaluation version, and candidate lineage | Compare the source policy, evaluation, and artifact identities | Output a freshness report; `reject` on identity mismatch |
+| Artifact check | Candidate adapter and SFT rollback baseline | Recompute hashes and verify the on-disk artifacts | `reject` on artifact or rollback mismatch |
+| Recovery and handoff | Failure stage and saved state | Choose the latest trustworthy recovery point and aggregate the check results | Output the recovery action and handoff status |
 
-![后训练候选的生命周期交接流程](../public/02_PyTorch_Algorithms/86_post_training_adoption_flow.svg)
+![Lifecycle handoff flow of post-training candidates](../public/02_PyTorch_Algorithms/86_post_training_adoption_flow.svg)
 
-## Step 2：用证据身份判断候选是否仍然有效
+## Step 2: Use evidence identity to judge whether a candidate is still valid
 
-候选证据至少由源基线版本、候选策略版本、数据或反馈版本、评测版本和产物哈希共同标识。当前激活基线、评测集或验证规则发生变化时，旧结果可以保留为历史记录，却不能直接交给当前独立评测。在线候选还要检查轨迹窗口和源策略版本；离线候选则要确认偏好证据仍对应当前基线。
+Candidate evidence is identified jointly by at least the source baseline version, candidate policy version, data or feedback version, evaluation version, and artifact hash. When the currently active baseline, evaluation set, or validation rules change, old results may be kept as historical records but cannot be handed directly to the current independent evaluation. Online candidates must also check the trajectory window and source policy version; offline candidates must confirm that the preference evidence still corresponds to the current baseline.
 
-| 发生变化的身份 | DPO 证据受到的影响 | GRPO / RLVR 证据受到的影响 |
+| Identity that changed | Impact on DPO evidence | Impact on GRPO / RLVR evidence |
 |:---|:---|:---|
-| 当前 SFT 基线 | 相对参考与候选血缘失配 | 轨迹来源与候选血缘失配 |
-| 偏好数据或问题集 | 需要重新检查隔离与质量门槛 | 需要重新采样并验证轨迹 |
-| 参考模型或验证器 | 相对边际的参照发生变化 | 奖励含义和组内优势发生变化 |
-| 评测版本 | 原质量结论不能直接沿用 | 原新轨迹结论不能直接沿用 |
-| 产物哈希 | 无法证明审核对象仍是原候选 | 无法证明审核对象仍是原候选 |
+| Current SFT baseline | Relative reference and candidate lineage mismatch | Trajectory source and candidate lineage mismatch |
+| Preference data or problem set | Isolation and quality gates must be rechecked | Trajectories must be re-sampled and validated |
+| Reference model or verifier | The reference for the relative margin changes | The reward meaning and intra-group advantage change |
+| Evaluation version | The original quality conclusion cannot be carried over directly | The original new-trajectory conclusion cannot be carried over directly |
+| Artifact hash | Cannot prove that the reviewed object is still the original candidate | Cannot prove that the reviewed object is still the original candidate |
 
-## Step 3：从最晚可信状态恢复并形成交接状态
+## Step 3: Recover from the latest trustworthy state and form the handoff status
 
-恢复动作由失败发生在哪个阶段以及此前保存了什么可信状态共同决定。恢复完成后仍要重新检查候选血缘、新鲜度、产物和回滚条件。上游已拒绝、证据失效、产物损坏或回滚不可用时输出 `reject`；上游仍需调优时输出 `tune`；生命周期条件全部通过时输出 `ready_for_evaluation`，由 Part 05 再检查质量、安全、鲁棒性和成本。
+The recovery action is determined jointly by the stage where the failure occurred and what trustworthy state was saved beforehand. After recovery, the candidate lineage, freshness, artifacts, and rollback conditions must still be rechecked. Output `reject` when the upstream has already rejected, the evidence is invalid, the artifact is damaged, or rollback is unavailable; output `tune` when the upstream still needs tuning; output `ready_for_evaluation` when all lifecycle conditions pass, and Part 05 then checks quality, safety, robustness, and cost.
 
-| 事件或检查 | 可复用的最晚可信状态 | 动作与候选状态 |
+| Event or check | Latest trustworthy state that can be reused | Action and candidate status |
 |:---|:---|:---|
-| 采样失败 | 问题队列 | 从队列重试；缺失时重建队列 |
-| 奖励失败 | 已保存轨迹 | 重新计算奖励；缺失时重新采样 |
-| 更新失败 | 更新前检查点 | 恢复检查点；缺失时回滚基线 |
-| 产物校验失败 | 已验证基线 | 回滚并阻断发布 |
-| 血缘、产物或回滚失败 | 无可接受替代证据 | `reject` |
-| 上游候选仍需调优 | 候选及现有证据仍可复用 | `tune` |
-| 生命周期条件全部通过 | 已验证候选与回滚基线 | `ready_for_evaluation` |
+| Sampling failure | Prompt queue | Retry from the queue; rebuild the queue if missing |
+| Reward failure | Saved trajectories | Recompute the reward; re-sample if missing |
+| Update failure | Pre-update checkpoint | Restore the checkpoint; roll back to the baseline if missing |
+| Artifact validation failure | Verified baseline | Roll back and block release |
+| Lineage, artifact, or rollback failure | No acceptable substitute evidence | `reject` |
+| Upstream candidate still needs tuning | Candidate and existing evidence still reusable | `tune` |
+| All lifecycle conditions pass | Verified candidate and rollback baseline | `ready_for_evaluation` |
 
-![后训练失败阶段与恢复点](../public/02_PyTorch_Algorithms/86_recovery_state_flow.svg)
+![Post-training failure stages and recovery points](../public/02_PyTorch_Algorithms/86_recovery_state_flow.svg)
 
-## Step 4：实现新鲜度、恢复与交接判断
+## Step 4: Implement freshness, recovery, and handoff judgments
 
-| 任务与目的 | 已知条件 | 完成标准 | 测试验证 |
+| Task and purpose | Given conditions | Completion criterion | Test verification |
 |:---|:---|:---|:---|
-| TODO 1：检查候选血缘与分支证据有效期 | 候选类型、源策略、评测身份及分支证据 | DPO 保留偏好证据身份；GRPO/RLVR 还满足轨迹窗口与验证器条件 | 基线推进、在线窗口过期、评测或分支身份缺失 |
-| TODO 2：按失败阶段选择恢复点 | 失败阶段和现有可信状态 | 指出要复用的状态，并选择最小重试或回退动作 | 采样、奖励、更新和产物校验失败 |
-| TODO 3：传播上游状态并形成交接判断 | 上游状态、新鲜度、产物和回滚 | 上游拒绝或生命周期硬失败则拒绝；上游调优则调优；其余进入独立评测 | 上游三态、证据失效、产物失配与回滚缺失 |
+| TODO 1: Check candidate lineage and branch evidence validity | Candidate type, source policy, evaluation identity, and branch evidence | DPO keeps the preference-evidence identity; GRPO/RLVR also meets the trajectory-window and verifier conditions | Baseline advance, online window expiry, missing evaluation or branch identity |
+| TODO 2: Choose a recovery point by failure stage | Failure stage and existing trustworthy state | State which state to reuse and choose the minimal retry or fallback action | Sampling, reward, update, and artifact validation failures |
+| TODO 3: Propagate the upstream status and form the handoff judgment | Upstream status, freshness, artifacts, and rollback | Reject on an upstream rejection or hard lifecycle failure; tune when the upstream is tuning; otherwise enter independent evaluation | Upstream three states, invalid evidence, artifact mismatch, and missing rollback |
 
 ```python
 from typing import Any, Dict
@@ -84,10 +84,10 @@ from typing import Any, Dict
 
 ```python
 # ==========================================
-# TODO 1：检查候选策略血缘与证据新鲜度
+# TODO 1: Check candidate policy lineage and evidence freshness
 # ==========================================
 def check_candidate_freshness(candidate: Dict[str, Any], active_policy_version: str, maximum_window_age: int) -> Dict[str, Any]:
-    """按离线偏好或在线轨迹分支检查候选证据。"""
+    """Check candidate evidence by the offline preference or online trajectory branch."""
     candidate_kind = candidate.get("candidate_kind")
     common_checks = {
         "candidate_kind": candidate.get("candidate_kind") in {"dpo", "grpo", "rlvr"},
@@ -95,18 +95,18 @@ def check_candidate_freshness(candidate: Dict[str, Any], active_policy_version: 
         "candidate_identity": bool(candidate.get("policy_version")),
         "evaluation_identity": bool(candidate.get("evaluation_version")),
     }
-    # branch_evidence_fresh = ???  # DPO 要有偏好证据身份；在线候选还要有验证器身份且窗口未过期。
-    # fresh = ???  # 共同血缘与分支证据必须同时有效。
+    # branch_evidence_fresh = ???  # DPO must have a preference-evidence identity; online candidates also need a verifier identity and an unexpired window.
+    # fresh = ???  # The common lineage and branch evidence must both be valid at the same time.
     raise NotImplementedError("TODO 1：请判断分支证据与共同血缘是否新鲜")
     checks = {**common_checks, "branch_evidence": branch_evidence_fresh}
     return {"fresh": fresh, "failed_checks": [name for name, passed in checks.items() if not passed]}
 
 
 # ==========================================
-# TODO 2：根据失败阶段选择最晚可信恢复点
+# TODO 2: Choose the latest trustworthy recovery point according to the failure stage
 # ==========================================
 def choose_recovery_action(failure: Dict[str, Any]) -> Dict[str, str]:
-    """依据失败阶段和已保存证据选择恢复动作。"""
+    """Choose a recovery action according to the failure stage and saved evidence."""
     stage = failure["stage"]
     available = failure["available"]
     recovery_candidates_by_stage = {
@@ -131,17 +131,17 @@ def choose_recovery_action(failure: Dict[str, Any]) -> Dict[str, str]:
     }
     if stage not in recovery_candidates_by_stage:
         raise ValueError(f"未知失败阶段：{stage}")
-    # recovery_state = ???  # 按候选顺序选择第一个当前可用的可信状态；都不可用时为 None。
-    # action = ???  # 有可信状态时执行对应的最小恢复动作，否则执行阶段回退动作。
+    # recovery_state = ???  # Choose the first currently available trustworthy state in candidate order; None if none is available.
+    # action = ???  # When a trustworthy state exists, perform the corresponding minimal recovery action; otherwise perform the stage fallback action.
     raise NotImplementedError("TODO 2：请搜索最晚可信恢复点并选择对应动作")
     return {"stage": stage, "recovery_state": recovery_state, "reused_state": recovery_state is not None, "action": action}
 
 
 # ==========================================
-# TODO 3：形成生命周期交接状态
+# TODO 3: Form the lifecycle handoff status
 # ==========================================
 def decide_lifecycle_handoff(upstream_decision: str, freshness: Dict[str, Any], evidence: Dict[str, Any]) -> Dict[str, Any]:
-    """传播上游状态，并检查产物与回滚条件。"""
+    """Propagate the upstream status and check the artifact and rollback conditions."""
     hard_checks = {
         "freshness": freshness["fresh"],
         "rollback": evidence["rollback_ready"],
@@ -153,7 +153,7 @@ def decide_lifecycle_handoff(upstream_decision: str, freshness: Dict[str, Any], 
         hard_failures.append("upstream_state")
     elif upstream_decision == "reject":
         hard_failures.append("upstream_reject")
-    # handoff_status = ???  # 硬失败拒绝，否则传播调优或进入独立评测。
+    # handoff_status = ???  # Reject on a hard failure; otherwise propagate tuning or enter independent evaluation.
     raise NotImplementedError("TODO 3：请形成生命周期交接状态")
     return {
         "handoff_status": handoff_status,
@@ -165,7 +165,7 @@ def decide_lifecycle_handoff(upstream_decision: str, freshness: Dict[str, Any], 
 
 ```python
 def test_candidate_freshness():
-    """TODO 1：验证候选血缘和证据窗口。"""
+    """TODO 1: Verify candidate lineage and the evidence window."""
     candidate = {"candidate_kind": "dpo", "decision": "accept", "source_policy_version": "sft-v1", "policy_version": "dpo-v1", "evaluation_version": "pref-eval-v1", "preference_evidence_version": "pref-train-v1", "window_age": 99}
     freshness = check_candidate_freshness(candidate, "sft-v1", 2)
     assert freshness["fresh"]
@@ -181,7 +181,7 @@ def test_candidate_freshness():
 
 
 def test_recovery_actions():
-    """TODO 2：验证各失败阶段的恢复与回退动作。"""
+    """TODO 2: Verify the recovery and fallback actions of each failure stage."""
     assert choose_recovery_action({"stage": "sampling", "available": {"prompt_queue": True}})["action"] == "retry_sampling_from_prompt_queue"
     reward_recovery = choose_recovery_action({"stage": "reward", "available": {"trajectories": True}})
     assert reward_recovery["action"] == "resume_reward_from_saved_trajectories"
@@ -197,7 +197,7 @@ def test_recovery_actions():
 
 
 def test_lifecycle_handoff():
-    """TODO 3：验证拒绝、调优和进入独立评测三种结果。"""
+    """TODO 3: Verify the three outcomes: reject, tune, and entry into independent evaluation."""
     freshness = {"fresh": True}
     evidence = {"rollback_ready": True, "artifact_verified": True}
     assert decide_lifecycle_handoff("accept", freshness, evidence)["handoff_status"] == "ready_for_evaluation"
@@ -215,14 +215,14 @@ print("所有测试通过！")
 ```
 
 🛑 **STOP HERE** 🛑
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 ```python
-# TODO 1：检查候选策略血缘与证据新鲜度
+# TODO 1: Check candidate policy lineage and evidence freshness
 def check_candidate_freshness(candidate: Dict[str, Any], active_policy_version: str, maximum_window_age: int) -> Dict[str, Any]:
-    """按离线偏好或在线轨迹分支检查候选证据。"""
+    """Check candidate evidence by the offline preference or online trajectory branch."""
     candidate_kind = candidate.get("candidate_kind")
     common_checks = {
         "candidate_kind": candidate.get("candidate_kind") in {"dpo", "grpo", "rlvr"},
@@ -239,9 +239,9 @@ def check_candidate_freshness(candidate: Dict[str, Any], active_policy_version: 
     return {"fresh": fresh, "failed_checks": [name for name, passed in checks.items() if not passed]}
 
 
-# TODO 2：根据失败阶段选择最晚可信恢复点
+# TODO 2: Choose the latest trustworthy recovery point according to the failure stage
 def choose_recovery_action(failure: Dict[str, Any]) -> Dict[str, str]:
-    """依据失败阶段和现有可信状态选择最小恢复范围。"""
+    """Choose the minimal recovery scope according to the failure stage and existing trustworthy state."""
     stage = failure["stage"]
     available = failure["available"]
     recovery_candidates_by_stage = {
@@ -271,9 +271,9 @@ def choose_recovery_action(failure: Dict[str, Any]) -> Dict[str, str]:
     return {"stage": stage, "recovery_state": recovery_state, "reused_state": recovery_state is not None, "action": action}
 
 
-# TODO 3：形成生命周期交接状态
+# TODO 3: Form the lifecycle handoff status
 def decide_lifecycle_handoff(upstream_decision: str, freshness: Dict[str, Any], evidence: Dict[str, Any]) -> Dict[str, Any]:
-    """传播上游状态，并按生命周期硬条件形成三态交接。"""
+    """Propagate the upstream status and form the three-state handoff according to the hard lifecycle conditions."""
     hard_checks = {
         "freshness": freshness["fresh"],
         "rollback": evidence["rollback_ready"],
@@ -292,37 +292,37 @@ def decide_lifecycle_handoff(upstream_decision: str, freshness: Dict[str, Any], 
     }
 ```
 
-### 解析
+### Analysis
 
-#### TODO 1：检查候选新鲜度
+#### TODO 1: Check candidate freshness
 
-- **判断依据**：所有候选都必须来自当前基线并声明独立评测身份；DPO 还要保留偏好证据版本，GRPO/RLVR 则要检查验证器身份和轨迹窗口。上游采用状态不属于新鲜度。
-- **实现动作**：先检查共同血缘，再按候选分支检查偏好证据或在线轨迹证据。
-- **测试证据**：测试区分 DPO 的偏好证据缺失与在线候选的窗口过期、验证器缺失。
+- **Basis for judgment**: All candidates must come from the current baseline and declare an independent evaluation identity; DPO must also keep the preference-evidence version, while GRPO/RLVR must check the verifier identity and trajectory window. The upstream adoption status is not part of freshness.
+- **Implementation action**: First check the common lineage, then check the preference evidence or online trajectory evidence according to the candidate branch.
+- **Test evidence**: The tests distinguish a missing DPO preference evidence from an expired window and a missing verifier for online candidates.
 
-#### TODO 2：选择恢复动作
+#### TODO 2: Choose a recovery action
 
-- **判断依据**：恢复应复用最晚可信证据，奖励失败且轨迹可信时复用轨迹；更新失败时先选择检查点或基线。动作选择不等于已恢复优化器和消费账本，不能单凭此函数证明不会重复消费。
-- **实现动作**：按失败阶段列出由近到远的可信状态候选，选择第一个可用状态；没有状态可复用时才执行阶段回退。
-- **测试证据**：测试覆盖轨迹可复用、轨迹缺失但问题队列仍可用，以及无可信状态三种恢复范围。
+- **Basis for judgment**: Recovery should reuse the latest trustworthy evidence; when the reward fails and the trajectories are trustworthy, reuse the trajectories; when the update fails, prefer the checkpoint or the baseline. The action choice does not equal a recovered optimizer and consumption ledger, and this function alone cannot prove that no double consumption occurs.
+- **Implementation action**: List the trustworthy state candidates from nearest to farthest by failure stage and choose the first available state; only when no state can be reused does the stage fallback run.
+- **Test evidence**: The tests cover three recovery scopes: reusable trajectories, missing trajectories with a still-usable prompt queue, and no trustworthy state.
 
-#### TODO 3：形成交接状态
+#### TODO 3: Form the handoff status
 
-- **判断依据**：上游 `reject`、证据失效、回滚失败或产物损坏会阻断候选；上游 `tune` 继续保留调优状态；其余候选只获得进入独立评测的资格。
-- **实现动作**：先传播上游三态，再检查血缘、产物和回滚硬条件，输出 `reject`、`tune` 或 `ready_for_evaluation`。
-- **测试证据**：测试分别覆盖上游拒绝、上游调优、证据失效、回滚缺失和进入独立评测路径。
-## Step 5：真实产物生命周期与故障恢复演练
+- **Basis for judgment**: An upstream `reject`, invalid evidence, a rollback failure, or a damaged artifact blocks the candidate; an upstream `tune` keeps the tuning status; other candidates only gain eligibility to enter independent evaluation.
+- **Implementation action**: First propagate the upstream three states, then check the lineage, artifact, and rollback hard conditions, and output `reject`, `tune`, or `ready_for_evaluation`.
+- **Test evidence**: The tests cover upstream rejection, upstream tuning, invalid evidence, missing rollback, and the path into independent evaluation.
+## Step 5: Real artifact lifecycle and failure recovery drill
 
-本实验读取 62、84、85 的 JSON 证据，重新计算基线与候选适配器目录哈希，并验证候选进入独立评测前的血缘、新鲜度、恢复和回滚契约。该阶段消费既有训练产物，因此使用 CPU 即可完成。
+This experiment reads the JSON evidence from 62, 84, and 85, recomputes the directory hashes of the baseline and candidate adapters, and validates the lineage, freshness, recovery, and rollback contract before the candidate enters independent evaluation. This stage consumes existing training artifacts, so a CPU is sufficient.
 
-| 对照层 | 输入 | 主要证据 | 输出与证据边界 |
+| Comparison layer | Input | Main evidence | Output and evidence boundary |
 |:---|:---|:---|:---|
-| CPU 状态机 | 人工构造的候选、失败阶段与可用状态 | 新鲜度、恢复动作、交接状态 | 只确认生命周期逻辑，不证明真实产物可恢复 |
-| 真实产物审核 | SFT 基线与 DPO/GRPO 候选清单、磁盘产物 | 血缘、哈希与回滚路径 | 输出交接清单；质量、安全、鲁棒性和成本由 Part 05 复测 |
+| CPU state machine | Manually constructed candidates, failure stages, and available states | Freshness, recovery action, handoff status | Confirms only the lifecycle logic, not that a real artifact can be recovered |
+| Real artifact audit | SFT baseline and DPO/GRPO candidate manifests, on-disk artifacts | Lineage, hashes, and rollback path | Outputs the handoff manifest; quality, safety, robustness, and cost are re-measured by Part 05 |
 
-### 5.1 环境、输入资产与固定条件
+### 5.1 Environment, input assets, and fixed conditions
 
-本页不启动新的训练进程，使用能够导入仓库运行时的 CPU 环境读取 62、84、85 的已保存清单与适配器目录。固定输入为 SFT 回退基线、DPO 候选和 GRPO / RLVR 候选；修改候选集合或新鲜度窗口时必须使用新的结果标签。
+This page does not start a new training process; it uses a CPU environment that can import the repository runtime to read the saved manifests and adapter directories of 62, 84, and 85. The fixed inputs are the SFT rollback baseline, the DPO candidate, and the GRPO / RLVR candidate; changing the candidate set or the freshness window requires a new result label.
 
 ```python
 from pathlib import Path
@@ -330,8 +330,8 @@ import json
 
 from tools.project_runtime import resolve_project_root
 
-RUN_MODE = "dry_run"  # 默认值 dry_run：只检查配置；改为 real_artifact 审核真实产物。
-RUN_LABEL = "replace_with_unique_label"  # 历史v6只在结果登记处引用。
+RUN_MODE = "dry_run"  # Default is dry_run: only check the configuration; change to real_artifact to audit real artifacts.
+RUN_LABEL = "replace_with_unique_label"  # Historical v6 is referenced only in the result registration.
 if RUN_MODE not in {"dry_run", "real_artifact"}:
     raise ValueError("运行模式必须为dry_run或real_artifact")
 if RUN_MODE == "real_artifact" and RUN_LABEL == "replace_with_unique_label":
@@ -346,16 +346,16 @@ CANDIDATE_MANIFESTS = [
     PROJECT_ROOT / "benchmarks/results/85_grpo_alignment/grpo_manifest_grpo_rlvr_len384_v7.json",
 ]
 MAXIMUM_WINDOW_AGE = 2
-ACTIVE_WINDOW_INDEX = 1  # 当前交接窗口；85 v7 在窗口 1 生成，年龄为当前窗口减证据窗口。
+ACTIVE_WINDOW_INDEX = 1  # Current handoff window; 85 v7 was generated in window 1, and the age is the current window minus the evidence window.
 RESULTS_DIR = PROJECT_ROOT / "benchmarks/results/86_post_training_lifecycle"
 EVIDENCE_PATH = RESULTS_DIR / f"lifecycle_evidence_{RUN_LABEL}.json"
 HANDOFF_PATH = RESULTS_DIR / f"lifecycle_handoff_{RUN_LABEL}.json"
 print({"run_mode": RUN_MODE, "candidate_manifests": [str(path) for path in CANDIDATE_MANIFESTS]})
 ```
 
-### 5.2 预检基线与候选清单
+### 5.2 Preflight the baseline and candidate manifests
 
-`real_artifact` 模式至少需要一个真实候选清单；尚未生成的并列分支记录为未完成，不参与生命周期交接。
+`real_artifact` mode requires at least one real candidate manifest; a parallel branch that has not been generated yet is recorded as incomplete and does not participate in the lifecycle handoff.
 
 ```python
 from tools.post_training_project_runtime import hash_directory, save_json_record
@@ -374,9 +374,9 @@ else:
     print({"run_mode": RUN_MODE, "next_action": "完成 84 或 85 后改为 real_artifact"})
 ```
 
-### 5.3 固定新鲜度窗口与故障场景
+### 5.3 Fix the freshness window and failure scenarios
 
-故障演练覆盖采样、奖励、更新和产物校验四个阶段；每个场景只改变失败阶段和可用证据。
+The failure drill covers four stages: sampling, reward, update, and artifact validation; each scenario changes only the failure stage and the available evidence.
 
 ```python
 def check_candidate_freshness_for_run(candidate, active_policy_version, maximum_window_age):
@@ -396,7 +396,7 @@ def check_candidate_freshness_for_run(candidate, active_policy_version, maximum_
     return {"fresh": all(checks.values()), "failed_checks": [name for name, passed in checks.items() if not passed]}
 
 def choose_recovery_action_for_run(failure):
-    """只从实际可用的可信状态恢复；没有检查点或基线时阻止更新。"""
+    """Recover only from a trustworthy state that is actually available; block the update when there is no checkpoint or baseline."""
     stage, available = failure["stage"], failure["available"]
     candidates = {
         "sampling": [("prompt_queue", "retry_sampling_from_prompt_queue")],
@@ -438,9 +438,9 @@ FAILURE_SCENARIOS = [
 print([choose_recovery_action_for_run(scenario) for scenario in FAILURE_SCENARIOS])
 ```
 
-### 5.4 执行真实候选清单审核与恢复演练
+### 5.4 Run the real candidate manifest audit and recovery drill
 
-真实审核重新计算候选与回滚产物哈希，并核对候选是否仍来自当前 SFT 基线。它不比较 DPO、GRPO 与 SFT 的质量或资源指标；这些分支使用不同训练负载，统一比较留给 Part 05 的冻结评测。
+The real audit recomputes the candidate and rollback artifact hashes and verifies that the candidate still comes from the current SFT baseline. It does not compare the quality or resource metrics of DPO, GRPO, and SFT; these branches use different training workloads, and the unified comparison is left to the frozen evaluation in Part 05.
 
 ```python
 if RUN_MODE == "real_artifact":
@@ -479,9 +479,9 @@ if RUN_MODE == "real_artifact":
     print({"evidence_path": str(EVIDENCE_PATH), "candidate_count": len(candidate_records)})
 ```
 
-### 5.5 独立读取生命周期证据
+### 5.5 Read lifecycle evidence independently
 
-本节只列出可进入独立评测的候选，不在 DPO 偏好准确率与 GRPO `pass@group` 之间强行排序。多个候选通过时全部交给 Part 05，在同一任务与解码协议下复测。
+This section only lists candidates that can enter independent evaluation and does not force a ranking between DPO preference accuracy and GRPO `pass@group`. When multiple candidates pass, all are handed to Part 05 and re-measured under the same task and decoding protocol.
 
 ```python
 if EVIDENCE_PATH.exists():
@@ -490,29 +490,29 @@ if EVIDENCE_PATH.exists():
     print({"ready_for_evaluation": [item["semantic_id"] for item in ready], "candidate_status": {item["semantic_id"]: item["handoff_status"] for item in record["candidate_records"]}})
 ```
 
-### 5.6 保存生命周期交接清单
+### 5.6 Save the lifecycle handoff manifest
 
-交接清单引用候选清单和已验证基线，只保存 Part 05 所需的身份、产物、恢复与回滚证据。
+The handoff manifest references the candidate manifests and the verified baseline and saves only the identity, artifact, recovery, and rollback evidence required by Part 05.
 
-| 候选或恢复项 | 实测证据 | 结果 | 后续动作 |
+| Candidate or recovery item | Measured evidence | Result | Follow-up action |
 |:---|:---|:---|:---|
-| DPO 候选 | 84 v5 为 `accept`；血缘、产物哈希与回滚基线通过 | `ready_for_evaluation` | 交给 Part 05 冻结评测 |
-| GRPO / RLVR 候选 | 85 v7 为 `accept`；验证器、窗口、产物哈希与回滚基线通过 | `ready_for_evaluation` | 交给 Part 05 冻结评测 |
-| 故障恢复 | 采样、奖励、更新和产物校验均可复用可信状态 | 通过 | 保留四类恢复记录 |
-| Part 05 交接 | 两个候选均通过生命周期核对 | `ready` | 在统一任务、解码协议与成本口径下比较 |
+| DPO candidate | 84 v5 is `accept`; lineage, artifact hash, and rollback baseline pass | `ready_for_evaluation` | Hand to Part 05 frozen evaluation |
+| GRPO / RLVR candidate | 85 v7 is `accept`; verifier, window, artifact hash, and rollback baseline pass | `ready_for_evaluation` | Hand to Part 05 frozen evaluation |
+| Failure recovery | Sampling, reward, update, and artifact validation can all reuse a trustworthy state | Pass | Keep the four recovery records |
+| Part 05 handoff | Both candidates pass the lifecycle check | `ready` | Compare under the unified task, decoding protocol, and cost basis |
 
-`post_training_lifecycle_v6` 交接 84 的 DPO v5 与 85 的 GRPO / RLVR v7。两个候选都来自当前 SFT 基线，分支证据、适配器哈希和 SFT 回滚基线均通过核对；GRPO / RLVR 的证据窗口与当前窗口一致。交接清单状态为 `ready`，表示两个候选可以进入 Part 05 的统一冻结评测，而不是已经比较出算法优劣或完成最终采用。质量、安全、鲁棒性和成本仍由 Part 05 决定。
+`post_training_lifecycle_v6` hands off DPO v5 from 84 and GRPO / RLVR v7 from 85. Both candidates come from the current SFT baseline, and the branch evidence, adapter hashes, and SFT rollback baseline all pass the check; the GRPO / RLVR evidence window matches the current window. The handoff manifest status is `ready`, meaning that both candidates can enter the unified frozen evaluation in Part 05, not that the algorithms have been compared for superiority or that final adoption has been completed. Quality, safety, robustness, and cost are still decided by Part 05.
 
-**当前登记结果**
+**Current registration result**
 
-| 字段 | 登记内容 |
+| Field | Registration content |
 | --- | --- |
-| 项目与标签 | 86 节后训练生命周期交接；`post_training_lifecycle_v6` |
-| 运行条件 | 当前 SFT 基线；84 DPO v5 与 85 GRPO / RLVR v7 并列候选 |
-| 原始证据 | 由生命周期证据引用两条候选分支、恢复演练和回滚基线 |
-| 正式证据 | [生命周期证据](../../benchmarks/results/86_post_training_lifecycle/lifecycle_evidence_post_training_lifecycle_v6.json) |
-| 清单与交接 | [生命周期交接](../../benchmarks/results/86_post_training_lifecycle/lifecycle_handoff_post_training_lifecycle_v6.json) |
-| 结论 | `ready`：允许进入 Part 05 冻结评测；尚未完成 DPO 与 GRPO / RLVR 的最终采用比较 |
+| Project and label | Section 86 post-training lifecycle handoff; `post_training_lifecycle_v6` |
+| Run conditions | Current SFT baseline; 84 DPO v5 and 85 GRPO / RLVR v7 as parallel candidates |
+| Raw evidence | The lifecycle evidence references the two candidate branches, the recovery drill, and the rollback baseline |
+| Formal evidence | [Lifecycle evidence](../../benchmarks/results/86_post_training_lifecycle/lifecycle_evidence_post_training_lifecycle_v6.json) |
+| Manifest and handoff | [Lifecycle handoff](../../benchmarks/results/86_post_training_lifecycle/lifecycle_handoff_post_training_lifecycle_v6.json) |
+| Conclusion | `ready`: allowed to enter the Part 05 frozen evaluation; the final adoption comparison of DPO and GRPO / RLVR has not been completed |
 
 ```python
 if RUN_MODE == "real_artifact":
@@ -531,8 +531,8 @@ if RUN_MODE == "real_artifact":
     print({"handoff_path": str(HANDOFF_PATH), "handoff_status": handoff_record["handoff_status"], "ready_count": len(ready)})
 ```
 
-## 相关阅读
+## Related Reading
 
-- [Part 02 · PT-RL-SYSTEM Rollout、训练与奖励系统](./PT-RL-SYSTEM_Rollout_Training_and_Reward_System.md)
-- [Part 02 · PT-ROLLOUT-LIFECYCLE 轨迹生命周期与策略新鲜度](./PT-ROLLOUT-LIFECYCLE_Rollout_and_Policy_Freshness.md)
-- [Part 02 · 51 在线 DPO 与反馈窗口](./51_Online_DPO.md)
+- [Part 02 · PT-RL-SYSTEM Rollout, Training, and Reward System](./PT-RL-SYSTEM_Rollout_Training_and_Reward_System.md)
+- [Part 02 · PT-ROLLOUT-LIFECYCLE Trajectory Lifecycle and Policy Freshness](./PT-ROLLOUT-LIFECYCLE_Rollout_and_Policy_Freshness.md)
+- [Part 02 · 51 Online DPO and Feedback Windows](./51_Online_DPO.md)

@@ -1,6 +1,6 @@
 # 74. Profiling Driven End to End Optimization | profiling 驱动的候选准入与交接
 
-**难度：** Hard | **环境：** CPU 可完成报告收口；GPU 用于真实 trace 与候选复测 | **标签：** `性能优化`, `性能剖析`, `候选准入` | **目标人群：** 项目决策练习者
+**Difficulty:** Hard | **Environment:** CPU suffices to close the report; a GPU for real traces and candidate re-measurement | **Tags:** `performance optimization`, `profiling`, `candidate qualification` | **Audience:** project decision-making practitioners
 
 > 🚀 **云端运行环境**
 >
@@ -12,67 +12,67 @@
 
 ---
 
-## 本节导读
+## Section Guide
 
-当一次优化改变了训练时间或资源占用时，本节带你判断变化来自哪里，并用证据和复测决定候选能否进入综合项目。你将从已有结果提出瓶颈假设，再用针对性的证据和复测检查这个假设，最后生成供 Part 05 使用的性能优化交接包。
+When an optimization changes training time or resource usage, this section takes you through judging where the change comes from, and deciding with evidence and re-measurement whether the candidate can enter a comprehensive project. You will raise a bottleneck hypothesis from the existing results, check that hypothesis with targeted evidence and re-measurement, and finally generate a performance-optimization handoff package for use in Part 05.
 
-**关键词：** `profiling`, `optimization`, `end-to-end`
-
----
-
-## 前置阅读
-
-**导语：** 先了解 profiling 的基本观察方法，再结合训练测量、显存预算和策略比较结果，进入本节的端到端证据分析。
-- [P1: 13. Profiling and Bottleneck Analysis | 性能分析与瓶颈定位](../01_Hardware_Math_and_Systems/13_Profiling_and_Bottleneck_Analysis.md)
-- [73. Training Performance Analysis | 训练性能分析](./73_Training_Performance_Analysis.md)
-- [76. Activation Checkpoint Offload Benchmark | 显存策略与预算敏感性](./76_Activation_Checkpoint_Offload_Benchmark.md)
-- [76. Activation Checkpoint Offload Benchmark | Activation / Checkpoint / Offload 对比项目](./76_Activation_Checkpoint_Offload_Benchmark.md)
+**Keywords:** `profiling`, `optimization`, `end-to-end`
 
 ---
-### Step 1：按实验范围整理已有证据
-本项目把完整训练比较、激活显存隔离和 profiler 归因分开处理。先核对每份证据对应的模型、负载、优化器和运行条件，再判断它能支持哪一类结论：完整训练结果用于策略采用判断，激活显存结果只说明已测长度范围内的容量与吞吐变化，trace 用于解释阶段和算子代价。
 
-| 证据范围 | 核对内容 | 可支持的结论 |
+## Prerequisite Reading
+
+First understand the basic observation methods of profiling, then combine training measurements, the memory budget, and strategy comparison results to enter this section's end-to-end evidence analysis.
+- [P1: 13. Profiling and Bottleneck Analysis](../01_Hardware_Math_and_Systems/13_Profiling_and_Bottleneck_Analysis.md)
+- [73. Training Performance Analysis](./73_Training_Performance_Analysis.md)
+- [76. Activation Checkpoint Offload Benchmark | Memory Strategy and Budget Sensitivity](./76_Activation_Checkpoint_Offload_Benchmark.md)
+- [76. Activation Checkpoint Offload Benchmark | Activation / Checkpoint / Offload Comparison Project](./76_Activation_Checkpoint_Offload_Benchmark.md)
+
+---
+### Step 1: Organize the existing evidence by experimental scope
+This project treats the complete training comparison, activation-memory isolation, and profiler attribution separately. First check the model, workload, optimizer, and run conditions that each piece of evidence corresponds to, then judge which kind of conclusion it can support: complete training results are used for the strategy adoption decision, activation-memory results only describe capacity and throughput changes within the tested length range, and traces are used to explain stage and operator costs.
+
+| Evidence Scope | Checked Content | Conclusions It Can Support |
 |:---|:---|:---|
-| 完整训练 | 固定 AdamW、`seq_len=768` 的 G0 配对测量 | 当前完整训练配置的策略门槛与采用结论 |
-| 激活显存隔离 | 无动量 SGD 长度阶梯及显存安全准入 | 已测长度范围内的激活容量与吞吐变化；不代表完整训练收益或 OOM 边界 |
-| Profiler 归因 | baseline/checkpoint 配对 trace 与阶段数据 | 解释热点、重算及阶段代价；不单独决定候选采用 |
+| Complete training | G0 paired measurement with fixed AdamW and `seq_len=768` | Strategy gates and adoption conclusions for the current complete training configuration |
+| Activation-memory isolation | Momentum-free SGD length ladder and memory-safety admission | Activation capacity and throughput changes within the tested length range; does not represent a complete training gain or the OOM boundary |
+| Profiler attribution | baseline/checkpoint paired traces and phase data | Explain hot spots, recomputation, and phase costs; does not decide candidate adoption on its own |
 
-![74 性能证据范围与交接关系](../public/02_PyTorch_Algorithms/74_end_to_end_profile_loop.svg)
+![74 performance evidence scopes and handoff relationships](../public/02_PyTorch_Algorithms/74_end_to_end_profile_loop.svg)
 
-### Step 2：区分采用证据与归因证据
+### Step 2: Distinguish adoption evidence from attribution evidence
 
-完整训练的重复测量用于判断 checkpoint、offload 等策略是否达到显存、吞吐和质量门槛；配对 trace 与阶段测量用于解释时间或显存变化来自哪里。两类数据配置并不完全相同，不能拼成同一组候选的端到端收益，也不能把 trace 归因当成独立的采用证据。
+The repeated measurements of complete training are used to judge whether strategies such as checkpoint and offload meet the memory, throughput, and quality gates; paired traces and phase measurements are used to explain where the time or memory change comes from. The two kinds of data do not have exactly the same configuration, so they cannot be combined into an end-to-end gain for the same candidate group, and trace attribution cannot be treated as independent adoption evidence.
 
-| 证据类型 | 观察内容 | 使用边界 |
+| Evidence Type | Observed Content | Usage Boundary |
 |:---|:---|:---|
-| 完整训练重复测量 | 单步耗时、吞吐、峰值显存、验证损失与失败状态 | 用于 G0 的策略比较；仅对固定训练配置成立 |
-| 配对 trace | 阶段耗时、调用活动与重算路径 | 用于解释时间变化；不能替代无 profiler 的性能测量 |
-| 阶段显存与长度阶梯 | 不同训练阶段峰值和已运行长度 | 用于激活显存范围分析；优化器状态与完整训练结论需分开 |
-| 安全准入记录 | 更长序列运行前的可用显存余量 | 安全停止不等于 OOM，未测长度不作外推 |
+| Repeated complete training measurement | Per-step time, throughput, peak memory, validation loss, and failure status | Used for the G0 strategy comparison; holds only for the fixed training configuration |
+| Paired trace | Phase time, call activity, and recomputation path | Used to explain time changes; cannot replace unprofiled performance measurement |
+| Phase memory and length ladder | Peaks of different training phases and the lengths already run | Used for activation-memory scope analysis; optimizer state and complete training conclusions must be kept separate |
+| Safety admission record | Available memory headroom before running longer sequences | A safety stop is not the same as an OOM; untested lengths are not extrapolated |
 
 
-### Step 3：按证据范围形成结论
+### Step 3: Form conclusions by evidence scope
 
-先按各自固定条件判断完整训练和激活显存专项，再用 trace 解释结果。完整训练的结论不能由隔离专项提升得到；激活显存专项即使在已测长度内通过，也不能说明更长序列可运行或已经找到 OOM 边界。
+First judge complete training and the activation-memory specialization under their respective fixed conditions, then use the trace to explain the results. A complete training conclusion cannot be obtained from a gain in the isolated specialization; even if the activation-memory specialization passes within the tested lengths, it does not show that longer sequences can run or that the OOM boundary has been found.
 
-| 状态 | 触发条件 | 后续动作 |
+| State | Trigger Condition | Subsequent Action |
 |:---|:---|:---|
-| 完整训练 | G0 的 AdamW 固定配置；checkpoint 显存节省低于最低收益门槛 | 顶层结论为 `tune`，继续测试压力负载或卸载范围 |
-| 激活显存专项 | G1 在 `seq_len=1280` 时 checkpoint 满足容量收益和吞吐门槛 | 仅在已测专项范围内记为通过；更长长度未运行，未得到 OOM 边界 |
-| Profiler 归因 | trace 与阶段测量解释变化来源 | 作为解释证据，不独立产生 `accept` |
+| Complete training | Fixed AdamW configuration of G0; checkpoint memory saving below the minimum gain gate | The top-level conclusion is `tune`; continue testing stress workloads or the offload scope |
+| Activation-memory specialization | At G1 with `seq_len=1280`, checkpoint meets the capacity gain and throughput gates | Recorded as passing only within the tested specialization scope; longer lengths were not run, and the OOM boundary was not obtained |
+| Profiler attribution | Trace and phase measurements explain the source of the change | Serves as explanatory evidence and does not independently produce `accept` |
 
-![74 激活显存专项的结论边界](../public/02_PyTorch_Algorithms/74_experiment_decision_flow.svg)
+![74 conclusion boundary of the activation-memory specialization](../public/02_PyTorch_Algorithms/74_experiment_decision_flow.svg)
 
-### Step 4：隔离证据范围并生成项目结论
+### Step 4: Check the evidence scopes and form the project conclusion
 
-下面给出一份精简的收口报告。请核对证据范围与配置是否匹配，分别保留各范围的结论，再根据完整训练范围形成项目总决策。
+Use the condensed report to check the experimental scope configuration, and form the project conclusion from the complete training scope; specialized conclusions supplement their own scopes.
 
-| 任务与目的 | 已知条件 | 完成标准 | 测试验证 |
+| Task and Purpose | Known Conditions | Completion Criteria | Test Verification |
 |:---|:---|:---|:---|
-| TODO 1：检查范围配置 | 必需范围及其优化器、长度等配置 | 报告缺范围或字段不匹配时返回具体问题 | 覆盖正确配置、错配配置和缺失范围 |
-| TODO 2：汇总范围结论 | 各范围的 decision、evidence status 与 limitations | 三类字段均保留，且不改写专项状态 | 验证 `blocked`、专项结论和限制均未丢失 |
-| TODO 3：生成项目总决策 | 完整训练范围结论与各范围摘要 | 从完整训练结论取总决策；缺少该范围时拒绝生成 | 顶层字段与完整训练结论冲突时仍以范围结论为准 |
+| TODO 1: Check the scope configuration | Report scopes and expected configuration fields | Pass only when the field values match; a missing scope is reported by the skeleton | The positive case passes; a configuration mismatch and a missing scope do not pass |
+| Provided: Preserve the scope conclusions | decision, evidence_status, limitations | Preserve the original values of each scope and copy the limitation lists | The specialized `blocked` status and the limitations are not lost, and the input is not modified |
+| TODO 2: Determine the overall project decision | decision of the complete training scope | The overall decision is taken only from the complete training scope; generation is refused when it is missing | A conflicting top-level value does not override the scope conclusion; a missing complete scope raises an error |
 
 
 ```python
@@ -96,72 +96,99 @@ EXPECTED_SCOPE_CONFIG = {
 }
 
 def validate_evidence_scopes(report, expected_config):
-    """核对范围配置，防止把不同实验条件的结果拼在一起。"""
-    # TODO 1：逐个检查 expected_config 中的范围及字段；
-    # 缺少范围或值不一致时，将“范围名:字段名”加入 issues。
-    # 返回 {'valid': bool, 'issues': list}。
-    raise NotImplementedError('请先完成 TODO 代码！')
+    """Check the scope configuration so results from different experimental conditions are not combined."""
+    issues = []
+    scopes = report.get('decision_scopes', {})
+    for scope_name, expected in expected_config.items():
+        actual = scopes.get(scope_name)
+        if not isinstance(actual, dict):
+            issues.append(f'{scope_name}:missing')
+            continue
+        for field, expected_value in expected.items():
+            # ==========================================
+            # TODO 1: Check the evidence scope configuration
+            # field_matches = ???  # bool; True when the actual field value matches the expected value
+            # ==========================================
+            raise NotImplementedError('TODO 1：请核对范围配置')
+            if not field_matches:
+                issues.append(f'{scope_name}:{field}_mismatch')
+    return {'valid': not issues, 'issues': issues}
 
 def summarize_scope_decisions(report):
-    """提取各范围结论、证据状态与限制，不提升专项结论。"""
-    # TODO 2：为每个范围建立摘要，只保留 decision、evidence_status、limitations；
-    # limitations 必须复制为新列表，避免改摘要时修改输入报告。
-    raise NotImplementedError('请先完成 TODO 代码！')
+    """Preserve the conclusion, evidence status, and limitations of each scope without promoting specialized conclusions."""
+    summary = {}
+    for scope_name, scope in report.get('decision_scopes', {}).items():
+        summary[scope_name] = {
+            'decision': scope.get('decision'),
+            'evidence_status': scope.get('evidence_status'),
+            'limitations': list(scope.get('limitations', [])),
+        }
+    return summary
 
 def build_project_decision(report, scope_summary):
-    """以完整训练结论为项目总决策，并附带其他范围摘要。"""
-    # TODO 3：从 scope_summary['full_training_adoption']['decision'] 读取总决策；
-    # 缺少完整训练范围时抛出 ValueError，并在结果中附上全部范围摘要。
-    raise NotImplementedError('请先完成 TODO 代码！')
+    """Use the complete training conclusion as the overall project decision and attach the other scope summaries."""
+    full_training = scope_summary.get('full_training_adoption')
+    if not isinstance(full_training, dict) or not full_training.get('decision'):
+        raise ValueError('完整训练范围缺失，不能生成项目总决策')
+    # ==========================================
+    # TODO 2: Use the complete training scope as the overall project decision
+    # project_decision = ???  # str; take the decision of the complete training scope and not the top-level report value
+    # ==========================================
+    raise NotImplementedError('TODO 2：请确定项目总决策')
+    return {'decision': project_decision, 'scopes': scope_summary}
 
 ```
 
-### 测试
+### Test
 
 
 ```python
-def test_evidence_scope_exercise():
-    try:
-        valid = validate_evidence_scopes(REPORT, EXPECTED_SCOPE_CONFIG)
-        assert valid['valid'] is True and valid['issues'] == []
-        mixed = deepcopy(REPORT)
-        mixed['decision_scopes']['activation_memory_mechanism']['optimizer'] = 'AdamW'
-        assert validate_evidence_scopes(mixed, EXPECTED_SCOPE_CONFIG)['valid'] is False
-        missing = deepcopy(REPORT)
-        del missing['decision_scopes']['activation_memory_mechanism']
-        missing_check = validate_evidence_scopes(missing, EXPECTED_SCOPE_CONFIG)
-        assert missing_check['valid'] is False and 'activation_memory_mechanism:missing' in missing_check['issues']
-        wrong_length = deepcopy(REPORT)
-        wrong_length['decision_scopes']['activation_memory_mechanism']['seq_len'] = 1536
-        assert validate_evidence_scopes(wrong_length, EXPECTED_SCOPE_CONFIG)['valid'] is False
-        scopes = summarize_scope_decisions(REPORT)
-        assert scopes['activation_memory_mechanism']['decision'] == 'accept_for_activation_memory_scope'
-        assert scopes['activation_memory_mechanism']['evidence_status'] == 'blocked'
-        assert '未测得 OOM 边界' in scopes['activation_memory_mechanism']['limitations'][1]
-        scopes['activation_memory_mechanism']['limitations'].append('测试用本地修改')
-        assert '测试用本地修改' not in REPORT['decision_scopes']['activation_memory_mechanism']['limitations']
-        scopes = summarize_scope_decisions(REPORT)
-        result = build_project_decision(REPORT, scopes)
-        assert result['decision'] == 'tune'
-        assert result['scopes'] == scopes
-        contradictory = deepcopy(REPORT)
-        contradictory['decision'] = 'accept'
-        assert build_project_decision(contradictory, scopes)['decision'] == 'tune'
-        missing_full_training = {key: value for key, value in scopes.items() if key != 'full_training_adoption'}
-        try:
-            build_project_decision(REPORT, missing_full_training)
-        except ValueError:
-            pass
-        else:
-            raise AssertionError('缺少完整训练范围时必须拒绝生成总决策')
-        print('✅ 证据范围隔离与总决策测试通过。')
-    except NotImplementedError:
-        print('请先完成 TODO 代码！')
-        raise
-    except AssertionError as exc:
-        raise NotImplementedError('请先完成 TODO 代码！') from exc
+def test_evidence_scope_config_gate():
+    """A correct configuration passes; a missing scope or a mismatched field rejects the evidence."""
+    valid = validate_evidence_scopes(REPORT, EXPECTED_SCOPE_CONFIG)
+    assert valid == {'valid': True, 'issues': []}
+    mixed = deepcopy(REPORT)
+    mixed['decision_scopes']['activation_memory_mechanism']['optimizer'] = 'AdamW'
+    assert not validate_evidence_scopes(mixed, EXPECTED_SCOPE_CONFIG)['valid']
+    missing = deepcopy(REPORT)
+    del missing['decision_scopes']['activation_memory_mechanism']
+    result = validate_evidence_scopes(missing, EXPECTED_SCOPE_CONFIG)
+    assert 'activation_memory_mechanism:missing' in result['issues']
+    wrong_length = deepcopy(REPORT)
+    wrong_length['decision_scopes']['activation_memory_mechanism']['seq_len'] = 1536
+    assert not validate_evidence_scopes(wrong_length, EXPECTED_SCOPE_CONFIG)['valid']
 
-test_evidence_scope_exercise()
+def test_scope_summary_preserves_status_and_copies_limits():
+    """The summary preserves the specialized status and limitations, and modifying the summary does not affect the original report."""
+    scopes = summarize_scope_decisions(REPORT)
+    activation = scopes['activation_memory_mechanism']
+    assert activation['decision'] == 'accept_for_activation_memory_scope'
+    assert activation['evidence_status'] == 'blocked'
+    assert '未测得 OOM 边界' in activation['limitations'][1]
+    activation['limitations'].append('测试用本地修改')
+    assert '测试用本地修改' not in REPORT['decision_scopes']['activation_memory_mechanism']['limitations']
+
+def test_project_decision_uses_full_training_scope():
+    """The overall decision follows the complete training scope, and a specialized conclusion cannot override it."""
+    scopes = summarize_scope_decisions(REPORT)
+    result = build_project_decision(REPORT, scopes)
+    assert result['decision'] == 'tune'
+    assert result['scopes'] == scopes
+    contradictory = deepcopy(REPORT)
+    contradictory['decision'] = 'accept'
+    assert build_project_decision(contradictory, scopes)['decision'] == 'tune'
+    missing_scope = {key: value for key, value in scopes.items() if key != 'full_training_adoption'}
+    try:
+        build_project_decision(REPORT, missing_scope)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError('缺少完整训练范围时必须拒绝生成项目总决策')
+
+test_evidence_scope_config_gate()
+test_scope_summary_preserves_status_and_copies_limits()
+test_project_decision_uses_full_training_scope()
+print('证据范围配置、专项状态保留与项目总决策测试通过。')
 
 ```
 
@@ -169,14 +196,14 @@ test_evidence_scope_exercise()
 
 🛑 **STOP HERE** 🛑
 <br><br><br><br><br><br><br><br><br><br>
-> 请先尝试自己完成代码并跑通测试。<br>
-> 如果你正在 Colab 中运行，并且遇到困难没有思路，可以向下滚动查看参考答案。
+> Please first try to complete the code yourself and get the tests passing.<br>
+> If you are running in Colab and are stuck without ideas, you can scroll down to view the reference answer.
 <br><br><br><br><br><br><br><br><br><br>
 
 ---
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 
 ```python
@@ -194,6 +221,7 @@ EXPECTED_SCOPE_CONFIG = {
 }
 
 def validate_evidence_scopes(report, expected_config):
+    """Check whether the configuration of each evidence scope matches the expectation."""
     issues = []
     scopes = report.get('decision_scopes', {})
     for scope_name, expected in expected_config.items():
@@ -202,11 +230,14 @@ def validate_evidence_scopes(report, expected_config):
             issues.append(f'{scope_name}:missing')
             continue
         for key, expected_value in expected.items():
-            if actual.get(key) != expected_value:
+            # TODO 1: Check the evidence scope configuration
+            field_matches = actual.get(key) == expected_value
+            if not field_matches:
                 issues.append(f'{scope_name}:{key}_mismatch')
     return {'valid': not issues, 'issues': issues}
 
 def summarize_scope_decisions(report):
+    """Preserve the conclusion, evidence status, and limitations of each scope without promoting specialized conclusions."""
     summary = {}
     for scope_name, scope in report.get('decision_scopes', {}).items():
         summary[scope_name] = {
@@ -217,71 +248,64 @@ def summarize_scope_decisions(report):
     return summary
 
 def build_project_decision(report, scope_summary):
+    """Form the overall project decision from the complete training scope and attach the specialized conclusions."""
     full_training = scope_summary.get('full_training_adoption')
     if not isinstance(full_training, dict) or not full_training.get('decision'):
         raise ValueError('完整训练范围缺失，不能生成项目总决策')
-    return {'decision': full_training['decision'], 'scopes': scope_summary}
+    # TODO 2: Use the complete training scope as the overall project decision
+    project_decision = full_training['decision']
+    return {'decision': project_decision, 'scopes': scope_summary}
 
 ```
 
-### 解析
+### Analysis
 
-题目用缩小后的报告字段练习三项判断：配置是否仍属于声明的证据范围、专项结论是否保留原有状态和限制、项目总决策是否仍由完整训练范围控制。示例数据仅用于 CPU 逻辑测试，不是新增测量结果。
+First check the experimental configuration of each group of evidence, then preserve the specialized conclusions, and use the complete training conclusion to decide the project-level state.
 
-**1. 核对证据范围**
+**TODO 1:** Compare each expected configuration field item by item; a missing whole scope is recorded by the skeleton as `missing`, and an unequal field records the corresponding field. The tests cover a correct configuration, a missing scope, and a sequence-length mismatch.
 
-- 完整训练与激活显存专项采用不同优化器和序列长度，配置不匹配时不能沿用该范围的结论。
-- 测试覆盖合法报告和跨范围配置错配。
+**Provided scope summary:** The summary preserves the conclusion, evidence status, and limitations of each scope and copies the limitation lists. Even when a specialized scope has an in-scope conclusion, the `blocked` status and the untested boundary must be kept; the tests verify that the fields are preserved and that the input report is not modified.
 
-**2. 分别保留范围结论**
+**TODO 2:** The overall project decision is taken only from `full_training_adoption` and does not read a potentially conflicting legacy value at the top level of the report; generation stops when that scope is missing. The tests cover a top-level conflict and a missing scope.
 
-- 激活显存专项通过只说明已测范围内的结果；`blocked` 状态和未测 OOM 边界仍需保留。Profiler 归因只解释变化来源。
-- 测试确认专项结论不会覆盖完整训练结论，限制字段也不会丢失。
 
-**3. 形成项目总决策**
+### Step 5 (Project Experiment): Check the performance evidence and generate the handoff result
 
-- 本项目的总决策依据完整训练范围；专项结果作为范围内结论附带，不把 `accept_for_activation_memory_scope` 改写成全局 `accept`。
-- 测试确认示例总决策仍为 `tune`，且各证据状态原样输出。
+This experiment checks two sets of conclusions: whether the complete training configuration can adopt checkpoint, and whether checkpoint is effective when activation memory dominates. The two experiments differ in optimizer and sequence length, so they are judged separately.
 
-Profiler 的热点信息用于解释，完整训练数据用于采用判断，两类证据不可互换。
-
-### Step 5（项目实验）：核对性能证据并生成交接结果
-
-本实验核对两组结论：完整训练配置能否采用 checkpoint，以及 checkpoint 在激活显存占主导时是否有效。两组实验的优化器和序列长度不同，因此分别判断。
-
-| 实验范围 | 固定配置 | 可输出的结论 |
+| Experiment Scope | Fixed Configuration | Conclusions It Can Output |
 | --- | --- | --- |
-| 完整训练 | 0.5B、FP32、AdamW、`seq_len=768` | `accept / tune / reject` |
-| 激活显存 | 0.5B、FP32、无动量 SGD、长度阶梯 | `accept_for_activation_memory_scope / tune` |
+| Complete training | 0.5B, FP32, AdamW, `seq_len=768` | `accept / tune / reject` |
+| Activation memory | 0.5B, FP32, momentum-free SGD, length ladder | `accept_for_activation_memory_scope / tune` |
 
-#### 5.1 本次运行配置
+#### 5.1 Run configuration
 
-运行环境：`PERF-CUDA-MECHANISM`，单卡显存至少 8 GiB；环境创建与验证见[性能分析 Quickstart](../topic_discussion/performance_analysis/quickstart.md#perf-cuda-mechanism-quickstart)。
+Runtime environment: `PERF-CUDA-MECHANISM`, with at least 8 GiB of memory on a single card; for environment creation and verification, see the [performance analysis Quickstart](../topic_discussion/performance_analysis/quickstart.md#perf-cuda-mechanism-quickstart).
 
-只需填写 `RUN_LABEL` 和 `RUN_STAGE`。模型、工作负载、门槛、上游路径及证据哈希从 5.2 的固定清单读取。
+Only `RUN_LABEL` and `RUN_STAGE` need to be filled in. The model, workload, gates, upstream paths, and evidence hashes are read from the fixed manifest in 5.2.
 
-| `RUN_STAGE` | 操作 | 是否使用 GPU |
+| `RUN_STAGE` | Operation | Uses the GPU |
 | --- | --- | --- |
-| `prepare` | 核对输入和输出计划 | 否 |
-| `profile` | 采集 baseline/checkpoint 配对跟踪 | 是 |
-| `phase` | 各重复三次阶段显存测量 | 是 |
-| `close` | 复用清单中的证据并生成结论 | 否 |
+| `prepare` | Check the input and output plan | No |
+| `profile` | Collect the baseline/checkpoint paired traces | Yes |
+| `phase` | Measure phase memory three times per run | Yes |
+| `close` | Reuse the evidence in the manifest and generate the conclusion | No |
 
 
 ```python
-# ===== 学习者配置：本单元只声明本次运行意图 =====
-RUN_LABEL = 'replace_with_unique_label'  # 默认占位符；写入正式结果前改为本次唯一标签。
-RUN_STAGE = 'prepare'  # 默认 prepare 只读检查；profile=重采 trace；phase=重新测量；close=只读收口。
+# ===== Learner configuration: this cell only declares the intent of this run =====
+RUN_LABEL = 'replace_with_unique_label'  # Default placeholder; change it to the unique label of this run before writing formal results.
+RUN_STAGE = 'prepare'  # Default prepare performs read-only checks; profile=re-collect the trace; phase=re-measure; close=read-only closure.
 
 ```
 
-#### 5.2 固定实验配置与输入预检
+#### 5.2 Fixed experiment configuration and input preflight
 
-本单元核对项目路径、固定证据清单、上游文件哈希和结果目录。`profile`、`phase` 还会检查训练依赖；`prepare`、`close` 不要求加载模型。
+This cell checks the project path, the fixed evidence manifest, the upstream file hashes, and the results directory. `profile` and `phase` also check the training dependencies; `prepare` and `close` do not require loading a model.
 
 
 ```python
-"""加载固定证据清单并检查运行环境；不安装依赖、不加载模型、不创建输出目录。"""
+"""Load the fixed evidence manifest and check the runtime environment; do not install dependencies, load models, or create output directories."""
 from pathlib import Path
 import hashlib
 import importlib.util
@@ -407,20 +431,20 @@ else:
 
 ```
 
-#### 5.3 输入合同与证据路径
+#### 5.3 Input contract and evidence paths
 
-从固定清单读取 73、76 的训练结果、预算摘要以及跟踪和阶段显存文件，核对模型、精度、批大小、随机种子和硬件。优化器与序列长度的差异作为两组实验的身份信息保留。
+Read the training results of 73 and 76, the budget summary, and the trace and phase-memory files from the fixed manifest, and check the model, precision, batch size, random seed, and hardware. The differences in optimizer and sequence length are kept as the identity information of the two experiments.
 
-| 证据 | 用途 |
+| Evidence | Use |
 | --- | --- |
-| 73/76 | 完整训练基线、策略候选与预算筛选；固定历史清单中的旧预算结果继续用于复现 |
-| 配对跟踪 | 定位算子耗时与重算开销 |
-| 阶段显存 | 比较前向、反向和优化器阶段峰值 |
-| 76 长度阶梯 | 判断激活显存范围内的收益 |
+| 73/76 | Complete training baseline, strategy candidates, and budget screening; the legacy budget results in the fixed historical manifest continue to be used for reproduction |
+| Paired traces | Locate operator time and recomputation overhead |
+| Phase memory | Compare the peaks of the forward, backward, and optimizer phases |
+| 76 length ladder | Judge the gain within the activation-memory scope |
 
 
 ```python
-# 只读检查：自动继承固定 workload，并从已审核证据清单推导 trace/phase。
+# Read-only check: automatically inherit the fixed workload and derive trace/phase from the reviewed evidence manifest.
 import hashlib
 import json
 
@@ -494,7 +518,7 @@ def resolve_manifest_artifact(entry, name):
     return relative_path
 
 
-# 证据清单是唯一来源：路径与哈希一起推导，避免 TRACE/PHASE 标签漂移。
+# The evidence manifest is the only source: paths and hashes are derived together to avoid TRACE/PHASE label drift.
 manifest_profile = evidence_manifest.get('profile', {})
 manifest_profile_report = resolve_manifest_artifact(manifest_profile.get('report'), 'profiler 报告')
 manifest_phase_report = resolve_manifest_artifact(
@@ -568,13 +592,13 @@ print(PROFILE_IDENTITY)
 
 ```
 
-#### 5.4 采集专项证据
+#### 5.4 Collect the specialized evidence
 
-`profile` 采集配对跟踪，`phase` 采集阶段显存；`prepare` 和 `close` 跳过 GPU。完整训练的采用门槛仍使用无分析器的重复测量，跟踪和阶段数据只用于解释瓶颈。
+`profile` collects the paired traces, and `phase` collects the phase memory; `prepare` and `close` skip the GPU. The adoption gates of complete training still use the unprofiled repeated measurements, and the trace and phase data are used only to explain the bottleneck.
 
 
 ```python
-# 按配置采集原始 trace 和 JSON；本 cell 不修改判定规则。
+# Collect raw traces and JSON according to the configuration; this cell does not modify the decision rules.
 import gc
 import json
 import time
@@ -586,7 +610,7 @@ if RUN_REAL_PROFILE:
     from transformers import AutoConfig, AutoModelForCausalLM
 
     from tools.model_runtime import resolve_model
-    # Jupyter 可能缓存旧版 helper；显式 reload，避免修改工具文件后必须重启内核。
+    # Jupyter may cache an old helper; reload explicitly so the kernel does not have to be restarted after tool files change.
     import importlib
     import tools.profiling_runtime as profiling_runtime
     profiling_runtime = importlib.reload(profiling_runtime)
@@ -660,7 +684,7 @@ if RUN_REAL_PROFILE:
             raise RuntimeError(f'{strategy} 未生成 .pt.trace.json；请检查 profiler schedule 和输出目录：{trace_dir}')
         peak_allocated_mb = measured['peak_memory_mb']
         peak_reserved_mb = measured['peak_reserved_mb']
-        # 向后兼容旧 helper 返回值；新 helper 会直接提供 allocator_slack_mb。
+        # Backward compatibility with old helper return values; the new helper provides allocator_slack_mb directly.
         allocator_slack_mb = measured.get(
             'allocator_slack_mb', round(peak_reserved_mb - peak_allocated_mb, 2)
         )
@@ -839,9 +863,9 @@ if RUN_PHASE_MEMORY:
 
 ```
 
-#### 5.5 核对证据
+#### 5.5 Check the evidence
 
-本单元读取并核对两组实验。`prepare` 展示证据计划；`profile`、`phase` 检查本次新增文件；`close` 使用固定清单中的完整证据。完整训练和激活显存分别计算，不互相替代。
+This cell reads and checks the two experiments. `prepare` shows the evidence plan; `profile` and `phase` check the files added in this run; `close` uses the complete evidence in the fixed manifest. Complete training and activation memory are computed separately and do not substitute for each other.
 
 
 ```python
@@ -909,7 +933,7 @@ def relative_artifact(path):
     return {'path': str(path.relative_to(PROJECT_ROOT)), 'sha256': sha256_file(path)}
 
 def inspect_profile_trace(trace_dir, expected_strategies=None):
-    """只确认 trace 是否存在，不把文件存在误写成瓶颈结论。"""
+    """Only confirm whether the trace exists; do not mistake file existence for a bottleneck conclusion."""
     trace_dir = Path(trace_dir)
     expected_strategies = list(expected_strategies or [])
     trace_files = sorted(path for path in trace_dir.rglob('*.pt.trace.json')) if trace_dir.is_dir() else []
@@ -946,7 +970,7 @@ def load_pressure_validation(base_config):
     return {'status': 'collected', 'artifact': relative_artifact(PRESSURE_VALIDATION_PATH), 'config': config}
 
 def assess_activation_memory_scope(report, full_training_config):
-    """独立重算激活隔离通道，绝不把 SGD 结论提升为 AdamW 采用结论。"""
+    """Independently recompute the activation-isolation channel and never promote an SGD conclusion to an AdamW adoption conclusion."""
     config = report.get('config', {})
     if report.get('schema_version') != 'training-performance-project/v1':
         raise ValueError('激活机制结果 schema 不匹配')
@@ -1163,7 +1187,7 @@ evidence_review = {
 }
 print(json.dumps(evidence_review, ensure_ascii=False, indent=2))
 
-# 运行本单元，自动整理真实 profiler 数据和结论；不把 profiler 时间用于采用门控。
+# Run this cell to automatically organize the real profiler data and conclusions; profiler time is not used for adoption gating.
 import json
 from pathlib import Path
 
@@ -1228,29 +1252,28 @@ if close_report_path.is_file():
 
 ```
 
-#### 5.6 形成决策与交接结果
+#### 5.6 Form the decision and the handoff result
 
-`close` 在 5.5 核对通过后生成专项报告和交接文件。相同标签和相同证据可重复运行；同一路径已有不同内容时停止。
-登记回执核对标签、决策、报告与交接文件，并逐项检查来源文件存在且 SHA256 匹配。
+After 5.5 has passed its check, `close` generates the specialized report and the handoff file; identical evidence can be reused, and execution stops when the evidence conflicts.
 
-| 输出字段 | 适用范围 |
+| Output Field | Applicable Scope |
 | --- | --- |
-| `decision`、`full_training_adoption` | AdamW、`seq_len=768` 的完整训练配置 |
-| `activation_memory_mechanism` | 无动量 SGD 的长度阶梯 |
+| `decision`, `full_training_adoption` | The complete training configuration with AdamW and `seq_len=768` |
+| `activation_memory_mechanism` | The length ladder with momentum-free SGD |
 
-**当前登记结果**
+**Current registration result**
 
-| 字段 | 登记内容 |
+| Field | Registered Content |
 | --- | --- |
-| 项目与标签 | 74 节 profiling 收口；`rtx5070ti_profiling_dual_scope_v7` |
-| 运行条件 | RTX 5070 Ti Laptop GPU；完整训练范围与 Activation 专项范围分开判断 |
-| 原始证据 | [Profiler 摘要](../../benchmarks/results/74_real_gpu_profile_rtx5070ti_profiling_closure_v4.json)、[Activation 专项](../../benchmarks/results/74_phase_memory_rtx5070ti_profiling_closure_v5.json) |
-| 正式证据 | [收口报告](../../benchmarks/results/74_profiling_optimization_rtx5070ti_profiling_dual_scope_v7.json) |
-| 清单与交接 | [性能交接](../../benchmarks/results/74_profile/performance_handoff_rtx5070ti_profiling_dual_scope_v7.json) |
-| 结论 | 顶层 `tune`；`seq_len=1280` 的 activation 对照通过，但更长长度因安全准入未执行、未测出 OOM 边界；不可提升为完整训练采用结论 |
+| Project and label | Section 74 profiling closure; `rtx5070ti_profiling_dual_scope_v7` |
+| Run conditions | RTX 5070 Ti Laptop GPU; the complete training scope and the Activation specialization scope are judged separately |
+| Raw evidence | [Profiler summary](../../benchmarks/results/74_real_gpu_profile_rtx5070ti_profiling_closure_v4.json), [Activation specialization](../../benchmarks/results/74_phase_memory_rtx5070ti_profiling_closure_v5.json) |
+| Formal evidence | [Closure report](../../benchmarks/results/74_profiling_optimization_rtx5070ti_profiling_dual_scope_v7.json) |
+| Manifest and handoff | [Performance handoff](../../benchmarks/results/74_profile/performance_handoff_rtx5070ti_profiling_dual_scope_v7.json) |
+| Conclusion | Top-level `tune`; the activation comparison at `seq_len=1280` passes, but longer lengths were not executed because of safety admission, and no OOM boundary was measured; cannot be promoted to a complete training adoption conclusion |
 
 ```python
-# 只根据 5.5 已读取并校验的证据形成决策；本单元不加载模型。
+# Form the decision only from the evidence already read and checked in 5.5; this cell does not load a model.
 if RUN_STAGE == 'close':
     if not evidence_review['ready_for_decision']:
         raise RuntimeError('证据尚未通过 5.5 核对，不能生成决策与交接资产。')
@@ -1269,7 +1292,7 @@ if RUN_STAGE == 'close':
         save_json_record_once(OUTPUT_PATH, project_report)
         report_status = 'written'
 
-    # 热重载避免 Notebook 内核继续持有升级前、不支持 decision_scopes 的旧函数。
+    # Hot reload prevents the notebook kernel from keeping the old function from before the upgrade, which does not support decision_scopes.
     performance_handoff_runtime_module = importlib.reload(performance_handoff_runtime_module)
     make_performance_handoff = performance_handoff_runtime_module.build_performance_handoff
     performance_handoff = make_performance_handoff(
@@ -1330,9 +1353,9 @@ else:
 ```
 
 ---
-## 相关阅读
+## Related Reading
 
-- [PyTorch Profiler 官方文档](https://pytorch.org/docs/stable/profiler.html)
-- [Perfetto 官方文档](https://perfetto.dev/docs/)
-- [Nsight Systems 官方文档](https://docs.nvidia.com/nsight-systems/)
-- [13. Profiling and Bottleneck Analysis | 性能分析与瓶颈定位](../01_Hardware_Math_and_Systems/13_Profiling_and_Bottleneck_Analysis.md)
+- [PyTorch Profiler documentation](https://pytorch.org/docs/stable/profiler.html)
+- [Perfetto documentation](https://perfetto.dev/docs/)
+- [Nsight Systems documentation](https://docs.nvidia.com/nsight-systems/)
+- [13. Profiling and Bottleneck Analysis](../01_Hardware_Math_and_Systems/13_Profiling_and_Bottleneck_Analysis.md)

@@ -1,6 +1,6 @@
 # 84. DPO Preference Project | DPO 偏好优化项目
 
-**难度：** Hard | **环境：** CPU + 单卡 GPU | **标签：** `离线偏好`, `DPO`, `独立评测` | **目标人群：** 项目决策练习者
+**Difficulty:** Hard | **Environment:** CPU + single GPU | **Tags:** `offline preference`, `DPO`, `independent evaluation` | **Audience:** project decision-making practitioners
 
 > 🚀 **云端运行环境**
 >
@@ -12,69 +12,69 @@
 
 ---
 
-## 本节导读
+## Section Guide
 
-本节从 62 节交付的 SFT 基线出发，在固定偏好数据、冻结参考模型、固定 `beta` 和更新预算下训练一个 DPO 候选。项目结论同时检查训练—评测隔离、独立偏好准确率、边际改善、资源上限和适配器产物。
+This section starts from the SFT baseline delivered in section 62 and trains a DPO candidate under fixed preference data, a frozen reference model, a fixed `beta`, and a fixed update budget. The project conclusion checks training–evaluation isolation, independent preference accuracy, marginal improvement, resource limits, and the adapter artifact at the same time.
 
-**关键词：** `DPO`、`偏好对`、`参考模型`、`独立评测`、`适配器`
-
----
-## 前置阅读
-
-- [Part 02 · 17 DPO 损失与固定 Reference](./17_DPO_Loss_Tutorial.md)
-- [Part 02 · 50 偏好数据与评测](./50_Preference_Data_and_Evaluation.md)
-- [Part 02 · 62 SFT 训练交付项目](./62_Instruction_Fine_Tuning_Project.md)
+**Keywords:** `DPO`, `preference pair`, `reference model`, `independent evaluation`, `adapter`
 
 ---
-## Step 1：从 SFT 基线完成一次可复核的 DPO 交付
+## Prerequisite Reading
 
-项目从一个已交付的 SFT 基线和两组相互隔离的偏好数据开始。训练分支复制该基线得到可更新策略，同时冻结一份参考模型；评测分支保留未参与更新的问题。训练完成后，项目不直接采用最低损失的检查点，而是用同一组独立评测对比较更新前后的偏好表现，再把适配器、模型血缘和评测结果一起交付。
+- [Part 02 · 17 DPO Loss and Fixed Reference](./17_DPO_Loss_Tutorial.md)
+- [Part 02 · 50 Preference Data and Evaluation](./50_Preference_Data_and_Evaluation.md)
+- [Part 02 · 62 SFT Training Delivery Project](./62_Instruction_Fine_Tuning_Project.md)
 
-| 阶段 | 输入 | 关键动作 | 输出或失败处理 |
+---
+## Step 1: Complete an auditable DPO delivery from the SFT baseline
+
+The project starts from a delivered SFT baseline and two mutually isolated sets of preference data. The training branch copies the baseline to obtain an updatable policy and also freezes a reference model; the evaluation branch keeps questions that did not participate in the update. After training, the project does not directly adopt the checkpoint with the lowest loss; instead, it compares the preference performance before and after the update on the same independent evaluation pairs, and then delivers the adapter, model lineage, and evaluation results together.
+
+| Stage | Input | Key action | Output or failure handling |
 |:---|:---|:---|:---|
-| 输入准入 | SFT 交付清单、训练偏好对、独立评测对 | 核对基线身份、偏好对有效性和数据隔离 | 通过后固定数据身份；失败则 `reject` |
-| 候选训练 | 同源策略、冻结参考模型、固定训练预算 | 执行 DPO 更新并记录参考模型身份 | 输出候选与训练记录；执行失败则 `reject` |
-| 独立复测 | 更新前策略、候选和固定评测对 | 配对比较偏好准确率、边际和截断 | 输出质量变化；未达门槛则 `tune` |
-| 产物交付 | 候选、资源记录和评测结果 | 核对适配器路径、哈希与资源上限 | 输出 DPO 候选清单；产物缺失则 `reject` |
+| Input admission | SFT delivery manifest, training preference pairs, independent evaluation pairs | Verify the baseline identity, preference pair validity, and data isolation | Fix the data identity after passing; on failure, `reject` |
+| Candidate training | Same-source policy, frozen reference model, fixed training budget | Execute the DPO update and record the reference model identity | Output the candidate and training record; on execution failure, `reject` |
+| Independent re-evaluation | Pre-update policy, candidate, and fixed evaluation pairs | Compare preference accuracy, margin, and truncation in pairs | Output the quality change; below threshold, `tune` |
+| Artifact delivery | Candidate, resource record, and evaluation results | Verify the adapter path, hash, and resource limits | Output the DPO candidate manifest; on a missing artifact, `reject` |
 
-![离线偏好优化的对象与数据流](../public/02_PyTorch_Algorithms/84_dpo_project_flow.svg)
+![Objects and data flow of offline preference optimization](../public/02_PyTorch_Algorithms/84_dpo_project_flow.svg)
 
-## Step 2：固定评测工作负载，比较更新前后的独立表现
+## Step 2: Fix the evaluation workload and compare independent performance before and after the update
 
-更新前策略与更新后候选必须使用同一模型起点、分词器、评测对、最大长度和评分方法。训练阶段只允许策略参数发生变化；参考模型、数据版本、偏好约束强度、更新步数和随机种子都写入运行记录。这样，偏好准确率和边际变化才能归因于本轮候选，而不是评测工作负载发生变化。
+The pre-update policy and the post-update candidate must use the same model starting point, tokenizer, evaluation pairs, maximum length, and scoring method. During training, only the policy parameters are allowed to change; the reference model, data version, preference constraint strength, update steps, and random seed are all written into the run record. Only in this way can the preference accuracy and margin change be attributed to this round's candidate rather than to a change in the evaluation workload.
 
-| 比较项 | 固定条件或变化量 | 项目判断 |
+| Comparison item | Fixed condition or change | Project judgment |
 |:---|:---|:---|
-| 评测工作负载 | 相同问题、偏好回答、分词器与序列上限 | 不一致时停止比较 |
-| 偏好准确率变化 | 候选减去更新前基线 | 判断更多评测对是否转向优选回答 |
-| 平均边际变化 | 候选减去更新前基线 | 判断回答 Token 平均对数概率边际是否提高；不与序列求和口径直接比较 |
-| 最差边际变化 | 候选减去更新前基线 | 限制均值改善时仍可能发生的尾部退化；真实实验容忍最差边际下降不超过 0.05 |
-| 问题与回答截断率 | 两次评测采用同一长度限制 | 截断超限时不使用质量变化作交付依据 |
-| 训练资源 | 更新耗时与峰值显存 | 质量通过但预算越界时进入调优 |
+| Evaluation workload | Same questions, preference responses, tokenizer, and sequence limit | Stop the comparison when inconsistent |
+| Preference accuracy change | Candidate minus pre-update baseline | Judge whether more evaluation pairs shift to the preferred response |
+| Mean margin change | Candidate minus pre-update baseline | Judge whether the mean log-probability margin of response tokens improves; do not compare directly with a sequence-sum basis |
+| Worst margin change | Candidate minus pre-update baseline | Bound the tail degradation that can still occur while the mean improves; the real experiment tolerates a worst-margin drop of no more than 0.05 |
+| Question and response truncation rate | Both evaluations use the same length limit | When truncation exceeds the limit, do not use the quality change as a delivery basis |
+| Training resources | Update time and peak GPU memory | When quality passes but the budget is exceeded, enter tuning |
 
-## Step 3：按证据优先级形成候选状态
+## Step 3: Form the candidate status by evidence priority
 
-交付判断不是把指标加权成一个总分，而是按依赖顺序检查。数据泄漏、执行失败或适配器缺失会使候选不可复现，应直接拒绝；独立质量、截断或资源门槛未达到时，已有训练证据仍可用于调参，因此进入 `tune`；只有数据、更新、独立质量、资源和产物全部成立时，候选才进入 86 的生命周期交接，最终采用判断留给 Part 05。
+The delivery judgment is not a weighted total score of metrics but a check in dependency order. Data leakage, execution failure, or a missing adapter makes the candidate unreproducible and should be rejected directly; when the independent quality, truncation, or resource thresholds are not met, the existing training evidence can still be used for tuning, so it enters `tune`; only when data, update, independent quality, resources, and artifact all hold does the candidate enter the lifecycle handoff of 86, and the final adoption judgment is left to Part 05.
 
-| 证据层 | 必须确认的事实 | 失败后的状态 |
+| Evidence layer | Fact that must be confirmed | Status after failure |
 |:---|:---|:---|
-| 数据 | 偏好对有效，问题与样本均无跨集合泄漏 | `reject` |
-| 执行与产物 | 更新成功，适配器和身份哈希完整 | `reject` |
-| 独立质量 | 准确率、平均边际和最差边际通过 | `tune` |
-| 序列与资源 | 截断率、峰值显存和更新时间通过 | `tune` |
-| 全部证据 | 上述检查同时成立 | `accept` |
+| Data | Preference pairs are valid, with no cross-set leakage of questions or samples | `reject` |
+| Execution and artifact | The update succeeded and the adapter and identity hash are complete | `reject` |
+| Independent quality | Accuracy, mean margin, and worst margin pass | `tune` |
+| Sequence and resources | Truncation rate, peak GPU memory, and update time pass | `tune` |
+| All evidence | The above checks all hold at the same time | `accept` |
 
-![DPO 候选交付证据链](../public/02_PyTorch_Algorithms/84_dpo_delivery_gate.svg)
+![DPO candidate delivery evidence chain](../public/02_PyTorch_Algorithms/84_dpo_delivery_gate.svg)
 
-## Step 4：实现数据隔离、候选门槛和交付决策
+## Step 4: Implement data isolation, candidate gates, and the delivery decision
 
-题目骨架已提供字段读取、具名原子检查和失败原因装配；你将补全准入合取、候选资格或有效更新统计，以及拒绝、调优、交付的状态选择。测试使用 CPU 人工证据检验边界，不产生真实质量结论。
+The exercise skeleton already provides field reading, named atomic checks, and failure-reason assembly; you will complete the admission conjunction, candidate eligibility or valid update statistics, and the status selection for reject, tune, and deliver. The tests use manual CPU evidence to check the boundaries and do not produce real quality conclusions.
 
-| 任务与目的 | 已知条件 | 完成标准 | 测试验证 |
+| Task and purpose | Known conditions | Completion criterion | Test verification |
 |:---|:---|:---|:---|
-| TODO 1：检查样本与任务输入隔离 | 训练/评测的偏好对和任务输入身份 | 两个层次都无交集，偏好对本身有效 | 同偏好对泄漏、同问题换回答泄漏与无效对 |
-| TODO 2：由更新前后评测形成候选门槛 | 更新前后胜率、平均/最差边际、截断和资源记录 | 给定增益与具名检查后，联合全部门槛形成资格；不能以质量收益抵消资源越界 | 均值改善但尾部退化、截断过高与显存越界 |
-| TODO 3：区分拒绝、调优与交付 | 数据、候选和产物检查 | 数据或产物失败时拒绝，候选未达标时调优 | 缺产物、数据泄漏与候选质量不足 |
+| TODO 1: Check sample and task input isolation | Preference pairs and task input identities for training/evaluation | Neither layer has overlap, and the preference pairs themselves are valid | Leakage of the same preference pair, leakage from the same question with a changed response, and invalid pairs |
+| TODO 2: Form the candidate gate from the pre- and post-update evaluations | Pre- and post-update win rate, mean/worst margin, truncation, and resource records | After the given gain and named checks, form eligibility by combining all gates; quality gains cannot offset a resource overrun | Mean improvement but tail degradation, excessive truncation, and GPU memory overrun |
+| TODO 3: Distinguish reject, tune, and deliver | Data, candidate, and artifact checks | Reject when data or artifact fails, tune when the candidate is below standard | Missing artifact, data leakage, and insufficient candidate quality |
 
 ```python
 from typing import Any, Dict, List
@@ -82,9 +82,9 @@ from typing import Any, Dict, List
 
 
 ```python
-# TODO 1：检查训练—评测隔离与偏好数据准入
+# TODO 1: Check training–evaluation isolation and preference data admission
 def check_preference_partition(train_pair_ids: List[str], evaluation_pair_ids: List[str], train_prompt_ids: List[str], evaluation_prompt_ids: List[str], audit: Dict[str, Any], minimum_valid_ratio: float) -> Dict[str, Any]:
-    """检查偏好对、任务输入和样本内容能否支持独立评测。"""
+    """Check whether the preference pairs, task inputs, and sample content support independent evaluation."""
     pair_overlap = sorted(set(train_pair_ids) & set(evaluation_pair_ids))
     prompt_overlap = sorted(set(train_prompt_ids) & set(evaluation_prompt_ids))
     checks = {
@@ -93,14 +93,14 @@ def check_preference_partition(train_pair_ids: List[str], evaluation_pair_ids: L
         "valid_ratio": audit["valid_ratio"] >= minimum_valid_ratio,
         "distinct_responses": audit["identical_response_count"] == 0,
     }
-    # admitted = ???  # 偏好对隔离、任务隔离、有效率与回答差异必须同时通过
+    # admitted = ???  # Preference pair isolation, task isolation, valid ratio, and response distinctness must all pass at the same time
     raise NotImplementedError("TODO 1：请完成当前机制判据或公式")
     return {"admitted": admitted, "pair_overlap": pair_overlap, "prompt_overlap": prompt_overlap, "failed_checks": [name for name, passed in checks.items() if not passed]}
 
 
-# TODO 2：检查 DPO 候选的质量与资源门槛
+# TODO 2: Check the quality and resource gates of the DPO candidate
 def evaluate_dpo_candidate(evidence: Dict[str, Any], gates: Dict[str, float]) -> Dict[str, Any]:
-    """检查独立质量、截断和资源证据。"""
+    """Check the independent quality, truncation, and resource evidence."""
     baseline_margins = evidence["baseline_margins"]
     candidate_margins = evidence["candidate_margins"]
     if not baseline_margins or len(baseline_margins) != len(candidate_margins):
@@ -126,20 +126,20 @@ def evaluate_dpo_candidate(evidence: Dict[str, Any], gates: Dict[str, float]) ->
         "truncation": evidence["evaluation"]["truncation_ratio"] <= gates["maximum_truncation_ratio"],
         "memory": evidence["resources"]["peak_allocated_bytes"] <= gates["maximum_peak_allocated_bytes"],
     }
-    # eligible = ???  # 执行、独立质量、截断与显存门槛必须同时通过
+    # eligible = ???  # Execution, independent quality, truncation, and GPU memory gates must all pass at the same time
     raise NotImplementedError("TODO 2：请完成当前机制判据或公式")
     return {"eligible": eligible, "execution_ok": checks["execution"], "comparison": comparison, "failed_checks": [name for name, passed in checks.items() if not passed]}
 
 
-# TODO 3：形成 DPO 项目交付决策
+# TODO 3: Form the DPO project delivery decision
 def decide_dpo_delivery(partition: Dict[str, Any], candidate: Dict[str, Any], artifact: Dict[str, Any]) -> Dict[str, Any]:
-    """区分不可交付、需要调优和可以交付三种状态。"""
+    """Distinguish the three statuses of not deliverable, needs tuning, and deliverable."""
     checks = {
         "partition": partition["admitted"],
         "candidate": candidate["eligible"],
         "artifact": bool(artifact.get("path")) and bool(artifact.get("sha256")),
     }
-    # decision = ???  # 数据/轨迹、执行或产物失败时拒绝；其余不足调优，全部通过交付
+    # decision = ???  # Reject when data/trajectory, execution, or artifact fails; the rest that fall short are tuned, and all passing is delivered
     raise NotImplementedError("TODO 3：请完成当前机制判据或公式")
     return {"decision": decision, "failed_checks": [name for name, passed in checks.items() if not passed]}
 ```
@@ -147,7 +147,7 @@ def decide_dpo_delivery(partition: Dict[str, Any], candidate: Dict[str, Any], ar
 
 ```python
 def test_preference_partition_contract():
-    """验证偏好对和任务输入两个层次的训练—评测隔离。"""
+    """Verify training–evaluation isolation at the two levels of preference pairs and task inputs."""
     audit = {"valid_ratio": 1.0, "identical_response_count": 0}
     partition = check_preference_partition(["a", "b"], ["c"], ["p1", "p2"], ["p3"], audit, 0.95)
     assert partition["admitted"]
@@ -157,7 +157,7 @@ def test_preference_partition_contract():
 
 
 def _dpo_candidate_fixture():
-    """构造满足独立质量、截断和资源门槛的候选证据。"""
+    """Construct candidate evidence that satisfies the independent quality, truncation, and resource gates."""
     gates = {
         "minimum_accuracy_gain": 0.05,
         "minimum_margin_gain": 0.02,
@@ -176,7 +176,7 @@ def _dpo_candidate_fixture():
 
 
 def test_dpo_candidate_gates():
-    """验证尾部边际退化不能被平均收益抵消。"""
+    """Verify that tail margin degradation cannot be offset by the mean gain."""
     evidence, gates = _dpo_candidate_fixture()
     candidate = evaluate_dpo_candidate(evidence, gates)
     assert candidate["eligible"]
@@ -194,7 +194,7 @@ def test_dpo_candidate_gates():
 
 
 def test_dpo_delivery_decision():
-    """验证数据、候选和产物对三态交付决策的不同影响。"""
+    """Verify the different effects of data, candidate, and artifact on the three-state delivery decision."""
     audit = {"valid_ratio": 1.0, "identical_response_count": 0}
     partition = check_preference_partition(["a"], ["b"], ["p1"], ["p2"], audit, 0.95)
     evidence, gates = _dpo_candidate_fixture()
@@ -205,7 +205,7 @@ def test_dpo_delivery_decision():
 
 
 def test_dpo_execution_failure_rejected():
-    """执行失败不能被归为只需调参的候选。"""
+    """An execution failure cannot be classified as a candidate that only needs parameter tuning."""
     evidence, gates = _dpo_candidate_fixture()
     candidate = evaluate_dpo_candidate({**evidence, "status": "failed"}, gates)
     assert decide_dpo_delivery({"admitted": True}, candidate, {"path": "adapter", "sha256": "abc"})["decision"] == "reject"
@@ -220,14 +220,14 @@ test_dpo_execution_failure_rejected()
 ```
 
 🛑 **STOP HERE** 🛑
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 ```python
-# TODO 1：检查训练—评测隔离与偏好数据准入
+# TODO 1: Check training–evaluation isolation and preference data admission
 def check_preference_partition(train_pair_ids: List[str], evaluation_pair_ids: List[str], train_prompt_ids: List[str], evaluation_prompt_ids: List[str], audit: Dict[str, Any], minimum_valid_ratio: float) -> Dict[str, Any]:
-    """检查偏好对、任务输入和样本内容能否支持独立评测。"""
+    """Check whether the preference pairs, task inputs, and sample content support independent evaluation."""
     pair_overlap = sorted(set(train_pair_ids) & set(evaluation_pair_ids))
     prompt_overlap = sorted(set(train_prompt_ids) & set(evaluation_prompt_ids))
     checks = {
@@ -240,9 +240,9 @@ def check_preference_partition(train_pair_ids: List[str], evaluation_pair_ids: L
     return {"admitted": admitted, "pair_overlap": pair_overlap, "prompt_overlap": prompt_overlap, "failed_checks": [name for name, passed in checks.items() if not passed]}
 
 
-# TODO 2：检查 DPO 候选的质量与资源门槛
+# TODO 2: Check the quality and resource gates of the DPO candidate
 def evaluate_dpo_candidate(evidence: Dict[str, Any], gates: Dict[str, float]) -> Dict[str, Any]:
-    """检查独立质量、截断和资源证据。"""
+    """Check the independent quality, truncation, and resource evidence."""
     baseline_margins = evidence["baseline_margins"]
     candidate_margins = evidence["candidate_margins"]
     if not baseline_margins or len(baseline_margins) != len(candidate_margins):
@@ -272,9 +272,9 @@ def evaluate_dpo_candidate(evidence: Dict[str, Any], gates: Dict[str, float]) ->
     return {"eligible": eligible, "execution_ok": checks["execution"], "comparison": comparison, "failed_checks": [name for name, passed in checks.items() if not passed]}
 
 
-# TODO 3：形成 DPO 项目交付决策
+# TODO 3: Form the DPO project delivery decision
 def decide_dpo_delivery(partition: Dict[str, Any], candidate: Dict[str, Any], artifact: Dict[str, Any]) -> Dict[str, Any]:
-    """区分不可交付、需要调优和可以交付三种状态。"""
+    """Distinguish the three statuses of not deliverable, needs tuning, and deliverable."""
     checks = {
         "partition": partition["admitted"],
         "candidate": candidate["eligible"],
@@ -289,37 +289,37 @@ def decide_dpo_delivery(partition: Dict[str, Any], candidate: Dict[str, Any], ar
     return {"decision": decision, "failed_checks": [name for name, passed in checks.items() if not passed]}
 ```
 
-### 解析
+### Analysis
 
-#### TODO 1：检查偏好数据隔离
+#### TODO 1: Check preference data isolation
 
-- **判断依据**：同一偏好对或同一任务输入跨集合出现都会污染独立评测；相同回答则使偏好关系失效。
-- **实现动作**：由偏好对重合、任务输入重合、有效率和回答差异读取骨架已提供的具名检查，再汇总准入结论。
-- **测试证据**：测试分别覆盖偏好对重合与同问题更换回答后的隐性泄漏。
+- **Rationale**: A preference pair or a task input appearing across sets contaminates the independent evaluation; identical responses make the preference relation invalid.
+- **Implementation**: Read the named checks already provided by the skeleton from preference pair overlap, task input overlap, valid ratio, and response distinctness, then aggregate the admission conclusion.
+- **Test evidence**: The tests separately cover preference pair overlap and the hidden leakage after the same question is given a different response.
 
-#### TODO 2：检查候选门槛
+#### TODO 2: Check candidate gates
 
-- **判断依据**：平均边际改善不能掩盖最差边际退化，质量收益也不能抵消显存越界。
-- **实现动作**：骨架从逐样本边际汇总准确率、平均与最差边际，并计算变化量及具名检查；TODO 将执行、质量、截断和显存检查按合取关系形成候选资格。
-- **测试证据**：测试覆盖样本无法配对、均值改善但尾部退化，以及截断超限三种失败。
+- **Rationale**: A mean margin improvement cannot mask worst-margin degradation, and a quality gain cannot offset a GPU memory overrun.
+- **Implementation**: The skeleton summarizes accuracy, mean, and worst margin from the per-sample margins and computes the changes and named checks; the TODO forms candidate eligibility from execution, quality, truncation, and GPU memory checks by conjunction.
+- **Test evidence**: The tests cover three failures: samples that cannot be paired, mean improvement with tail degradation, and truncation over the limit.
 
-#### TODO 3：形成交付决策
+#### TODO 3: Form the delivery decision
 
-- **判断依据**：数据、训练证据和可追溯适配器是三个独立硬门槛。
-- **实现动作**：数据、执行或产物失败时 `reject`，候选门槛未通过时 `tune`，三类证据完整时 `accept`。
-- **测试证据**：测试覆盖缺少产物与候选仍需调优两类路径。
-## Step 5：真实 DPO 候选训练与交付
+- **Rationale**: Data, training evidence, and a traceable adapter are three independent hard gates.
+- **Implementation**: `reject` when data, execution, or the artifact fails, `tune` when the candidate gate does not pass, and `accept` when the three kinds of evidence are complete.
+- **Test evidence**: The tests cover the two paths of a missing artifact and a candidate that still needs tuning.
+## Step 5: Real DPO candidate training and delivery
 
-CPU 题目区验证偏好对隔离、序列覆盖和三级决策；真实实验从固定 SFT 基线出发，执行有限 DPO 更新并保存独立偏好评测、资源与适配器证据。
+The CPU exercise area verifies preference pair isolation, sequence coverage, and the three-level decision; the real experiment starts from a fixed SFT baseline, executes a limited number of DPO updates, and saves independent preference evaluation, resource, and adapter evidence.
 
-| 对照层 | 输入 | 主要证据 | 输出与证据边界 |
+| Comparison layer | Input | Main evidence | Output and evidence boundary |
 |:---|:---|:---|:---|
-| CPU 偏好门禁 | 人工构造的偏好对和指标 | 偏好对与任务输入隔离、截断、三级决策 | 只确认门禁逻辑，不证明真实 DPO 更新 |
-| 真实 DPO 候选 | 固定 SFT 适配器、偏好数据快照和训练预算 | 独立偏好边际、序列覆盖、资源与适配器 | 输出候选清单；安全和通用能力仍需独立评测 |
+| CPU preference gate | Manually constructed preference pairs and metrics | Preference pair and task input isolation, truncation, three-level decision | Confirms only the gate logic, not a real DPO update |
+| Real DPO candidate | Fixed SFT adapter, preference data snapshot, and training budget | Independent preference margin, sequence coverage, resources, and adapter | Outputs the candidate manifest; safety and general capabilities still need independent evaluation |
 
-### 5.1 环境、输入资产与固定条件
+### 5.1 Environment, input assets, and fixed conditions
 
-按[后训练优化 Quickstart](../topic_discussion/post_training_optimization/quickstart.md#pt-rl-cuda-quickstart)准备 `PT-RL-CUDA` 环境。12 GB 单卡使用 Qwen2.5-0.5B 的 SFT 适配器、策略模型与参考模型；v5 将统一序列上限设为 1024，训练对、评测对、更新步数与门槛保持不变。v4 在 768 上限下的峰值分配显存约 5.48 GiB、峰值保留显存约 6.62 GiB，因此本轮重新记录序列覆盖与实际峰值。
+Prepare the `PT-RL-CUDA` environment according to the [post-training optimization Quickstart](../topic_discussion/post_training_optimization/quickstart.md#pt-rl-cuda-quickstart). The 12 GB single GPU uses the SFT adapter, policy model, and reference model of Qwen2.5-0.5B; v5 sets the unified sequence limit to 1024, and the training pairs, evaluation pairs, update steps, and thresholds remain unchanged. v4 at the 768 limit had a peak allocated GPU memory of about 5.48 GiB and a peak reserved GPU memory of about 6.62 GiB, so this round re-records sequence coverage and the actual peak.
 
 ```python
 from pathlib import Path
@@ -327,8 +327,8 @@ import json
 
 from tools.project_runtime import resolve_project_root
 
-RUN_MODE = "dry_run"  # 默认只检查配置；改为 real_gpu 执行新的真实 DPO 更新。
-RUN_LABEL = "replace_with_unique_label"  # 新运行使用唯一标签；历史 v5 结果在 5.6 登记。
+RUN_MODE = "dry_run"  # Only checks the configuration by default; change to real_gpu to execute a new real DPO update.
+RUN_LABEL = "replace_with_unique_label"  # Use a unique label for a new run; the historical v5 results are registered in 5.6.
 if RUN_MODE not in {"dry_run", "real_gpu"}:
     raise ValueError("运行模式必须为dry_run或real_gpu")
 if RUN_MODE == "real_gpu" and RUN_LABEL == "replace_with_unique_label":
@@ -343,15 +343,15 @@ PREFERENCE_DATASET_ID = "trl-lib/ultrafeedback_binarized"
 PREFERENCE_DATASET_REVISION = "main"
 TRAIN_PAIRS = 24
 EVALUATION_PAIRS = 16
-TRAIN_POOL_SIZE = 256  # 从固定训练池按 seed 选择，不依赖数据集当前顺序的前 N 条。
-EVALUATION_POOL_SIZE = 128  # 评测池来自独立 split。
-MAX_LENGTH = 1024  # v4 在 768 Token 下输入截断率为 27.5%；本轮只扩大序列覆盖。
+TRAIN_POOL_SIZE = 256  # Selected by seed from a fixed training pool; does not depend on the first N entries in the dataset's current order.
+EVALUATION_POOL_SIZE = 128  # The evaluation pool comes from an independent split.
+MAX_LENGTH = 1024  # v4 had an input truncation rate of 27.5% at 768 tokens; this round only expands sequence coverage.
 UPDATE_STEPS = 12
 BETA = 0.1
 LEARNING_RATE = 1e-5
 DTYPE = "bfloat16"
 SEED = 42
-EVIDENCE_WINDOW_INDEX = 0  # 当前偏好数据窗口编号；窗口推进时递增。
+EVIDENCE_WINDOW_INDEX = 0  # Current preference data window index; increment as the window advances.
 GATES = {
     "minimum_valid_ratio": 0.95,
     "minimum_accuracy_gain": 0.0,
@@ -369,7 +369,7 @@ ARTIFACT_DIR = RESULTS_DIR / f"adapter_{RUN_LABEL}"
 print({"run_mode": RUN_MODE, "evidence_path": str(EVIDENCE_PATH), "beta": BETA})
 ```
 
-### 5.2 预检 SFT 基线、环境与输出路径
+### 5.2 Preflight the SFT baseline, environment, and output paths
 
 ```python
 import torch
@@ -393,13 +393,13 @@ for path in (EVIDENCE_PATH, MANIFEST_PATH, ARTIFACT_DIR):
 print({"preflight": preflight["status"], "sft_artifact": sft_manifest["artifacts"]["adapter"]["path"]})
 ```
 
-### 5.3 固定偏好数据与独立评测
+### 5.3 Fix the preference data and independent evaluation
 
-训练使用数据集的 `train` 划分，评测使用 `test` 划分；优选回答/拒绝回答的共享任务输入、字段有效率和偏好对 ID 均在启动训练前保存。
+Training uses the dataset's `train` split, and evaluation uses the `test` split; the shared task inputs of the preferred/rejected responses, the field valid ratio, and the preference pair IDs are all saved before training starts.
 
 ```python
 def check_preference_partition_for_run(train_pair_ids, evaluation_pair_ids, train_prompt_ids, evaluation_prompt_ids, audit, minimum_valid_ratio):
-    """同时检查完整偏好对与共享 prompt 的跨切分隔离。"""
+    """Check cross-split isolation of complete preference pairs and shared prompts at the same time."""
     pair_overlap = sorted(set(train_pair_ids) & set(evaluation_pair_ids))
     prompt_overlap = sorted(set(train_prompt_ids) & set(evaluation_prompt_ids))
     checks = {"no_pair_overlap": not pair_overlap, "no_prompt_overlap": not prompt_overlap, "valid_ratio": audit["valid_ratio"] >= minimum_valid_ratio, "distinct_responses": audit["identical_response_count"] == 0}
@@ -430,9 +430,9 @@ if RUN_MODE == "real_gpu":
     print({"dataset_commit": dataset_commit, "audit": all_audit, "partition": partition})
 ```
 
-### 5.4 执行固定 DPO 候选并保存完整证据
+### 5.4 Execute the fixed DPO candidate and save complete evidence
 
-策略模型与参考模型从同一 SFT 适配器初始化；参考模型冻结，策略模型在固定 `beta` 和步数下更新。
+The policy model and the reference model are initialized from the same SFT adapter; the reference model is frozen, and the policy model is updated under a fixed `beta` and number of steps.
 
 ```python
 if RUN_MODE == "real_gpu":
@@ -464,7 +464,7 @@ else:
     print({"run_mode": RUN_MODE, "next_action": "确认数据和门槛后改为 real_gpu"})
 ```
 
-### 5.5 独立读取结果并判断候选
+### 5.5 Read the results independently and judge the candidate
 
 ```python
 def decide_dpo_candidate_for_run(evidence, gates, partition):
@@ -495,29 +495,29 @@ if EVIDENCE_PATH.exists():
     print({"decision": decision, "baseline": record["evidence"]["baseline"], "candidate": record["evidence"]["candidate"], "resources": record["evidence"]["resources"]})
 ```
 
-### 5.6 形成离线 DPO 候选清单
+### 5.6 Form the offline DPO candidate manifest
 
-84 与 85 是并列候选分支。该候选清单交给 86 核对生命周期、恢复与交接状态，不作为 85 的前置输入；最终采用判断由 Part 05 在统一的质量、安全、鲁棒性和成本评测后完成。
+84 and 85 are parallel candidate branches. This candidate manifest is handed to 86 to verify the lifecycle, recovery, and handoff status, and is not a prerequisite input for 85; the final adoption judgment is completed by Part 05 after unified quality, safety, robustness, and cost evaluation.
 
-| 决策项 | 实测证据 | 结果 | 后续动作 |
+| Decision item | Measured evidence | Result | Next action |
 |:---|:---|:---|:---|
-| 数据与隔离 | 40 组偏好对全部有效；训练与评测任务输入无重合 | 通过 | 保留当前快照身份 |
-| 偏好质量 | 偏好准确率保持 0.5625；平均边际 +0.0022，最差边际 -0.0036 | 通过质量下限 | 不据此自动采用 |
-| 序列覆盖 | 1024 上限下任务输入截断率 5%，回答截断率 0 | 通过 | 固定当前长度与数据快照 |
-| 项目决策 | 适配器、资源与独立偏好证据完整 | `accept` | 交给 86 进行生命周期交接 |
+| Data and isolation | All 40 preference pairs are valid; training and evaluation task inputs do not overlap | Pass | Keep the current snapshot identity |
+| Preference quality | Preference accuracy stays at 0.5625; mean margin +0.0022, worst margin -0.0036 | Passes the quality lower bound | Do not adopt automatically on this basis |
+| Sequence coverage | At the 1024 limit, the task input truncation rate is 5% and the response truncation rate is 0 | Pass | Fix the current length and data snapshot |
+| Project decision | The adapter, resources, and independent preference evidence are complete | `accept` | Hand to 86 for lifecycle handoff |
 
-`dpo_offline_len1024_v5` 完成 12 次更新。偏好准确率保持 0.5625，平均偏好边际提高 0.0022，最差边际下降 0.0036；峰值分配显存约 6.49 GiB、峰值保留显存约 10.13 GiB。训练与评测隔离保持通过，任务输入截断率从 v4 的 27.5% 降至 5%，回答截断率为 0，因此全部候选门槛通过，结论为 `accept`。该结论只适用于当前 SFT 基线、偏好快照、12 次更新和 1024 序列上限。
+`dpo_offline_len1024_v5` completed 12 updates. Preference accuracy stays at 0.5625, the mean preference margin increases by 0.0022, and the worst margin decreases by 0.0036; peak allocated GPU memory is about 6.49 GiB and peak reserved GPU memory is about 10.13 GiB. Training–evaluation isolation remains passing, the task input truncation rate drops from 27.5% in v4 to 5%, and the response truncation rate is 0, so all candidate gates pass and the conclusion is `accept`. This conclusion applies only to the current SFT baseline, preference snapshot, 12 updates, and 1024 sequence limit.
 
-**当前登记结果**
+**Current registration result**
 
-| 字段 | 登记内容 |
+| Field | Registered content |
 | --- | --- |
-| 项目与标签 | 84 节离线 DPO；`dpo_offline_len1024_v5` |
-| 运行条件 | 当前 SFT 基线；40 组偏好对；12 次更新；序列上限 1024 |
-| 原始证据 | [DPO 证据](../../benchmarks/results/84_dpo_preference/dpo_evidence_dpo_offline_len1024_v5.json) |
-| 正式证据 | DPO 证据内保存偏好质量、资源、隔离和截断指标 |
-| 清单与交接 | [候选清单](../../benchmarks/results/84_dpo_preference/dpo_manifest_dpo_offline_len1024_v5.json)；本地 adapter 由清单记录 |
-| 结论 | `accept`：候选交给 86 节核对生命周期，不表示已完成最终算法采用 |
+| Project and label | Section 84 offline DPO; `dpo_offline_len1024_v5` |
+| Run conditions | Current SFT baseline; 40 preference pairs; 12 updates; sequence limit 1024 |
+| Raw evidence | [DPO evidence](../../benchmarks/results/84_dpo_preference/dpo_evidence_dpo_offline_len1024_v5.json) |
+| Official evidence | The DPO evidence stores the preference quality, resources, isolation, and truncation metrics |
+| Manifest and handoff | [Candidate manifest](../../benchmarks/results/84_dpo_preference/dpo_manifest_dpo_offline_len1024_v5.json); the local adapter is recorded by the manifest |
+| Conclusion | `accept`: the candidate is handed to section 86 to verify the lifecycle and does not mean the final algorithm adoption is complete |
 
 ```python
 if RUN_MODE == "real_gpu":
@@ -541,9 +541,9 @@ if RUN_MODE == "real_gpu":
     print({"manifest_path": str(MANIFEST_PATH), "decision": decision["decision"]})
 ```
 
-## 相关阅读
+## Related Reading
 
-- [DPO 原论文](https://arxiv.org/abs/2305.18290)
-- [TRL DPO Trainer 文档](https://huggingface.co/docs/trl/dpo_trainer)
-- [UltraFeedback Binarized 数据集卡](https://huggingface.co/datasets/trl-lib/ultrafeedback_binarized)
-- [Part 02 · 86 在线后训练生命周期与恢复](./86_DPO_Online_Benchmark.md)
+- [DPO original paper](https://arxiv.org/abs/2305.18290)
+- [TRL DPO Trainer documentation](https://huggingface.co/docs/trl/dpo_trainer)
+- [UltraFeedback Binarized dataset card](https://huggingface.co/datasets/trl-lib/ultrafeedback_binarized)
+- [Part 02 · 86 Online Post-Training Lifecycle and Recovery](./86_DPO_Online_Benchmark.md)

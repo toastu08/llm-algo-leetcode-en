@@ -1,6 +1,6 @@
 # 75. Optimizer Execution Path Benchmark | Optimizer Execution Path Benchmark
 
-**难度：** Hard | **环境：** CPU 验证比较规则；单 GPU 测量执行路径 | **标签：** `AdamW`、`foreach`、`fused`、`基准对比` | **目标人群：** 需要理解训练步耗时构成者
+**Difficulty:** Hard | **Environment:** CPU to verify the comparison rules; a single GPU to measure the execution paths | **Tags:** `AdamW`, `foreach`, `fused`, `benchmark comparison` | **Audience:** readers who need to understand what makes up the training-step time
 
 > 🚀 **云端运行环境**
 >
@@ -10,62 +10,71 @@
 > [![Open In Studio](https://img.shields.io/badge/Open%20In-ModelScope-blueviolet?logo=alibabacloud)](https://modelscope.cn/my/mynotebook) *(国内推荐：魔搭社区免费实例)*
 
 
-## 本节导读
+## Section Guide
 
-同一个 AdamW 更新可以逐张量执行，也可以使用 foreach 或 fused 路径。独立测量优化器调用能显示路径本身的差别，但训练步还包含前向和反向；本节用固定的小型训练任务检查局部提速是否能传递到整体，并同时核对显存与参数结果。学习率保持不变，不扫描调度策略。
+The same AdamW update can run tensor by tensor, or through the foreach or fused path. Measuring the optimizer call on its own shows the difference between the paths themselves, but a training step also includes the forward and backward passes; this section uses a fixed small training task to check whether a local speedup carries through to the whole, and checks the memory and parameter results at the same time. The learning rate stays fixed, and no scheduler sweep is performed.
 
-**关键词：** `AdamW`、`optimizer execution path`、`training step`、`CUDA events`
+**Keywords:** `AdamW`, `optimizer execution path`, `training step`, `CUDA events`
 
-## 前置阅读
+## Prerequisite Reading
 
-**导语：** 先看优化器如何更新参数，再用训练基线的测量口径解释完整训练步的时间与显存。
-- [12. 优化器更新与学习率调度](./12_Optimizer_Updates_and_Learning_Rate_Scheduling.md)
-- [73. 训练性能分析](./73_Training_Performance_Analysis.md)
+First look at how the optimizer updates parameters, then use the measurement conventions of the training baseline to explain the time and memory of the complete training step.
+- [12. Optimizer Updates and Learning Rate Scheduling](./12_Optimizer_Updates_and_Learning_Rate_Scheduling.md)
+- [73. Training Performance Analysis](./73_Training_Performance_Analysis.md)
 
-### Step 1：固定训练条件，对比 AdamW 的执行路径
+### Step 1: Fix the training conditions and compare the AdamW execution paths
 
-比较对象只改变参数更新的执行方式；优化器算法、学习率、权重衰减、张量数值和随机种子保持一致。两种张量布局用于观察调用粒度的影响，完整训练步用于判断局部提速是否值得采用。
+All three candidates still use AdamW: single-tensor processes tensors one by one, foreach submits operations on tensors of the same kind in a batch, and fused fuses several operations within the update. Only the execution path is switched in the comparison, while the learning rate, weight decay, initial parameters, gradients, and random seed are kept identical; the realized gain also depends on tensor layout and device, so the optimizer call and the complete training step are both measured.
 
-| 比较环节 | 固定条件 | 记录证据 |
+| Comparison Item | Fixed Conditions | Recorded Evidence |
 |:---|:---|:---|
-| 优化器调用 | 相同总元素数；分别使用多小张量和少大张量 | AdamW 单步耗时、峰值分配显存 |
-| 完整训练步 | 相同 MLP、输入、目标、批量与更新次数 | 训练步中位耗时、峰值显存、最终损失 |
-| 数值核对 | 相同初始参数、梯度、学习率与权重衰减 | 相对单张量路径的最大参数误差 |
-| 采用门槛 | 完整训练步至少快 5%，显存增量不超过 256 MiB，最大参数误差不超过 1e-4 | `accept` 或 `tune` 及各项门槛结果 |
+| Optimizer call | Same total element count; many small tensors and few large tensors used separately | AdamW single-step time, peak allocated memory |
+| Complete training step | Same MLP, inputs, targets, batch, and update count | Median training-step time, peak memory, final loss |
+| Numerical check | Same initial parameters, gradients, learning rate, and weight decay | Maximum parameter error relative to the single-tensor path |
+| Adoption gate | Complete training step at least 5% faster, memory increase no more than 256 MiB, and maximum parameter error no more than 1e-4 | `accept` or `tune` plus the result of each gate |
 
-![AdamW 执行路径比较流程](../public/02_PyTorch_Algorithms/75_optimizer_execution_paths.svg)
+![AdamW execution path comparison flow](../public/02_PyTorch_Algorithms/75_optimizer_execution_paths.svg)
 
-### Step 2：张量布局如何改变更新成本
+### Step 2: How tensor layout changes update cost
 
-多小张量会增加逐个调度更新的次数；少大张量则减少张量数量，但单次更新处理的数据更大。总元素数相同，能把“参数规模”与“张量组织方式”分开观察。这个微基准用于解释优化器路径的成本，不单独作为采用依据。
+The two layouts have the same total element count; what changes is the number of tensors and the size of each tensor. The tensor-by-tensor path may repeatedly pay scheduling and kernel launch overhead; foreach and fused have the opportunity to combine this work, but the actual difference also depends on shape, data type, and the PyTorch/CUDA version. This comparison is used to explain the cost introduced by tensor organization and does not serve as an adoption basis on its own.
 
-| 布局 | 张量数量 | 每个张量元素数 | 总元素数 |
+| Layout | Number of Tensors | Elements per Tensor | Total Elements |
 |:---|---:|---:|---:|
-| 多小张量 | 256 | 65,536 | 16,777,216 |
-| 少大张量 | 4 | 4,194,304 | 16,777,216 |
+| Many small tensors | 256 | 65,536 | 16,777,216 |
+| Few large tensors | 4 | 4,194,304 | 16,777,216 |
 
-### Step 3：用完整训练步和数值误差决定是否采用
+### Step 3: Decide adoption with the complete training step and numerical error
 
-优化器单步计时不含前向与反向，不能直接代表训练吞吐。候选路径只有在完整训练步达到速度门槛、额外显存受控且参数更新足够接近时才进入 `accept`；否则保留为 `tune`，并查看耗时、显存和误差中未通过的项。
+The optimizer update accounts for only part of the complete training step, so a local speedup is diluted by the time of the forward and backward passes. Let the optimizer-update share of the baseline be $p$, the local speedup of the update path be $s$, and the time of the remaining stages stay unchanged; then the complete training-step speedup is
 
-| 证据 | 比较方式 | 用途 |
+$$S = \frac{1}{(1-p)+p/s}$$
+
+where $S$ is the complete training-step speedup. For example, with $p=0.2$ and $s=2$, $S\approx1.11$, not 2. The formula is used to show the upper bound of the local gain; the final basis is still the measured complete training step of the pair, together with the memory increase and parameter error.
+
+| Evidence | Comparison Method | Use |
 |:---|:---|:---|
-| 优化器单步中位数 | 两种张量布局分别与单张量路径比较 | 解释局部更新开销，不作为采用门槛 |
-| 完整训练步中位数 | 固定 MLP、输入和测量轮数，候选与基线配对 | 主要速度门槛 |
-| 峰值分配显存 | 完整训练步测量峰值 | 限制额外资源代价 |
-| 参数最大绝对误差 | 更新后的参数逐项对比 | 检查数值路径差异 |
+| Median optimizer single step | Each of the two tensor layouts compared against the single-tensor path | Explain local update overhead; not an adoption gate |
+| Median complete training step | Fixed MLP, inputs, and measurement rounds; candidate paired with the baseline | Primary speed gate |
+| Peak allocated memory | Peak measured over the complete training step | Limit the extra resource cost |
+| Maximum absolute parameter error | Updated parameters compared item by item | Check differences in the numerical path |
 
-### Step 4：核对候选契约并筛选执行路径
+![Local optimizer speedup limited by the training-step share](../public/02_PyTorch_Algorithms/75_optimizer_speedup_limit.svg)
 
-给定同一 AdamW 任务的候选配置与测量记录，补全两个判断：拒绝改变学习率、权重衰减或调度器的对照；再根据完整训练步速度、显存增量和参数误差筛选路径。测试覆盖候选不完整、配置漂移、局部微基准更快但完整训练步未达标等情况。
+### Step 4: Check the candidate contract and screen the execution paths
 
-| 任务与目的 | 已知条件 | 完成标准 | 测试验证 |
+Candidate iteration, field reading, and result aggregation are already provided. Complete the three checks: the shared training conditions, the execution-path mapping, and the adoption gates; the tests cover configuration drift, a missing candidate, a locally faster timing with insufficient full-step gain, and failures of the memory or numerical gate.
+
+| Task and Purpose | Known Conditions | Completion Criteria | Test Verification |
 |:---|:---|:---|:---|
-| TODO 1：核对比较契约 | 三种 AdamW 执行路径及共同超参数 | 只接受指定路径差异，固定学习率、权重衰减和调度器 | 缺候选、学习率漂移和调度器变更均被拒绝 |
-| TODO 2：筛选可采用路径 | 基线与候选的完整训练步、显存和参数误差 | 三项门槛全部通过才接受；优化器单步快不能替代完整步收益 | 覆盖通过、显存超限、误差超限和完整步无收益 |
+| TODO 1: Check the shared training conditions | AdamW, learning rate, weight decay, and scheduler | All candidates use the same configuration | Configuration drift or a mismatched optimizer is judged invalid |
+| TODO 2: Check the execution path | foreach/fused switches and candidate names | The switches match the path definition | A path mismatch is judged invalid |
+| TODO 3: Screen the adoptable paths | Complete training step, memory, and parameter error in the paired records | All three gates pass at once; optimizer-only timing does not participate in admission | Insufficient full-step gain, exceeded memory, or exceeded error all prevent adoption |
+| Fixed skeleton behavior | Candidate set, workload/seed identity, and measurement fields | Incomplete or incomparable evidence returns pending | A missing measurement and a wrong threshold both return pending |
 
 
 ```python
+import math
 from typing import Dict, List
 
 ```
@@ -78,166 +87,457 @@ OPTIMIZER_PATHS = {
     'fused': {'foreach': None, 'fused': True},
 }
 
-def validate_comparison_contract(candidates: List[Dict[str, object]], learning_rate: float, weight_decay: float) -> Dict[str, object]:
-    """确认候选只改变 AdamW 的执行路径。"""
-    # TODO 1：核对候选集合完整且无重复，并逐项检查共同条件和唯一执行路径。
-    # 返回 {'valid': bool, 'errors': list[str]}。
-    raise NotImplementedError
-
-def select_optimizer_path(records: List[Dict[str, object]], minimum_speedup: float = 1.05, max_memory_increase_mb: float = 256.0, max_parameter_error: float = 1e-4) -> Dict[str, object]:
-    """只按完整训练步收益与显存、数值门槛筛选路径。"""
-    # TODO 2：候选集合不完整或 workload_id、seed 不一致时返回 pending。
-    # 其余候选须同时通过完整训练步提速、显存增量和参数误差门槛。
-    # optimizer_step_ms 仅用于诊断，不决定 accept。
-    raise NotImplementedError
-
-```
-
-
-```python
-def test_execution_path_project():
-    candidates = [
-        {'name': name, 'optimizer': 'AdamW', 'learning_rate': 1e-4, 'weight_decay': 0.01, 'scheduler': None, **path}
-        for name, path in OPTIMIZER_PATHS.items()
-    ]
-    assert validate_comparison_contract(candidates, 1e-4, 0.01)['valid']
-    drifted = [dict(row) for row in candidates]
-    drifted[1]['learning_rate'] = 2e-4
-    assert not validate_comparison_contract(candidates[:-1], 1e-4, 0.01)['valid']
-    duplicated = candidates + [dict(candidates[0])]
-    assert not validate_comparison_contract(duplicated, 1e-4, 0.01)['valid']
-    assert not validate_comparison_contract(drifted, 1e-4, 0.01)['valid']
-    wrong_path = [dict(row) for row in candidates]
-    wrong_path[1]['fused'] = True
-    assert not validate_comparison_contract(wrong_path, 1e-4, 0.01)['valid']
-
-    baseline = {'name': 'single_tensor', 'status': 'ok', 'workload_id': 'mlp-v1', 'seed': 42, 'training_step_ms': 10.0, 'optimizer_step_ms': 2.0, 'peak_allocated_mb': 900.0, 'max_parameter_error': 0.0}
-    fast_local_only = {'name': 'fused', 'status': 'ok', 'workload_id': 'mlp-v1', 'seed': 42, 'training_step_ms': 9.8, 'optimizer_step_ms': 0.5, 'peak_allocated_mb': 910.0, 'max_parameter_error': 1e-6}
-    missing = select_optimizer_path([baseline, fast_local_only])
-    assert missing['decision'] == 'pending'
-    no_gain = {**fast_local_only, 'name': 'foreach', 'training_step_ms': 10.0}
-    local_only = {**fast_local_only, 'training_step_ms': 9.8}
-    assert select_optimizer_path([baseline, no_gain, local_only])['decision'] == 'tune'
-    good = {**fast_local_only, 'name': 'foreach', 'training_step_ms': 9.0}
-    fused = {**fast_local_only, 'training_step_ms': 9.8}
-    result = select_optimizer_path([baseline, good, fused])
-    assert result['decision'] == 'accept' and result['selected'] == 'foreach'
-    blocked_fused = {**fused, 'training_step_ms': 9.0, 'peak_allocated_mb': 1200.0}
-    assert select_optimizer_path([baseline, no_gain, blocked_fused])['decision'] == 'tune'
-    blocked_error = {**fused, 'training_step_ms': 9.0, 'max_parameter_error': 1e-2}
-    assert select_optimizer_path([baseline, no_gain, blocked_error])['decision'] == 'tune'
-    mismatched = {**good, 'seed': 7}
-    assert select_optimizer_path([baseline, mismatched, fused])['decision'] == 'pending'
-    print('AdamW 执行路径契约与采用门槛测试通过。')
-
-test_execution_path_project()
-
-```
-
-🛑 **STOP HERE** 🛑
-
-## 参考代码与解析
-
-### 代码
-
-
-```python
-OPTIMIZER_PATHS = {'single_tensor': {'foreach': False, 'fused': False}, 'foreach': {'foreach': True, 'fused': False}, 'fused': {'foreach': None, 'fused': True}}
-
-def validate_comparison_contract(candidates: List[Dict[str, object]], learning_rate: float, weight_decay: float) -> Dict[str, object]:
-    expected = set(OPTIMIZER_PATHS)
+def validate_comparison_contract(
+    candidates: List[Dict[str, object]],
+    learning_rate: float,
+    weight_decay: float,
+) -> Dict[str, object]:
+    """Confirm that the candidates change only the AdamW execution path."""
     names = [row.get('name') for row in candidates]
     errors = []
     if len(names) != len(set(names)):
         errors.append('duplicate_candidate')
-    if set(names) != expected:
-        errors.append('candidate_set_mismatch')
-    if set(names) != expected:
+    if set(names) != set(OPTIMIZER_PATHS):
         errors.append('candidate_set_mismatch')
     for row in candidates:
         name = row.get('name')
         if name not in OPTIMIZER_PATHS:
             continue
-        if row.get('optimizer') != 'AdamW':
-            errors.append(f'{name}:optimizer_mismatch')
-        if row.get('learning_rate') != learning_rate:
-            errors.append(f'{name}:learning_rate_mismatch')
-        if row.get('weight_decay') != weight_decay:
-            errors.append(f'{name}:weight_decay_mismatch')
-        if row.get('scheduler') is not None:
-            errors.append(f'{name}:scheduler_must_be_fixed')
-        if {'foreach': row.get('foreach'), 'fused': row.get('fused')} != OPTIMIZER_PATHS[name]:
+        # ==========================================
+        # TODO 1: Check the shared training configuration
+        # common_config_matches = ???  # bool; AdamW, learning rate, weight decay, and scheduler match the baseline
+        # ==========================================
+        raise NotImplementedError('TODO 1：请核对共同配置')
+        if not common_config_matches:
+            errors.append(f'{name}:common_config_mismatch')
+        # ==========================================
+        # TODO 2: Check the candidate execution path
+        # execution_path_matches = ???  # bool; the foreach/fused switches match the path definition of this candidate
+        # ==========================================
+        raise NotImplementedError('TODO 2：请核对执行路径')
+        if not execution_path_matches:
             errors.append(f'{name}:execution_path_mismatch')
     return {'valid': not errors, 'errors': errors}
 
-def select_optimizer_path(records: List[Dict[str, object]], minimum_speedup: float = 1.05, max_memory_increase_mb: float = 256.0, max_parameter_error: float = 1e-4) -> Dict[str, object]:
+def select_optimizer_path(
+    records: List[Dict[str, object]],
+    minimum_speedup: float = 1.05,
+    max_memory_increase_mb: float = 256.0,
+    max_parameter_error: float = 1e-4,
+) -> Dict[str, object]:
+    """Screen paths only by the complete training-step gain, the memory gate, and the numerical gate."""
     names = [row.get('name') for row in records]
-    if len(names) != len(set(names)):
-        return {'decision': 'pending', 'reason': 'duplicate_candidate', 'selected': None}
-    if set(names) != set(OPTIMIZER_PATHS):
-        return {'decision': 'pending', 'reason': 'incomplete_candidate_set', 'selected': None}
-    baseline = next((row for row in records if row.get('name') == 'single_tensor'), None)
-    if baseline is None or baseline.get('status') != 'ok':
-        return {'decision': 'pending', 'reason': 'usable_baseline_missing', 'selected': None}
+    thresholds = (minimum_speedup, max_memory_increase_mb, max_parameter_error)
+    invalid_threshold = any(
+        not isinstance(value, (int, float)) or not math.isfinite(value)
+        for value in thresholds
+    )
+    if (
+        invalid_threshold
+        or minimum_speedup <= 0
+        or max_memory_increase_mb < 0
+        or max_parameter_error < 0
+    ):
+        return {
+            'decision': 'pending',
+            'reason': 'invalid_threshold',
+            'selected': None,
+        }
+    if len(names) != len(set(names)) or set(names) != set(OPTIMIZER_PATHS):
+        return {
+            'decision': 'pending',
+            'reason': 'candidate_set_mismatch',
+            'selected': None,
+        }
+    baseline = next(row for row in records if row.get('name') == 'single_tensor')
+    if baseline.get('status') != 'ok':
+        return {
+            'decision': 'pending',
+            'reason': 'baseline_unusable',
+            'selected': None,
+        }
+    for row in records:
+        if (
+            row.get('status') != 'ok'
+            or row.get('workload_id') != baseline.get('workload_id')
+            or row.get('seed') != baseline.get('seed')
+        ):
+            return {
+                'decision': 'pending',
+                'reason': 'incomparable_evidence',
+                'selected': None,
+            }
+        values = [
+            row.get(key)
+            for key in (
+                'training_step_ms',
+                'peak_allocated_mb',
+                'max_parameter_error',
+            )
+        ]
+        invalid_measurement = any(
+            not isinstance(value, (int, float)) or not math.isfinite(value)
+            for value in values
+        )
+        if (
+            invalid_measurement
+            or row['training_step_ms'] <= 0
+            or row['peak_allocated_mb'] < 0
+            or row['max_parameter_error'] < 0
+        ):
+            return {
+                'decision': 'pending',
+                'reason': 'missing_measurement',
+                'selected': None,
+            }
     evaluated = []
     for row in records:
         if row is baseline:
             continue
-        if row.get('workload_id') != baseline.get('workload_id') or row.get('seed') != baseline.get('seed'):
-            return {'decision': 'pending', 'reason': 'incomparable_workload', 'selected': None}
-        if row.get('status') != 'ok' or row.get('training_step_ms', 0) <= 0:
-            evaluated.append({'name': row.get('name'), 'eligible': False, 'reason': 'run_failed'})
+        speedup = baseline['training_step_ms'] / row['training_step_ms']
+        memory_increase = row['peak_allocated_mb'] - baseline['peak_allocated_mb']
+        parameter_error = row['max_parameter_error']
+        # ==========================================
+        # TODO 3: Screen the adoptable paths
+        # eligible = ???  # bool; the complete training-step speedup, memory increase, and parameter error all pass the gates
+        # ==========================================
+        raise NotImplementedError('TODO 3：请筛选可采用路径')
+        evaluated.append({
+            'name': row['name'],
+            'eligible': eligible,
+            'training_speedup': speedup,
+            'optimizer_step_ms': row.get('optimizer_step_ms'),
+        })
+    selected = [row for row in evaluated if row['eligible']]
+    selected.sort(key=lambda row: -row['training_speedup'])
+    return {
+        'decision': 'accept' if selected else 'tune',
+        'selected': selected[0]['name'] if selected else None,
+        'candidates': evaluated,
+    }
+
+```
+
+
+```python
+def test_contract_rejects_incomplete_and_duplicate_candidates():
+    """Candidates must be complete and free of duplicates."""
+    candidates = [
+        {
+            'name': name,
+            'optimizer': 'AdamW',
+            'learning_rate': 1e-4,
+            'weight_decay': 0.01,
+            'scheduler': None,
+            **path,
+        }
+        for name, path in OPTIMIZER_PATHS.items()
+    ]
+    assert validate_comparison_contract(candidates, 1e-4, 0.01)['valid']
+    assert not validate_comparison_contract(candidates[:-1], 1e-4, 0.01)['valid']
+    duplicated = candidates + [dict(candidates[0])]
+    assert not validate_comparison_contract(duplicated, 1e-4, 0.01)['valid']
+
+def test_contract_rejects_common_config_drift():
+    """Reject candidates whose optimizer or shared training conditions change."""
+    candidates = [
+        {
+            'name': name,
+            'optimizer': 'AdamW',
+            'learning_rate': 1e-4,
+            'weight_decay': 0.01,
+            'scheduler': None,
+            **path,
+        }
+        for name, path in OPTIMIZER_PATHS.items()
+    ]
+    drifted = [dict(row) for row in candidates]
+    drifted[1]['learning_rate'] = 2e-4
+    assert not validate_comparison_contract(drifted, 1e-4, 0.01)['valid']
+    wrong_optimizer = [dict(row) for row in candidates]
+    wrong_optimizer[0]['optimizer'] = 'SGD'
+    assert not validate_comparison_contract(wrong_optimizer, 1e-4, 0.01)['valid']
+
+def test_contract_rejects_execution_path_mismatch():
+    """The candidate switches must match their foreach/fused path definition."""
+    candidates = [
+        {
+            'name': name,
+            'optimizer': 'AdamW',
+            'learning_rate': 1e-4,
+            'weight_decay': 0.01,
+            'scheduler': None,
+            **path,
+        }
+        for name, path in OPTIMIZER_PATHS.items()
+    ]
+    wrong_path = [dict(row) for row in candidates]
+    wrong_path[1]['fused'] = True
+    assert not validate_comparison_contract(wrong_path, 1e-4, 0.01)['valid']
+
+def _selection_fixture():
+    """Build a comparable baseline and two AdamW execution-path records."""
+    baseline = {
+        'name': 'single_tensor', 'status': 'ok', 'workload_id': 'mlp-v1',
+        'seed': 42, 'training_step_ms': 10.0, 'optimizer_step_ms': 2.0,
+        'peak_allocated_mb': 900.0, 'max_parameter_error': 0.0,
+    }
+    foreach = {
+        'name': 'foreach', 'status': 'ok', 'workload_id': 'mlp-v1',
+        'seed': 42, 'training_step_ms': 9.0, 'optimizer_step_ms': 1.0,
+        'peak_allocated_mb': 910.0, 'max_parameter_error': 1e-6,
+    }
+    fused = {
+        'name': 'fused', 'status': 'ok', 'workload_id': 'mlp-v1',
+        'seed': 42, 'training_step_ms': 9.8, 'optimizer_step_ms': 0.5,
+        'peak_allocated_mb': 910.0, 'max_parameter_error': 1e-6,
+    }
+    return baseline, foreach, fused
+
+def test_selection_requires_complete_comparable_candidates():
+    """With a missing candidate or a different seed, the selection must stay pending."""
+    baseline, foreach, fused = _selection_fixture()
+    assert select_optimizer_path([baseline, fused])['decision'] == 'pending'
+    mismatched = {**foreach, 'seed': 7}
+    assert select_optimizer_path([baseline, mismatched, fused])['decision'] == 'pending'
+
+def test_selection_uses_full_step_not_local_optimizer_time():
+    """Do not adopt when the local optimizer is faster but the complete training step misses the gate."""
+    baseline, foreach, fused = _selection_fixture()
+    no_gain = {**foreach, 'training_step_ms': 10.0}
+    local_only = {**fused, 'training_step_ms': 9.8}
+    result = select_optimizer_path([baseline, no_gain, local_only])
+    assert result['decision'] == 'tune'
+    assert all(not item['eligible'] for item in result['candidates'])
+
+def test_selection_accepts_fastest_candidate_passing_all_gates():
+    """Select the qualified candidate once the complete training-step, memory, and numerical gates pass."""
+    baseline, foreach, fused = _selection_fixture()
+    result = select_optimizer_path([baseline, foreach, fused])
+    assert result['decision'] == 'accept'
+    assert result['selected'] == 'foreach'
+
+def test_selection_rejects_memory_and_numeric_gate_failures():
+    """A faster candidate must still pass the memory-increase and parameter-error gates."""
+    baseline, foreach, fused = _selection_fixture()
+    no_gain = {**foreach, 'training_step_ms': 10.0}
+    memory_blocked = {**fused, 'training_step_ms': 9.0, 'peak_allocated_mb': 1200.0}
+    error_blocked = {**fused, 'training_step_ms': 9.0, 'max_parameter_error': 1e-2}
+    assert select_optimizer_path([baseline, no_gain, memory_blocked])['decision'] == 'tune'
+    assert select_optimizer_path([baseline, no_gain, error_blocked])['decision'] == 'tune'
+
+def test_selection_marks_invalid_evidence_pending():
+    """Return pending when evidence is missing or non-finite, or when a threshold is invalid."""
+    baseline = {
+        'name': 'single_tensor', 'status': 'ok', 'workload_id': 'mlp-v1',
+        'seed': 42, 'training_step_ms': 10.0, 'optimizer_step_ms': 2.0,
+        'peak_allocated_mb': 900.0, 'max_parameter_error': 0.0,
+    }
+    foreach = {
+        'name': 'foreach', 'status': 'ok', 'workload_id': 'mlp-v1',
+        'seed': 42, 'training_step_ms': 9.0, 'optimizer_step_ms': 1.0,
+        'peak_allocated_mb': 910.0, 'max_parameter_error': 1e-6,
+    }
+    fused = {**foreach, 'name': 'fused'}
+    missing = {**fused}
+    del missing['peak_allocated_mb']
+    assert select_optimizer_path([baseline, foreach, missing])['decision'] == 'pending'
+    non_finite = {**fused, 'training_step_ms': float('nan')}
+    assert select_optimizer_path([baseline, foreach, non_finite])['decision'] == 'pending'
+    assert select_optimizer_path([baseline, foreach, fused], minimum_speedup=0)['decision'] == 'pending'
+
+test_contract_rejects_incomplete_and_duplicate_candidates()
+test_contract_rejects_common_config_drift()
+test_contract_rejects_execution_path_mismatch()
+test_selection_requires_complete_comparable_candidates()
+test_selection_uses_full_step_not_local_optimizer_time()
+test_selection_accepts_fastest_candidate_passing_all_gates()
+test_selection_rejects_memory_and_numeric_gate_failures()
+test_selection_marks_invalid_evidence_pending()
+print('AdamW 执行路径契约、证据有效性与采用门槛测试通过。')
+
+```
+
+🛑 **STOP HERE** 🛑
+
+## Reference Code and Analysis
+
+### Code
+
+
+```python
+OPTIMIZER_PATHS = {
+    'single_tensor': {'foreach': False, 'fused': False},
+    'foreach': {'foreach': True, 'fused': False},
+    'fused': {'foreach': None, 'fused': True},
+}
+
+def validate_comparison_contract(
+    candidates: List[Dict[str, object]],
+    learning_rate: float,
+    weight_decay: float,
+) -> Dict[str, object]:
+    """Verify that the candidates change only the AdamW execution path."""
+    names = [row.get('name') for row in candidates]
+    errors = []
+    if len(names) != len(set(names)):
+        errors.append('duplicate_candidate')
+    if set(names) != set(OPTIMIZER_PATHS):
+        errors.append('candidate_set_mismatch')
+    for row in candidates:
+        name = row.get('name')
+        if name not in OPTIMIZER_PATHS:
+            continue
+        # TODO 1: Check the shared training configuration
+        common_config_matches = (
+            row.get('optimizer') == 'AdamW'
+            and row.get('learning_rate') == learning_rate
+            and row.get('weight_decay') == weight_decay
+            and row.get('scheduler') is None
+        )
+        # TODO 2: Check the candidate execution path
+        execution_path_matches = {
+            'foreach': row.get('foreach'),
+            'fused': row.get('fused'),
+        } == OPTIMIZER_PATHS[name]
+        if not common_config_matches:
+            errors.append(f'{name}:common_config_mismatch')
+        if not execution_path_matches:
+            errors.append(f'{name}:execution_path_mismatch')
+    return {'valid': not errors, 'errors': errors}
+
+def select_optimizer_path(
+    records: List[Dict[str, object]],
+    minimum_speedup: float = 1.05,
+    max_memory_increase_mb: float = 256.0,
+    max_parameter_error: float = 1e-4,
+) -> Dict[str, object]:
+    """Screen execution paths by the complete training step, memory, and numerical gates."""
+    import math
+
+    thresholds = (minimum_speedup, max_memory_increase_mb, max_parameter_error)
+    invalid_threshold = any(
+        not isinstance(value, (int, float))
+        or not math.isfinite(value)
+        or value < 0
+        for value in thresholds
+    )
+    if invalid_threshold or minimum_speedup <= 0:
+        return {
+            'decision': 'pending',
+            'reason': 'invalid_threshold',
+            'selected': None,
+        }
+    names = [row.get('name') for row in records]
+    if len(names) != len(set(names)) or set(names) != set(OPTIMIZER_PATHS):
+        return {
+            'decision': 'pending',
+            'reason': 'candidate_set_mismatch',
+            'selected': None,
+        }
+    baseline = next(row for row in records if row.get('name') == 'single_tensor')
+    required = ('training_step_ms', 'peak_allocated_mb', 'max_parameter_error')
+    for row in records:
+        if (
+            row.get('status') != 'ok'
+            or row.get('workload_id') != baseline.get('workload_id')
+            or row.get('seed') != baseline.get('seed')
+        ):
+            return {
+                'decision': 'pending',
+                'reason': 'incomparable_evidence',
+                'selected': None,
+            }
+        values = [row.get(key) for key in required]
+        invalid_measurement = any(
+            not isinstance(value, (int, float)) or not math.isfinite(value)
+            for value in values
+        )
+        if (
+            invalid_measurement
+            or row['training_step_ms'] <= 0
+            or row['peak_allocated_mb'] < 0
+            or row['max_parameter_error'] < 0
+        ):
+            return {
+                'decision': 'pending',
+                'reason': 'invalid_measurement',
+                'selected': None,
+            }
+    evaluated = []
+    for row in records:
+        if row is baseline:
             continue
         speedup = baseline['training_step_ms'] / row['training_step_ms']
         memory_increase = row['peak_allocated_mb'] - baseline['peak_allocated_mb']
         error = row['max_parameter_error']
-        eligible = speedup >= minimum_speedup and memory_increase <= max_memory_increase_mb and error <= max_parameter_error
-        evaluated.append({'name': row['name'], 'eligible': eligible, 'training_speedup': round(speedup, 4), 'optimizer_step_ms': row['optimizer_step_ms'], 'peak_memory_increase_mb': round(memory_increase, 3), 'max_parameter_error': error})
+        # TODO 3: Screen the adoptable paths
+        eligible = (
+            speedup >= minimum_speedup
+            and memory_increase <= max_memory_increase_mb
+            and error <= max_parameter_error
+        )
+        evaluated.append({
+            'name': row['name'],
+            'eligible': eligible,
+            'training_speedup': round(speedup, 4),
+            'optimizer_step_ms': row.get('optimizer_step_ms'),
+            'peak_memory_increase_mb': round(memory_increase, 3),
+            'max_parameter_error': error,
+        })
     selected = [row for row in evaluated if row['eligible']]
     selected.sort(key=lambda row: (-row['training_speedup'], row['peak_memory_increase_mb']))
-    return {'decision': 'accept' if selected else 'tune', 'selected': selected[0]['name'] if selected else None, 'candidates': evaluated}
+    return {
+        'decision': 'accept' if selected else 'tune',
+        'selected': selected[0]['name'] if selected else None,
+        'candidates': evaluated,
+    }
 
 ```
 
-### 解析
+### Analysis
 
-TODO 1 把候选集合和 AdamW 超参数锁定，只允许 `foreach` 与 `fused` 的执行方式不同。这样比较结果不会混入学习率或调度器变化。
+First fix the shared training conditions, then check the execution paths, and finally decide on adoption based on the complete training-step results.
 
-TODO 2 以完整训练步中位耗时作为速度门槛，并同时检查显存增量和参数误差。优化器独立计时保留为解释数据；即使该项更快，完整训练步不足 5% 的改善仍返回 `tune`。测试用“局部明显更快、完整训练步未达标”的样例区分两种口径。
+**TODO 1:** `common_config_matches` checks whether the optimizer, learning rate, weight decay, and scheduler are consistent. If these conditions change, the measured difference cannot be attributed to the execution path; the corresponding tests cover a missing candidate, a mismatched optimizer, and configuration drift.
 
-### Step 5（项目实验）：测量 AdamW 执行路径
+**TODO 2:** `execution_path_matches` checks the foreach/fused switches against the candidate name item by item; a mismatch rejects the comparison, and the corresponding test changes one switch to verify the failure path.
 
-CPU 部分验证候选契约与采用规则；单 GPU 部分测量 PyTorch 的三种 AdamW 执行路径。实验使用仓库内固定张量和小型 MLP，不下载模型或数据集，输出原始测量 JSON 和采用决策 JSON。
+**TODO 3:** `eligible` requires the complete training-step speedup, the memory increase, and the parameter error to all meet their thresholds at the same time. The optimizer-only time explains the local change only and cannot replace the full-step gain; the tests cover no gain, exceeded memory, exceeded error, and `pending` when the evidence is insufficient.
 
-| 核对内容 | CPU 练习与测试 | 单 GPU 实验与结果 |
+### Step 5 (Project Experiment): Measure the AdamW execution paths
+
+The CPU part verifies the candidate contract and the adoption rules; the single-GPU part measures the three AdamW execution paths in PyTorch. The experiment uses the fixed tensors and the small MLP in the repository, does not download models or datasets, and outputs the raw measurement JSON and the adoption-decision JSON.
+
+| Checked Content | CPU Exercise and Tests | Single-GPU Experiment and Results |
 |:---|:---|:---|
-| 比较契约 | 检查候选、学习率、权重衰减与调度器是否一致 | 固定 AdamW 配置和同一组初始权重，只切换执行路径 |
-| 性能证据 | 用样例记录测试决策逻辑 | CUDA event 测优化器调用和完整训练步，并记录峰值显存 |
-| 采用判断 | 复核完整训练步、显存与参数误差三项门槛 | 保存全部重复样本、汇总统计和 `accept / tune` |
+| Comparison contract | Check whether the candidates, learning rate, weight decay, and scheduler are consistent | Fix the AdamW configuration and the same set of initial weights, and switch only the execution path |
+| Performance evidence | Use sample records to test the decision logic | Measure the optimizer call and the complete training step with CUDA events, and record peak memory |
+| Adoption judgment | Re-check the three gates: complete training step, memory, and parameter error | Save all repeated samples, the aggregate statistics, and `accept / tune` |
 
-#### 5.1 本次运行配置
+#### 5.1 Run configuration
 
-运行环境：`PERF-CUDA-MECHANISM`，单卡显存至少 8 GiB；环境创建与验证见[性能分析 Quickstart](../topic_discussion/performance_analysis/quickstart.md#perf-cuda-mechanism-quickstart)。
+Runtime environment: `PERF-CUDA-MECHANISM`, with at least 8 GiB of memory on a single card; for environment creation and verification, see the [performance analysis Quickstart](../topic_discussion/performance_analysis/quickstart.md#perf-cuda-mechanism-quickstart).
 
-只在配置单元修改唯一标签和阶段。先用 `prepare` 顺序核对 5.1–5.6；确认无误后改为 `measure` 再运行，最后改为 `close` 顺序运行以读取证据并登记决策。
+The configuration cell only fills in the label and run stage of this run; the fixed training conditions and the adoption gates are provided by the repository benchmark definition. First run 5.1–5.6 in order with `prepare`; after the preflight passes, switch to `measure` and run them in order again, and finally switch to `close` to read the evidence and register the decision.
 
-| 阶段 | GPU 行为 | 写入 |
+| Stage | GPU Behavior | Written |
 |:---|:---|:---|
-| `prepare` | 只检查环境和比较合同 | 无 |
-| `measure` | 执行固定重复测量 | 原始测量 JSON |
-| `close` | 复用已保存测量，不重新跑 GPU | 决策登记 JSON |
+| `prepare` | Only checks the environment and the comparison contract | Nothing |
+| `measure` | Performs the fixed repeated measurements | Raw measurement JSON |
+| `close` | Reuses the saved measurements and does not run the GPU again | Decision registration JSON |
 
 
 ```python
-RUN_LABEL = 'replace_with_unique_label'  # 本次实验的唯一标签。
-RUN_STAGE = 'prepare'  # 可选 prepare / measure / close；measure 使用 GPU，close 只读结果。
+RUN_LABEL = 'replace_with_unique_label'  # Unique label for this experiment.
+RUN_STAGE = 'prepare'  # Options: prepare / measure / close; measure uses the GPU, close only reads results.
 
 
 ```
 
-#### 5.2 环境与结果路径预检
+#### 5.2 Environment and result-path preflight
 
-核对 CUDA、可用显存、结果目录写权限和本次标签对应的输出路径；此处不执行基准。
+Check CUDA, available memory, write permission on the results directory, and the output paths for the current label; the benchmark is not executed here.
 
 ```python
 import importlib
@@ -250,6 +550,7 @@ from tools.project_runtime import bootstrap_project_root, save_json_record_once
 PROJECT_ROOT = bootstrap_project_root()
 benchmark = importlib.import_module('tools.optimizer_path_benchmark')
 benchmark = importlib.reload(benchmark)
+CONFIG = benchmark.EXPERIMENT_CONFIG
 if RUN_STAGE not in {'prepare', 'measure', 'close'}:
     raise ValueError('RUN_STAGE 只能是 prepare、measure 或 close。')
 if RUN_STAGE in {'measure', 'close'} and RUN_LABEL == 'replace_with_unique_label':
@@ -269,36 +570,27 @@ print(json.dumps(PREFLIGHT, ensure_ascii=False, indent=2))
 
 ```
 
-#### 5.3 固定候选与比较条件
+#### 5.3 Derive candidates and check comparability
 
-从公共基准定义加载 AdamW 路径、张量布局和固定训练条件，确认候选只改变执行路径。
+Derive the candidates from the fixed experiment configuration loaded in 5.2, and check that the candidates change only the AdamW execution path.
 
 ```python
-LEARNING_RATE = 1e-4
-WEIGHT_DECAY = 0.01
-SEED = 42
-WARMUP = 5
-ITERATIONS = 30
-REPEATS = 3
-MINIMUM_TRAINING_SPEEDUP = 1.05
-MAXIMUM_PEAK_MEMORY_INCREASE_MB = 256.0
-MAXIMUM_PARAMETER_ERROR = 1e-4
-CANDIDATES = [{'name': name, 'optimizer': 'AdamW', 'learning_rate': LEARNING_RATE, 'weight_decay': WEIGHT_DECAY, 'scheduler': None, 'path': path} for name, path in benchmark.OPTIMIZER_PATHS.items()]
-CONTRACT = benchmark.validate_optimizer_candidates(CANDIDATES, learning_rate=LEARNING_RATE, weight_decay=WEIGHT_DECAY)
+CANDIDATES = [{'name': name, 'optimizer': 'AdamW', 'learning_rate': CONFIG['learning_rate'], 'weight_decay': CONFIG['weight_decay'], 'scheduler': None, 'path': path} for name, path in benchmark.OPTIMIZER_PATHS.items()]
+CONTRACT = benchmark.validate_optimizer_candidates(CANDIDATES, learning_rate=CONFIG['learning_rate'], weight_decay=CONFIG['weight_decay'])
 if not CONTRACT['valid']:
     raise RuntimeError(f'比较合同无效：{CONTRACT["errors"]}')
-print({'candidate_names': [row['name'] for row in CANDIDATES], 'workloads': benchmark.WORKLOADS, 'learning_rate': LEARNING_RATE, 'scheduler': None, 'warmup': WARMUP, 'iterations': ITERATIONS, 'repeats': REPEATS})
+print({'candidate_names': [row['name'] for row in CANDIDATES], 'workloads': benchmark.WORKLOADS, **CONFIG, 'scheduler': None})
 
 ```
 
-#### 5.4 测量并保存原始证据
+#### 5.4 Measure and save raw evidence
 
-`measure` 执行预热与重复测量，将逐次样本和汇总值写入原始 JSON；其他阶段跳过 GPU 测量。
+`measure` performs warmup and repeated measurements and writes the per-run samples and the aggregate values to the raw JSON; other stages skip the GPU measurement.
 
 ```python
 if RUN_STAGE == 'measure':
-    raw_result = benchmark.run_optimizer_path_benchmark(learning_rate=LEARNING_RATE, weight_decay=WEIGHT_DECAY, seed=SEED, warmup=WARMUP, iterations=ITERATIONS, repeats=REPEATS)
-    raw_result.update({'run_label': RUN_LABEL, 'project': '75', 'semantic_id': 'PERF-OPTIMIZER-PATH', 'thresholds': {'minimum_training_speedup': MINIMUM_TRAINING_SPEEDUP, 'maximum_peak_memory_increase_mb': MAXIMUM_PEAK_MEMORY_INCREASE_MB, 'maximum_parameter_error': MAXIMUM_PARAMETER_ERROR}})
+    raw_result = benchmark.run_optimizer_path_benchmark(learning_rate=CONFIG['learning_rate'], weight_decay=CONFIG['weight_decay'], seed=CONFIG['seed'], warmup=CONFIG['warmup'], iterations=CONFIG['iterations'], repeats=CONFIG['repeats'])
+    raw_result.update({'run_label': RUN_LABEL, 'project': '75', 'semantic_id': 'PERF-OPTIMIZER-PATH', 'thresholds': {key: CONFIG[key] for key in ('minimum_training_speedup', 'maximum_peak_memory_increase_mb', 'maximum_parameter_error')}})
     save_json_record_once(RAW_PATH, raw_result)
     print(f'原始测量已保存：{RAW_PATH}')
 else:
@@ -306,19 +598,42 @@ else:
 
 ```
 
-#### 5.5 读取测量并核对证据
+#### 5.5 Read the measurements and check the evidence
 
-读取同标签原始记录，检查设备、运行时、重复样本、训练步耗时、显存和参数误差；不重新测量或改写结果。
+Read the raw record with the same label and check the identity, candidates, layouts, repeat count, and required metrics; stop when the structure or state is incomplete, without re-measuring or rewriting the results.
 
 ```python
+import math
 EVIDENCE = None
 DECISION_INPUTS = None
 if RUN_STAGE in {'measure', 'close'}:
     if not RAW_PATH.is_file():
         raise FileNotFoundError(f'找不到本标签原始测量：{RAW_PATH}；先运行 RUN_STAGE=measure。')
     EVIDENCE = json.loads(RAW_PATH.read_text(encoding='utf-8'))
-    if EVIDENCE.get('schema_version') != 'optimizer-path-benchmark/v1' or EVIDENCE.get('run_label') != RUN_LABEL:
-        raise RuntimeError('原始测量 schema 或 RUN_LABEL 不匹配。')
+    required_top = {'schema_version', 'run_label', 'device', 'torch', 'torch_cuda', 'optimizer', 'learning_rate', 'weight_decay', 'scheduler', 'seed', 'warmup', 'iterations', 'repeats', 'paths', 'training_step'}
+    if not required_top.issubset(EVIDENCE) or EVIDENCE['schema_version'] != 'optimizer-path-benchmark/v1' or EVIDENCE['run_label'] != RUN_LABEL:
+        raise RuntimeError('原始测量字段、schema 或 RUN_LABEL 不匹配。')
+    if EVIDENCE.get('optimizer') != 'AdamW' or EVIDENCE.get('learning_rate') != CONFIG['learning_rate'] or EVIDENCE.get('weight_decay') != CONFIG['weight_decay'] or EVIDENCE.get('scheduler') is not None or any(EVIDENCE.get(key) != CONFIG[key] for key in ('seed', 'warmup', 'iterations', 'repeats')):
+        raise RuntimeError('优化器或固定训练条件与实验配置不匹配。')
+    expected_names = set(benchmark.OPTIMIZER_PATHS)
+    if EVIDENCE['repeats'] != CONFIG['repeats'] or set(EVIDENCE['training_step']) != expected_names or set(EVIDENCE['paths']) != set(benchmark.WORKLOADS):
+        raise RuntimeError('候选集合、布局或重复次数与固定合同不匹配。')
+    for name, row in EVIDENCE['training_step'].items():
+        if row.get('status') != 'ok' or not isinstance(row.get('runs'), list) or len(row['runs']) != CONFIG['repeats']:
+            raise RuntimeError(f'{name} 的训练步状态或重复样本数不完整。')
+        required_metrics = ('training_step_ms_median', 'peak_allocated_mb_median', 'max_parameter_error_vs_single_tensor')
+        values = [row.get(key) for key in required_metrics]
+        if any(not isinstance(value, (int, float)) or not math.isfinite(value) for value in values) or row['training_step_ms_median'] <= 0 or row['peak_allocated_mb_median'] < 0 or row['max_parameter_error_vs_single_tensor'] < 0:
+            raise RuntimeError(f'{name} 缺少必要训练步指标。')
+    for layout, paths in EVIDENCE['paths'].items():
+        if set(paths) != expected_names:
+            raise RuntimeError(f'{layout} 的候选集合不完整。')
+        for name, row in paths.items():
+            if row.get('status') != 'ok' or not isinstance(row.get('runs'), list) or len(row['runs']) != CONFIG['repeats']:
+                raise RuntimeError(f'{layout}/{name} 的状态或重复样本数不完整。')
+            path_metrics = (row.get('optimizer_step_ms_median'), row.get('peak_allocated_mb_median'))
+            if any(not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0 for value in path_metrics):
+                raise RuntimeError(f'{layout}/{name} 缺少必要优化器指标。')
     optimizer_ms = {name: sum(EVIDENCE['paths'][layout][name]['optimizer_step_ms_median'] for layout in EVIDENCE['paths']) / len(EVIDENCE['paths']) for name in benchmark.OPTIMIZER_PATHS}
     DECISION_INPUTS = [{'name': name, 'status': row['status'], 'workload_id': 'fixed_mlp_training_step_v1', 'seed': EVIDENCE['seed'], 'training_step_ms': row['training_step_ms_median'], 'optimizer_step_ms': optimizer_ms[name], 'peak_allocated_mb': row['peak_allocated_mb_median'], 'max_parameter_error': row['max_parameter_error_vs_single_tensor']} for name, row in EVIDENCE['training_step'].items()]
     print(json.dumps({'device': EVIDENCE['device'], 'torch': EVIDENCE['torch'], 'optimizer_only_ms': EVIDENCE['paths'], 'training_step': EVIDENCE['training_step']}, ensure_ascii=False, indent=2))
@@ -327,22 +642,32 @@ else:
 
 ```
 
-#### 5.6 形成决策并登记结果
+#### 5.6 Form the decision and register the result
 
-采用判断要求完整训练步至少提速 5%，且显存增量与参数误差均在门槛内；`close` 复用 5.4 的证据保存决策 JSON，不重复运行 GPU。
+The complete training-step speedup, the memory increase, and the parameter error jointly decide adoption; `close` reuses the raw evidence from 5.4 and does not run the GPU again.
+
+| Decision | Evidence Condition | Next Step |
+|:---|:---|:---|
+| `accept` | The evidence is complete and comparable, and at least one candidate passes the complete training-step speedup, memory-increase, and parameter-error gates at the same time | Adopt the qualified path with the highest speedup; the conclusion applies only to this workload |
+| `tune` | The evidence is complete and comparable, but no candidate passes all three gates at the same time | Keep the baseline, adjust the execution path or the load, and re-measure |
+| `pending` | The label, candidates, repeated samples, or measured values are missing, invalid, or not comparable | Fix the evidence before making a decision |
 
 ```python
 if RUN_STAGE == 'close':
-    decision = benchmark.decide_optimizer_path(DECISION_INPUTS, minimum_training_speedup=MINIMUM_TRAINING_SPEEDUP, maximum_peak_memory_increase_mb=MAXIMUM_PEAK_MEMORY_INCREASE_MB, maximum_parameter_error=MAXIMUM_PARAMETER_ERROR)
+    decision = benchmark.decide_optimizer_path(DECISION_INPUTS, minimum_training_speedup=CONFIG['minimum_training_speedup'], maximum_peak_memory_increase_mb=CONFIG['maximum_peak_memory_increase_mb'], maximum_parameter_error=CONFIG['maximum_parameter_error'])
     registration = {'schema_version': 'optimizer-path-decision/v1', 'project': '75', 'semantic_id': 'PERF-OPTIMIZER-PATH', 'run_label': RUN_LABEL, 'raw_evidence_path': str(RAW_PATH.relative_to(PROJECT_ROOT)), 'raw_schema': EVIDENCE['schema_version'], 'device': EVIDENCE['device'], 'torch': EVIDENCE['torch'], 'torch_cuda': EVIDENCE['torch_cuda'], 'decision': decision, 'evidence_scope': 'single_gpu_synthetic_mlp_adamw_path_benchmark', 'next_action': '只将结论用于本次 PyTorch、GPU 与 workload；若需迁移到完整模型，另做目标训练验证。'}
     if DECISION_PATH.exists():
         existing = json.loads(DECISION_PATH.read_text(encoding='utf-8'))
         if existing != registration:
             raise FileExistsError(f'同名决策登记内容冲突，不覆盖：{DECISION_PATH}')
-        registration_receipt = {'status': 'already_complete', 'path': str(DECISION_PATH), 'run_label': RUN_LABEL, 'decision': decision['decision']}
+        receipt_status = 'already_complete'
     else:
         save_json_record_once(DECISION_PATH, registration)
-        registration_receipt = {'status': 'saved', 'path': str(DECISION_PATH), 'run_label': RUN_LABEL, 'decision': decision['decision']}
+        receipt_status = 'saved'
+    saved_registration = json.loads(DECISION_PATH.read_text(encoding='utf-8'))
+    if saved_registration != registration or not RAW_PATH.is_file():
+        raise RuntimeError('决策登记与当前原始证据不一致，或原始证据路径不存在。')
+    registration_receipt = {'status': receipt_status, 'path': str(DECISION_PATH), 'schema_version': saved_registration['schema_version'], 'run_label': saved_registration['run_label'], 'raw_evidence_path': saved_registration['raw_evidence_path'], 'decision': saved_registration['decision']['decision']}
     print(json.dumps(registration_receipt, ensure_ascii=False, indent=2))
     print(json.dumps(decision, ensure_ascii=False, indent=2))
 else:
@@ -350,12 +675,12 @@ else:
 
 ```
 
-**当前登记结果**
+**Current registration result**
 
-| 项目身份 | 运行条件 | 原始证据 | 正式证据 | 结论 |
-|:---|:---|:---|:---|:---|
-| 75 · `PERF-OPTIMIZER-PATH` · `rtx5070ti_adamw_path_v1` | RTX 5070 Ti Laptop GPU；PyTorch 2.11.0+cu128；固定 MLP；3 次重复 | [原始测量 JSON](../../benchmarks/results/75_optimizer_path/optimizer_path_rtx5070ti_adamw_path_v1.json) | [决策 JSON](../../benchmarks/results/75_optimizer_path/optimizer_path_decision_rtx5070ti_adamw_path_v1.json) | `accept`：本 workload 下选 `fused`；完整训练步加速 1.691×，峰值分配显存减少 7.938 MiB，最大参数误差 1.79e-7；不外推到其他模型 |
+| Project Identity | Run Conditions | Raw Evidence | Formal Evidence | Manifest and Handoff | Conclusion |
+|:---|:---|:---|:---|:---|:---|
+| 75 · `PERF-OPTIMIZER-PATH` · `rtx5070ti_adamw_path_v1` | RTX 5070 Ti Laptop GPU; PyTorch 2.11.0+cu128; fixed MLP; 3 repeats | [Raw measurement JSON](../../benchmarks/results/75_optimizer_path/optimizer_path_rtx5070ti_adamw_path_v1.json) | [Decision JSON](../../benchmarks/results/75_optimizer_path/optimizer_path_decision_rtx5070ti_adamw_path_v1.json) | None; this benchmark does not generate a manifest or handoff | `accept`: `fused` is selected for this workload; the complete training step is 1.691× faster, peak allocated memory decreases by 7.938 MiB, and the maximum parameter error is 1.79e-7; not extrapolated to other models |
 
-## 相关阅读
+## Related Reading
 
-若要比较优化器执行路径与激活重算、卸载等训练内存策略，可继续看 [76. 激活检查点与卸载基准](./76_Activation_Checkpoint_Offload_Benchmark.md)。
+To compare optimizer execution paths with training-memory strategies such as activation recomputation and offload, continue with [76. Activation Checkpoint Offload Benchmark](./76_Activation_Checkpoint_Offload_Benchmark.md).

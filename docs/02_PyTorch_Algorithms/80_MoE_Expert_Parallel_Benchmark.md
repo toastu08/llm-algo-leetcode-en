@@ -1,5 +1,5 @@
 # 80. MoE Expert Parallel Benchmark | MoE 专家并行基准
-**难度：** Hard | **环境：** CPU-first | **标签：** `并行通信`, `MoE`, `基准对比` | **目标人群：** 项目决策练习者
+**Difficulty:** Hard | **Environment:** CPU-first | **Tags:** `parallel communication`, `MoE`, `benchmark comparison` | **Audience:** project decision-making practitioners
 
 > 🚀 **云端运行环境**
 >
@@ -11,68 +11,68 @@
 
 ---
 
-## 本节导读
+## Section Guide
 
-本节是通信与并行的 MoE benchmark，也为模型架构演进 Task4 提供系统专项证据。它比较三类专家路由：本地路由、均衡跨卡路由和偏斜跨卡路由。固定 expert 数量、token workload 与 router 规则后，观察吞吐、all-to-all 通信量、expert 负载分布、overflow 与训练稳定性如何共同影响专家并行选择。
+This section is the MoE benchmark for communication and parallelism, and it also provides system-specific evidence for Task 4 of the model architecture evolution. It compares three kinds of expert routing: local routing, balanced cross-rank routing, and skewed cross-rank routing. After fixing the number of experts, the token workload, and the router rules, it observes how throughput, all-to-all communication volume, expert load distribution, overflow, and training stability jointly affect the expert parallel choice.
 
-**关键词：** `MoE`, `expert parallel`, `communication`, `imbalance`, `delivery`
-
----
-## 前置阅读
-
-**导语：** 先理解 MoE 路由、负载均衡与专家并行数据流，再比较本地、均衡跨卡和偏斜跨卡三种路由形态。
-- [06. MoE Router | MoE 路由](./06_MoE_Router.md)
-- [07. MoE Load Balancing Loss | MoE 负载均衡损失](./07_MoE_Load_Balancing_Loss.md)
-- [47. MoE Expert Parallel | MoE 专家并行](./47_MoE_Expert_Parallel.md)
-- [46. Communication Profiling with NCCL | NCCL 通信分析](./46_Communication_Profiling_with_NCCL.md)
+**Keywords:** `MoE`, `expert parallel`, `communication`, `imbalance`, `delivery`
 
 ---
-### Step 1：从 Router 选择到跨 rank 专家执行
+## Prerequisite Reading
 
-06、07 分别回答 token 选谁、为什么不能长期偏向少数专家；当选中的专家位于不同 rank 时，token 还要先 dispatch、完成 expert 计算、再 combine 回原顺序。本节比较本地命中、均衡跨卡与偏斜跨卡三种路由形态，观察同一 workload 如何产生不同系统结果。
+**Introduction:** First understand MoE routing, load balancing, and the expert parallel dataflow, then compare the three routing forms: local, balanced cross-rank, and skewed cross-rank.
+- [06. MoE Router](./06_MoE_Router.md)
+- [07. MoE Load Balancing Loss](./07_MoE_Load_Balancing_Loss.md)
+- [47. MoE Expert Parallel](./47_MoE_Expert_Parallel.md)
+- [46. Communication Profiling with NCCL](./46_Communication_Profiling_with_NCCL.md)
 
-| 路由形态 | token 主要去向 | 先出现的风险 | 需要记录的证据 |
+---
+### Step 1: From router selection to cross-rank expert execution
+
+06 and 07 answer respectively which expert a token selects and why the model cannot keep favoring a few experts for a long time; when the selected experts are located on different ranks, the tokens must first be dispatched, complete expert computation, and then be combined back to the original order. This section compares three routing forms - local hits, balanced cross-rank, and skewed cross-rank - and observes how the same workload produces different system results.
+
+| Routing form | Where tokens mainly go | First risk to appear | Evidence to record |
 |---|---|---|---|
-| local | 本 rank 的专家 | 局部容量不足 | overflow、专家负载、吞吐 |
-| cross-rank balanced | 多个 rank 均匀接收 token | all-to-all 固定开销 | dispatch / combine 字节、最大 rank 延迟 |
-| cross-rank skewed | 少数远端专家接收大量 token | 热点、长尾与 overflow 叠加 | 最大负载、overflow、P95 step time |
+| local | Experts on the same rank | Insufficient local capacity | overflow, expert load, throughput |
+| cross-rank balanced | Multiple ranks receive tokens evenly | Fixed all-to-all overhead | dispatch / combine bytes, slowest rank latency |
+| cross-rank skewed | A few remote experts receive many tokens | Hotspots, long tails, and overflow stack up | Maximum load, overflow, P95 step time |
 
-### Step 2：容量与 overflow 如何改变有效工作量
+### Step 2: How capacity and overflow change the effective work
 
-每个 expert 在一个 step 中只能接收有限 token。Router 选中某 expert 的次数超过它的 capacity 后，额外 token 会被丢弃、回退或延迟处理；因此“路由更均匀”不仅是一个训练 loss 的目标，也会改变真正完成的 token 数。
+Each expert can accept only a limited number of tokens in one step. Once the number of times the router selects an expert exceeds its capacity, the extra tokens are dropped, rolled back, or processed later; therefore "more even routing" is not only a training loss objective, it also changes the number of tokens that are actually completed.
 
-| 量 | 计算口径 | 它解释什么 |
+| Quantity | Computation protocol | What it explains |
 |---|---|---|
-| assigned tokens | 路由到该 expert 的 token 数 | 路由的实际分配 |
-| capacity | 单 expert 在当前 step 的上限 | 可被正常执行的工作量 |
-| overflow | `max(assigned - capacity, 0)` | 未被当前 expert 正常处理的 token |
-| effective tokens | `assigned - overflow` 的总和 | 可用于计算有效吞吐的 token 数 |
+| assigned tokens | Number of tokens routed to that expert | The actual allocation of routing |
+| capacity | Upper limit of a single expert in the current step | The work that can be executed normally |
+| overflow | `max(assigned - capacity, 0)` | Tokens not normally processed by the current expert |
+| effective tokens | Sum of `assigned - overflow` | The token count usable for effective throughput |
 
-### Step 3：把通信、负载与吞吐放到同一对照中
+### Step 3: Put communication, load, and throughput into the same comparison
 
-跨 rank 路由带来 dispatch 与 combine 两次状态移动。均衡路由可能增加固定通信，却避免单 expert 热点；偏斜路由即使平均通信量相近，也可能因最长 rank 延迟和 overflow 让 step 变慢。比较时要把有效 token 吞吐、通信时间、最大负载和稳定性一起读。
+Cross-rank routing brings two state movements, dispatch and combine. Balanced routing may add fixed communication but avoids a single-expert hotspot; skewed routing, even with a similar average communication volume, may slow the step because of the slowest rank latency and overflow. The comparison should read effective token throughput, communication time, maximum load, and stability together.
 
-偏斜路由的原始吞吐可能更高，但 overflow 会减少真正完成的 token。项目比较应使用有效吞吐，并保留最慢 rank、dispatch / combine 与稳定性，避免把丢弃工作换来的速度误判为收益。
-#### 项目证据如何衔接
+The raw throughput of skewed routing may be higher, but overflow reduces the tokens actually completed. The project comparison should use effective throughput and keep the slowest rank, dispatch / combine, and stability, so that speed obtained by dropping work is not misjudged as a benefit.
+#### How the project evidence connects
 
-本页把机制页的观察量转成项目证据：06 提供完整概率与 Top-K 分配，07 提供负载均衡的训练信号，46/47 提供通信与 dispatch 的测量方式。项目 baseline 来自同一 EP workload 的本地路由，而不是训练状态并行项目。
+This page turns the observations of the mechanism pages into project evidence: 06 provides the full probability and Top-K allocation, 07 provides the load-balancing training signal, and 46/47 provide the measurement methods of communication and dispatch. The project baseline comes from local routing under the same EP workload, not from the training-state parallel project.
 
-| 输入页 | 带入本项目的量 | 在 80 中如何使用 |
+| Input page | Quantity brought into this project | How it is used in 80 |
 |---|---|---|
-| 06 Router | full probability、Top-K 分配 | 解释 token 为什么去某些 expert |
-| 07 Load balancing | 平均偏好、分配比例 | 判断拥塞是否源于路由偏斜 |
-| 46 / 47 | 通信时间、dispatch / combine | 判断跨 rank 路由的代价 |
-| local EP baseline | 本地 token、容量与吞吐 | 与均衡/偏斜跨 rank 路由保持同一 workload |
+| 06 Router | full probability, Top-K allocation | Explain why tokens go to certain experts |
+| 07 Load balancing | average preference, allocation ratio | Judge whether congestion originates from routing skew |
+| 46 / 47 | communication time, dispatch / combine | Judge the cost of cross-rank routing |
+| local EP baseline | local tokens, capacity, and throughput | Keep the same workload as balanced/skewed cross-rank routing |
 
-### Step 4：CPU 代码练习——汇总多策略并作出项目判断
+### Step 4: CPU code exercise - summarize multiple strategies and make a project judgment
 
-题目区将本地、均衡跨卡和偏斜跨卡的运行记录作为输入：先汇总 workload、容量与 overflow，再与 baseline 对照通信和有效吞吐，最后给出 `accept / tune / reject`。测试覆盖收益、overflow 和稳定性三类相互制约的条件。
+The problem area takes the run records of local, balanced cross-rank, and skewed cross-rank routing as input: it first summarizes workload, capacity, and overflow, then compares communication and effective throughput against the baseline, and finally gives `accept / tune / reject`. The tests cover three mutually constraining conditions: benefit, overflow, and stability.
 
-| TODO | 机制责任 | 测试观察 |
+| TODO | Mechanism responsibility | Test observation |
 |---|---|---|
-| TODO 1 | 汇总 token、通信与 overflow | 有效工作量和最高吞吐候选 |
-| TODO 2 | 计算吞吐、通信、负载与 overflow 的变化 | 收益是否被系统代价抵消 |
-| TODO 3 | 按容量、稳定性和收益作出决策 | `accept / tune / reject` 与下一步 |
+| TODO 1 | Summarize tokens, communication, and overflow | Effective work and the candidate with the highest throughput |
+| TODO 2 | Compute changes in throughput, communication, load, and overflow | Whether the benefit is offset by system costs |
+| TODO 3 | Make a decision by capacity, stability, and benefit | `accept / tune / reject` and the next step |
 
 
 ```python
@@ -82,11 +82,11 @@ from typing import Dict, List
 
 
 ```python
-# 3 个核心 TODO：运行摘要、baseline 对比、项目判断
-# 目标：把容量、overflow、通信和有效吞吐整理成 MoE benchmark 报告
+# 3 core TODOs: run summary, baseline comparison, project judgment
+# Goal: organize capacity, overflow, communication, and effective throughput into a MoE benchmark report
 
 def summarize_moe_parallel_runs(runs: list[dict[str, float]]) -> dict[str, object]:
-    """TODO 1：汇总多种路由形态的有效工作量与系统代价。"""
+    """TODO 1: summarize the effective work and system cost of multiple routing forms."""
     # total_effective_tokens = ???
     # mean_comm_ms = ???
     # max_overflow = ???
@@ -94,7 +94,7 @@ def summarize_moe_parallel_runs(runs: list[dict[str, float]]) -> dict[str, objec
     raise NotImplementedError("请先完成 TODO 代码！")
 
 def compare_moe_parallel_to_baseline(baseline: dict[str, float], candidate: dict[str, float]) -> dict[str, float]:
-    """TODO 2：计算 candidate 相对 baseline 的收益和代价。"""
+    """TODO 2: compute the benefit and cost of the candidate relative to the baseline."""
     # effective_throughput_gain = ???
     # comm_delta_ms = ???
     # overflow_delta = ???
@@ -109,7 +109,7 @@ def recommend_moe_parallel_run(
     max_overflow: float = 0.0,
     max_comm_increase_ms: float = 12.0,
 ) -> dict[str, object]:
-    """TODO 3：按有效吞吐、容量、通信和稳定性形成项目决策。"""
+    """TODO 3: form a project decision by effective throughput, capacity, communication, and stability."""
     # capacity_ok = ???
     # communication_ok = ???
     # decision = ???
@@ -119,7 +119,7 @@ def recommend_moe_parallel_run(
 
 
 ```python
-# 测试你的实现
+# Test your implementation
 def test_moe_parallel_benchmark_template():
     baseline = {'name': 'local', 'comm_ms': 40, 'imbalance': 0.25, 'effective_throughput': 100, 'stability': 0.82, 'overflow': 0, 'effective_tokens': 1000}
     candidate = {'name': 'cross_rank_balanced', 'comm_ms': 48, 'imbalance': 0.12, 'effective_throughput': 128, 'stability': 0.80, 'overflow': 0, 'effective_tokens': 1000}
@@ -151,20 +151,20 @@ print('测试通过：MoE 专家并行基准模板可以工作。')
 
 🛑 **STOP HERE** 🛑
 <br><br><br><br><br><br><br><br><br><br>
-> 请先尝试自己完成代码并跑通测试。<br>
-> 如果你正在 Colab 中运行，并且遇到困难没有思路，可以向下滚动查看参考答案。
+> First try to complete the code yourself and get the tests to pass.<br>
+> If you are running in Colab and get stuck without any idea how to proceed, you can scroll down to view the reference answer.
 <br><br><br><br><br><br><br><br><br><br>
 
 ---
 
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 
 ```python
 def summarize_moe_parallel_runs(runs: list[dict[str, float]]) -> dict[str, object]:
-    """TODO 1：汇总多种路由形态的有效工作量与系统代价。"""
+    """TODO 1: summarize the effective work and system cost of multiple routing forms."""
     if not runs:
         return {'run_count': 0, 'total_effective_tokens': 0, 'mean_comm_ms': 0.0, 'max_overflow': 0.0, 'best_effective_throughput_run': None}
     best = max(runs, key=lambda item: item.get('effective_throughput', item.get('throughput', 0.0)))
@@ -210,42 +210,42 @@ def recommend_moe_parallel_run(
 
 ```
 
-### Step 5（可选）：GPU / 多卡 Expert Parallel 机制基准
+### Step 5 (Optional): GPU / multi-GPU expert parallel mechanism benchmark
 
-#### 5.1 环境、输入与固定条件
+#### 5.1 Environment, inputs, and fixed conditions
 
-固定 token 数、hidden size、rank-local expert 计算、dtype、GPU 数、warmup 与 repeats。基准实际执行 All-to-All dispatch、本地 expert GEMM 与反向 All-to-All combine，并比较均匀和偏斜路由。
+Fix the token count, hidden size, rank-local expert computation, dtype, GPU count, warmup, and repeats. The benchmark actually executes all-to-all dispatch, local expert GEMM, and the reverse all-to-all combine, and compares uniform and skewed routing.
 
-| 固定对象 | 本节记录 | 作用 |
+| Fixed object | Recorded in this section | Role |
 | --- | --- | --- |
-| workload | token 数、hidden size、dtype | 保证两种路由接收相同工作量 |
-| distributed environment | world size、GPU、NCCL、PyTorch | 解释通信路径和 rank 差异 |
-| execution | rank-local expert、warmup、repeats | 让最慢 rank 时间可复测 |
-| output | source JSON、summary JSON | 保留失败、证据等级和项目决策 |
+| workload | token count, hidden size, dtype | Ensure both routings receive the same work |
+| distributed environment | world size, GPU, NCCL, PyTorch | Explain the communication path and rank differences |
+| execution | rank-local expert, warmup, repeats | Make the slowest rank time re-measurable |
+| output | source JSON, summary JSON | Keep failure, evidence level, and project decision |
 
 ```python
-# 5.1：默认关闭；真实 EP 机制基准至少需要两张 CUDA GPU。
+# 5.1: disabled by default; a real EP mechanism benchmark needs at least two CUDA GPUs.
 RUN_GPU_EXPERIMENT = False
 WORLD_SIZE = 2
-EXPERTS_PER_RANK = 1  # 每个 rank 持有一个本地 expert；项目 backend 可扩展多个 expert。
+EXPERTS_PER_RANK = 1  # Each rank holds one local expert; the project backend can scale to multiple experts.
 TOKENS_PER_RANK = 256
 HIDDEN_SIZE = 1024
 DTYPE = 'bf16'
 WARMUP = 2
 REPEATS = 5
 RESULT_DIR = 'benchmarks/results/80_moe_dispatch'
-ROUTE_MODES = ['balanced', 'skewed']  # 只改变路由负载分布。
+ROUTE_MODES = ['balanced', 'skewed']  # Only the routing load distribution changes.
 SUMMARY_PATH = f'{RESULT_DIR}/summary.json'
 print({'run': RUN_GPU_EXPERIMENT, 'world_size': WORLD_SIZE, 'experts_per_rank': EXPERTS_PER_RANK, 'route_modes': ROUTE_MODES, 'summary': SUMMARY_PATH})
 
 ```
 
-#### 5.2 多卡环境预检
+#### 5.2 Multi-GPU environment pre-check
 
-检查 CUDA、可见 GPU 数与 `torchrun`，再开始 all-to-all 路由实验。
+Check CUDA, the number of visible GPUs, and `torchrun`, then start the all-to-all routing experiment.
 
 ```python
-# 5.2：默认关闭；开启时检查多卡条件。
+# 5.2: disabled by default; check multi-GPU conditions when enabled.
 GPU_READY = False
 if RUN_GPU_EXPERIMENT:
     import shutil, torch
@@ -256,23 +256,23 @@ else:
 
 ```
 
-#### 5.3 配置实验组与 JSON 路径
+#### 5.3 Configure the experiment groups and JSON paths
 
-G0 与 G1 运行相同的 EP 路径，只改变 token 是否集中到热点 rank。`G2` 是真实 MoE backend 的结果槽位，用于补齐 capacity、overflow 和质量证据。
+G0 and G1 run the same EP path and change only whether tokens are concentrated on a hotspot rank. `G2` is the result slot for a real MoE backend, used to fill in capacity, overflow, and quality evidence.
 
 ```python
-# 5.3：每组的 JSON 由 5.4 写入 RESULT_DIR；G2 留给真实 MoE backend。
+# 5.3: the JSON of each group is written to RESULT_DIR by 5.4; G2 is reserved for a real MoE backend.
 EXPERIMENT_GROUPS = {'G0': 'balanced', 'G1': 'skewed', 'G2': 'real_moe_backend'}
 print(EXPERIMENT_GROUPS)
 
 ```
 
-#### 5.4 执行并保存 JSON
+#### 5.4 Execute and save the JSON
 
-按均匀与偏斜两组路由运行完整 EP 机制 benchmark，并汇总 source JSON。
+Run the complete EP mechanism benchmark with the uniform and skewed routing groups, and aggregate the source JSON.
 
 ```python
-# 5.4：运行均匀与偏斜 EP 对照并汇总结果；默认关闭。
+# 5.4: run the uniform and skewed EP comparison and aggregate the results; disabled by default.
 import subprocess
 from pathlib import Path
 
@@ -294,12 +294,12 @@ else:
 
 ```
 
-#### 5.5 读取结果与记录证据
+#### 5.5 Read the results and record the evidence
 
-读取汇总 JSON，先确认均匀与偏斜两组共享同一 token workload，再联合比较负载分布、最慢 rank 时间、通信字节和显存；真实 backend 结果另行补充 capacity、overflow 与质量。
+Read the summary JSON, first confirm that the uniform and skewed groups share the same token workload, then jointly compare the load distribution, slowest rank time, communication bytes, and memory; real backend results separately supplement capacity, overflow, and quality.
 
 ```python
-# 5.5：读取汇总结果；它保留两组真实 EP 机制基准的指标与 evidence level。
+# 5.5: read the summary result; it keeps the metrics and evidence level of both real EP mechanism benchmark groups.
 import json
 from pathlib import Path
 
@@ -315,45 +315,45 @@ else:
 
 ```
 
-#### 5.6 解释结果与形成决策
+#### 5.6 Interpret the results and form a decision
 
-| 读取项 | 判断与下一步 |
+| Read item | Judgment and next step |
 | --- | --- |
-| 运行状态 | `failure` 非空时先记录启动、OOM 或 all-to-all 问题，再调整运行条件 |
-| 可比口径 | 核对 token workload、world size、rank-local expert、dtype 与 route mode |
-| 机制基准 | 联合比较接收 token 分布、负载偏斜、最慢 rank 时间、dispatch bytes 与峰值显存 |
-| backend 复测 | 补齐 expert load、capacity、overflow、质量、稳定性与端到端有效吞吐 |
-| 项目决策 | 机制基准先判断负载与通信代价；真实 backend 再以 capacity、overflow、质量和端到端收益决定 `accept / tune / reject` |
-### 解析
+| Run status | When `failure` is non-empty, first record the startup, OOM, or all-to-all problem, then adjust the run conditions |
+| Comparable protocol | Check the token workload, world size, rank-local expert, dtype, and route mode |
+| Mechanism benchmark | Jointly compare the received token distribution, load skew, slowest rank time, dispatch bytes, and peak memory |
+| Backend re-measurement | Fill in expert load, capacity, overflow, quality, stability, and end-to-end effective throughput |
+| Project decision | The mechanism benchmark first judges the load and communication costs; the real backend then decides `accept / tune / reject` by capacity, overflow, quality, and end-to-end benefit |
+### Analysis
 
-这页现在按 `measure -> compare -> decide` 的最小 MoE 专家并行项目闭环组织，不再只是单独比较吞吐和通信代价。
+This page is now organized around the minimal MoE expert parallel project loop of `measure -> compare -> decide`, rather than comparing throughput and communication cost in isolation.
 
 #### TODO 1
 
-- 实现方式：汇总有效 token、平均通信时间和最大 overflow，再找出有效吞吐最高的 run。
-- 关键点：`best_effective_throughput_run` 只是帮助定位最值得回看的 candidate，不等于最终项目结论。
-- 项目意义：先把 workload 摘要做平，后面才能在同一 expert 并行设置下比较收益与代价。
+- Implementation: summarize effective tokens, average communication time, and maximum overflow, then find the run with the highest effective throughput.
+- Key point: `best_effective_throughput_run` only helps locate the candidate most worth revisiting; it is not the final project conclusion.
+- Project significance: only after the workload summary is leveled can the benefits and costs be compared under the same expert parallel setting.
 
 #### TODO 2
 
-- 实现方式：统一计算 `effective_throughput_gain`、`comm_delta_ms`、`imbalance_delta`、`overflow_delta` 和 `stability_delta`。
-- 关键点：有效吞吐和稳定性越高越好，通信代价、负载不均衡和 overflow 越低越好，所以指标方向必须统一。
-- 项目意义：这一步把 MoE 专家并行从“技巧演示”转成“吞吐、通信和稳定性能否一起成立”的 benchmark 对比。
+- Implementation: uniformly compute `effective_throughput_gain`, `comm_delta_ms`, `imbalance_delta`, `overflow_delta`, and `stability_delta`.
+- Key point: higher effective throughput and stability are better, while lower communication cost, load imbalance, and overflow are better, so the metric directions must be unified.
+- Project significance: this step turns MoE expert parallel from a "trick demonstration" into a benchmark comparison of "whether throughput, communication, and stability hold together".
 
 #### TODO 3
 
-- 实现方式：先复用 baseline 对比结果，再按吞吐收益、imbalance 边界和稳定性输出 `accept / tune / reject`。
-- 关键点：`tune` 主要对应吞吐收益已出现，但 router、capacity factor 或通信拓扑还没有一起收稳。
-- 项目意义：MoE 专家并行项目最后要回答的是“这套并行方案值不值得继续扩到真实集群”，而不是只看某个吞吐数字。
+- Implementation: first reuse the baseline comparison results, then output `accept / tune / reject` by throughput benefit, the imbalance bound, and stability.
+- Key point: `tune` mainly corresponds to the case where a throughput benefit has appeared but the router, capacity factor, or communication topology has not yet stabilized together.
+- Project significance: the final question of a MoE expert parallel project is "whether this parallel scheme is worth extending to a real cluster", not a single throughput number.
 
-## 相关阅读
+## Related Reading
 
-以下资料按“MoE 路由机制 → 专家并行实现 → 通信证据”排列，用于把本节的负载均衡、all-to-all 和吞吐权衡连接到真实系统。
+The following material is arranged as "MoE routing mechanism → expert parallel implementation → communication evidence" to connect this section's load balancing, all-to-all, and throughput trade-offs to real systems.
 
-- [Switch Transformers 论文：稀疏专家路由](https://arxiv.org/abs/2101.03961)
-- [DeepSpeed-MoE 论文：Scaling Inference with MoE](https://arxiv.org/abs/2201.05596)
-- [MegaBlocks 官方仓库](https://github.com/databricks/megablocks)
-- [DeepSpeed 官方仓库](https://github.com/microsoft/DeepSpeed)
-- [79 分布式并行基准](./79_Distributed_Parallel_Benchmark.md)
-- [81 分布式推理项目](./81_Distributed_Inference_Project.md)
-- [74 Profiling 驱动的端到端优化](./74_Profiling_Driven_End_to_End_Optimization.md)
+- [Switch Transformers paper: sparse expert routing](https://arxiv.org/abs/2101.03961)
+- [DeepSpeed-MoE paper: Scaling Inference with MoE](https://arxiv.org/abs/2201.05596)
+- [MegaBlocks official repository](https://github.com/databricks/megablocks)
+- [DeepSpeed official repository](https://github.com/microsoft/DeepSpeed)
+- [79 Distributed Parallel Benchmark](./79_Distributed_Parallel_Benchmark.md)
+- [81 Distributed Inference Project](./81_Distributed_Inference_Project.md)
+- [74 Profiling-Driven End-to-End Optimization](./74_Profiling_Driven_End_to_End_Optimization.md)

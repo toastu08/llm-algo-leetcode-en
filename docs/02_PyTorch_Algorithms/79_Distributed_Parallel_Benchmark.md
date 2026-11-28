@@ -1,6 +1,6 @@
 # 79. Distributed Parallel Benchmark | 训练状态并行基准
 
-**难度：** Hard | **环境：** CPU-first | **标签：** `并行通信`, `分布式`, `基准对比` | **目标人群：** 项目决策练习者
+**Difficulty:** Hard | **Environment:** CPU-first | **Tags:** `parallel communication`, `distributed`, `benchmark comparison` | **Audience:** project decision-making practitioners
 
 > 🚀 **云端运行环境**
 >
@@ -12,58 +12,58 @@
 
 ---
 
-## 本节导读
+## Section Guide
 
-本节沿训练状态这条主线比较 DDP、FSDP 与 ZeRO：参数、梯度和优化器状态怎样驻留在各个 rank，状态分片节省的显存是否值得新增的通信与重组代价。你将先建立每 rank 状态账本，再用显存、吞吐和通信门槛筛选候选，最后形成可复测的训练并行决策。
+This section compares DDP, FSDP, and ZeRO along the training-state thread: how parameters, gradients, and optimizer state reside on each rank, and whether the memory saved by state sharding is worth the added communication and reassembly cost. You will first build a per-rank state ledger, then use memory, throughput, and communication gates to screen candidates, and finally form a re-measurable training-parallelism decision.
 
-**关键词：** `distributed training`, `benchmark`, `parallelism`
-
----
-
-## 前置阅读
-
-**导语：** 本项目以训练状态驻留为判断起点。先理解 ZeRO/FSDP 的分片对象和底层通信，再比较真实训练中的显存与扩展效率。
-- [27. ZeRO Optimizer Sim | ZeRO 优化器模拟](./27_ZeRO_Optimizer_Sim.md)
-- [46. Communication Profiling with NCCL | NCCL 通信分析](./46_Communication_Profiling_with_NCCL.md)
-- [P1: 05. Communication Topologies | 通信拓扑与分布式基石](../01_Hardware_Math_and_Systems/05_Communication_Topologies.md)
-
+**Keywords:** `distributed training`, `benchmark`, `parallelism`
 
 ---
-### Step 1：从复制状态走向分片状态
 
-数据并行首先复制模型和训练状态。DDP 保留完整参数、梯度与优化器状态；ZeRO/FSDP 逐步分片优化器状态、梯度和参数。world size 增大时，常驻状态下降，但参数临时聚合、通信 buffer 和 activation 仍会参与峰值。
+## Prerequisite Reading
 
-| 策略 | 参数 | 梯度 | 优化器状态 | 关键通信 |
+**Guide:** This project starts from training-state residency as its judgment point. First understand what ZeRO/FSDP shards and the underlying communication, then compare memory and scaling efficiency in real training.
+- [27. ZeRO Optimizer Sim](./27_ZeRO_Optimizer_Sim.md)
+- [46. Communication Profiling with NCCL](./46_Communication_Profiling_with_NCCL.md)
+- [P1: 05. Communication Topologies](../01_Hardware_Math_and_Systems/05_Communication_Topologies.md)
+
+
+---
+### Step 1: From replicated state to sharded state
+
+Data parallelism first replicates the model and training state. DDP keeps full parameters, gradients, and optimizer state; ZeRO/FSDP progressively shards optimizer state, gradients, and parameters. As world size grows, resident state shrinks, but temporary parameter aggregation, communication buffers, and activations still contribute to the peak.
+
+| Strategy | Parameters | Gradients | Optimizer state | Key communication |
 | --- | --- | --- | --- | --- |
-| DDP | 复制 | 复制 | 复制 | 梯度 All-Reduce |
-| ZeRO-1 | 复制 | 复制 | 分片 | 梯度归约与参数同步 |
-| ZeRO-2 | 复制 | 分片 | 分片 | Reduce-Scatter 与参数同步 |
-| ZeRO-3 / FSDP full shard | 分片 | 分片 | 分片 | 参数 All-Gather、梯度归约与 reshard |
+| DDP | Replicated | Replicated | Replicated | Gradient all-reduce |
+| ZeRO-1 | Replicated | Replicated | Sharded | Gradient reduction and parameter synchronization |
+| ZeRO-2 | Replicated | Sharded | Sharded | Reduce-scatter and parameter synchronization |
+| ZeRO-3 / FSDP full shard | Sharded | Sharded | Sharded | Parameter all-gather, gradient reduction, and reshard |
 
-### Step 2：沿训练生命周期识别峰值与通信
+### Step 2: Identify peaks and communication along the training lifecycle
 
-状态分片改变的不只是静态字节数。forward 前的参数聚合、backward 中的梯度归约、optimizer step 的分片更新以及 checkpoint 重组，会在不同时间形成临时峰值和同步点。
+State sharding changes more than the static byte count. Parameter aggregation before forward, gradient reduction during backward, sharded updates in the optimizer step, and checkpoint reassembly create temporary peaks and synchronization points at different times.
 
-| 生命周期位置 | 主要状态 | 应观察的代价 |
+| Lifecycle position | Main state | Cost to observe |
 | --- | --- | --- |
-| 加载与初始化 | 参数、主机缓冲区 | 启动峰值、rank 0 放大 |
-| forward / backward | activation、聚合参数、梯度 bucket | peak memory、All-Gather / Reduce-Scatter |
-| optimizer step | 参数、梯度、优化器状态 | step time、吞吐、同步等待 |
-| checkpoint | full / local / sharded state dict | 保存峰值、产物大小、恢复兼容性 |
+| Load and initialization | Parameters, host buffers | Startup peak, rank 0 amplification |
+| forward / backward | Activations, aggregated parameters, gradient buckets | Peak memory, all-gather / reduce-scatter |
+| optimizer step | Parameters, gradients, optimizer state | Step time, throughput, synchronization wait |
+| checkpoint | full / local / sharded state dict | Save peak, artifact size, restore compatibility |
 
-### Step 3：用门槛筛选训练状态策略
+### Step 3: Screen training-state strategies with gates
 
-候选首先要满足单 rank 显存上限和正确性要求，再比较吞吐与通信占比。显存最低的策略不一定最好：更高阶段的状态分片可能用频繁聚合换取容量，因此应保留 `peak_memory_mb`、`throughput`、`step_time_ms`、`communication_ratio` 和 failure。
+A candidate must first satisfy the per-rank memory limit and correctness requirements, then be compared on throughput and communication share. The strategy with the lowest memory is not necessarily the best: higher-stage state sharding may trade frequent aggregation for capacity, so keep `peak_memory_mb`, `throughput`, `step_time_ms`, `communication_ratio`, and failure.
 
-### Step 4：实现状态账本、准入与选型
+### Step 4: Implement the state ledger, admission, and selection
 
-题目区把项目拆成三个机制责任：计算不同阶段的每 rank 常驻训练状态；按显存、吞吐和通信门槛标记候选是否准入；在合格候选中优先选择吞吐更高、通信占比更低的策略。
+The problem area splits the project into three mechanism responsibilities: compute the per-rank resident training state at different stages; mark whether a candidate is admitted according to the memory, throughput, and communication gates; and among eligible candidates, prefer the strategy with higher throughput and a lower communication share.
 
-| 函数 | 机制责任 | 重点测试 |
+| Function | Mechanism responsibility | Focus of testing |
 | --- | --- | --- |
-| `training_state_ledger` | 按策略计算参数、梯度和优化器状态的每 rank 驻留量 | world size、未知策略、分片顺序 |
-| `evaluate_candidate` | 应用显存、吞吐、通信与 failure 门槛 | 临界值、失败运行、多个不满足原因 |
-| `select_training_state_strategy` | 从合格候选中形成策略结论 | 无候选、吞吐排序、通信 tie-break |
+| `training_state_ledger` | Compute the per-rank resident volume of parameters, gradients, and optimizer state by strategy | world size, unknown strategy, shard order |
+| `evaluate_candidate` | Apply the memory, throughput, communication, and failure gates | Boundary values, failed runs, multiple unmet reasons |
+| `select_training_state_strategy` | Form a strategy conclusion from eligible candidates | No candidates, throughput ordering, communication tie-break |
 
 
 ```python
@@ -74,7 +74,7 @@ from copy import deepcopy
 
 ```python
 def training_state_ledger(parameter_mb, gradient_mb, optimizer_mb, world_size, strategy):
-    """计算指定训练状态策略下的每 rank 常驻状态账本。"""
+    """Compute the per-rank resident state ledger under the specified training-state strategy."""
     if world_size < 1:
         raise ValueError('world_size 必须至少为 1')
 
@@ -88,7 +88,7 @@ def training_state_ledger(parameter_mb, gradient_mb, optimizer_mb, world_size, s
     if strategy not in shard_factors:
         raise ValueError(f'未知训练状态策略：{strategy}')
 
-    # TODO 1：训练状态分片机制——分别计算参数、梯度和优化器状态的每 rank 驻留量。
+    # TODO 1: Training-state sharding mechanism - separately compute the per-rank resident volume of parameters, gradients, and optimizer state.
     # parameter_factor, gradient_factor, optimizer_factor = ???
     # parameter_per_rank_mb = ???
     # gradient_per_rank_mb = ???
@@ -104,9 +104,9 @@ def training_state_ledger(parameter_mb, gradient_mb, optimizer_mb, world_size, s
 
 
 def evaluate_candidate(metrics, memory_limit_mb, min_throughput, max_communication_ratio):
-    """按容量、吞吐、通信和运行状态判断候选是否可以进入决策。"""
+    """Judge whether a candidate can enter the decision according to capacity, throughput, communication, and run status."""
     result = deepcopy(metrics)
-    # TODO 2：候选准入机制——逐项检查 failure、显存、吞吐与通信占比。
+    # TODO 2: Candidate admission mechanism - check failure, memory, throughput, and communication share item by item.
     # failures = ???
     result['eligible'] = not failures
     result['gate_failures'] = failures
@@ -114,12 +114,12 @@ def evaluate_candidate(metrics, memory_limit_mb, min_throughput, max_communicati
 
 
 def select_training_state_strategy(candidates):
-    """在通过准入门槛的候选中选择训练状态策略。"""
+    """Select a training-state strategy among the candidates that pass the admission gates."""
     eligible = [item for item in candidates if item['eligible']]
     if not eligible:
         return {'decision': 'reject', 'strategy': None, 'reason': '没有候选通过容量、吞吐与通信门槛'}
 
-    # TODO 3：策略选择机制——优先吞吐，其次通信占比，再比较峰值显存。
+    # TODO 3: Strategy selection mechanism - prioritize throughput, then communication share, then peak memory.
     # selected = ???
     return {
         'decision': 'accept',
@@ -129,7 +129,7 @@ def select_training_state_strategy(candidates):
 
 ```
 
-### 测试
+### Tests
 
 
 ```python
@@ -200,19 +200,19 @@ run_training_state_tests()
 
 🛑 **STOP HERE** 🛑
 <br><br><br><br><br><br><br><br><br><br>
-> 请先尝试自己完成代码并跑通测试。<br>
-> 如果你正在 Colab 中运行，并且遇到困难没有思路，可以向下滚动查看参考答案。
+> Please try to complete the code and pass the tests yourself first.<br>
+> If you are running in Colab and get stuck without any ideas, you can scroll down to view the reference answer.
 <br><br><br><br><br><br><br><br><br><br>
 
 ---
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 
 ```python
 def training_state_ledger(parameter_mb, gradient_mb, optimizer_mb, world_size, strategy):
-    """计算指定训练状态策略下的每 rank 常驻状态账本。"""
+    """Compute the per-rank resident state ledger under the specified training-state strategy."""
     if world_size < 1:
         raise ValueError('world_size 必须至少为 1')
     shard_factors = {
@@ -224,7 +224,7 @@ def training_state_ledger(parameter_mb, gradient_mb, optimizer_mb, world_size, s
     }
     if strategy not in shard_factors:
         raise ValueError(f'未知训练状态策略：{strategy}')
-    # TODO 1：训练状态分片机制。
+    # TODO 1: Training-state sharding mechanism.
     parameter_factor, gradient_factor, optimizer_factor = shard_factors[strategy]
     parameter_per_rank_mb = parameter_mb / parameter_factor
     gradient_per_rank_mb = gradient_mb / gradient_factor
@@ -240,9 +240,9 @@ def training_state_ledger(parameter_mb, gradient_mb, optimizer_mb, world_size, s
 
 
 def evaluate_candidate(metrics, memory_limit_mb, min_throughput, max_communication_ratio):
-    """按容量、吞吐、通信和运行状态判断候选是否可以进入决策。"""
+    """Judge whether a candidate can enter the decision according to capacity, throughput, communication, and run status."""
     result = deepcopy(metrics)
-    # TODO 2：候选准入机制。
+    # TODO 2: Candidate admission mechanism.
     failures = []
     if metrics.get('failure'):
         failures.append('runtime')
@@ -258,11 +258,11 @@ def evaluate_candidate(metrics, memory_limit_mb, min_throughput, max_communicati
 
 
 def select_training_state_strategy(candidates):
-    """在通过准入门槛的候选中选择训练状态策略。"""
+    """Select a training-state strategy among the candidates that pass the admission gates."""
     eligible = [item for item in candidates if item['eligible']]
     if not eligible:
         return {'decision': 'reject', 'strategy': None, 'reason': '没有候选通过容量、吞吐与通信门槛'}
-    # TODO 3：策略选择机制。
+    # TODO 3: Strategy selection mechanism.
     selected = sorted(
         eligible,
         key=lambda item: (-item['throughput'], item['communication_ratio'], item['peak_memory_mb']),
@@ -275,21 +275,21 @@ def select_training_state_strategy(candidates):
 
 ```
 
-### Step 5（可选）：GPU / 多卡并行 benchmark
+### Step 5 (Optional): GPU / multi-GPU parallel benchmark
 
-#### 5.1 环境与固定 workload
+#### 5.1 Environment and fixed workload
 
-本项目固定模型结构、global batch、micro-batch、序列长度、dtype、GPU 数与重复次数，再比较 DDP 与不同训练状态分片阶段。G0、G1、G2 的策略和 JSON 路径在 5.3 集中声明。
+This project fixes the model structure, global batch, micro-batch, sequence length, dtype, GPU count, and repeat count, and then compares DDP with the different training-state sharding stages. The strategies and JSON paths for G0, G1, and G2 are declared together in 5.3.
 
-| 类别 | 固定并记录的字段 | 用途 |
+| Category | Fixed and recorded fields | Purpose |
 | --- | --- | --- |
-| 运行环境 | GPU 数、PyTorch / CUDA、NCCL、互联拓扑 | 解释通信与每 rank 显存 |
-| workload | 模型宽度 / 层数、global / micro batch、序列长度、dtype、warmup、repeats | 让策略结果可比较 |
-| 对照 | G0 baseline、G1 单策略候选、G2 可选扩展 | 逐组解释策略带来的变化 |
-| 输出 | `RESULT_DIR`、每组 JSON、`summary.json` | 保留复测、failure 与决策 |
+| Runtime environment | GPU count, PyTorch / CUDA, NCCL, interconnect topology | Explain communication and per-rank memory |
+| workload | Model width / layers, global / micro batch, sequence length, dtype, warmup, repeats | Make strategy results comparable |
+| Comparison | G0 baseline, G1 single-strategy candidate, G2 optional extension | Explain the change from each strategy group |
+| Output | `RESULT_DIR`, per-group JSON, `summary.json` | Preserve re-measurement, failure, and decision |
 
 ```python
-# 5.1：默认关闭；只比较 DDP、FSDP/ZeRO 训练状态策略。
+# 5.1: Disabled by default; compare only the DDP and FSDP/ZeRO training-state strategies.
 RUN_GPU_EXPERIMENT = False
 WORLD_SIZE = 2
 MODEL_WIDTH = 1024
@@ -307,12 +307,12 @@ print({'run': RUN_GPU_EXPERIMENT, 'world_size': WORLD_SIZE, 'strategies': ZERO_S
 
 ```
 
-#### 5.2 多卡环境预检
+#### 5.2 Multi-GPU environment preflight
 
-开启实验前检查 CUDA、可见 GPU 数、NCCL 与 `torchrun`。预检结果帮助你确认后续记录来自可启动的多卡环境。
+Before enabling the experiment, check CUDA, the number of visible GPUs, NCCL, and `torchrun`. The preflight result helps you confirm that subsequent records come from a multi-GPU environment that can be started.
 
 ```python
-# 5.2：默认关闭；开启时检查运行多卡实验所需条件。
+# 5.2: Disabled by default; when enabled, check the conditions required to run the multi-GPU experiment.
 GPU_READY = False
 if RUN_GPU_EXPERIMENT:
     import shutil
@@ -324,12 +324,12 @@ else:
 
 ```
 
-#### 5.3 配置实验组与 JSON 路径
+#### 5.3 Configure experiment groups and JSON paths
 
-G0 是 DDP 复制基线，G1 比较优化器与梯度分片，G2 比较参数也参与分片的 ZeRO-3/FSDP 路径。每种策略保留独立 source JSON，再由项目汇总生成 `summary.json`。
+G0 is the DDP replication baseline, G1 compares optimizer and gradient sharding, and G2 compares the ZeRO-3/FSDP path where parameters are also sharded. Each strategy keeps its own source JSON, which the project then aggregates into `summary.json`.
 
 ```python
-# 5.3：实验组与预期 source；实际执行在 5.4。
+# 5.3: Experiment groups and expected sources; actual execution is in 5.4.
 EXPERIMENT_GROUPS = {
     'G0': {'purpose': 'ddp_baseline', 'sources': ['zero_ddp.json']},
     'G1': {'purpose': 'optimizer_and_gradient_sharding', 'sources': ['zero_zero1.json', 'zero_zero2.json']},
@@ -339,12 +339,12 @@ print({'groups': EXPERIMENT_GROUPS, 'result_dir': RESULT_DIR})
 
 ```
 
-#### 5.4 执行并保存 JSON
+#### 5.4 Execute and save JSON
 
-依次运行 DDP 与 ZeRO 各阶段，在相同 workload 下保存每 rank 显存、step time、吞吐和通信证据，再汇总 source JSON。
+Run DDP and each ZeRO stage in turn, save the per-rank memory, step time, throughput, and communication evidence under the same workload, and then aggregate the source JSON.
 
 ```python
-# 5.4：运行机制实验并汇总证据；默认关闭。
+# 5.4: Run the mechanism experiment and aggregate evidence; disabled by default.
 import subprocess
 from pathlib import Path
 
@@ -366,12 +366,12 @@ else:
 
 ```
 
-#### 5.5 读取结果与记录证据
+#### 5.5 Read results and record evidence
 
-读取项目汇总后，先确认每个 source 的运行状态和统一 workload，再把策略收益与通信代价放在同一张记录中。
+After reading the project summary, first confirm the run status and unified workload of each source, then put the strategy benefit and communication cost into the same record.
 
 ```python
-# 5.5：读取项目汇总。每个 source 的 evidence level 会保留在 sources 中。
+# 5.5: Read the project summary. The evidence level of each source is kept in sources.
 import json
 from pathlib import Path
 
@@ -387,36 +387,36 @@ else:
 
 ```
 
-#### 5.6 解释结果与形成决策
+#### 5.6 Interpret results and form a decision
 
-| 读取项 | 判断与下一步 |
+| Read item | Judgment and next step |
 | --- | --- |
-| 运行状态 | `failure` 非空时先记录启动、OOM 或通信问题，再调整实验条件 |
-| 可比口径 | 对照 `workload / hardware / strategy`，确认策略变化来自预期实验组 |
-| 核心指标 | 联合查看每 rank peak memory、最慢 rank step time、throughput 与 communication time |
-| 项目决策 | 收益与训练压力匹配时 `accept`；需要切分或 batch 调整时 `tune`；运行失败或收益不足时 `reject` |
-### 解析
+| Run status | When `failure` is non-empty, first record the startup, OOM, or communication problem, then adjust the experiment conditions |
+| Comparable basis | Compare `workload / hardware / strategy` and confirm that the strategy change comes from the intended experiment group |
+| Core metrics | Look jointly at per-rank peak memory, slowest-rank step time, throughput, and communication time |
+| Project decision | `accept` when the benefit matches the training pressure; `tune` when sharding or batch adjustment is needed; `reject` when the run fails or the benefit is insufficient |
+### Analysis
 
-**1. TODO 1：训练状态账本**
+**1. TODO 1: Training-state ledger**
 
-DDP 复制三类训练状态；ZeRO-1 先分片优化器状态，ZeRO-2 再分片梯度，ZeRO-3/FSDP full shard 继续分片参数。账本描述常驻状态，不把临时参数聚合、activation 或通信 buffer 错算成已经消失。
+DDP replicates all three kinds of training state; ZeRO-1 shards optimizer state first, ZeRO-2 then shards gradients, and ZeRO-3/FSDP full shard continues to shard parameters. The ledger describes resident state and does not mistakenly count temporary parameter aggregation, activations, or communication buffers as having disappeared.
 
-**2. TODO 2：候选准入**
+**2. TODO 2: Candidate admission**
 
-候选必须同时通过运行状态、单 rank 显存、最低吞吐与最高通信占比门槛。保留全部失败原因，可以区分 OOM、吞吐不足和通信暴露，而不是只返回一个布尔值。
+A candidate must pass the run-status, per-rank memory, minimum-throughput, and maximum-communication-share gates at the same time. Keeping all failure reasons makes it possible to distinguish OOM, insufficient throughput, and exposed communication instead of returning only a boolean.
 
-**3. TODO 3：策略选择**
+**3. TODO 3: Strategy selection**
 
-先排除未通过门槛的策略，再按吞吐、通信占比和峰值显存排序。这个顺序表达的是当前项目偏好；改变业务目标时应显式改变排序规则，而不是修改测量结果。
+First exclude strategies that fail the gates, then sort by throughput, communication share, and peak memory. This order expresses the current project preference; when the business goal changes, change the sorting rule explicitly rather than modifying the measurement results.
 
-## 相关阅读
+## Related Reading
 
-以下资料按“并行训练机制 → 通信实现 → 多卡项目验证”排列，用于把本节的显存、吞吐和通信证据连接到真实多卡环境。
+The following materials are arranged as "parallel training mechanism → communication implementation → multi-GPU project validation" to connect this section's memory, throughput, and communication evidence to a real multi-GPU environment.
 
-- [Megatron-LM 论文：高效大规模 Transformer 训练](https://arxiv.org/abs/1909.08053)
-- [ZeRO 论文：Memory Optimizations Toward Training Trillion Parameter Models](https://arxiv.org/abs/1910.02054)
-- [PyTorch Distributed 官方文档](https://pytorch.org/docs/stable/distributed.html)
-- [NCCL 官方仓库](https://github.com/NVIDIA/nccl)
-- [80 MoE 专家并行基准](./80_MoE_Expert_Parallel_Benchmark.md)
-- [81 分布式推理项目](./81_Distributed_Inference_Project.md)
-- [74 Profiling 驱动的端到端优化](./74_Profiling_Driven_End_to_End_Optimization.md)
+- [Megatron-LM paper: Efficient Large-Scale Transformer Training](https://arxiv.org/abs/1909.08053)
+- [ZeRO paper: Memory Optimizations Toward Training Trillion Parameter Models](https://arxiv.org/abs/1910.02054)
+- [PyTorch Distributed official documentation](https://pytorch.org/docs/stable/distributed.html)
+- [NCCL official repository](https://github.com/NVIDIA/nccl)
+- [80 MoE Expert Parallel Benchmark](./80_MoE_Expert_Parallel_Benchmark.md)
+- [81 Distributed Inference Project](./81_Distributed_Inference_Project.md)
+- [74 Profiling-Driven End-to-End Optimization](./74_Profiling_Driven_End_to_End_Optimization.md)

@@ -1,6 +1,6 @@
 # 73. Training Performance Analysis | 训练性能分析
 
-**难度：** Hard | **环境：** CPU 可完成代码与模板验证；有 GPU 时可补充真实运行数据 | **标签：** `显存优化`, `训练剖析`, `性能分析` | **目标人群：** 项目决策练习者
+**Difficulty:** Hard | **Environment:** Code and template validation can be completed on CPU; real run data can be added when a GPU is available | **Tags:** `memory optimization`, `training profiling`, `performance analysis` | **Audience:** project decision-making practitioners
 
 > 🚀 **云端运行环境**
 >
@@ -12,70 +12,70 @@
 
 ---
 
-## 本节导读
+## Section Guide
 
-前面的训练与显存内容介绍了参数、梯度、激活值和优化器状态如何影响训练成本。本节从一次完整训练 step 出发，学习如何把这些显存对象与耗时、吞吐等信息整理成训练成本记录，并进一步判断主要成本来自哪里。
+The earlier training and memory content described how parameters, gradients, activations, and optimizer state affect training cost. Starting from one complete training step, this section shows how to organize these memory objects with timing, throughput, and related information into a training cost record, and then determine where the main cost comes from.
 
-完成后，你应能读懂一份训练成本报告，区分静态显存账本和运行时观测结果，并提出下一步分析方向。
+After completing it, you should be able to read a training cost report, distinguish the static memory ledger from runtime observations, and propose the next analysis direction.
 
-**关键词：** `training`, `profiling`, `memory`, `step time`
-
----
-
-## 前置阅读
-
-**导语：** 先回顾训练循环和优化器如何共同完成一次参数更新，再进入本节记录一次 training step 的时间、吞吐和显存成本。
-- [13 SFT 训练循环](./13_SFT_Training_Loop.md)
-- [Part 00 · 11 Optimizers and Loss | 优化器与损失](../00_Prerequisites/11_PyTorch_Optimizers_and_Loss.md)
-- [Part 01 · 13 性能分析与瓶颈定位](../01_Hardware_Math_and_Systems/13_Profiling_and_Bottleneck_Analysis.md)
+**Keywords:** `training`, `profiling`, `memory`, `step time`
 
 ---
-### Step 1：从固定训练任务建立基线证据
 
-训练性能分析从固定模型、数据批次和更新配置开始，同时建立显存对象账本与完整训练步基线。账本解释容量由哪些对象构成，计时与吞吐记录描述运行现象，阶段 trace 用来定位等待发生在哪里；三者共同形成可交给候选实验的基线证据。
+## Prerequisite Reading
 
-| 输入资产 | 分析操作 | 证据输出 | 后续用途 |
+**Introduction:** First review how the training loop and the optimizer together complete one parameter update, then move on to recording the time, throughput, and memory cost of one training step in this section.
+- [13 SFT Training Loop](./13_SFT_Training_Loop.md)
+- [Part 00 · 11 Optimizers and Loss](../00_Prerequisites/11_PyTorch_Optimizers_and_Loss.md)
+- [Part 01 · 13 Profiling and Bottleneck Analysis](../01_Hardware_Math_and_Systems/13_Profiling_and_Bottleneck_Analysis.md)
+
+---
+### Step 1: Build baseline evidence from a fixed training task
+
+Training performance analysis starts from a fixed model, data batch, and update configuration, while establishing both a memory-object ledger and a complete-training-step baseline. The ledger explains which objects make up capacity; the timing and throughput records describe the runtime phenomena; the stage trace is used to locate where the waiting happens. Together, the three form baseline evidence that can be handed to candidate experiments.
+
+| Input asset | Analysis action | Evidence output | Later use |
 |:---|:---|:---|:---|
-| 固定训练任务 | 核对模型、数据、精度、批次、序列长度和更新配置 | 可复现的负载身份 | 保证候选与基线可配对 |
-| 显存对象 | 统计参数、梯度、优化器状态、激活和临时工作区 | 对象账本与生命周期 | 解释峰值容量来源 |
-| 完整训练步 | 测量输入准备、前向、反向和参数更新 | 耗时、吞吐、loss 与峰值显存 | 建立性能基线 |
-| 阶段活动 | 记录阶段时间和必要的 trace | 主要等待阶段与候选瓶颈假设 | 指定下一次单变量实验 |
+| Fixed training task | Check the model, data, precision, batch, sequence length, and update configuration | A reproducible workload identity | Ensure the candidate and baseline can be paired |
+| Memory objects | Count parameters, gradients, optimizer state, activations, and temporary workspace | Object ledger and lifecycle | Explain where peak capacity comes from |
+| Complete training step | Measure input preparation, forward pass, backward pass, and parameter update | Step time, throughput, loss, and peak memory | Establish the performance baseline |
+| Stage activity | Record stage times and necessary traces | Main waiting stage and candidate bottleneck hypotheses | Specify the next single-variable experiment |
 
-![训练显存对象、影响因素与账本字段](../public/02_PyTorch_Algorithms/73_memory_ledger_map.svg)
+![Training memory objects, influencing factors, and ledger fields](../public/02_PyTorch_Algorithms/73_memory_ledger_map.svg)
 
-### Step 2：定义训练 step 与测量边界
+### Step 2: Define the training step and measurement boundary
 
-一次训练 step 可以理解为“准备一个 batch，并完成一次参数更新”。为了比较两次训练的成本，必须让两次测量从同一个位置开始，到同一个位置结束。下面的表格说明每个阶段做什么，以及它是否计入一次完整训练 step。
+A training step can be understood as "preparing one batch and completing one parameter update". To compare the cost of two training runs, both measurements must start at the same position and end at the same position. The table below explains what happens in each stage and whether it is counted in one complete training step.
 
-| 训练阶段 | 这一步发生什么 | 是否计入一次完整 step | 主要观察 |
+| Training stage | What happens in this step | Counted in a complete step | Main observation |
 |:---|:---|:---:|:---|
-| 输入准备 | 准备 batch，并把数据放到计算设备 | 是 | 输入准备和搬运时间 |
-| 梯度清理 | 清除上一轮遗留的梯度 | 是 | 梯度状态维护的成本 |
-| 前向与损失计算 | 根据 batch 计算模型输出和损失 | 是 | 激活值规模与前向耗时 |
-| 梯度计算 | 根据损失求出各参数的梯度 | 是 | 梯度、重算和反向耗时 |
-| 参数更新 | 使用梯度更新参数及训练状态 | 是 | 更新耗时与优化器状态 |
+| Input preparation | Prepare the batch and place the data on the compute device | Yes | Input preparation and transfer time |
+| Gradient clearing | Clear gradients left over from the previous round | Yes | Cost of maintaining gradient state |
+| Forward pass and loss computation | Compute the model output and loss from the batch | Yes | Activation size and forward time |
+| Gradient computation | Obtain the gradient of each parameter from the loss | Yes | Gradients, recomputation, and backward time |
+| Parameter update | Use the gradients to update parameters and training state | Yes | Update time and optimizer state |
 
 
-![73 training step 测量边界](../public/02_PyTorch_Algorithms/73_training_step_boundary.svg)
-### Step 3：把测量结果转成可验证的瓶颈假设
+![73 training step measurement boundary](../public/02_PyTorch_Algorithms/73_training_step_boundary.svg)
+### Step 3: Turn measurement results into verifiable bottleneck hypotheses
 
-基线报告不能只给出一个训练步耗时。先检查运行是否成功、重复测量是否稳定，再把时间热点、容量峰值和对象账本对应起来，形成一个可以由单变量候选实验证伪的假设。证据不足时保留待补测状态，不根据单次热点直接指定优化方案。
+A baseline report cannot give only one training-step time. First check whether the run succeeded and whether repeated measurements are stable, then connect the time hotspots, capacity peaks, and object ledger to form a hypothesis that a single-variable candidate experiment can falsify. When the evidence is insufficient, keep the state as pending further measurement; do not directly specify an optimization plan based on a single hotspot.
 
-| 观察结果 | 结合的证据 | 可验证假设 | 交给下一阶段的动作 |
+| Observation | Supporting evidence | Verifiable hypothesis | Action handed to the next stage |
 |:---|:---|:---|:---|
-| 反向传播占时最高 | 阶段 trace、算子活动和精度路径 | 反向计算或保存张量位于关键路径 | 比较检查点、精度或算子候选 |
-| 峰值接近容量上限 | 峰值时刻、对象账本和分配时间线 | 激活或训练状态导致容量压力 | 比较重算、卸载或状态压缩候选 |
-| 设备空闲且输入等待明显 | 输入准备时间与主机—设备搬运活动 | 输入流水线限制训练步 | 固定模型后比较输入候选 |
-| 重复运行波动过大 | 多次训练步样本和失败记录 | 当前证据不足以确定瓶颈 | 先修复测量条件并补测 |
-### Step 4：形成训练基线与瓶颈假设
+| The backward pass takes the most time | Stage trace, operator activity, and precision path | Backward computation or saved tensors are on the critical path | Compare checkpoint, precision, or operator candidates |
+| The peak is close to the capacity limit | Peak moment, object ledger, and allocation timeline | Activations or training state cause capacity pressure | Compare recomputation, offload, or state-compression candidates |
+| The device is idle and input waiting is obvious | Input preparation time and host-to-device transfer activity | The input pipeline limits the training step | Compare input candidates after fixing the model |
+| Repeated runs fluctuate too much | Multiple training-step samples and failure records | The current evidence is insufficient to determine the bottleneck | First fix the measurement conditions and measure again |
+### Step 4: Form the training baseline and bottleneck hypothesis
 
-计时与训练状态账本作为给定工具。请完成 3 个项目级任务：先核验基线报告能否用于归因，再把重复测量、阶段耗时和对象账本合成证据，最后提出可由下一项单变量实验验证的瓶颈假设。CPU 示例验证证据流，不产生 GPU 峰值结论；真实指标由 Step 5 采集。
+Timing and the training-state ledger are given tools. Complete 3 project-level tasks: first verify whether the baseline report can be used for attribution, then combine repeated measurements, stage times, and the object ledger into evidence, and finally propose a bottleneck hypothesis that the next single-variable experiment can test. The CPU example verifies the evidence flow and does not produce GPU peak conclusions; real metrics are collected in Step 5.
 
-| 任务与目的 | 已知条件 | 完成标准 | 测试验证 |
+| Task and purpose | Known conditions | Completion criterion | Test verification |
 |:---|:---|:---|:---|
-| TODO 1：核验基线契约 | 固定任务身份、运行状态和重复样本 | 缺失身份、失败运行或样本不足时停止归因 | 完整与缺失报告均有断言 |
-| TODO 2：构造基线证据 | 重复样本、阶段耗时、容量和对象账本 | 输出波动、主导阶段与容量压力 | 时间热点和容量热点分别可见 |
-| TODO 3：提出瓶颈假设 | 基线证据与判定阈值 | 输出假设、依据和下一项单变量实验 | 不稳定证据优先要求复测 |
+| TODO 1: Verify the baseline contract | Fixed task identity, run status, and repeated samples | Stop attribution when identity is missing, the run failed, or samples are insufficient | Both complete and missing reports have assertions |
+| TODO 2: Build baseline evidence | Repeated samples, stage times, capacity, and object ledger | Output fluctuation, dominant stage, and capacity pressure | Time hotspots and capacity hotspots are each visible |
+| TODO 3: Propose a bottleneck hypothesis | Baseline evidence and decision thresholds | Output the hypothesis, the basis, and the next single-variable experiment | Unstable evidence first requires re-measurement |
 
 ```python
 import math
@@ -87,14 +87,15 @@ import torch
 
 
 ```python
-# 完成训练性能统计和基础显存账本函数
-# 目标：完成 measure -> compare -> decide，并统计训练状态 tensor 的实际字节数
+# Complete the training performance statistics and basic memory ledger functions
+# Goal: complete measure -> compare -> decide, and count the actual bytes of training-state tensors
 
 def measure_train_step(train_step_fn, warmup=2, iters=8, batch_size=1):
-    """测量 CPU training step；不读取或模拟 GPU 峰值显存。
+    """Measure a CPU training step; do not read or simulate GPU peak memory.
 
-    输入是训练函数和测量配置，返回 step_time_ms、samples_per_s 和 peak_mem_mb。
-    peak_mem_mb 固定为 0.0；真实 GPU 峰值由 Step 5 单独测量。
+    The input is the training function and the measurement configuration; return
+    step_time_ms, samples_per_s, and peak_mem_mb. peak_mem_mb is fixed at 0.0;
+    the real GPU peak is measured separately in Step 5.
     """
     if warmup < 0 or iters <= 0 or batch_size <= 0:
         raise ValueError('warmup / iters / batch_size 配置不合法')
@@ -116,7 +117,7 @@ def measure_train_step(train_step_fn, warmup=2, iters=8, batch_size=1):
     }
 
 def summarize_training_result(base_metrics, tuned_metrics):
-    """按统一方向计算 baseline / tuned 的时间、显存和吞吐差值。"""
+    """Compute the time, memory, and throughput deltas of baseline / tuned in a consistent direction."""
     time_delta = base_metrics['step_time_ms'] - tuned_metrics['step_time_ms']
     mem_delta = base_metrics['peak_mem_mb'] - tuned_metrics['peak_mem_mb']
     throughput_delta = tuned_metrics['samples_per_s'] - base_metrics['samples_per_s']
@@ -130,7 +131,7 @@ def summarize_training_result(base_metrics, tuned_metrics):
     }
 
 def recommend_training_decision(summary, min_time_delta_ms=10.0, min_memory_delta_mb=512.0):
-    """给定实现：根据速度和显存收益输出训练项目结论。"""
+    """Given implementation: output the training project conclusion from the speed and memory gains."""
     strong_time_gain = summary['step_time_delta_ms'] >= min_time_delta_ms
     strong_memory_gain = summary['peak_mem_delta_mb'] >= min_memory_delta_mb
     if strong_time_gain and strong_memory_gain:
@@ -140,11 +141,12 @@ def recommend_training_decision(summary, min_time_delta_ms=10.0, min_memory_delt
     return {'decision': 'reject', 'reason': '速度和显存都没有形成有效收益。'}
 
 def summarize_training_memory_ledger(model, optimizer):
-    """统计参数、梯度和 optimizer state 的实际 tensor 字节数。
+    """Count the actual tensor bytes of parameters, gradients, and optimizer state.
 
-    activation、临时 workspace 和 CUDA allocator reserved 不在本函数内计算。
+    activations, temporary workspace, and CUDA allocator reserved are not computed
+    in this function.
     """
-    # 给定实现：统计参数、梯度和 optimizer state 的实际字节数。
+    # Given implementation: count the actual bytes of parameters, gradients, and optimizer state.
     def tensor_bytes(tensor):
         return tensor.numel() * tensor.element_size()
 
@@ -160,46 +162,77 @@ def summarize_training_memory_ledger(model, optimizer):
     }
 
 def validate_training_baseline(report, minimum_samples=3):
-    """确认训练基线具备归因所需的身份、状态和重复样本。"""
-    # ==========================================
-    # TODO 1：核验基线契约。
-    # 检查 workload_id、status、samples，以及每个样本的阶段耗时和峰值字段。
-    # issues = ???
-    # 返回 is_valid、issues 和 sample_count。
-    # ==========================================
-    raise NotImplementedError('请先完成 TODO 代码！')
+    """Confirm that the training baseline has the identity, status, and repeated samples required for attribution."""
+    issues = []
+    if not isinstance(report.get('workload_id'), str) or not report.get('workload_id'):
+        issues.append('workload_id_missing')
+    if report.get('status') != 'ok':
+        issues.append('baseline_failed')
+    samples = report.get('samples')
+    if not isinstance(samples, list) or len(samples) < minimum_samples:
+        issues.append('insufficient_samples')
+        samples = samples if isinstance(samples, list) else []
+    required = ('step_time_ms', 'samples_per_s', 'peak_memory_mb', 'stages_ms')
+    for index, sample in enumerate(samples):
+        # ==========================================
+        # TODO 1: Check the required fields of each sample
+        # sample_is_complete = ???  # bool; the sample is a dict and contains all fields in required
+        # ==========================================
+        raise NotImplementedError('TODO 1：请核对样本字段')
+        if not sample_is_complete:
+            issues.append(f'sample_{index}:incomplete')
+    return {'is_valid': not issues, 'issues': issues, 'sample_count': len(samples)}
 
 def build_training_baseline_evidence(report, memory_ledger, capacity_mb):
-    """把重复样本、阶段耗时与对象账本合成为基线证据。"""
+    """Combine repeated samples, stage times, and the object ledger into baseline evidence."""
+    step_times = [sample['step_time_ms'] for sample in samples]
+    step_median = statistics.median(step_times)
+    step_cv = statistics.pstdev(step_times) / statistics.fmean(step_times)
+    stage_names = samples[0]['stages_ms'].keys()
     # ==========================================
-    # TODO 2：构造基线证据。
-    # 计算 step time 中位数与变异系数、各阶段中位数、主导阶段和容量占用率。
-    # stage_medians = ???
-    # dominant_stage = ???
-    # 返回稳定性、容量压力和账本摘要。
+    # TODO 2: Summarize stage times and identify the dominant stage
+    # stage_medians = ???  # dict[str, float]; the median of each stage over repeated samples
+    # dominant_stage = ???  # str; the name of the stage with the highest median
     # ==========================================
-    raise NotImplementedError('请先完成 TODO 代码！')
+    raise NotImplementedError('TODO 2：请汇总阶段证据')
+    peak_memory_mb = statistics.median(sample['peak_memory_mb'] for sample in samples)
+    return {
+        'workload_id': report['workload_id'], 'step_time_median_ms': step_median,
+        'step_time_cv': step_cv, 'stable': step_cv <= 0.10,
+        'stage_medians_ms': stage_medians, 'dominant_stage': dominant_stage,
+        'dominant_stage_share': stage_medians[dominant_stage] / sum(stage_medians.values()),
+        'peak_memory_mb': peak_memory_mb, 'capacity_ratio': peak_memory_mb / capacity_mb,
+        'memory_ledger': memory_ledger,
+    }
 
 def classify_training_bottleneck(evidence, capacity_alert_ratio=0.90, hotspot_share=0.40):
-    """依据基线证据提出下一项可验证实验。"""
+    """Propose the next verifiable experiment from the baseline evidence."""
+    if not evidence.get('stable', False):
+        return {'status': 'rerun_required', 'hypothesis': 'measurement_unstable', 'evidence': ['step_time_cv'], 'next_experiment': 'repeat_training_baseline'}
     # ==========================================
-    # TODO 3：提出瓶颈假设。
-    # 证据不稳定时先复测；容量压力优先进入 76；否则根据主导阶段占比选择下一项实验。
-    # 返回 status、hypothesis、evidence 和 next_experiment。
+    # TODO 3: Determine whether capacity has become a bottleneck
+    # capacity_is_high = ???  # bool; True when capacity usage reaches capacity_alert_ratio
     # ==========================================
-    raise NotImplementedError('请先完成 TODO 代码！')
+    raise NotImplementedError('TODO 3：请判断容量压力')
+    if capacity_is_high:
+        return {'status': 'ready', 'hypothesis': 'training_capacity_pressure', 'evidence': ['peak_memory_mb', 'capacity_ratio', 'memory_ledger'], 'next_experiment': '76_activation_checkpoint_offload'}
+    if evidence['dominant_stage_share'] >= hotspot_share:
+        stage = evidence['dominant_stage']
+        return {'status': 'ready', 'hypothesis': f'{stage}_critical_path', 'evidence': ['stage_medians_ms', 'dominant_stage_share'], 'next_experiment': f'test_{stage}_candidate'}
+    return {'status': 'needs_more_evidence', 'hypothesis': 'no_dominant_bottleneck', 'evidence': ['stage_medians_ms'], 'next_experiment': 'collect_trace'}
 
 ```
 
 
 ```python
-# 测试你的实现
+# Test your implementation
 def test_training_project_template():
+    """Verify the core boundaries of training timing, the state ledger, and baseline attribution."""
     try:
         torch.manual_seed(42)
         counter = {'n': 0}
         model = torch.nn.Sequential(torch.nn.Linear(8, 16), torch.nn.Tanh(), torch.nn.Linear(16, 4))
-        # AdamW 在第一次 optimizer.step() 后创建状态，便于检查 optimizer state 账本。
+        # AdamW creates state after the first optimizer.step(), which makes the optimizer state ledger easier to check.
         optimizer = torch.optim.AdamW(model.parameters(), lr=0.01)
         inputs = torch.randn(2, 8)
         targets = torch.randn(2, 4)
@@ -306,7 +339,58 @@ def test_training_project_template():
         raise
 
 
+def _baseline_report_fixture():
+    """Construct three complete and stable training baseline samples."""
+    return {
+        'workload_id': 'train-b2-s1024', 'status': 'ok',
+        'samples': [
+            {'step_time_ms': 100.0, 'samples_per_s': 20.0, 'peak_memory_mb': 9200.0, 'stages_ms': {'input': 10.0, 'forward': 25.0, 'backward': 50.0, 'update': 15.0}},
+            {'step_time_ms': 102.0, 'samples_per_s': 19.6, 'peak_memory_mb': 9250.0, 'stages_ms': {'input': 11.0, 'forward': 25.0, 'backward': 51.0, 'update': 15.0}},
+            {'step_time_ms': 98.0, 'samples_per_s': 20.4, 'peak_memory_mb': 9180.0, 'stages_ms': {'input': 9.0, 'forward': 24.0, 'backward': 50.0, 'update': 15.0}},
+        ],
+    }
+
+def test_baseline_contract_rejects_incomplete_reports():
+    """A complete report passes; attribution is rejected when identity, status, repeat count, or sample fields are missing."""
+    report = _baseline_report_fixture()
+    assert validate_training_baseline(report)['is_valid'] is True
+    assert not validate_training_baseline({**report, 'workload_id': ''})['is_valid']
+    assert not validate_training_baseline({**report, 'status': 'failed'})['is_valid']
+    assert not validate_training_baseline({**report, 'samples': report['samples'][:2]})['is_valid']
+    incomplete = _baseline_report_fixture()
+    incomplete['samples'][0].pop('stages_ms')
+    assert 'sample_0:incomplete' in validate_training_baseline(incomplete)['issues']
+
+def test_baseline_evidence_summarizes_stability_and_hotspot():
+    """Repeated measurements give stability, stage medians, the dominant stage, and capacity usage."""
+    evidence = build_training_baseline_evidence(
+        _baseline_report_fixture(),
+        {'parameter_bytes': 100, 'gradient_bytes': 100, 'optimizer_state_bytes': 200},
+        capacity_mb=10000.0,
+    )
+    assert evidence['stable'] is True
+    assert evidence['stage_medians_ms']['backward'] == 50.0
+    assert evidence['dominant_stage'] == 'backward'
+    assert evidence['capacity_ratio'] > 0.90
+
+def test_bottleneck_hypothesis_prioritizes_remeasurement_and_capacity():
+    """Re-measure first when unstable; when stable but memory is close to the limit, move to the capacity experiment."""
+    evidence = build_training_baseline_evidence(
+        _baseline_report_fixture(),
+        {'parameter_bytes': 100, 'gradient_bytes': 100, 'optimizer_state_bytes': 200},
+        capacity_mb=10000.0,
+    )
+    assert classify_training_bottleneck({**evidence, 'stable': False})['next_experiment'] == 'repeat_training_baseline'
+    capacity = classify_training_bottleneck(evidence)
+    assert capacity['hypothesis'] == 'training_capacity_pressure'
+    assert capacity['next_experiment'] == '76_activation_checkpoint_offload'
+    time_bound = classify_training_bottleneck({**evidence, 'capacity_ratio': 0.5, 'dominant_stage_share': 0.6})
+    assert time_bound['next_experiment'] == 'test_backward_candidate'
+
 test_training_project_template()
+test_baseline_contract_rejects_incomplete_reports()
+test_baseline_evidence_summarizes_stability_and_hotspot()
+test_bottleneck_hypothesis_prioritizes_remeasurement_and_capacity()
 
 ```
 
@@ -314,16 +398,16 @@ test_training_project_template()
 
 🛑 **STOP HERE** 🛑
 <br><br><br><br><br><br><br><br><br><br>
-> 请先尝试自己完成代码并跑通测试。<br>
-> 如果你正在 Colab 中运行，并且遇到困难没有思路，可以向下滚动查看参考答案。
+> Please try to complete the code and pass the tests yourself first.<br>
+> If you are running in Colab and get stuck without any idea, you can scroll down to look at the reference answer.
 <br><br><br><br><br><br><br><br><br><br>
 
 ---
 
 
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 
 ```python
@@ -331,22 +415,23 @@ import time
 import torch
 
 def measure_train_step(train_step_fn, warmup=2, iters=8, batch_size=1):
-    """测量 CPU training step 的平均耗时；不采集或模拟 GPU 显存。
+    """Measure the average time of a CPU training step; do not collect or simulate GPU memory.
 
-    先执行 warmup，再用正式迭代计算平均 step time 和 samples/s；peak_mem_mb
-    固定为 0.0，真实 GPU 显存由后续 GPU 实验单独测量。
+    Run warmup first, then use the formal iterations to compute the average step
+    time and samples/s; peak_mem_mb is fixed at 0.0, and real GPU memory is
+    measured separately by the later GPU experiment.
     """
     if warmup < 0 or iters <= 0 or batch_size <= 0:
         raise ValueError('warmup / iters / batch_size 配置不合法')
     for _ in range(warmup):
         train_step_fn()
 
-    # TODO 1 提示：只包住正式迭代；start / end 是总耗时边界，elapsed 是平均 step time。
-    start = time.perf_counter()  # TODO 1 对应挖空：开始正式计时
+    # TODO 1 hint: wrap only the formal iterations; start / end are the total-time boundaries, and elapsed is the average step time.
+    start = time.perf_counter()  # TODO 1 corresponding blank: start the formal timing
     for _ in range(iters):
         train_step_fn()
-    end = time.perf_counter()  # TODO 1 对应挖空：结束正式计时
-    elapsed = (end - start) / iters  # TODO 1 对应挖空：计算平均 step time
+    end = time.perf_counter()  # TODO 1 corresponding blank: end the formal timing
+    elapsed = (end - start) / iters  # TODO 1 corresponding blank: compute the average step time
 
     peak_mem_mb = 0.0
 
@@ -357,15 +442,15 @@ def measure_train_step(train_step_fn, warmup=2, iters=8, batch_size=1):
     }
 
 def summarize_training_result(base_metrics, tuned_metrics):
-    """按统一方向计算 baseline / tuned 的时间、显存和吞吐差值。
+    """Compute the time, memory, and throughput deltas of baseline / tuned in a consistent direction.
 
-    正值表示 tuned 相对 baseline 有改善：耗时和显存取 baseline - tuned，
-    吞吐取 tuned - baseline。
+    A positive value means tuned improves on baseline: time and memory use
+    baseline - tuned, while throughput uses tuned - baseline.
     """
-    # TODO 2 提示：time_delta / mem_delta 用 baseline - tuned；throughput_delta 反向相减。
-    time_delta = base_metrics['step_time_ms'] - tuned_metrics['step_time_ms']  # TODO 2 对应挖空：耗时差值
-    mem_delta = base_metrics['peak_mem_mb'] - tuned_metrics['peak_mem_mb']  # TODO 2 对应挖空：显存差值
-    throughput_delta = tuned_metrics['samples_per_s'] - base_metrics['samples_per_s']  # TODO 2 对应挖空：吞吐差值
+    # TODO 2 hint: time_delta / mem_delta use baseline - tuned; throughput_delta subtracts in the opposite order.
+    time_delta = base_metrics['step_time_ms'] - tuned_metrics['step_time_ms']  # TODO 2 corresponding blank: time delta
+    mem_delta = base_metrics['peak_mem_mb'] - tuned_metrics['peak_mem_mb']  # TODO 2 corresponding blank: memory delta
+    throughput_delta = tuned_metrics['samples_per_s'] - base_metrics['samples_per_s']  # TODO 2 corresponding blank: throughput delta
     return {
         'step_time_delta_ms': round(time_delta, 2),
         'peak_mem_delta_mb': round(mem_delta, 2),
@@ -375,9 +460,9 @@ def summarize_training_result(base_metrics, tuned_metrics):
         'throughput_improved': throughput_delta > 0,
     }
 
-# 给定实现：输出训练项目结论
+# Given implementation: output the training project conclusion
 def recommend_training_decision(summary, min_time_delta_ms=10.0, min_memory_delta_mb=512.0):
-    """根据配置阈值输出轻量的 accept / tune / reject 建议。"""
+    """Output a lightweight accept / tune / reject recommendation from the configured thresholds."""
     strong_time_gain = summary['step_time_delta_ms'] >= min_time_delta_ms
     strong_memory_gain = summary['peak_mem_delta_mb'] >= min_memory_delta_mb
     if strong_time_gain and strong_memory_gain:
@@ -391,11 +476,12 @@ def recommend_training_decision(summary, min_time_delta_ms=10.0, min_memory_delt
         reason = '速度和显存都没有形成有效收益，当前改动不值得保留。'
     return {'decision': decision, 'reason': reason}
 
-# 给定实现：统计训练状态账本；optimizer.step() 后 optimizer state 才会出现
+# Given implementation: count the training-state ledger; optimizer state appears only after optimizer.step()
 def summarize_training_memory_ledger(model, optimizer):
-    """返回参数、梯度和 optimizer state 的实际字节数。
+    """Return the actual byte counts of parameters, gradients, and optimizer state.
 
-    activation、临时 workspace 和 CUDA allocator reserved 不在本函数内计算。
+    activations, temporary workspace, and CUDA allocator reserved are not computed
+    in this function.
     """
     def tensor_bytes(tensor):
         return tensor.numel() * tensor.element_size()
@@ -432,7 +518,9 @@ def validate_training_baseline(report, minimum_samples=3):
         samples = samples if isinstance(samples, list) else []
     required = ('step_time_ms', 'samples_per_s', 'peak_memory_mb', 'stages_ms')
     for index, sample in enumerate(samples):
-        if not isinstance(sample, dict) or any(key not in sample for key in required):
+        # TODO 1: Check the required fields of each sample
+        sample_is_complete = isinstance(sample, dict) and all(key in sample for key in required)
+        if not sample_is_complete:
             issues.append(f'sample_{index}:incomplete')
     return {'is_valid': not issues, 'issues': issues, 'sample_count': len(samples)}
 
@@ -442,6 +530,7 @@ def build_training_baseline_evidence(report, memory_ledger, capacity_mb):
     step_median = statistics.median(step_times)
     step_cv = statistics.pstdev(step_times) / statistics.fmean(step_times)
     stage_names = samples[0]['stages_ms'].keys()
+    # TODO 2: Summarize stage times and identify the dominant stage
     stage_medians = {name: statistics.median(sample['stages_ms'][name] for sample in samples) for name in stage_names}
     dominant_stage = max(stage_medians, key=stage_medians.get)
     peak_memory_mb = statistics.median(sample['peak_memory_mb'] for sample in samples)
@@ -457,7 +546,9 @@ def build_training_baseline_evidence(report, memory_ledger, capacity_mb):
 def classify_training_bottleneck(evidence, capacity_alert_ratio=0.90, hotspot_share=0.40):
     if not evidence.get('stable', False):
         return {'status': 'rerun_required', 'hypothesis': 'measurement_unstable', 'evidence': ['step_time_cv'], 'next_experiment': 'repeat_training_baseline'}
-    if evidence['capacity_ratio'] >= capacity_alert_ratio:
+    # TODO 3: Determine whether capacity has become a bottleneck
+    capacity_is_high = evidence['capacity_ratio'] >= capacity_alert_ratio
+    if capacity_is_high:
         return {'status': 'ready', 'hypothesis': 'training_capacity_pressure', 'evidence': ['peak_memory_mb', 'capacity_ratio', 'memory_ledger'], 'next_experiment': '76_activation_checkpoint_offload'}
     if evidence['dominant_stage_share'] >= hotspot_share:
         stage = evidence['dominant_stage']
@@ -467,50 +558,50 @@ def classify_training_bottleneck(evidence, capacity_alert_ratio=0.90, hotspot_sh
 
 ```
 
-### 解析
+### Analysis
 
-基线是否稳定、时间热点和容量压力是否有对应证据，决定瓶颈假设能否进入下一项单变量实验。
+Whether the baseline is stable and whether the time hotspot and capacity pressure have corresponding evidence determine whether the bottleneck hypothesis can enter the next single-variable experiment.
 
-**TODO 1：核验基线契约**
-固定工作负载身份、成功状态和重复样本数量；身份缺失、运行失败或样本不足时停止归因。测试用完整报告与身份缺失报告验证准入条件。
+**TODO 1: Verify the baseline contract**
+Fix the workload identity, the success status, and the number of repeated samples; stop attribution when the identity is missing, the run fails, or samples are insufficient. The test uses a complete report and a missing-identity report to verify the admission conditions.
 
-**TODO 2：构造基线证据**
-用重复样本的中位数和变异系数判断计时稳定性，以阶段耗时定位时间热点，并结合峰值容量和对象账本判断容量压力。测试分别覆盖时间热点与容量预警。
+**TODO 2: Build baseline evidence**
+Use the median and coefficient of variation of repeated samples to judge timing stability, locate the time hotspot with stage times, and judge capacity pressure together with peak capacity and the object ledger. The tests cover the time hotspot and the capacity alert separately.
 
-**TODO 3：提出瓶颈假设**
-证据不稳定时先补测；容量接近上限时比较检查点或卸载策略；否则围绕主导阶段设计单变量实验。测试验证容量压力与测量不稳定时会给出不同的下一步动作。
+**TODO 3: Propose a bottleneck hypothesis**
+When the evidence is unstable, measure again first; when capacity is close to the limit, compare checkpointing or offload strategies; otherwise, design a single-variable experiment around the dominant stage. The test verifies that capacity pressure and measurement instability lead to different next actions.
 
-### Step 5（项目实验）：测量训练基线
+### Step 5 (project experiment): Measure the training baseline
 
-在相同模型、输入和训练步骤下，各重复三次 FP32 与 BF16，比较单步耗时、吞吐和峰值显存。运行顺序是 `prepare → measure → close`。
+Under the same model, inputs, and training steps, run FP32 and BF16 three times each, and compare single-step time, throughput, and peak memory. The run order is `prepare → measure → close`.
 
-| 核对内容 | CPU 练习 | GPU 测量与结果 |
+| Check item | CPU exercise | GPU measurement and results |
 |:---|:---|:---|
-| 报告可用性 | 检查任务身份、重复样本和失败输入 | 5.5 检查模型与工作负载、重复次数和有限数值 |
-| 训练与资源 | 小网络完成反向传播和参数更新，统计训练状态字节 | 固定模型测量 FP32 与自动混合精度的整步耗时、吞吐和峰值显存 |
-| 后续实验 | 用给定阶段耗时提出可验证假设 | 形成 76 的比较基线；实际阶段耗时由 74 的剖析实验补充 |
+| Report usability | Check the task identity, repeated samples, and failed inputs | 5.5 checks the model and workload, the repeat count, and finite values |
+| Training and resources | A small network completes the backward pass and parameter update, and training-state bytes are counted | Fix the model and measure full-step time, throughput, and peak memory for FP32 and automatic mixed precision |
+| Follow-up experiments | Use the given stage times to propose a verifiable hypothesis | Form the comparison baseline for 76; actual stage times are supplemented by the profiling experiment in 74 |
 
-#### 5.1 本次运行配置
+#### 5.1 Configuration for this run
 
-运行环境：`PERF-CUDA-MECHANISM`，单卡显存至少 8 GiB；环境创建与验证见[性能分析 Quickstart](../topic_discussion/performance_analysis/quickstart.md#perf-cuda-mechanism-quickstart)。
+Runtime environment: `PERF-CUDA-MECHANISM`, single-GPU memory at least 8 GiB; see [Performance Analysis Quickstart](../topic_discussion/performance_analysis/quickstart.md#perf-cuda-mechanism-quickstart) for environment creation and verification.
 
-只需填写本次标签和运行阶段。首次打开保持 `prepare`；新测量使用同一唯一标签依次运行 `measure`、`close`。
+Only fill in the label and run stage for this run. Keep `prepare` when opening for the first time; for a new measurement, use the same unique label to run `measure` and then `close` in order.
 
 
 ```python
-# 修改这两个值后，按 5.1 到 5.6 顺序运行。
-RUN_LABEL = 'replace_with_unique_label'  # 正式测量时改为唯一标签，measure 和 close 使用同一值。
-RUN_STAGE = 'prepare'  # 可选 prepare / measure / close；prepare 只读取和检查。
+# After modifying these two values, run 5.1 to 5.6 in order.
+RUN_LABEL = 'replace_with_unique_label'  # Change to a unique label for formal measurement; measure and close use the same value.
+RUN_STAGE = 'prepare'  # Options: prepare / measure / close; prepare only reads and checks.
 
 ```
 
-#### 5.2 固定实验配置与环境预检
+#### 5.2 Fixed experiment configuration and environment preflight
 
-检查项目路径、PyTorch、CUDA 和模型文件，并加载固定训练配置。`prepare` 不加载模型。
+Check the project path, PyTorch, CUDA, and model files, and load the fixed training configuration. `prepare` does not load the model.
 
 
 ```python
-"""检查运行环境并加载固定实验配置。"""
+"""Check the runtime environment and load the fixed experiment configuration."""
 from pathlib import Path
 import os
 import sys
@@ -562,13 +653,13 @@ if torch.cuda.is_available():
 
 ```
 
-#### 5.3 对照合同与结果路径
+#### 5.3 Comparison contract and result paths
 
-确认 FP32 与 BF16 使用相同模型、输入、训练步骤和重复次数，只改变计算精度。
+Confirm that FP32 and BF16 use the same model, inputs, training steps, and repeat count, and change only the compute precision.
 
 
 ```python
-"""派生本次运行的工作负载和结果路径。"""
+"""Derive the workload and result paths for this run."""
 workload_config = dict(WORKLOADS[WORKLOAD])
 BATCH_SIZE = workload_config['batch_size']
 SEQ_LEN = workload_config['seq_len']
@@ -587,20 +678,20 @@ print(EXPERIMENT_IDENTITY)
 
 ```
 
-#### 5.4 采集训练测量
+#### 5.4 Collect training measurements
 
-`measure` 各运行三次 FP32 与 BF16 并保存原始结果；其他阶段跳过 GPU。
+`measure` runs FP32 and BF16 three times each and saves the raw results; other stages skip the GPU.
 
 
 ```python
-"""按固定 workload 运行 FP32 / AMP 对照，汇总指标并保存 JSON 报告。"""
+"""Run the FP32 / AMP comparison under a fixed workload, aggregate metrics, and save a JSON report."""
 import json
 import os
 import sys
 import time
 from pathlib import Path
 
-# 先把 Notebook 所在仓库加入 sys.path，再导入项目工具；适配本地、Colab 和 ModelScope。
+# First add the repository containing the notebook to sys.path, then import the project tools; supports local, Colab, and ModelScope.
 PROJECT_ROOT = Path(os.environ.get('LLM_ALGO_PROJECT_ROOT', Path.cwd())).expanduser().resolve()
 if not (PROJECT_ROOT / 'tools/project_runtime.py').is_file():
     colab_root = Path('/content/llm-algo-leetcode')
@@ -653,7 +744,7 @@ if RUN_STAGE == 'measure':
     OUTPUT_PATH = ensure_output_path(PROJECT_ROOT, OUTPUT_RELATIVE_PATH)
     if OUTPUT_PATH.exists():
         raise FileExistsError(f'结果已存在，请更换 RUN_LABEL：{OUTPUT_PATH}')
-    # 阶段 1：检查 workload、依赖和 CUDA；检查失败时不加载模型。
+    # Stage 1: check the workload, dependencies, and CUDA; do not load the model if the check fails.
     import torch
     from tools.model_runtime import resolve_model
     from transformers import AutoConfig, AutoModelForCausalLM
@@ -676,7 +767,7 @@ if RUN_STAGE == 'measure':
     if not torch.cuda.is_available():
         raise RuntimeError('measure 阶段需要 CUDA，请先完成 GPU 环境预检。')
 
-    # 阶段 2：准备固定输入、选择可验证的 AMP dtype，并记录运行环境。
+    # Stage 2: prepare fixed inputs, choose a verifiable AMP dtype, and record the runtime environment.
     device = torch.device('cuda')
     torch.manual_seed(SEED)
     torch.cuda.manual_seed_all(SEED)
@@ -701,7 +792,7 @@ if RUN_STAGE == 'measure':
     }
 
     def run_train_mode(use_amp, repeat_index=0):
-        """在一次独立模型实例上执行 warmup 和正式训练 step 测量。"""
+        """Run warmup and formal training-step measurement on an independent model instance."""
         torch.manual_seed(SEED + repeat_index)
         model = AutoModelForCausalLM.from_pretrained(model_path, dtype=torch.float32)
         model.config.use_cache = False
@@ -727,13 +818,13 @@ if RUN_STAGE == 'measure':
         return result
 
     def aggregate_runs(runs):
-        """计算多次 GPU 运行的均值，并保留单次结果供复核。"""
+        """Compute the mean of multiple GPU runs and keep the single-run results for review."""
         return {
             key: round(sum(item[key] for item in runs) / len(runs), 3)
             for key in ('step_time_ms', 'samples_per_s', 'loss', 'peak_mem_mb', 'peak_reserved_mb')
         }
 
-    # 阶段 3：分别运行 baseline 和 AMP candidate，每次都重新初始化模型。
+    # Stage 3: run the baseline and the AMP candidate separately, reinitializing the model each time.
     if REAL_RUN_MODE == 'bf16_probe':
         tuned_runs = [run_train_mode(use_amp=True, repeat_index=i) for i in range(REPEATS)]
         tuned = aggregate_runs(tuned_runs)
@@ -771,7 +862,7 @@ if RUN_STAGE == 'measure':
             'loss_delta_tuned_minus_baseline': round(tuned['loss'] - baseline['loss'], 6),
             'evidence_level': 'fixed_workload_performance_smoke',
         }
-    # 阶段 4：补充统一报告字段，并将单次结果和均值写入 JSON。
+    # Stage 4: add the unified report fields and write the single-run results and averages to JSON.
     result.update({'schema_version': SCHEMA_VERSION, 'semantic_id': SEMANTIC_ID, 'run_mode': 'real_gpu', 'run_label': RUN_LABEL})
     result['experiment'] = standard_experiment_config(result['config'])
     if 'baseline' in result:
@@ -786,9 +877,9 @@ else:
 
 ```
 
-#### 5.5 核对测量结果
+#### 5.5 Check the measurement results
 
-读取保存的结果，核对实验配置、重复次数和两组指标。本单元不重新训练。
+Read the saved results, and check the experiment configuration, the repeat count, and the two groups of metrics. This unit does not retrain.
 
 
 ```python
@@ -807,7 +898,7 @@ evidence_review = {
     'summary': report.get('summary'), 'evidence_level': report.get('evidence_level'),
 }
 def validate_measured_training_report(report):
-    """核对整步测量的身份、样本与数值，不推断阶段热点或质量等价。"""
+    """Check the identity, samples, and values of the full-step measurement; do not infer stage hotspots or quality equivalence."""
     import math
     issues = []
     config = report.get('config') or {}
@@ -860,27 +951,27 @@ print(evidence_review)
 
 ```
 
-#### 5.6 形成训练基线结论
+#### 5.6 Form the training baseline conclusion
 
-`close` 保存决策记录，并核对标签、schema、结论、来源文件和 SHA256。
+`close` saves the decision record and checks the label, schema, conclusion, source file, and SHA256.
 
-| 结果 | 条件 | 下一步 |
+| Result | Condition | Next step |
 | --- | --- | --- |
-| `accept` | 单步耗时和显存收益均达到门槛 | 将结果交给 76 |
-| `tune` | 只有一项改善 | 保留测量并继续比较显存策略 |
-| `reject` | 两项均未改善 | 保留 FP32 基线 |
-| `measure` | 缺少完整 FP32/BF16 对照 | 补齐测量 |
+| `accept` | Both single-step time and memory gains reach the thresholds | Hand the result to 76 |
+| `tune` | Only one item improves | Keep the measurement and continue comparing memory strategies |
+| `reject` | Neither item improves | Keep the FP32 baseline |
+| `measure` | The complete FP32/BF16 comparison is missing | Complete the measurement |
 
-**当前登记结果**
+**Current registered results**
 
-| 字段 | 登记内容 |
+| Field | Registered content |
 | --- | --- |
-| 项目与标签 | 73 节训练性能基线；`rtx5070ti_training_baseline_v1` |
-| 运行条件 | RTX 5070 Ti Laptop GPU；固定完整训练 workload |
-| 原始证据 | 正式结果内保存重复测量、运行时和显存记录 |
-| 正式证据 | [训练基线](../../benchmarks/results/73_real_gpu_training_rtx5070ti_training_baseline_v1.json) |
-| 清单与交接 | 无独立 handoff；74、75、76 节按同一 workload 身份引用 |
-| 结论 | `tune`：真实单卡基线已形成，可继续比较显存与 profiling 候选 |
+| Project and label | Section 73 training performance baseline; `rtx5070ti_training_baseline_v1` |
+| Run conditions | RTX 5070 Ti Laptop GPU; fixed complete training workload |
+| Raw evidence | Formal results store repeated measurements, runtime, and memory records |
+| Formal evidence | [Training baseline](../../benchmarks/results/73_real_gpu_training_rtx5070ti_training_baseline_v1.json) |
+| Manifest and handoff | No independent handoff; sections 74, 75, and 76 reference the same workload identity |
+| Conclusion | `tune`: a real single-GPU baseline has been formed; memory and profiling candidates can continue to be compared |
 
 ```python
 if RUN_STAGE == 'close':
@@ -938,10 +1029,10 @@ else:
 ```
 
 ---
-## 相关阅读
+## Related Reading
 
-- [PyTorch Profiler 官方文档](https://pytorch.org/docs/stable/profiler.html)
-- [PyTorch CUDA 内存管理](https://pytorch.org/docs/stable/notes/cuda.html#cuda-memory-management)
+- [PyTorch Profiler official documentation](https://pytorch.org/docs/stable/profiler.html)
+- [PyTorch CUDA memory management](https://pytorch.org/docs/stable/notes/cuda.html#cuda-memory-management)
 - [PyTorch Automatic Mixed Precision](https://pytorch.org/docs/stable/amp.html)
-- [76 Activation / Checkpoint / Offload 对比项目](./76_Activation_Checkpoint_Offload_Benchmark.md)
-- [74 Profiling 驱动的端到端优化](./74_Profiling_Driven_End_to_End_Optimization.md)
+- [76 Activation / Checkpoint / Offload comparison project](./76_Activation_Checkpoint_Offload_Benchmark.md)
+- [74 Profiling-driven end-to-end optimization](./74_Profiling_Driven_End_to_End_Optimization.md)

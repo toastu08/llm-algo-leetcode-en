@@ -1,8 +1,8 @@
 # PROGRESS.md — English Translation Progress
 
-> **Last updated:** 2026-11-24  
-> **Overall:** 151 / 472 source files translated (32.0%)  
-> **Current focus:** M3 Part 02 batch `02-6` (notebooks 63–72) is complete; next is batch `02-7` (notebooks 73–86)
+> **Last updated:** 2026-11-28  
+> **Overall:** 165 / 472 source files translated (35.0%)  
+> **Current focus:** M3 Part 02 batch `02-7` (notebooks 73–86) is complete; next is batch `02-8` (reserved tail + ARCH/DISTILL/INF-A…P)
 
 This file is the single source of truth for translation status. Update it
 after every file and every batch. Do not delete completed rows.
@@ -25,7 +25,7 @@ after every file and every batch. Do not delete completed rows.
 | M0 | Bootstrap and dry run | 0 | 0 | 0 | 0 | 0 | ✅ |
 | M1 | Part 00 — Prerequisites | 26 | 26 | 0 | 0 | 0 | 100% |
 | M2 | Part 01 — Hardware, Math, and Systems | 41 | 41 | 0 | 0 | 0 | 100% |
-| M3 | Part 02 — PyTorch Algorithms | 136 | 84 | 0 | 0 | 52 | 61.8% |
+| M3 | Part 02 — PyTorch Algorithms | 136 | 98 | 0 | 0 | 38 | 72.1% |
 | M4 | Part 03 — Triton Kernels | 26 | 0 | 0 | 0 | 26 | 0% |
 | M5 | Part 04 — CUDA and System Optimization | 25 | 0 | 0 | 0 | 25 | 0% |
 | M6 | Part 05 — Integrated Projects and Decisions | 13 | 0 | 0 | 0 | 13 | 0% |
@@ -34,7 +34,7 @@ after every file and every batch. Do not delete completed rows.
 | M9 | Docs-only pages | 14 | 0 | 0 | 0 | 14 | 0% |
 | M10 | Ancillary development and environment docs (optional) | 5 | 0 | 0 | 0 | 5 | 0% |
 | M11 | Regeneration and final QA | 0 | 0 | 0 | 0 | 0 | — |
-| **Total** | | **472** | **151** | **0** | **0** | **321** | **32.0%** |
+| **Total** | | **472** | **165** | **0** | **0** | **307** | **35.0%** |
 
 Update the counts as you go. A file counts as “Translated” only when it
 meets the definition of done in `AGENTS.md` §13. “Reviewed” means a second
@@ -42,11 +42,11 @@ agent checked it and confirmed the same criteria.
 
 ## Current focus
 
-**M3 Part 02 batch `02-6` is complete.** Notebooks 63–72 are translated, mirrored, and checked.
+**M3 Part 02 batch `02-7` is complete.** Notebooks 73–86 are translated, mirrored, and checked.
 
 Next focus:
 
-- Proceed to batch `02-7` (notebooks 73–86).
+- Proceed to batch `02-8` (reserved tail + ARCH/DISTILL/INF-A…P, 14 files).
 - The group pages already point at those notebooks, so each notebook batch also completes the reading paths described by `2_1.md`–`2_10.md`.
 
 ### M0 dry-run notes
@@ -271,20 +271,20 @@ notes. Append `· reviewed`, `· blocked: reason`, or a short note as needed.
 
 #### 02-7 — Notebooks 73–86 (14 files, 41,537 CJK)
 
-- [ ] `02_PyTorch_Algorithms/73_Training_Performance_Analysis.ipynb`
-- [ ] `02_PyTorch_Algorithms/74_Profiling_Driven_End_to_End_Optimization.ipynb`
-- [ ] `02_PyTorch_Algorithms/75_Optimizer_Execution_Path_Benchmark.ipynb`
-- [ ] `02_PyTorch_Algorithms/76_Activation_Checkpoint_Offload_Benchmark.ipynb`
-- [ ] `02_PyTorch_Algorithms/77_Long_Sequence_Memory_Architecture_Benchmark.ipynb`
-- [ ] `02_PyTorch_Algorithms/78_Attention_Access_Pattern_Benchmark.ipynb`
-- [ ] `02_PyTorch_Algorithms/79_Distributed_Parallel_Benchmark.ipynb`
-- [ ] `02_PyTorch_Algorithms/80_MoE_Expert_Parallel_Benchmark.ipynb`
-- [ ] `02_PyTorch_Algorithms/81_Distributed_Inference_Project.ipynb`
-- [ ] `02_PyTorch_Algorithms/82_Quantization_Artifact_Evaluation_Project.ipynb`
-- [ ] `02_PyTorch_Algorithms/83_Quantized_Serving_Profile_Benchmark.ipynb`
-- [ ] `02_PyTorch_Algorithms/84_DPO_Preference_Project.ipynb`
-- [ ] `02_PyTorch_Algorithms/85_GRPO_Groupwise_Alignment_Project.ipynb`
-- [ ] `02_PyTorch_Algorithms/86_DPO_Online_Benchmark.ipynb`
+- [x] `02_PyTorch_Algorithms/73_Training_Performance_Analysis.ipynb`
+- [x] `02_PyTorch_Algorithms/74_Profiling_Driven_End_to_End_Optimization.ipynb`
+- [x] `02_PyTorch_Algorithms/75_Optimizer_Execution_Path_Benchmark.ipynb`
+- [x] `02_PyTorch_Algorithms/76_Activation_Checkpoint_Offload_Benchmark.ipynb`
+- [x] `02_PyTorch_Algorithms/77_Long_Sequence_Memory_Architecture_Benchmark.ipynb`
+- [x] `02_PyTorch_Algorithms/78_Attention_Access_Pattern_Benchmark.ipynb`
+- [x] `02_PyTorch_Algorithms/79_Distributed_Parallel_Benchmark.ipynb`
+- [x] `02_PyTorch_Algorithms/80_MoE_Expert_Parallel_Benchmark.ipynb`
+- [x] `02_PyTorch_Algorithms/81_Distributed_Inference_Project.ipynb`
+- [x] `02_PyTorch_Algorithms/82_Quantization_Artifact_Evaluation_Project.ipynb`
+- [x] `02_PyTorch_Algorithms/83_Quantized_Serving_Profile_Benchmark.ipynb`
+- [x] `02_PyTorch_Algorithms/84_DPO_Preference_Project.ipynb`
+- [x] `02_PyTorch_Algorithms/85_GRPO_Groupwise_Alignment_Project.ipynb`
+- [x] `02_PyTorch_Algorithms/86_DPO_Online_Benchmark.ipynb`
 
 #### 02-8 — Reserved tail + ARCH/DISTILL/INF-A…P (14 files, 40,476 CJK)
 
@@ -716,6 +716,7 @@ notes. Append `· reviewed`, `· blocked: reason`, or a short note as needed.
 | 2026-11-24 | OpenCode | M3 `02-4` (notebooks 37–48, 12 notebooks) | 12 | Structure diff, AST (docstrings normalized), heading-token alignment, cell metadata/outputs, comment/docstring CJK scan, `json.tool` + `nbformat.validate` on all 12, mirror check, chapter links | 0 CJK in code comments/docstrings; markdown CJK is limited to the numbered H1 subtitles plus the preserved link anchors `#外部服务准备` in 37/38; heading level sequences and Step/5.x tokens match the baseline; a `---`→`------` separator drift in 40 was corrected and re-validated; remaining code CJK is `print`/`assert`/`raise`/dict-value literals plus stored outputs, left unchanged; no notebook outputs changed; mirrors regenerated for the 12 notebooks only; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by six parallel subagents and independently re-validated |
 | 2026-11-24 | OpenCode | M3 `02-5` (notebooks 49–62, 14 notebooks) | 14 | Structure/AST (docstrings normalized) per cell, heading-level and table-shape alignment, cell ids/metadata/tags/execution_count/outputs integrity, comment/docstring CJK scan, `json.tool` + `nbformat.validate` on all 14, notebook-level metadata and `<a id>` set comparison, mirror CJK/link scan, mirror check, chapter links | 0 CJK in code comments/docstrings; markdown CJK is limited to the numbered H1 subtitles (no inbound Chinese anchors target 49–62, so no compatibility anchors were added and the existing `<a id>` sets match baseline); heading sequences, table shapes, anchors, and fences match the baseline; trailing-newline-only deltas remain in 50/51/53/61/62 and are normalized away by the generator; remaining code CJK is `print`/`assert`/`raise`/dict-value literals, left unchanged; one incident: agent E briefly overwrote four code cells in 60, restored them byte-identically from `570d681`, and the restore was independently re-verified (cells 16/18/20/22 are byte-identical to baseline, AST/structure clean); mirrors regenerated for the 14 notebooks only with no out-of-scope rewrites; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; all 14 mirrors contain CJK only in the H1, the accepted cloud banner, and fenced code strings; translated by six parallel subagents and independently re-validated |
 | 2026-11-24 | OpenCode | M3 `02-6` (notebooks 63–72, 10 notebooks) | 10 | Structure/AST (docstrings normalized) per cell, heading-level and table-shape alignment, line/separator/fence/blank-line counts, cell ids/metadata/tags/execution_count/outputs integrity, comment/docstring CJK scan, `json.tool` + `nbformat.validate` on all 10, mirror CJK scan, mirror check, chapter links | 0 CJK in code comments/docstrings; markdown CJK is limited to the numbered H1 subtitles (no inbound Chinese anchors target 63–72, so no compatibility anchors were added); heading sequences, table shapes, link/image targets, anchors, fences, and blank lines match the baseline; the only extra line-count delta is 70 (`+3` lines from re-wrapped docstrings in cells 8/13, AST-clean); three Chinese curly-quote pairs in 65 cells 2/9/22 were normalized to ASCII quotes for consistency with earlier batches; remaining code CJK is `raise`/`print`/`assert`/`reason` string literals, left unchanged; no notebook outputs changed; mirrors regenerated for the 10 notebooks only with no out-of-scope rewrites; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by five parallel subagents and independently re-validated |
+| 2026-11-28 | OpenCode | M3 `02-7` (notebooks 73–86, 14 notebooks) | 14 | Structure/AST (docstrings normalized) per cell, heading-level and table-shape alignment, separator-row and trailing-newline comparison, line/blank counts, cell ids/metadata/tags/execution_count/outputs integrity, comment/docstring CJK scan, `json.tool` + `nbformat.validate` on all 14, mirror CJK scan, mirror check, chapter links | 0 CJK in code comments/docstrings; markdown CJK is limited to the numbered H1 subtitles plus the preserved link anchor `#项目验证顺序` in 82 (no inbound Chinese anchors target 73–86); heading sequences, table shapes, link/image targets, anchors, fences, and blank lines match the baseline; fixed three whitespace/structure drifts (76 cell 12 and 78 cell 9 trailing newline, 80 cell 3 separator spacing and trailing newline) and normalized eight capitalized `**Audience:**` values to the lowercase style used in earlier batches; only remaining line-count deltas are docstring re-wraps in 73 cells 6/10, AST-clean; stored Chinese outputs in 73/74/76 preserved byte-identically; remaining code CJK is `raise`/`print`/`assert`/`reason` string literals, left unchanged; mirrors regenerated for the 14 notebooks only with no out-of-scope rewrites; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by five parallel subagents and independently re-validated |
 
 ## Roadblocks and quirks
 
@@ -845,6 +846,18 @@ Add new terms discovered during translation. Later, merge them into
 | 状态账本 | state ledger | `02_PyTorch_Algorithms/71_MLA_KV_Cache_Architecture_Benchmark` | Theoretical accounting of attention history stored per architecture |
 | 部署交接 | deployment handoff | `02_PyTorch_Algorithms/67`, `72` | Manifest handing a validated service configuration to the next stage |
 | 回滚基线 | rollback baseline | `02_PyTorch_Algorithms/72_Multi_Model_Deployment_Comparison` | Previous service configuration kept for rollback |
+| 候选准入 | candidate qualification | `02_PyTorch_Algorithms/74_Profiling_Driven_End_to_End_Optimization` | Admitting a profiling-derived candidate only after evidence and re-measurement |
+| 证据等级 | evidence level | `02_PyTorch_Algorithms/77`, `82` | Strength of a claim: theoretical, observational, or measured on the same workload |
+| 长程覆盖 | long-range coverage | `02_PyTorch_Algorithms/78_Attention_Access_Pattern_Benchmark` | Whether distant positions stay reachable under an access pattern |
+| 逐 rank 状态账本 | per-rank state ledger | `02_PyTorch_Algorithms/79_Distributed_Parallel_Benchmark` | Per-rank accounting of parameters, gradients, and optimizer state |
+| 加载闸门 | load gate | `02_PyTorch_Algorithms/82_Quantization_Artifact_Evaluation_Project` | Gate that requires a real backend load result before deployment admission |
+| 候选包 | candidate bundle | `02_PyTorch_Algorithms/82_Quantization_Artifact_Evaluation_Project` | Weights, configuration, tokenizer, and manifest proposed as one artifact |
+| 服务 Profile | serving Profile | `02_PyTorch_Algorithms/83_Quantized_Serving_Profile_Benchmark` | Combination of request pressure and service goal used as one measurement scenario |
+| 有效更新吞吐 | effective update throughput | `02_PyTorch_Algorithms/85_GRPO_Groupwise_Alignment_Project` | Valid updates completed per unit time, counting only groups that yield an advantage |
+| 组内至少一个通过率 | at-least-one pass rate | `02_PyTorch_Algorithms/85_GRPO_Groupwise_Alignment_Project` | Share of groups where at least one sampled response passes the verifier |
+| 可验证问题 | verifiable question | `02_PyTorch_Algorithms/85_GRPO_Groupwise_Alignment_Project` | Prompt whose answer a rule-based verifier can score |
+| 证据新鲜度 | evidence freshness | `02_PyTorch_Algorithms/86_DPO_Online_Benchmark` | Whether feedback or trajectories still match the current policy version |
+| 生命周期检查 | lifecycle check | `02_PyTorch_Algorithms/86_DPO_Online_Benchmark` | Check that a candidate comes from the current baseline and can recover after failure |
 
 ## Content issues
 
@@ -914,6 +927,19 @@ Translate it faithfully anyway; do not fix it.
 | `02_PyTorch_Algorithms/70_Serving_Scheduler_Benchmark.ipynb` | The exercise-stub docstring of `recommend_serving_scheduler_run` is already English while the reference implementation uses a Chinese docstring; `test_serving_simulation_contract` repeats the same assertion block | Both docstrings translated; duplication preserved |
 | `02_PyTorch_Algorithms/71_MLA_KV_Cache_Architecture_Benchmark.ipynb` | The cross-model GQA/MLA benchmark is observational and still at `tune`; `decision_reason` values are Chinese string literals | Strings left per policy; status preserved |
 | `02_PyTorch_Algorithms/72_Multi_Model_Deployment_Comparison.ipynb` | H1 puts the Chinese half first; the `### 测试` heading sits at the same level as the Step headings rather than under Step 4 | H1 and heading level preserved |
+| `02_PyTorch_Algorithms/73_Training_Performance_Analysis.ipynb` | Skeleton `build_training_baseline_evidence` loops over an undefined `samples` (the reference adds `samples = report['samples']`); the reference cell uses `statistics` without importing it; cell 23 repeats the registration block verbatim | Code preserved; duplication reported |
+| `02_PyTorch_Algorithms/74_Profiling_Driven_End_to_End_Optimization.ipynb` | Two adjacent Prerequisite Reading links both target notebook 76 with the same English title, differing only in the Chinese subtitle; H1 says “Candidate Qualification” while the file name ends `End_to_End_Optimization` | Distinct subtitles kept as labels; targets and H1 unchanged |
+| `02_PyTorch_Algorithms/75_Optimizer_Execution_Path_Benchmark.ipynb` | H1 puts the Chinese half first (`AdamW 执行路径基准 \| Optimizer Execution Path Benchmark`) | H1 byte-identical to baseline |
+| `02_PyTorch_Algorithms/76_Activation_Checkpoint_Offload_Benchmark.ipynb` | `🛑 STOP HERE 🛑` is a single line, unlike the longer scroll hint used in sibling notebooks; stored stdout contains Chinese text | Preserved as written and byte-identically |
+| `02_PyTorch_Algorithms/77_Long_Sequence_Memory_Architecture_Benchmark.ipynb` | Cell 12 calls a single needle a “smoke” while the surrounding text also requires independent task-set scores | Translated as written |
+| `02_PyTorch_Algorithms/78_Attention_Access_Pattern_Benchmark.ipynb` | Cell 12 is one very long compound sentence covering five gates; cell 0 has no display metadata block | Kept as a single sentence; structure preserved |
+| `02_PyTorch_Algorithms/80_MoE_Expert_Parallel_Benchmark.ipynb` | “反向 All-to-All combine” can mean the reverse-direction all-to-all or a backward-pass combine; §21 says `tune` covers router/capacity/topology “not stabilized together” while test thresholds are fixed | Translated with the reverse-direction reading; ambiguity recorded |
+| `02_PyTorch_Algorithms/81_Distributed_Inference_Project.ipynb` | File name says “Project” while H1 and body say “Logic Validation”; the mirror title derives from the file name | Both preserved; mirror not hand-edited |
+| `02_PyTorch_Algorithms/82_Quantization_Artifact_Evaluation_Project.ipynb` | Mixes “浮点—量化” and “浮点／量化”; the registration paragraph links to `experiment_assets.md#项目验证顺序`; §5.6 describes `tune` for an over-threshold resource while stating no peak budget is enabled | Link target preserved (only residual markdown CJK besides the H1); text translated as written |
+| `02_PyTorch_Algorithms/83_Quantized_Serving_Profile_Benchmark.ipynb` | Uses `## Step N` for its main steps while sibling Part 02 pages use `### Step N` | Heading levels preserved |
+| `02_PyTorch_Algorithms/84_DPO_Preference_Project.ipynb` | §5.6 reports “40 preference pairs” (24 training + 16 evaluation) without separating the two sets | Translated literally |
+| `02_PyTorch_Algorithms/85_GRPO_Groupwise_Alignment_Project.ipynb` | Section Guide cites historical 73.96% / 72.92% at-128-token rates while the config and Step 5 cite 51.04% at 384 tokens | Inconsistency preserved |
+| `02_PyTorch_Algorithms/86_DPO_Online_Benchmark.ipynb` | Content is a post-training lifecycle/recovery page covering DPO and GRPO/RLVR, narrower than its H1 and wider than its file name; §5.6 registers `post_training_lifecycle_v6` while run defaults are `dry_run` / `replace_with_unique_label` | Translated as written; defaults and identifiers unchanged |
 
 ## How to update this file
 

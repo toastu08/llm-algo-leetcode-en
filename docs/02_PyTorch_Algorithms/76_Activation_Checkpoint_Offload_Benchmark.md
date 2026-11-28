@@ -1,6 +1,6 @@
 # 76. Activation Checkpoint Offload Benchmark | Activation / Checkpoint / Offload 对比项目
 
-**难度：** Hard | **环境：** CPU 可完成正确性验证；GPU 用于策略 benchmark | **标签：** `显存优化`, `Checkpoint/Offload`, `基准对比` | **目标人群：** 准备比较训练显存策略的学习者
+**Difficulty:** Hard | **Environment:** CPU can complete the correctness verification; GPU is used for the strategy benchmark | **Tags:** `memory optimization`, `Checkpoint/Offload`, `benchmark comparison` | **Audience:** learners preparing to compare training memory strategies
 
 > 🚀 **云端运行环境**
 >
@@ -12,71 +12,72 @@
 
 ---
 
-## 本节导读
+## Section Guide
 
-前面的内容介绍了激活值如何参与反向传播，以及保存、重算和搬运之间的代价。本节围绕同一训练任务比较 checkpoint、offload 和组合方案，观察它们如何改变显存占用、训练速度和运行稳定性。完成后，你应能根据显存压力和速度代价判断哪种策略值得继续验证。
+The earlier content described how activations participate in the backward pass and the trade-offs among saving, recomputation, and transfer. Around the same training task, this section compares checkpoint, offload, and hybrid schemes and observes how they change memory usage, training speed, and run stability. After completing it, you should be able to judge from memory pressure and speed cost which strategy is worth further verification.
 
-**关键词：** `activation`, `checkpoint`, `offload`, `memory`, `benchmark`
-
----
-
-## 前置阅读
-
-**导语：** 先理解 checkpoint 和 offload 如何改变激活值的保存与计算，再参考 73 节的测量口径，比较同一训练任务下不同策略的显存收益和速度代价。
-- [19. Activation Checkpointing | 激活检查点](./19_Activation_Checkpointing.md)
-- [42. Activation Offload | 激活卸载](./42_Activation_Offload.md)
-- [73. Training Performance Analysis | 训练性能分析](./73_Training_Performance_Analysis.md)
-
+**Keywords:** `activation`, `checkpoint`, `offload`, `memory`, `benchmark`
 
 ---
 
-### Step 1：把固定训练基线转换为策略候选实验
-本项目接收训练性能基线和其中的容量假设，固定模型、数据与更新过程，只改变反向传播所需激活值的保存位置和恢复方式。最终交付不是显存最低的单个数字，而是一组可配对的策略记录，供预算项目判断哪些候选值得采用。
+## Prerequisite Reading
 
-| 输入资产 | 项目操作 | 证据与交付物 |
+**Introduction:** First understand how checkpoint and offload change how activations are saved and computed, then refer to the measurement convention in section 73 to compare the memory gains and speed costs of different strategies under the same training task.
+- [19. Activation Checkpointing](./19_Activation_Checkpointing.md)
+- [42. Activation Offload](./42_Activation_Offload.md)
+- [73. Training Performance Analysis](./73_Training_Performance_Analysis.md)
+
+
+---
+
+### Step 1: Turn the fixed training baseline into strategy candidate experiments
+This project receives the training performance baseline and the capacity hypothesis within it, fixes the model, data, and update process, and changes only where the activations required by the backward pass are saved and how they are restored. The final deliverable also includes strategy measurements, candidate selection under budget thresholds, and threshold sensitivity.
+
+| Input asset | Project operation | Evidence and deliverable |
 |:---|:---|:---|
-| 训练性能基线 | 核对模型、数据、精度、批次、序列长度和更新配置 | 可追溯的共同训练任务 |
-| 激活策略候选 | 分别运行完整保存、选择性重算、主机卸载和混合策略 | 每种策略的真实执行记录 |
-| 配对测量协议 | 统一预热、重复次数、随机种子和测量边界 | 峰值显存、训练步耗时、吞吐与 loss |
-| 候选门禁 | 检查失败、质量、显存收益和吞吐保留率 | `accept`、`tune` 或 `reject` 的候选报告 |
+| Training performance baseline | Check the model, data, precision, batch, sequence length, and update configuration | A traceable common training task |
+| Activation strategy candidates | Run full saving, selective recomputation, host offload, and the hybrid strategy separately | Real execution records for each strategy |
+| Paired measurement protocol | Unify warmup, repeat count, random seed, and measurement boundaries | Peak memory, training-step time, throughput, and loss |
+| Candidate gate | Check failures, quality, memory gains, and throughput retention | Candidate reports of `accept`, `tune`, or `reject` |
 
 
 
-![76 训练激活值的保存方式与代价](../public/02_PyTorch_Algorithms/76_strategy_lifecycle.svg)
+![76 how training activations are saved and their costs](../public/02_PyTorch_Algorithms/76_strategy_lifecycle.svg)
 
-### Step 2：区分保存、重算和搬运的生命周期
-四种候选改变的是激活值在前向结束到反向使用之间的生命周期。完整保存以容量换取直接读取；选择性重算减少保存量但增加前向计算；主机卸载把容量压力转成传输和同步；混合策略同时引入重算与搬运。比较时必须证明声明路径真实生效。
+### Step 2: Distinguish the lifecycle of saving, recomputation, and transfer
+The four candidates change the lifecycle of activations between the end of the forward pass and their use in the backward pass. Full saving trades capacity for direct reading; selective recomputation reduces the amount saved but adds forward computation; host offload turns capacity pressure into transfer and synchronization; the hybrid strategy introduces both recomputation and transfer. When comparing, you must prove that the declared path actually takes effect.
 
-| 策略 | 前向后的激活状态 | 反向前的恢复动作 | 主要代价 |
+| Strategy | Activation state after the forward pass | Restoration action before the backward pass | Main cost |
 |:---|:---|:---|:---|
-| 完整保存 | 激活保留在设备显存 | 直接读取 | 容量占用 |
-| 选择性重算 | 只保留边界输入或部分激活 | 重新执行选定前向区域 | 额外计算 |
-| 主机卸载 | 保存张量移到主机内存 | 搬回设备并等待可用 | 传输与同步 |
-| 混合策略 | 部分激活丢弃，部分移到主机 | 重算与搬运共同恢复 | 计算、传输与调度 |
+| Full saving | Activations stay in device memory | Direct reading | Capacity usage |
+| Selective recomputation | Keep only boundary inputs or part of the activations | Re-execute the selected forward region | Extra computation |
+| Host offload | Saved tensors move to host memory | Move them back to the device and wait for availability | Transfer and synchronization |
+| Hybrid strategy | Some activations are discarded, some move to the host | Recomputation and transfer restore them together | Computation, transfer, and scheduling |
 
-### Step 3：指标与项目判定
-显存最低的方案不一定最值得采用。先确认训练任务与执行路径可比，再联合峰值显存、训练步耗时、吞吐、loss 和失败状态判断候选。项目只产出候选证据，不在这里替代后续预算敏感性决策。
+### Step 3: Metrics and project decision
+The scheme with the lowest memory is not necessarily the most worth adopting. First confirm that the training task and execution path are comparable, then judge candidates jointly by peak memory, training-step time, throughput, loss, and failure status; finally check whether the choice still holds after the budget threshold changes.
 
-| 指标 | 含义 | 用于判断 |
+| Metric | Meaning | Used to judge |
 |:---|:---|:---|
-| peak allocated | 张量实际达到的显存峰值 | 观察显存收益 |
-| peak reserved | allocator 保留的显存峰值 | 观察缓存和碎片影响 |
-| step time / samples/s | 重算、搬运和同步的时间代价 | 观察吞吐损失 |
-| val loss / OOM | 训练质量和可运行性 | 过滤不可接受方案 |
-| 执行路径 | 重算活动、主机保存与传输证据 | 排除声明启用但实际回退的候选 |
-| 判定规则 | 无硬失败和关键缺证，质量达标，并满足显存收益与吞吐保留率 | 输出 `accept / tune / reject` |
+| peak allocated | The memory peak actually reached by tensors | Observe memory gains |
+| peak reserved | The memory peak reserved by the allocator | Observe cache and fragmentation effects |
+| step time / samples/s | The time cost of recomputation, transfer, and synchronization | Observe throughput loss |
+| val loss / OOM | Training quality and runnability | Filter out unacceptable schemes |
+| Execution path | Evidence of recomputation activity, host saving, and transfer | Exclude candidates that claim to be enabled but actually fall back |
+| Decision rule | No hard failure and no missing key evidence, quality meets the bar, and memory gain and throughput retention are satisfied | Output `accept / tune / reject` |
 
-![76 显存策略指标与预算决策](../public/02_PyTorch_Algorithms/76_strategy_decision_flow.svg)
+![76 memory strategy metrics and budget decision](../public/02_PyTorch_Algorithms/76_strategy_decision_flow.svg)
 
-### Step 4：形成可移交的策略证据
+### Step 4: Compare strategies and check whether the budget conclusion is stable
 
-请补全下方 3 个函数，把同一训练任务下的基线与策略候选整理成可移交给预算项目的配对证据。CPU 题目区只检查实验身份、证据派生和移交条件；真实保存、重算与搬运路径由 Step 5 采集。
+Use the same small network to compare the outputs, losses, and all parameter gradients of baseline, checkpoint, offload, and hybrid, then use fixed measurement samples to check whether a change in the budget threshold changes the strategy choice. The CPU exercise does not measure memory gains; the GPU stage runs the candidate comparison only once, and reuses this batch of results when the thresholds are tightened. No model download or CUDA setup is required.
 
-| 任务与目的 | 已知条件 | 完成标准 | 测试验证 |
+| Task and purpose | Known conditions | Completion criterion | Test verification |
 |:---|:---|:---|:---|
-| TODO 1：绑定实验身份 | 已有基线、策略报告和固定训练任务 | 拒绝工作负载、硬件或重复次数不一致的比较 | 身份不一致和重复策略均被发现 |
-| TODO 2：构造配对证据 | 已通过身份检查的基线与候选 | 保留失败状态，并计算显存、吞吐和质量差异 | OOM 不伪造成收益，正常候选产生完整差异 |
-| TODO 3：形成移交状态 | 配对证据与最低证据门槛 | 区分可移交、需复测和无有效候选 | 只有执行路径和重复运行均完整的候选进入 75 |
+| TODO 1: Bind the experiment identity | An existing baseline, strategy reports, and a fixed training task | Reject comparisons with inconsistent workloads, hardware, or repeat counts | Identity mismatches and duplicate strategies are both detected |
+| TODO 2: Build paired evidence | A baseline and candidates that passed the identity check | Preserve failure status and compute memory, throughput, and quality differences | OOM is not faked into a gain, and normal candidates produce complete differences |
+| TODO 3: Select scenario candidates | Feasible candidates under each budget scenario | Record the feasible set and select a candidate in memory, throughput order | Tight and loose budgets each get the expected choice |
+| TODO 4: Judge conclusion stability | The selected_candidate of each scenario | Distinguish stable, threshold_sensitive, and no_feasible_candidate | Consistent, changed, or empty scenario choices all have tests |
 
 
 ```python
@@ -87,108 +88,177 @@ from typing import Dict, List
 
 
 ```python
-# 3 个核心 TODO：实验身份、配对证据、预算项目移交。
-# 指标读取与数值检查已给出；学习者负责决定哪些证据可以比较、怎样形成差异、何时允许移交。
+# 4 core TODOs: experiment identity, paired differences, scenario selection, and conclusion stability.
+# Threshold scenarios reuse the same batch of measurements and do not run the model again.
 
 def _metrics_are_finite(report: Dict[str, object]) -> bool:
     values = [report.get('peak_memory_mb'), report.get('samples_per_s'), report.get('eval_loss')]
     return all(isinstance(value, (int, float)) and math.isfinite(value) for value in values)
 
 def validate_strategy_experiment(baseline: Dict[str, object], candidates: List[Dict[str, object]]) -> Dict[str, object]:
-    """确认候选与基线属于同一训练任务和设备条件。"""
-    # ==========================================
-    # TODO 1：绑定实验身份。
-    # 比较 workload_id、hardware_id 与 repeat_count，并拒绝名称重复或缺少执行路径证据的候选。
-    # issues = ???
-    # candidate_names = ???
-    # 返回 is_valid、issues 和 candidate_names；不要在这里按收益挑选策略。
-    # ==========================================
-    raise NotImplementedError("请先完成 TODO 代码！")
+    """Confirm that the candidates and the baseline belong to the same training task and device conditions."""
+    issues = []
+    candidate_names = []
+    identity_keys = ('workload_id', 'hardware_id', 'repeat_count')
+    for candidate in candidates:
+        name = candidate.get('name')
+        if not isinstance(name, str) or not name:
+            issues.append('candidate:missing_name')
+            continue
+        if name in candidate_names:
+            issues.append(f'{name}:duplicate_name')
+        candidate_names.append(name)
+        for key in identity_keys:
+            # ==========================================
+            # TODO 1: Check the candidate and baseline identity
+            # identity_matches = ???  # bool; the current identity field equals the baseline
+            # ==========================================
+            raise NotImplementedError('TODO 1：请核对候选身份')
+            if not identity_matches:
+                issues.append(f'{name}:{key}_mismatch')
+        if candidate.get('execution_path_verified') is not True:
+            issues.append(f'{name}:execution_path_unverified')
+    if not _metrics_are_finite(baseline):
+        issues.append('baseline:invalid_metrics')
+    return {'is_valid': not issues, 'issues': issues, 'candidate_names': candidate_names}
 
 def build_strategy_pair_evidence(baseline: Dict[str, object], candidates: List[Dict[str, object]]) -> Dict[str, object]:
-    """以固定基线构造候选差异，并保留失败运行。"""
-    # ==========================================
-    # TODO 2：构造配对证据。
-    # 对正常候选计算 memory_saving_mb、throughput_ratio 和 quality_delta；OOM、failed、invalid 原样保留。
-    # comparisons = ???
-    # comparable_count = ???
-    # 返回 baseline、comparisons 和各状态计数；不要在这里使用预算阈值。
-    # ==========================================
-    raise NotImplementedError("请先完成 TODO 代码！")
+    """Build candidate differences against a fixed baseline and preserve failed runs."""
+    comparisons = []
+    counts = {'comparable': 0, 'oom': 0, 'failed': 0, 'invalid': 0}
+    for candidate in candidates:
+        name = candidate.get('name')
+        status = candidate.get('status', 'ok')
+        if status in {'oom', 'failed'}:
+            counts[status] += 1
+            comparisons.append({'name': name, 'status': status})
+            continue
+        if not _metrics_are_finite(candidate):
+            counts['invalid'] += 1
+            comparisons.append({'name': name, 'status': 'invalid'})
+            continue
+        counts['comparable'] += 1
+        # ==========================================
+        # TODO 2: Compute the candidate differences relative to the baseline
+        # memory_saving_mb = ???  # MB; a positive value means the candidate uses less memory
+        # throughput_ratio = ???  # unitless; candidate throughput divided by baseline throughput
+        # quality_delta = ???  # loss; candidate validation loss minus baseline loss
+        # ==========================================
+        raise NotImplementedError('TODO 2：请计算配对差异')
+        comparisons.append({
+            'name': name, 'status': 'comparable',
+            'repeat_count': candidate['repeat_count'],
+            'execution_path_verified': candidate.get('execution_path_verified') is True,
+            'candidate_peak_memory_mb': candidate['peak_memory_mb'],
+            'candidate_samples_per_s': candidate['samples_per_s'],
+            'candidate_eval_loss': candidate['eval_loss'],
+            'memory_saving_mb': memory_saving_mb,
+            'throughput_ratio': throughput_ratio,
+            'quality_delta': quality_delta,
+        })
+    return {
+        'baseline': baseline, 'comparisons': comparisons,
+        'comparable_count': counts['comparable'], 'oom_count': counts['oom'],
+        'failed_count': counts['failed'], 'invalid_count': counts['invalid'],
+    }
 
-def decide_strategy_handoff(evidence: Dict[str, object], minimum_repeats: int = 3) -> Dict[str, object]:
-    """判断配对证据是否足以移交给显存预算项目。"""
+def decide_strategy_sensitivity(evidence: Dict[str, object], scenarios: List[Dict[str, object]]) -> Dict[str, object]:
+    """Recompute candidate selection under different budget thresholds and judge conclusion stability."""
+    baseline = evidence.get('baseline', {})
+    if not scenarios:
+        raise ValueError('至少需要一个预算情景')
+    options = [{'name': 'baseline', 'status': 'comparable', 'candidate_peak_memory_mb': baseline.get('peak_memory_mb'), 'candidate_samples_per_s': baseline.get('samples_per_s'), 'candidate_eval_loss': baseline.get('eval_loss'), 'execution_path_verified': True}]
+    options.extend(item for item in evidence.get('comparisons', []) if item.get('status') == 'comparable' and item.get('execution_path_verified') is True)
+    results = []
+    for scenario in scenarios:
+        required = ('memory_cap_mb', 'min_samples_per_s', 'max_val_loss')
+        if any(not isinstance(scenario.get(key), (int, float)) or not math.isfinite(scenario[key]) for key in required):
+            raise ValueError(f'预算情景无效: {scenario.get("name")}')
+        feasible = [item for item in options if _metrics_are_finite({'peak_memory_mb': item.get('candidate_peak_memory_mb'), 'samples_per_s': item.get('candidate_samples_per_s'), 'eval_loss': item.get('candidate_eval_loss')}) and item['candidate_peak_memory_mb'] <= scenario['memory_cap_mb'] and item['candidate_samples_per_s'] >= scenario['min_samples_per_s'] and item['candidate_eval_loss'] <= scenario['max_val_loss']]
+        feasible.sort(key=lambda item: (item['candidate_peak_memory_mb'], -item['candidate_samples_per_s']))
+        # ==========================================
+        # TODO 3: Select candidates by budget and record the scenario results
+        # feasible_names = ???  # list[str]; names of candidates that satisfy all budgets in this scenario
+        # selected_candidate = ???  # str | None; the first candidate name after sorting with the skeleton
+        # ==========================================
+        raise NotImplementedError('TODO 3：请记录预算情景结果')
+        results.append({'name': scenario.get('name'), 'feasible_names': feasible_names, 'selected_candidate': selected_candidate})
+    selected = [item['selected_candidate'] for item in results]
     # ==========================================
-    # TODO 3：形成移交状态。
-    # 先检查基线与候选的重复次数，再检查是否至少存在一个执行路径完整的可比较候选。
-    # eligible_candidates = ???
-    # 返回 status、reason、eligible_candidates 和 next_action。
+    # TODO 4: Compare the scenario choices and judge conclusion stability
+    # sensitivity_status = ???  # stable, threshold_sensitive, or no_feasible_candidate
     # ==========================================
-    raise NotImplementedError("请先完成 TODO 代码！")
+    raise NotImplementedError('TODO 4：请判断预算敏感性')
+    return {'status': sensitivity_status, 'scenarios': results}
 
 ```
 
 
 ```python
-# 测试你的实现
-def test_memory_strategy_project():
-    try:
-        baseline = {
-            'name': 'baseline', 'workload_id': 'train-b2-s1024', 'hardware_id': 'gpu-a',
-            'repeat_count': 5, 'status': 'ok', 'execution_path_verified': True,
-            'peak_memory_mb': 11000.0, 'samples_per_s': 8.0, 'eval_loss': 1.06,
-        }
-        candidates = [
-            {**baseline, 'name': 'checkpoint', 'peak_memory_mb': 8200.0, 'samples_per_s': 6.8, 'eval_loss': 1.08},
-            {**baseline, 'name': 'offload', 'status': 'oom', 'peak_memory_mb': None, 'samples_per_s': None, 'eval_loss': None},
-        ]
-        contract = validate_strategy_experiment(baseline, candidates)
-        assert contract['is_valid'] is True
-        mismatch = validate_strategy_experiment(baseline, [{**candidates[0], 'hardware_id': 'gpu-b'}])
-        assert mismatch['is_valid'] is False and 'checkpoint:hardware_id_mismatch' in mismatch['issues']
-        duplicate = validate_strategy_experiment(baseline, [candidates[0], dict(candidates[0])])
-        assert 'checkpoint:duplicate_name' in duplicate['issues']
+# Test your implementation
+def _strategy_fixture():
+    """Construct baseline, candidates, and failure records on the same workload and device."""
+    baseline = {
+        'name': 'baseline', 'workload_id': 'train-b2-s1024', 'hardware_id': 'gpu-a',
+        'repeat_count': 5, 'status': 'ok', 'execution_path_verified': True,
+        'peak_memory_mb': 11000.0, 'samples_per_s': 8.0, 'eval_loss': 1.06,
+    }
+    candidates = [
+        {**baseline, 'name': 'checkpoint', 'peak_memory_mb': 8200.0, 'samples_per_s': 6.8, 'eval_loss': 1.08},
+        {**baseline, 'name': 'offload', 'status': 'oom', 'peak_memory_mb': None, 'samples_per_s': None, 'eval_loss': None},
+    ]
+    return baseline, candidates
 
-        evidence = build_strategy_pair_evidence(baseline, candidates)
-        checkpoint = next(item for item in evidence['comparisons'] if item['name'] == 'checkpoint')
-        assert checkpoint['memory_saving_mb'] == 2800.0
-        assert round(checkpoint['throughput_ratio'], 2) == 0.85
-        assert round(checkpoint['quality_delta'], 2) == 0.02
-        assert evidence['oom_count'] == 1 and evidence['comparable_count'] == 1
+def test_strategy_identity_gate():
+    """The same identity passes; device mismatch, duplicate names, and unverified paths are rejected."""
+    baseline, candidates = _strategy_fixture()
+    assert validate_strategy_experiment(baseline, candidates)['is_valid'] is True
+    mismatch = validate_strategy_experiment(baseline, [{**candidates[0], 'hardware_id': 'gpu-b'}])
+    assert mismatch['is_valid'] is False
+    assert 'checkpoint:hardware_id_mismatch' in mismatch['issues']
+    duplicate = validate_strategy_experiment(baseline, [candidates[0], dict(candidates[0])])
+    assert 'checkpoint:duplicate_name' in duplicate['issues']
+    unverified = validate_strategy_experiment(baseline, [{**candidates[0], 'execution_path_verified': False}])
+    assert 'checkpoint:execution_path_unverified' in unverified['issues']
 
-        handoff = decide_strategy_handoff(evidence, minimum_repeats=3)
-        assert handoff['status'] == 'ready_for_budget_review'
-        assert handoff['eligible_candidates'] == ['checkpoint']
-        low_repeat = build_strategy_pair_evidence({**baseline, 'repeat_count': 2}, [{**candidates[0], 'repeat_count': 2}])
-        assert decide_strategy_handoff(low_repeat, minimum_repeats=3)['status'] == 'rerun_required'
-        failed_only = build_strategy_pair_evidence(baseline, [{**candidates[1], 'status': 'failed'}])
-        assert decide_strategy_handoff(failed_only)['status'] == 'no_valid_candidate'
-        print('所有测试通过！')
-    except NotImplementedError:
-        print('请先完成 TODO 代码！')
-        raise
-    except AssertionError as e:
-        print(f'测试失败: {e}')
-        raise NotImplementedError('请先完成 TODO 代码！') from e
-    except Exception as e:
-        print(f'发生非预期错误: {e}')
-        raise
+def test_pair_evidence_preserves_failures_and_computes_deltas():
+    """Normal candidates produce paired differences; OOM records are only counted and not faked into gains."""
+    baseline, candidates = _strategy_fixture()
+    evidence = build_strategy_pair_evidence(baseline, candidates)
+    checkpoint = next(item for item in evidence['comparisons'] if item['name'] == 'checkpoint')
+    assert checkpoint['memory_saving_mb'] == 2800.0
+    assert round(checkpoint['throughput_ratio'], 2) == 0.85
+    assert round(checkpoint['quality_delta'], 2) == 0.02
+    assert evidence['oom_count'] == 1 and evidence['comparable_count'] == 1
+    oom = next(item for item in evidence['comparisons'] if item['name'] == 'offload')
+    assert oom == {'name': 'offload', 'status': 'oom'}
+    invalid = {**candidates[0], 'name': 'invalid', 'eval_loss': float('nan')}
+    with_invalid = build_strategy_pair_evidence(baseline, [candidates[0], invalid])
+    assert with_invalid['invalid_count'] == 1
 
+def test_budget_sensitivity_changes_selected_candidate():
+    """Recompute the choice after tightening the throughput threshold, and identify threshold-sensitive conclusions."""
+    baseline, candidates = _strategy_fixture()
+    evidence = build_strategy_pair_evidence(baseline, candidates)
+    scenarios = [
+        {'name': 'reference', 'memory_cap_mb': 12000.0, 'min_samples_per_s': 1.0, 'max_val_loss': 1.1},
+        {'name': 'throughput_tighter', 'memory_cap_mb': 12000.0, 'min_samples_per_s': 7.0, 'max_val_loss': 1.1},
+    ]
+    sensitivity = decide_strategy_sensitivity(evidence, scenarios)
+    assert sensitivity['status'] == 'threshold_sensitive'
+    assert sensitivity['scenarios'][0]['selected_candidate'] == 'checkpoint'
+    assert sensitivity['scenarios'][1]['selected_candidate'] == 'baseline'
+    stable = decide_strategy_sensitivity(evidence, [scenarios[0], scenarios[0]])
+    assert stable['status'] == 'stable'
+    no_feasible = {**scenarios[0], 'name': 'no_feasible', 'min_samples_per_s': 20.0}
+    assert decide_strategy_sensitivity(evidence, [no_feasible])['status'] == 'no_feasible_candidate'
 
-test_memory_strategy_project()
+test_strategy_identity_gate()
+test_pair_evidence_preserves_failures_and_computes_deltas()
+test_budget_sensitivity_changes_selected_candidate()
 
-```
-
-#### Step 4 测试：核对四种策略的梯度语义
-
-没有 GPU 时，不能验证真实 peak memory、CUDA kernel 或 CPU-GPU 搬运速度，但仍可以用一个小型网络检查策略语义：baseline、checkpoint、offload 和 hybrid 应该得到一致的 loss 与参数梯度。测试还会观察 baseline / checkpoint 的 saved tensors；`save_on_cpu` 会接管 offload 的保存钩子，因此 offload / hybrid 不伪造张量数量。这个测试验证的是 autograd 正确性，不是显存收益；真实显存结论由 Step 5 的 GPU benchmark 给出。
-
-运行这个 cell 前不需要下载模型或准备 CUDA。重点检查三件事：四种策略的 loss 是否一致、参数梯度是否一致、offload 是否确实改变了保存位置。
-
-
-```python
-# CPU 正确性 cell：使用小型网络验证四种策略的 autograd 语义，不启动 GPU benchmark。
-# 预期输出是 loss / gradient 一致性和 saved-tensor 观察结果；不要把这些数值填入 GPU 结果表。
+# CPU correctness cell: use a small network to verify the autograd semantics of the four strategies without starting a GPU benchmark.
+# The expected output is loss / gradient consistency and saved-tensor observations; do not fill these values into the GPU result table.
 import contextlib
 import torch
 from torch import nn
@@ -197,6 +267,7 @@ from torch.utils.checkpoint import checkpoint
 VALID_STRATEGIES = {'baseline', 'checkpoint', 'offload', 'hybrid'}
 
 def run_cpu_strategy(strategy, observe_saved_tensors=False):
+    """Compare outputs, losses, and parameter gradients on a small CPU network."""
     if strategy not in VALID_STRATEGIES:
         raise ValueError(f'未知策略: {strategy}')
     torch.manual_seed(42)
@@ -210,9 +281,11 @@ def run_cpu_strategy(strategy, observe_saved_tensors=False):
     )
     saved, unpacked = [], []
     def pack(tensor):
+        """Record the shape, size, and device of tensors saved by autograd."""
         saved.append({'shape': tuple(tensor.shape), 'numel': tensor.numel(), 'device': str(tensor.device)})
         return tensor
     def unpack(tensor):
+        """Record the tensors retrieved during the autograd backward phase."""
         unpacked.append({'shape': tuple(tensor.shape), 'numel': tensor.numel(), 'device': str(tensor.device)})
         return tensor
     observe_context = (
@@ -227,7 +300,7 @@ def run_cpu_strategy(strategy, observe_saved_tensors=False):
                 hidden = first(x)
             loss = ((second(hidden) - target) ** 2).mean()
             loss.backward()
-    gradients = [first.weight.grad.detach().clone(), second.weight.grad.detach().clone()]
+    gradients = [parameter.grad.detach().clone() for layer in (first, second) for parameter in layer.parameters()]
     observation = {
         'saved_count': len(saved) if observe_saved_tensors and strategy not in {'offload', 'hybrid'} else None,
         'unpacked_count': len(unpacked) if observe_saved_tensors and strategy not in {'offload', 'hybrid'} else None,
@@ -265,9 +338,9 @@ print('CPU correctness test passed; this does not measure real GPU memory saving
 
 🛑 **STOP HERE** 🛑
 
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 
 ```python
@@ -291,7 +364,9 @@ def validate_strategy_experiment(baseline: Dict[str, object], candidates: List[D
             issues.append(f'{name}:duplicate_name')
         candidate_names.append(name)
         for key in identity_keys:
-            if candidate.get(key) != baseline.get(key):
+            # TODO 1: Check the candidate and baseline identity
+            identity_matches = candidate.get(key) == baseline.get(key)
+            if not identity_matches:
                 issues.append(f'{name}:{key}_mismatch')
         if candidate.get('execution_path_verified') is not True:
             issues.append(f'{name}:execution_path_unverified')
@@ -314,6 +389,10 @@ def build_strategy_pair_evidence(baseline: Dict[str, object], candidates: List[D
             comparisons.append({'name': name, 'status': 'invalid'})
             continue
         counts['comparable'] += 1
+        # TODO 2: Compute the candidate differences relative to the baseline
+        memory_saving_mb = baseline['peak_memory_mb'] - candidate['peak_memory_mb']
+        throughput_ratio = candidate['samples_per_s'] / baseline['samples_per_s']
+        quality_delta = candidate['eval_loss'] - baseline['eval_loss']
         comparisons.append({
             'name': name, 'status': 'comparable',
             'repeat_count': candidate['repeat_count'],
@@ -321,9 +400,9 @@ def build_strategy_pair_evidence(baseline: Dict[str, object], candidates: List[D
             'candidate_peak_memory_mb': candidate['peak_memory_mb'],
             'candidate_samples_per_s': candidate['samples_per_s'],
             'candidate_eval_loss': candidate['eval_loss'],
-            'memory_saving_mb': baseline['peak_memory_mb'] - candidate['peak_memory_mb'],
-            'throughput_ratio': candidate['samples_per_s'] / baseline['samples_per_s'],
-            'quality_delta': candidate['eval_loss'] - baseline['eval_loss'],
+            'memory_saving_mb': memory_saving_mb,
+            'throughput_ratio': throughput_ratio,
+            'quality_delta': quality_delta,
         })
     return {
         'baseline': baseline, 'comparisons': comparisons,
@@ -331,72 +410,88 @@ def build_strategy_pair_evidence(baseline: Dict[str, object], candidates: List[D
         'failed_count': counts['failed'], 'invalid_count': counts['invalid'],
     }
 
-def decide_strategy_handoff(evidence: Dict[str, object], minimum_repeats: int = 3) -> Dict[str, object]:
+def decide_strategy_sensitivity(evidence: Dict[str, object], scenarios: List[Dict[str, object]]) -> Dict[str, object]:
     baseline = evidence.get('baseline', {})
-    comparable = [item for item in evidence.get('comparisons', []) if item.get('status') == 'comparable']
-    if baseline.get('repeat_count', 0) < minimum_repeats or any(item.get('repeat_count', 0) < minimum_repeats for item in comparable):
-        return {'status': 'rerun_required', 'reason': 'insufficient_repeats', 'eligible_candidates': [], 'next_action': 'repeat_paired_runs'}
-    eligible_candidates = [item['name'] for item in comparable if item.get('execution_path_verified') is True]
-    if not eligible_candidates:
-        return {'status': 'no_valid_candidate', 'reason': 'no_comparable_strategy', 'eligible_candidates': [], 'next_action': 'repair_strategy_execution'}
-    return {'status': 'ready_for_budget_review', 'reason': 'paired_evidence_complete', 'eligible_candidates': eligible_candidates, 'next_action': 'send_to_memory_budget_project'}
+    if not scenarios:
+        raise ValueError('至少需要一个预算情景')
+    options = [{'name': 'baseline', 'status': 'comparable', 'candidate_peak_memory_mb': baseline.get('peak_memory_mb'), 'candidate_samples_per_s': baseline.get('samples_per_s'), 'candidate_eval_loss': baseline.get('eval_loss'), 'execution_path_verified': True}]
+    options.extend(item for item in evidence.get('comparisons', []) if item.get('status') == 'comparable' and item.get('execution_path_verified') is True)
+    results = []
+    for scenario in scenarios:
+        required = ('memory_cap_mb', 'min_samples_per_s', 'max_val_loss')
+        if any(not isinstance(scenario.get(key), (int, float)) or not math.isfinite(scenario[key]) for key in required):
+            raise ValueError(f'预算情景无效: {scenario.get("name")}')
+        feasible = [item for item in options if _metrics_are_finite({'peak_memory_mb': item.get('candidate_peak_memory_mb'), 'samples_per_s': item.get('candidate_samples_per_s'), 'eval_loss': item.get('candidate_eval_loss')}) and item['candidate_peak_memory_mb'] <= scenario['memory_cap_mb'] and item['candidate_samples_per_s'] >= scenario['min_samples_per_s'] and item['candidate_eval_loss'] <= scenario['max_val_loss']]
+        feasible.sort(key=lambda item: (item['candidate_peak_memory_mb'], -item['candidate_samples_per_s']))
+        # TODO 3: Select scenario candidates
+        feasible_names = [item['name'] for item in feasible]
+        selected_candidate = feasible[0]['name'] if feasible else None
+        results.append({'name': scenario.get('name'), 'feasible_names': feasible_names, 'selected_candidate': selected_candidate})
+    selected = [item['selected_candidate'] for item in results]
+    # TODO 4: Compare the scenario choices and judge conclusion stability
+    sensitivity_status = 'no_feasible_candidate' if any(item is None for item in selected) else 'stable' if len(set(selected)) == 1 else 'threshold_sensitive'
+    return {'status': sensitivity_status, 'scenarios': results}
 
 ```
 
-### 解析
+### Analysis
 
-**1. 机制：绑定实验身份**
-- 基线与候选只有在训练任务、设备和重复次数一致时才能形成配对比较。策略名称去重和执行路径验证可以阻止不同实验被误拼成一组。
-- 不变量：身份不一致的报告不得进入收益计算。
-- 测试证据：测试分别覆盖硬件不一致和候选名称重复。
+#### TODO 1: Check the candidate and baseline identity
+If the workload, device, or repeat count differs, the candidate cannot be paired with the baseline; a strategy whose execution path is unverified cannot enter the comparison either. `test_strategy_identity_gate` covers identity mismatch, duplicate names, and unverified paths.
 
-**2. 机制：构造配对证据**
-- 正常候选相对固定基线计算显存节省、吞吐保留率和质量变化；OOM 与执行失败作为失败证据保留，不参与收益排序。
-- 不变量：失败运行不能被缺失指标伪装成低显存候选。
-- 测试证据：测试同时检查正常候选的三个差异量和 OOM 计数。
+#### TODO 2: Compute the candidate differences relative to the baseline
+Memory saving uses "baseline minus candidate", throughput ratio uses "candidate divided by baseline", and the validation loss difference uses "candidate minus baseline". `test_pair_evidence_preserves_failures_and_computes_deltas` checks both the direction of the differences and that OOM is preserved as a failure status.
 
-**3. 机制：形成移交状态**
-- 重复次数不足时要求复测；至少有一个执行路径完整的可比较候选时，才把证据移交给 75 进行预算与敏感性判断。
-- 不变量：76 只确认候选证据可用，不替代 75 选择最终策略。
-- 测试证据：测试覆盖可移交、重复次数不足和无有效候选三种状态。
+#### TODO 3: Select scenario candidates
+First determine the feasible set by the memory, throughput, and validation loss thresholds of the current scenario, then select a candidate from the sorted set; the baseline also takes part in the comparison. `test_budget_sensitivity_changes_selected_candidate` covers the selection difference under the reference and tightened throughput thresholds.
 
-### Step 5（项目实验）：比较训练显存策略
+#### TODO 4: Judge conclusion stability
+When each scenario selects the same candidate it is `stable`; when the choice changes it is `threshold_sensitive`; when any scenario has no feasible item it is `no_feasible_candidate`. The same test checks the state caused by a threshold change.
+### Step 5 (project experiment): Compare training memory strategies
 
-本实验分两步：G0 在固定 AdamW 训练配置下比较 baseline、checkpoint、offload 和 hybrid；G1 使用无动量 SGD 长度阶梯单独观察激活显存。两步使用同一唯一标签，运行顺序是 `prepare → g0 → g1 → close`。
+This experiment has two steps: G0 compares baseline, checkpoint, offload, and hybrid under the fixed AdamW training configuration; G1 uses a momentum-free SGD length ladder to observe activation memory separately. The two steps use the same unique label, and the run order is `prepare → g0 → g1 → close`. `close` reuses the G0 results to recompute the budget scenarios and does not add GPU runs.
 
-#### 5.1 本次运行配置
+| Check item | CPU exercise and tests | GPU experiment and results |
+|:---|:---|:---|
+| Comparison conditions | Check the task, hardware, repeat count, and failure status | G0 reuses the training configuration from 73, and G1 uses an independent SGD configuration; check same-scope samples separately |
+| Strategy semantics | A small network compares the outputs, losses, and all parameter gradients of the four strategies | Measure the memory, throughput, and validation loss of the real model; CPU gradient agreement does not replace verification on the real model |
+| Gains and budget | Compute candidate differences and recompute threshold scenarios | The G0 budget conclusion is closed out in 76; G1 forms a separate activation isolation conclusion, and a safety stop does not mean the OOM boundary has been measured |
 
-只需填写本次标签和运行阶段。修改阶段后按 5.1–5.6 顺序运行。
+#### 5.1 Configuration for this run
 
-| `RUN_STAGE` | 操作 | 是否使用 GPU |
+Runtime environment: `PERF-CUDA-MECHANISM`, single-GPU memory at least 8 GiB; see [Performance Analysis Quickstart](../topic_discussion/performance_analysis/quickstart.md#perf-cuda-mechanism-quickstart) for environment creation and verification.
+
+Only fill in the label and run stage for this run. After changing the stage, run 5.1–5.6 in order.
+
+| `RUN_STAGE` | Operation | Uses GPU |
 | --- | --- | --- |
-| `prepare` | 核对固定配置和已登记结果 | 否 |
-| `g0` | 重复测量四种完整训练策略 | 是 |
-| `g1` | 在同标签完整 G0 基础上运行长度阶梯 | 是 |
-| `close` | 读取 G0/G1 并生成分范围结论 | 否 |
+| `prepare` | Check the fixed configuration and registered results | No |
+| `g0` | Repeatedly measure the four complete training strategies | Yes |
+| `g1` | Run the length ladder on top of a complete G0 with the same label | Yes |
+| `close` | Read G0/G1 and produce scoped conclusions | No |
 
 
 ```python
-# ===== 学习者配置：本单元只声明本次运行意图 =====
-RUN_LABEL = 'replace_with_unique_label'  # 默认占位符；执行 g0 前改为本次唯一标签，后续阶段保持不变。
-RUN_STAGE = 'prepare'  # 默认 prepare 只读检查；可选 prepare / g0 / g1 / close。
+# ===== Learner configuration: this unit only declares the intent of this run =====
+RUN_LABEL = 'replace_with_unique_label'  # Default placeholder; change to a unique label for this run before running g0, and keep it unchanged in later stages.
+RUN_STAGE = 'prepare'  # Default prepare only reads and checks; options: prepare / g0 / g1 / close.
 
 ```
 
-#### 5.2 固定实验配置与环境预检
+#### 5.2 Fixed experiment configuration and environment preflight
 
-检查项目路径、Python、PyTorch、CUDA、模型文件和固定输入清单。`prepare` 只读文件，不加载模型。
+Check the project path, Python, PyTorch, CUDA, model files, and the fixed input manifest. `prepare` only reads files and does not load the model.
 
 
 ```python
-"""加载固定项目合同并检查运行环境；不安装依赖、不加载模型。"""
+"""Load the fixed project contract and check the runtime environment; do not install dependencies or load the model."""
 from pathlib import Path
 import hashlib
 import json
 import os
 import sys
 
-# ===== 固定实验配置 =====
+# ===== Fixed experiment configuration =====
 PROJECT_ID = '76'
 SEMANTIC_ID = 'PERF-MEMORY-STRATEGY'
 SCHEMA_VERSION = 'training-performance-project/v1'
@@ -471,13 +566,13 @@ else:
 
 ```
 
-#### 5.3 对照合同与结果路径
+#### 5.3 Comparison contract and result paths
 
-从固定配置派生工作负载和结果路径。`prepare` 读取已登记结果；`g0`、`g1`、`close` 只读取当前标签的文件，G1 不会自动补跑 G0。
+Derive the workload and result paths from the fixed configuration. `prepare` reads the registered results; `g0`, `g1`, and `close` only read the files of the current label, and G1 does not automatically rerun G0.
 
 
 ```python
-# 只读派生：需要改变运行意图时回到 5.1。
+# Read-only derivation: return to 5.1 when the run intent needs to change.
 if WORKLOAD not in WORKLOADS:
     raise ValueError(f'未知 WORKLOAD: {WORKLOAD}')
 if not STRATEGIES or 'baseline' not in STRATEGIES:
@@ -508,13 +603,13 @@ print(EXPERIMENT_IDENTITY)
 
 ```
 
-#### 5.4 采集策略测量
+#### 5.4 Collect strategy measurements
 
-`g0` 运行 AdamW 完整训练对照；`g1` 要求同标签且重复完整的 G0，再运行无动量 SGD 长度阶梯。每个更长序列开始前先检查显存余量，余量不足时记录安全边界，不用实际 OOM 探测。
+`g0` runs the complete AdamW training comparison; `g1` requires a G0 with the same label and complete repeats, then runs the momentum-free SGD length ladder. Before each longer sequence starts, check the remaining memory first; when the headroom is insufficient, record the safety boundary instead of probing with a real OOM.
 
 
 ```python
-# 根据 RUN_STAGE 执行单一 GPU 阶段；prepare/close 不加载模型。
+# Execute a single GPU stage according to RUN_STAGE; prepare/close do not load the model.
 import json
 import hashlib
 import gc
@@ -524,7 +619,7 @@ import time
 from contextlib import nullcontext
 from pathlib import Path
 
-# 先定位仓库并加入 sys.path，再导入项目工具；避免 Colab 直接打开时找不到 tools。
+# First locate the repository and add it to sys.path, then import the project tools; this avoids missing tools when opening directly in Colab.
 PROJECT_ROOT = Path(os.environ.get('LLM_ALGO_PROJECT_ROOT', Path.cwd())).expanduser().resolve()
 if not (PROJECT_ROOT / 'tools/project_runtime.py').is_file():
     colab_root = Path('/content/llm-algo-leetcode')
@@ -543,12 +638,13 @@ from tools.project_runtime import ensure_output_path, resolve_project_root, envi
 from tools.training_memory_runtime import measure_training_run
 import importlib
 import tools.memory_strategy_runtime as memory_strategy_runtime
-importlib.reload(memory_strategy_runtime)  # Jupyter 可能缓存了升级前的共享模块。
+importlib.reload(memory_strategy_runtime)  # Jupyter may have cached the shared module from before the upgrade.
 from tools.memory_strategy_runtime import (
     summarize_memory_boundary,
     decide_memory_boundary,
     summarize_memory_strategy_candidates,
     decide_memory_strategy_project,
+    evaluate_memory_budget_sensitivity,
 )
 
 PROJECT_ROOT = resolve_project_root(PROJECT_ROOT)
@@ -693,7 +789,7 @@ if RUN_STAGE in {'g0', 'g1'}:
                 'status': 'oom',
                 'error': str(exc).split('\n')[0],
             }
-        gc.collect()  # 在异常作用域退出后释放 traceback 持有的模型张量。
+        gc.collect()  # Release model tensors held by the traceback after leaving the exception scope.
         torch.cuda.empty_cache()
         return oom_result
 
@@ -724,7 +820,7 @@ if RUN_STAGE in {'g0', 'g1'}:
         runs.extend(run_strategy(name, seq_len=seq_len, warmup=warmup, iters=iters, optimizer_name=optimizer_name) for _ in range(repeats - len(runs)))
         return aggregate_strategy_runs(name, runs)
 
-    # 同口径 G0 可作为 G1 血缘；完整性只约束完整训练采用结论。
+    # A G0 with the same convention can serve as G1 lineage; completeness only constrains the full-training adoption conclusion.
     g0_reused = False
     g0_complete = False
     existing_g0 = None
@@ -804,7 +900,7 @@ if RUN_STAGE in {'g0', 'g1'}:
     print(json.dumps(result, ensure_ascii=False, indent=2))
 
     if RUN_STAGE == 'g1':
-        # G1：用无 momentum SGD 隔离激活显存，并在每个更长序列前做安全门禁。
+        # G1: use momentum-free SGD to isolate activation memory, and apply a safety gate before each longer sequence.
         g1_warmup, g1_iters, g1_repeats = 1, 3, 3
         print('G1 activation isolation baseline: optimizer=SGD, seq_len=', SEQ_LEN)
         g1_base_candidates = [
@@ -901,9 +997,9 @@ else:
 
 ```
 
-#### 5.5 核对 G0/G1 结果
+#### 5.5 Check the G0/G1 results
 
-读取 G0/G1 文件，核对配置、重复次数、稳定性、OOM 和显存安全检查。本单元不加载模型、不覆盖文件。
+Read the G0/G1 files, and check the configuration, repeat count, stability, OOM, and memory safety checks. This unit does not load the model or overwrite files.
 
 
 ```python
@@ -932,35 +1028,93 @@ evidence_review = {
     'g1_summary': boundary_report.get('summary') if boundary_report else None,
     'g1_admission': boundary_report.get('admission') if boundary_report else None,
 }
-evidence_review['g0_complete'] = (
-    len(rows) == len(STRATEGIES)
-    and all(row['successful_runs'] >= REPEATS for row in rows)
-)
-evidence_review['g1_ready'] = (
-    boundary_report is not None
-    and boundary_report.get('schema_version') == SCHEMA_VERSION
-    and boundary_report.get('semantic_id') == SEMANTIC_ID
-)
-evidence_review['ready_for_decision'] = (
-    evidence_review['schema_version'] == SCHEMA_VERSION
-    and evidence_review['semantic_id'] == SEMANTIC_ID
-    and len(rows) == len(STRATEGIES)
-    and evidence_review['g1_ready']
-)
+def review_strategy_reports(g0, g1):
+    """Check the strategy set, raw repeated samples, and the G0/G1 comparison scope."""
+    import math
+    issues = []
+    expected_label = 'rtx5070ti_activation_memory_v1' if RUN_STAGE == 'prepare' else RUN_LABEL
+    def check_identity(record, prefix):
+        if not isinstance(record, dict):
+            issues.append(f'{prefix}:missing_report')
+            return {}
+        for key, expected in (('schema_version', SCHEMA_VERSION), ('semantic_id', SEMANTIC_ID), ('run_label', expected_label)):
+            if record.get(key) != expected:
+                issues.append(f'{prefix}:{key}_mismatch')
+        return record.get('config') or {}
+    def check_candidates(candidates, prefix):
+        if not isinstance(candidates, list) or sorted(str(item.get('name')) for item in candidates) != sorted(STRATEGIES):
+            issues.append(f'{prefix}:strategy_set_mismatch')
+            return False
+        complete = True
+        for item in candidates:
+            runs = item.get('runs', [])
+            if not isinstance(runs, list):
+                issues.append(f'{prefix}:{item.get("name")}:invalid_runs')
+                complete = False
+                continue
+            successful = [run for run in runs if run.get('status') == 'ok']
+            if item.get('successful_runs') != len(successful):
+                issues.append(f'{prefix}:{item.get("name")}:repeat_count_mismatch')
+            complete &= item.get('status') == 'ok' and len(successful) >= REPEATS
+            for row in ([item] if item.get('status') == 'ok' else []) + successful:
+                for key in ('step_time_ms', 'samples_per_s', 'peak_memory_mb', 'eval_loss'):
+                    value = row.get(key)
+                    if type(value) not in (int, float) or not math.isfinite(value) or (key != 'eval_loss' and value <= 0):
+                        issues.append(f'{prefix}:{item.get("name")}:invalid_{key}')
+        return complete
+    c0 = check_identity(g0, 'g0')
+    c1 = check_identity(g1, 'g1')
+    for key in ('model_id', 'workload', 'batch_size', 'seq_len', 'dtype', 'seed', 'device', 'torch', 'torch_cuda'):
+        if c0.get(key) is None or c0.get(key) != c1.get(key):
+            issues.append(f'comparison_identity_mismatch:{key}')
+    for key, value in (('model_id', MODEL_ID), ('workload', WORKLOAD), ('batch_size', BATCH_SIZE), ('seq_len', SEQ_LEN), ('seed', SEED)):
+        if c0.get(key) != value:
+            issues.append(f'g0:config_mismatch:{key}')
+    if c0.get('optimizer') != 'AdamW':
+        issues.append('g0:optimizer_mismatch')
+    if (c1.get('optimizer') != 'SGD' or c1.get('optimizer_momentum') != 0.0
+            or c1.get('comparison_scope') != 'activation_memory_isolation'):
+        issues.append('g1:isolation_scope_mismatch')
+    complete = check_candidates(g0.get('candidates'), 'g0')
+    if isinstance(g1, dict):
+        records = g1.get('length_records')
+        if not isinstance(records, list) or not records:
+            issues.append('g1:missing_length_records')
+        for record in records if isinstance(records, list) else []:
+            check_candidates(record.get('candidates'), f'g1:{record.get("seq_len")}')
+    return issues, complete
+
+review_issues, g0_complete = review_strategy_reports(report, boundary_report)
+evidence_review['issues'] = review_issues
+evidence_review['g0_complete'] = g0_complete
+evidence_review['g1_ready'] = boundary_report is not None and not review_issues
+evidence_review['ready_for_decision'] = not review_issues
 print(evidence_review)
 
 ```
 
-#### 5.6 形成分范围结论
+#### 5.6 Form scoped conclusions
 
-| 结论 | 依据 | 用途 |
+`close` saves the scoped decision and checks the label, schema, G0/G1 files, input manifest, and source hashes.
+
+| Conclusion | Basis | Use |
 | --- | --- | --- |
-| 完整训练 `accept / tune / reject` | G0 的 AdamW 固定训练配置 | 交给 75 做预算分析 |
-| `accept_for_activation_memory_scope` | G1 长度阶梯通过显存和吞吐门槛 | 仅说明激活显存范围内有效 |
-| `measure / tune` | 未观察到足够长度，或质量、显存、吞吐未同时通过 | 扩大安全长度阶梯或调整策略 |
+| Full training `accept / tune / reject` | The fixed AdamW training configuration of G0 and the reference thresholds | Written into the 76 close-out asset together with budget sensitivity |
+| Activation memory specialty | G1's checkpoint reaches the memory and throughput thresholds within the measured range at `seq_len=1280`; the length boundary is unconfirmed | Do not extrapolate to longer sequences or the full training configuration |
+| `measure / tune` | The quality, memory, or throughput thresholds were not all passed | Re-evaluate the test scope under the safety budget or adjust the strategy |
 
-若长度阶梯被显存余量检查提前停止，结果状态记录为 `completed_with_safety_boundary`，同时保留最后一个安全长度。G1 不会把限定范围结论改写成完整训练 `accept`；顶层结论由 G0 决定。
+In this run, the run status of the raw G1 record is `blocked`: the memory safety headroom check prevented further testing of longer sequences, testing reached `seq_len=1280`, and the OOM boundary was not measured. checkpoint reaches the memory gain and throughput thresholds only within this measured range; this does not mean the capacity of longer sequences has been verified, nor does it change the top-level full-training conclusion decided by G0.
 
+**Current registered results**
+
+| Field | Registered content |
+| --- | --- |
+| Project and label | Section 76 checkpoint / offload; `rtx5070ti_activation_memory_v1` |
+| Run conditions | RTX 5070 Ti Laptop GPU; G0 is fixed AdamW training, G1 is the Activation isolation length ladder |
+| Raw evidence | [G0 strategy comparison](../../benchmarks/results/76_real_gpu_memory_rtx5070ti_activation_memory_v1.json), [G1 boundary experiment](../../benchmarks/results/76_real_gpu_memory_boundary_rtx5070ti_activation_memory_v1.json) |
+| Formal evidence | The raw G0 and G1 files record the full-training strategy conclusion and the activation memory specialty conclusion respectively; G1 status is `blocked`, and the specialty threshold conclusion applies only to the measured range |
+| Manifest and registration | [Input manifest](../../benchmarks/results/76_input_manifest_rtx5070ti_activation_memory_v1.json); the decision and budget scenarios are written into the 76 close-out asset |
+| Conclusion | Top-level `tune`; checkpoint reaches the gain and throughput thresholds within the measured activation memory range, and the length boundary is unconfirmed |
 
 ```python
 if RUN_STAGE == 'close':
@@ -968,6 +1122,16 @@ if RUN_STAGE == 'close':
         raise RuntimeError(f'G0/G1 证据身份复核未通过：{evidence_review}')
     if evidence_review['g0_complete']:
         g0_decision = decide_memory_strategy_project(report['summary'])
+        base_budget = report['budget']
+        base_quality = report['quality_floor']
+        budget_scenarios = [
+            {'name': 'reference', 'budget': dict(base_budget), 'quality_floor': dict(base_quality)},
+            {'name': 'memory_cap_5pct_tighter', 'budget': {**base_budget, 'memory_cap_mb': base_budget['memory_cap_mb'] * 0.95}, 'quality_floor': dict(base_quality)},
+            {'name': 'throughput_floor_10pct_higher', 'budget': {**base_budget, 'min_samples_per_s': base_budget['min_samples_per_s'] * 1.10}, 'quality_floor': dict(base_quality)},
+            {'name': 'quality_floor_1pct_tighter', 'budget': dict(base_budget), 'quality_floor': {**base_quality, 'max_val_loss': base_quality['max_val_loss'] * 0.99}},
+            {'name': 'combined_tighter', 'budget': {**base_budget, 'memory_cap_mb': base_budget['memory_cap_mb'] * 0.95, 'min_samples_per_s': base_budget['min_samples_per_s'] * 1.10}, 'quality_floor': {**base_quality, 'max_val_loss': base_quality['max_val_loss'] * 0.99}},
+        ]
+        budget_sensitivity = evaluate_memory_budget_sensitivity(report['candidates'], budget_scenarios)
     else:
         g0_decision = {
             'decision': 'tune',
@@ -978,6 +1142,7 @@ if RUN_STAGE == 'close':
                 if row['successful_runs'] < REPEATS
             ],
         }
+        budget_sensitivity = {'status': 'not_evaluated', 'reason': 'g0_incomplete_repeats', 'scenario_count': 0, 'results': []}
     if boundary_report is None:
         g1_decision = {'decision': 'not_recorded', 'reason': 'missing_boundary_evidence'}
     elif boundary_report.get('status') == 'blocked' and not boundary_report.get('summary', {}).get('eligible_strategies'):
@@ -1003,12 +1168,13 @@ if RUN_STAGE == 'close':
         'source_g1_sha256': g1_sha256,
         'top_level_decision_scope': 'full_training_adoption',
         'decision': g0_decision,
+        'summary': (budget_sensitivity['results'][0]['summary'] if budget_sensitivity.get('results') else report.get('summary', {})),
         'decision_scopes': {
             'full_training_adoption': {**g0_decision, 'scope': 'full_training_adoption'},
             'activation_memory_mechanism': g1_decision,
         },
         'g0_decision': g0_decision, 'g1_decision': g1_decision,
-        'handoff': {'consumer': '75_memory_budget_compression', 'status': g0_decision.get('decision')},
+        'budget_sensitivity': budget_sensitivity,
     }
     decision_output_path = PROJECT_ROOT / DECISION_OUTPUT_RELATIVE_PATH
     if decision_output_path.exists():
@@ -1019,18 +1185,35 @@ if RUN_STAGE == 'close':
     else:
         save_json_record_once(decision_output_path, decision_asset)
         decision_status = 'written'
-    print({'status': decision_status, 'saved': str(decision_output_path), 'decision': decision_asset})
+    registered_g0_path = PROJECT_ROOT / decision_asset['source_g0']
+    registered_g1_path = PROJECT_ROOT / decision_asset['source_g1'] if decision_asset['source_g1'] else None
+    registration_receipt = {
+        'run_label_matches': decision_asset.get('run_label') == RUN_LABEL,
+        'schema_matches': decision_asset.get('schema_version') == 'memory-strategy-decision/v1',
+        'top_level_decision_recorded': isinstance(decision_asset.get('decision', {}).get('decision'), str),
+        'decision_and_sources_exist': (
+            decision_output_path.is_file() and registered_g0_path.is_file()
+            and registered_g1_path is not None and registered_g1_path.is_file() and manifest_path.is_file()
+        ),
+        'source_hashes_match': (
+            hashlib.sha256(registered_g0_path.read_bytes()).hexdigest() == decision_asset['source_g0_sha256']
+            and registered_g1_path is not None
+            and hashlib.sha256(registered_g1_path.read_bytes()).hexdigest() == decision_asset['source_g1_sha256']
+        ),
+    }
+    if not all(registration_receipt.values()):
+        raise RuntimeError(f'显存策略登记核对失败：{registration_receipt}')
+    print({'status': decision_status, 'saved': str(decision_output_path), 'registration_receipt': registration_receipt, 'decision': decision_asset})
 else:
     print(f'跳过决策写入：当前 RUN_STAGE={RUN_STAGE!r}；只有 close 会写入。')
 
 ```
 
 ---
-## 相关阅读
+## Related Reading
 
-- [Training Deep Nets with Sublinear Memory Cost 论文](https://arxiv.org/abs/1604.06174)
-- [ZeRO-Offload 论文](https://arxiv.org/abs/2101.06840)
-- [PyTorch activation checkpointing 文档](https://pytorch.org/docs/stable/checkpoint.html)
-- [73 训练性能分析](./73_Training_Performance_Analysis.md)
-- [75 显存预算压缩项目](./75_Memory_Budget_Compression_Project.md)
-- [74 Profiling 驱动的端到端优化](./74_Profiling_Driven_End_to_End_Optimization.md)
+- [Training Deep Nets with Sublinear Memory Cost paper](https://arxiv.org/abs/1604.06174)
+- [ZeRO-Offload paper](https://arxiv.org/abs/2101.06840)
+- [PyTorch activation checkpointing documentation](https://pytorch.org/docs/stable/checkpoint.html)
+- [73 Training Performance Analysis](./73_Training_Performance_Analysis.md)
+- [74 Profiling-driven end-to-end optimization](./74_Profiling_Driven_End_to_End_Optimization.md)

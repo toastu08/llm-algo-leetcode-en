@@ -1,5 +1,5 @@
 # 81. Distributed Inference Project | 分布式推理逻辑验证
-**难度：** Hard | **环境：** CPU-first | **标签：** `并行通信`, `分布式推理`, `推理服务` | **目标人群：** 项目决策练习者
+**Difficulty:** Hard | **Environment:** CPU-first | **Tags:** `parallel communication`, `distributed inference`, `inference serving` | **Audience:** project decision-making practitioners
 
 > 🚀 **云端运行环境**
 >
@@ -10,80 +10,80 @@
 
 
 ---
-## 本节导读
+## Section Guide
 
-本节用同一组请求比较完整副本路由、模型并行实例与 Prefill / Decode 分离三种服务形态。先在 CPU 上拆开请求阶段、队列与 handoff 成本，再把最有价值的候选带入多卡 backend，形成从服务选择到部署证据的连续项目。
+This section uses the same set of requests to compare three serving forms: full-replica routing, model-parallel instances, and Prefill / Decode disaggregation. First separate the request stages, queues, and handoff cost on the CPU, then take the most valuable candidate to a multi-GPU backend, forming a continuous project from service selection to deployment evidence.
 
-**关键词：** `distributed inference`, `routing`, `load balance`, `communication cost`, `migration decision`
-
----
-## 前置阅读
-
-**导语：** 先建立单卡推理基线，再理解请求调度、模型内部切分与副本路由。本项目把这些机制放到同一请求 workload 下，判断是否值得迁移到分布式部署。
-- [66. Inference Performance Comparison | 推理性能对比实验](./66_Inference_Performance_Comparison.md)
-- [70. Serving Scheduler Benchmark | 推理服务调度基准](./70_Serving_Scheduler_Benchmark.md)
-- [49. Parallelism Strategy Selection | 并行策略选择](./49_Parallelism_Strategy_Selection.md)
-- [PAR-REPLICA. Serving Replica Routing | Serving 副本路由](./PAR-REPLICA_Serving_Replica_Routing.md)
-
+**Keywords:** `distributed inference`, `routing`, `load balance`, `communication cost`, `migration decision`
 
 ---
-### Step 1：从请求阶段选择分布式服务形态
+## Prerequisite Reading
 
-一条请求先在 Prefill 阶段处理 prompt，再在 Decode 阶段逐 token 生成。最直接的扩展方式是增加完整副本并把请求路由到较空闲副本；当长 prompt 与长 decode 争抢同一组 GPU 时，也可以让 Prefill 和 Decode 位于不同 worker。后一种设计需要把 KV 状态从 Prefill worker 交给 Decode worker，收益取决于阶段计算差异是否大于 handoff、排队和协调成本。
+**Guide:** First establish a single-GPU inference baseline, then understand request scheduling, model-internal partitioning, and replica routing. This project puts these mechanisms under the same request workload to judge whether migrating to a distributed deployment is worthwhile.
+- [66. Inference Performance Comparison](./66_Inference_Performance_Comparison.md)
+- [70. Serving Scheduler Benchmark](./70_Serving_Scheduler_Benchmark.md)
+- [49. Parallelism Strategy Selection](./49_Parallelism_Strategy_Selection.md)
+- [PAR-REPLICA. Serving Replica Routing](./PAR-REPLICA_Serving_Replica_Routing.md)
 
-| 服务形态 | 分工对象 | 主要收益 | 首先观察的代价 |
+
+---
+### Step 1: Choose a distributed serving form from the request stages
+
+A request first processes the prompt in the Prefill stage, then generates token by token in the Decode stage. The most direct way to scale is to add full replicas and route requests to less busy replicas; when long prompts and long decodes contend for the same set of GPUs, Prefill and Decode can also be placed on different workers. The latter design must hand the KV state from the Prefill worker to the Decode worker, and the benefit depends on whether the stage compute difference is larger than the handoff, queueing, and coordination cost.
+
+| Serving form | Object being divided | Main benefit | Cost to observe first |
 |:---|:---|:---|:---|
-| 完整副本路由 | 整个请求 | 提高并发、降低排队 | 副本负载不均、模型副本容量 |
-| TP / PP 服务实例 | 单个模型执行 | 让大模型跨卡运行 | collective / stage 传输、长尾延迟 |
-| Prefill / Decode 分离 | 请求的两个阶段 | 隔离不同计算特征 | KV handoff bytes、网络等待、状态一致性 |
-### Step 2：定义可比较的请求 workload
+| Full-replica routing | The whole request | Higher concurrency, lower queueing | Replica load imbalance, model replica capacity |
+| TP / PP serving instance | Single model execution | Run a large model across GPUs | collective / stage transfer, tail latency |
+| Prefill / Decode disaggregation | The two stages of a request | Isolate different compute characteristics | KV handoff bytes, network wait, state consistency |
+### Step 2: Define a comparable request workload
 
-每个请求至少记录 prompt tokens、生成 tokens 和到达顺序。若比较 PD 分离，还要固定 KV 表示的每 token 字节数与 Prefill / Decode worker 的数量；若比较副本路由，则固定副本数、路由策略和并发上限。这样才能判断时间变化来自服务形态，而不是请求长度或输入分布改变。
+Each request records at least prompt tokens, generation tokens, and arrival order. When comparing PD disaggregation, also fix the bytes per token of the KV representation and the number of Prefill / Decode workers; when comparing replica routing, fix the replica count, routing policy, and concurrency cap. Only then can you tell whether a time change comes from the serving form rather than a change in request length or input distribution.
 
-| 字段 | 用途 | 对哪些策略必须一致 |
+| Field | Purpose | Must be consistent for which strategies |
 |:---|:---|:---|
-| `prompt_tokens` / `generate_tokens` | 决定 Prefill 与 Decode 工作量 | 全部对照 |
-| 到达顺序与并发 | 决定 queue wait 和路由压力 | 副本路由、PD 分离 |
-| `kv_bytes_per_token` | 估算 PD handoff 传输量 | PD 分离 |
-| TP / PP / replicas | 说明服务实例的切分与副本形状 | 分布式 candidate |
-| backend、dtype、模型 revision | 保证运行时与模型产物可比 | 真实 GPU benchmark |
-### Step 3：用阶段指标判断收益来自哪里
+| `prompt_tokens` / `generate_tokens` | Determine Prefill and Decode workload | All comparisons |
+| Arrival order and concurrency | Determine queue wait and routing pressure | Replica routing, PD disaggregation |
+| `kv_bytes_per_token` | Estimate PD handoff transfer volume | PD disaggregation |
+| TP / PP / replicas | Describe the partitioning and replica shape of the serving instance | Distributed candidate |
+| backend, dtype, model revision | Keep runtime and model artifact comparable | Real GPU benchmark |
+### Step 3: Use stage metrics to judge where the benefit comes from
 
-副本扩展首先看 queue wait、负载和 makespan；PD 分离还必须单独看 TTFT、TPOT 与 KV handoff。把通信成本合并到总时延会掩盖问题：TTFT 改善但 handoff 过慢，或吞吐提升却导致长尾上升，都是需要继续调优而非直接接受的信号。
+Replica scaling first looks at queue wait, load, and makespan; PD disaggregation must additionally look at TTFT, TPOT, and KV handoff separately. Merging communication cost into total latency hides the problem: TTFT improves but handoff is too slow, or throughput rises while tail latency increases; these are signals that need continued tuning rather than direct acceptance.
 
-| 指标 | 主要回答的问题 | 适用策略 |
+| Metric | Main question answered | Applicable strategies |
 |:---|:---|:---|
-| TTFT / Prefill time | prompt 是否更快进入首 token | 全部，尤其 PD 分离 |
-| TPOT / Decode time | 生成阶段是否被计算或 KV 访存拖慢 | 全部，尤其 Decode worker |
-| queue wait / makespan | 路由和副本是否真的提升并发 | 副本路由、PD 分离 |
-| handoff bytes / handoff time | KV 状态传输是否暴露在关键路径 | PD 分离 |
-| request / token throughput、P95/P99 | 系统是否稳定扩大服务能力 | 真实 GPU benchmark |
-### Step 4：CPU 模拟——比较路由、并行与 PD handoff
+| TTFT / Prefill time | Whether the prompt reaches the first token faster | All, especially PD disaggregation |
+| TPOT / Decode time | Whether the generation stage is slowed by compute or KV memory access | All, especially the Decode worker |
+| queue wait / makespan | Whether routing and replicas really raise concurrency | Replica routing, PD disaggregation |
+| handoff bytes / handoff time | Whether KV state transfer is exposed on the critical path | PD disaggregation |
+| request / token throughput, P95/P99 | Whether the system scales service capacity stably | Real GPU benchmark |
+### Step 4: CPU simulation - compare routing, parallelism, and PD handoff
 
-题目区把请求时间拆成 Prefill、Decode、TP/PP 通信代理与 PD handoff，再用同一请求集合比较完整副本路由、模型并行实例和 PD 分离。CPU 账本不预测真实 GPU 时间，而是帮助你识别下一轮真实 benchmark 应测哪一组候选。
+The problem area splits request time into Prefill, Decode, the TP/PP communication proxy, and PD handoff, then uses the same request set to compare full-replica routing, model-parallel instances, and PD disaggregation. The CPU ledger does not predict real GPU time; it helps you identify which candidate group the next real benchmark should measure.
 
-| 函数 | 机制职责 | 保留的中间证据 |
+| Function | Mechanism responsibility | Intermediate evidence retained |
 |:---|:---|:---|
-| `estimate_request_cost` | 分别估算 Prefill、Decode 与 TP/PP 通信代理 | TTFT / TPOT proxy、communication time |
-| `simulate_distributed_inference` | 按策略分配请求并累积 worker 负载 | assignments、queue proxy、makespan |
-| `recommend_distributed_inference_run` | 同时判断时延、负载、通信与吞吐 | accept / tune / reject 与下一步实验 |
-#### 机制证据如何进入分布式推理项目
+| `estimate_request_cost` | Estimate Prefill, Decode, and the TP/PP communication proxy separately | TTFT / TPOT proxy, communication time |
+| `simulate_distributed_inference` | Assign requests by strategy and accumulate worker load | assignments, queue proxy, makespan |
+| `recommend_distributed_inference_run` | Judge latency, load, communication, and throughput together | accept / tune / reject and the next experiment |
+#### How mechanism evidence enters the distributed inference project
 
-| 上游证据 | 带入 81 的内容 |
+| Upstream evidence | What it contributes to 81 |
 | --- | --- |
-| 66 推理 baseline | 固定模型、请求与单实例延迟口径 |
-| 70 Serving 调度 | queue wait、并发和长尾证据 |
-| 49 并行策略选择 | TP / PP 实例形状与通信约束 |
-| PAR-REPLICA 副本路由 | 请求分配、负载和缓存局部性 |
-| 81 项目出口 | 比较副本、模型并行实例与 PD 分离并形成迁移决策 |
-项目页最小产物：
+| 66 inference baseline | Fixed model, requests, and single-instance latency basis |
+| 70 Serving scheduling | queue wait, concurrency, and tail-latency evidence |
+| 49 Parallelism strategy selection | TP / PP instance shape and communication constraints |
+| PAR-REPLICA replica routing | Request assignment, load, and cache locality |
+| 81 project exit | Compare replicas, model-parallel instances, and PD disaggregation and form a migration decision |
+Minimal project page artifacts:
 
-| 模块 | 必须记录 | 用途 |
+| Module | Must record | Purpose |
 |:---|:---|:---|
-| baseline | workload、single-replica time、route policy | 保证迁移比较合法 |
-| candidate | TP/PP 逻辑度、副本数、通信成本 | 解释分布式收益来源 |
-| 对比 | makespan、throughput、imbalance、comm cost | 判断是否值得迁移 |
-| 决策 | accept / tune / reject | 输出逻辑验证结论 |
+| baseline | workload, single-replica time, route policy | Keep the migration comparison valid |
+| candidate | TP/PP logical degree, replica count, communication cost | Explain where the distributed benefit comes from |
+| Comparison | makespan, throughput, imbalance, comm cost | Judge whether migration is worthwhile |
+| Decision | accept / tune / reject | Output the logic-validation conclusion |
 
 ```python
 from typing import Dict, List
@@ -92,38 +92,38 @@ from typing import Dict, List
 
 
 ```python
-# 3 个核心 TODO：阶段成本账本、分布式路由模拟、迁移决策
-# 目标：用同一 workload 比较副本路由与通信成本；PD handoff 的真实时间在 GPU backend 结果中验证。
+# 3 core TODOs: stage cost ledger, distributed routing simulation, migration decision
+# Goal: compare replica routing and communication cost under the same workload; the real PD handoff time is validated in GPU backend results.
 
 def estimate_request_cost(request: Dict[str, int], config: Dict[str, float]) -> Dict[str, float]:
-    """估算单请求的 Prefill、Decode 与通信代理成本。"""
-    # TODO 1：阶段成本账本。
-    # 变量提示：prompt_tokens = request['prompt_tokens']；generate_tokens = request['generate_tokens']。
-    # 计算 prefill_ms、decode_ms、TP 通信代理和 PP stage 惩罚，再合成 total_ms。
+    """Estimate the Prefill, Decode, and communication proxy cost of a single request."""
+    # TODO 1: Stage cost ledger.
+    # Variable hint: prompt_tokens = request['prompt_tokens']; generate_tokens = request['generate_tokens'].
+    # Compute prefill_ms, decode_ms, the TP communication proxy, and the PP stage penalty, then combine them into total_ms.
     raise NotImplementedError("请先完成 TODO 代码！")
 
 def simulate_distributed_inference(
     requests: List[Dict[str, int]], num_replicas: int, config: Dict[str, float]
 ) -> Dict[str, object]:
-    """在 least-loaded 路由下汇总 worker 负载、队列与通信成本。"""
-    # TODO 2：请求路由与系统账本。
-    # 变量提示：replica_loads = [0.0 for _ in range(num_replicas)]；chosen_replica = min(...)。
-    # 保留 assignments、makespan、queue/communication 成本和吞吐代理。
+    """Aggregate worker load, queueing, and communication cost under least-loaded routing."""
+    # TODO 2: Request routing and system ledger.
+    # Variable hint: replica_loads = [0.0 for _ in range(num_replicas)]; chosen_replica = min(...).
+    # Keep assignments, makespan, queue/communication cost, and the throughput proxy.
     raise NotImplementedError("请先完成 TODO 代码！")
 
 def recommend_distributed_inference_run(
     baseline: Dict[str, float], candidate: Dict[str, float], max_imbalance_ratio: float, max_comm_ratio: float
 ) -> Dict[str, object]:
-    """根据时延、负载与通信代价形成下一步实验决策。"""
-    # TODO 3：策略决策。
-    # 变量提示：candidate_makespan、comm_ratio、imbalance_ratio、decision。
+    """Form the next experiment decision according to latency, load, and communication cost."""
+    # TODO 3: Strategy decision.
+    # Variable hint: candidate_makespan, comm_ratio, imbalance_ratio, decision.
     raise NotImplementedError("请先完成 TODO 代码！")
 
 ```
 
 
 ```python
-# 测试你的实现
+# Test your implementation
 def test_distributed_inference_project():
     requests = [
         {'prompt_tokens': 128, 'generate_tokens': 64},
@@ -208,8 +208,8 @@ print('测试通过：分布式推理逻辑验证模板可以工作。')
 
 🛑 **STOP HERE** 🛑
 
-请先尝试自己完成代码并跑通测试。如果你在 Colab 中运行，并且暂时没有思路，再继续看下面的参考答案。
-## 参考代码与解析
+Please try to complete the code and pass the tests yourself first. If you are running in Colab and have no ideas yet, continue to the reference answer below.
+## Reference Code and Analysis
 
 ```python
 from typing import Dict, List
@@ -312,35 +312,35 @@ def recommend_distributed_inference_run(
     }
 ```
 
-### Step 5（可选）：GPU / 多副本推理 benchmark
+### Step 5 (Optional): GPU / multi-replica inference benchmark
 
-#### 5.1 环境、输入与固定条件
+#### 5.1 Environment, inputs, and fixed conditions
 
-固定模型、tokenizer、请求集合、生成长度、dtype、GPU 数、backend 和路由策略。G0 使用单副本 baseline；G1 比较多副本路由；G2 比较 PD 分离。不同服务形态分别保存 JSON，不把配置差异隐藏在同一结果中。
+Fix the model, tokenizer, request set, generation length, dtype, GPU count, backend, and routing policy. G0 uses a single-replica baseline; G1 compares multi-replica routing; G2 compares PD disaggregation. Each serving form saves its own JSON, so configuration differences are not hidden inside the same result.
 
-| 固定对象 | 本节记录 | 作用 |
+| Fixed object | What this section records | Role |
 | --- | --- | --- |
-| model contract | model / tokenizer revision、dtype、artifact | 避免模型与编码输入漂移 |
-| request workload | prompt / output tokens、concurrency、warmup、repeats | 保证三种服务形态可比 |
-| distributed layout | replicas、TP/PP、GPU 与 backend | 解释收益来自路由还是模型切分 |
-| output | 每组 JSON、failure、evidence level、decision | 支持独立复测与项目决策 |
+| model contract | model / tokenizer revision, dtype, artifact | Avoid drift in the model and encoded inputs |
+| request workload | prompt / output tokens, concurrency, warmup, repeats | Keep the three serving forms comparable |
+| distributed layout | replicas, TP/PP, GPUs, and backend | Explain whether the benefit comes from routing or model partitioning |
+| output | Per-group JSON, failure, evidence level, decision | Support independent re-measurement and project decisions |
 
 ```python
-# 5.1：默认关闭。每个服务形态各自保存 JSON，避免把副本与 PD 结果混在一起。
+# 5.1: Disabled by default. Each serving form saves its own JSON so that replica and PD results are not mixed together.
 RUN_GPU_EXPERIMENT = False
 WORLD_SIZE = 2
 REPLICAS = 2
 TP_DEGREE = 1
 PP_STAGES = 1
-# 5.3：选择已安装的服务 backend，并为每个实验组提供启动命令。
-BACKEND_ADAPTER = 'vllm'  # 可改为 'sglang'；命令语法随 adapter 调整。
+# 5.3: Choose an installed serving backend and provide a launch command for each experiment group.
+BACKEND_ADAPTER = 'vllm'  # Can be changed to 'sglang'; the command syntax follows the adapter.
 MODEL_ID = 'Qwen/Qwen2.5-0.5B-Instruct'
 CONCURRENCY = 1
 PROMPT_TOKENS = 512
 MAX_TOKENS = 64
 KV_BYTES_PER_TOKEN = 16384
 RESULT_DIR = 'benchmarks/results/81_distributed_inference'
-# 为 G0/G1/G2 填入当前 backend 的启动与压测命令；每组必须写入同名 JSON。
+# Fill in the launch and load-test commands of the current backend for G0/G1/G2; each group must write a JSON file with the same name.
 EXPERIMENTS = [
     {'name': 'g0_single_replica', 'mode': 'replica', 'replicas': 1, 'tp': 1, 'pp': 1, 'command': []},
     {'name': 'g1_multi_replica', 'mode': 'replica', 'replicas': REPLICAS, 'tp': TP_DEGREE, 'pp': PP_STAGES, 'command': []},
@@ -350,12 +350,12 @@ print({'run': RUN_GPU_EXPERIMENT, 'world_size': WORLD_SIZE, 'backend_adapter': B
 
 ```
 
-#### 5.2 backend 与通信预检
+#### 5.2 Backend and communication preflight
 
-检查 CUDA、可见 GPU、`torchrun` 与所选 adapter；PD 实验还应确认 Prefill / Decode 服务端点可访问。
+Check CUDA, visible GPUs, `torchrun`, and the chosen adapter; for PD experiments, also confirm that the Prefill / Decode service endpoints are reachable.
 
 ```python
-# 5.2：默认关闭；开启时检查真实服务 benchmark 的多卡与 adapter 前提。
+# 5.2: Disabled by default; when enabled, check the multi-GPU and adapter prerequisites for a real service benchmark.
 GPU_READY = False
 if RUN_GPU_EXPERIMENT:
     import shutil, torch
@@ -366,24 +366,24 @@ else:
 
 ```
 
-#### 5.3 配置 G0 / G1 / G2
+#### 5.3 Configure G0 / G1 / G2
 
-在每组的 `command` 中填入当前 adapter 的启动与压测命令；命令必须在对应 JSON 路径写入结果。
+Fill the launch and load-test commands of the current adapter into each group's `command`; the command must write results to the corresponding JSON path.
 
 ```python
-# 5.3：命令为空时保持默认关闭；填入命令后再开启 RUN_GPU_EXPERIMENT。
+# 5.3: Stay disabled by default while the command is empty; enable RUN_GPU_EXPERIMENT after filling in commands.
 for experiment in EXPERIMENTS:
     result_path = f"{RESULT_DIR}/{experiment['name']}.json"
     print({'group': experiment['name'], 'mode': experiment['mode'], 'result_path': result_path, 'command_configured': bool(experiment['command'])})
 
 ```
 
-#### 5.4 执行并保存 JSON
+#### 5.4 Execute and save JSON
 
-按 G0、G1、G2 顺序执行已配置的真实服务实验；通信和 KV handoff 直接从 backend 结果读取。
+Run the configured real service experiments in the order G0, G1, G2; communication and KV handoff are read directly from the backend results.
 
 ```python
-# 5.4：按服务形态运行已配置的 backend 命令；默认关闭。
+# 5.4: Run the configured backend commands by serving form; disabled by default.
 import subprocess
 from pathlib import Path
 
@@ -401,12 +401,12 @@ if not RUN_GPU_EXPERIMENT:
 
 ```
 
-#### 5.5 读取结果与记录证据
+#### 5.5 Read results and record evidence
 
-读取每组 JSON，并将服务延迟、队列、KV handoff 与成功率放在同一份比较记录中。
+Read each group's JSON and put service latency, queueing, KV handoff, and success rate into the same comparison record.
 
 ```python
-# 5.5：只接受包含服务、队列与 KV handoff 证据的真实 backend 结果。
+# 5.5: Accept only real backend results that contain service, queueing, and KV handoff evidence.
 import json
 from pathlib import Path
 
@@ -428,44 +428,44 @@ for experiment in EXPERIMENTS:
 
 ```
 
-#### 5.6 解释结果与形成决策
+#### 5.6 Interpret results and form a decision
 
-| 读取项 | 判断与下一步 |
+| Read item | Judgment and next step |
 | --- | --- |
-| 运行状态 | `failure` 非空时先记录 backend、端口、模型或多卡启动信息 |
-| 可比口径 | 核对 model revision、token workload、concurrency、dtype、replicas、TP/PP 与 backend adapter |
-| 核心指标 | 联合查看 TTFT、TPOT、E2E、P95/P99、queue wait、KV handoff、吞吐、显存与成功率 |
-| 项目决策 | 副本、模型并行或 PD 分离的收益与服务目标匹配时 `accept`；路由、并行度或 handoff 仍可调整时 `tune`；失败或长尾/传输代价吞掉收益时 `reject` |
-### 解析
+| Run status | When `failure` is non-empty, first record the backend, port, model, or multi-GPU startup information |
+| Comparable basis | Check the model revision, token workload, concurrency, dtype, replicas, TP/PP, and backend adapter |
+| Core metrics | Look jointly at TTFT, TPOT, E2E, P95/P99, queue wait, KV handoff, throughput, memory, and success rate |
+| Project decision | `accept` when the benefit of replicas, model parallelism, or PD disaggregation matches the service goals; `tune` when routing, parallelism, or handoff can still be adjusted; `reject` when failures or tail/transfer cost swallow the benefit |
+### Analysis
 
-这页现在按 `estimate -> simulate -> decide` 的最小分布式推理迁移闭环组织，不再只是做单卡逻辑模拟。
+This page is now organized as the minimal distributed inference migration loop of `estimate -> simulate -> decide`, rather than only a single-GPU logic simulation.
 
 #### TODO 1
 
-- 实现方式：先分别估算 prefill、decode、TP 通信和 PP 流水惩罚，再合成单请求总时间。
-- 关键点：这里的通信成本和流水惩罚不是精确运行时，而是帮助判断迁移是否可能被系统代价吃掉的逻辑估算。
-- 项目意义：先把请求成本拆开，后面才能解释分布式推理的收益到底来自并行加速还是只是估算假象。
+- Implementation: first estimate prefill, decode, TP communication, and the PP pipeline penalty separately, then combine them into the total time of a single request.
+- Key point: the communication cost and pipeline penalty here are not an exact runtime but a logical estimate that helps judge whether migration may be swallowed by system cost.
+- Project meaning: break the request cost apart first, so that later you can explain whether the benefit of distributed inference really comes from parallel speedup or is only an estimation illusion.
 
 #### TODO 2
 
-- 实现方式：在 least-loaded 路由下模拟请求分配，汇总 single-replica 总时间、makespan、吞吐和不均衡。
-- 关键点：`single_replica_time_ms` 是单机顺序跑完这批请求的基线，`makespan_ms` 才是迁移后的真正系统完成时间。
-- 项目意义：这一步把分布式推理从“能不能切分”转成“负载、吞吐和通信能否一起成立”的迁移比较。
+- Implementation: simulate request assignment under least-loaded routing and aggregate the single-replica total time, makespan, throughput, and imbalance.
+- Key point: `single_replica_time_ms` is the baseline of running this batch of requests sequentially on one machine, while `makespan_ms` is the real system completion time after migration.
+- Project meaning: this step turns distributed inference from "whether it can be partitioned" into a migration comparison of "whether load, throughput, and communication can hold together".
 
 #### TODO 3
 
-- 实现方式：先比较基线与 makespan 的加速，再按 imbalance ratio 和 comm ratio 输出 `accept / tune / reject`。
-- 关键点：`tune` 主要对应已有迁移收益，但路由策略、并行切分度或副本配置还没有一起收稳。
-- 项目意义：分布式推理项目最后要回答的是“值不值得迁移到真实集群”，而不是只看单次逻辑模拟有没有加速。
+- Implementation: first compare the speedup between the baseline and makespan, then output `accept / tune / reject` according to the imbalance ratio and comm ratio.
+- Key point: `tune` mainly corresponds to a migration benefit that already exists, but the routing policy, parallel partitioning degree, or replica configuration has not yet settled together.
+- Project meaning: the distributed inference project finally has to answer "whether it is worth migrating to a real cluster", rather than only looking at whether a single logic simulation has a speedup.
 
-## 相关阅读
+## Related Reading
 
-以下资料按“分布式推理架构 → 推理系统实现 → 多卡证据”排列，用于把本节的路由、makespan 和通信成本连接到真实部署。
+The following materials are arranged as "distributed inference architecture → inference system implementation → multi-GPU evidence" to connect this section's routing, makespan, and communication cost to a real deployment.
 
-- [Megatron-LM 论文：大规模 Transformer 并行训练与推理基础](https://arxiv.org/abs/1909.08053)
-- [vLLM 官方仓库](https://github.com/vllm-project/vllm)
-- [SGLang 官方仓库](https://github.com/sgl-project/sglang)
-- [PyTorch Distributed 官方文档](https://pytorch.org/docs/stable/distributed.html)
-- [79 分布式并行基准](./79_Distributed_Parallel_Benchmark.md)
-- [80 MoE 专家并行基准](./80_MoE_Expert_Parallel_Benchmark.md)
-- [74 Profiling 驱动的端到端优化](./74_Profiling_Driven_End_to_End_Optimization.md)
+- [Megatron-LM paper: Foundations of Large-Scale Transformer Parallel Training and Inference](https://arxiv.org/abs/1909.08053)
+- [vLLM official repository](https://github.com/vllm-project/vllm)
+- [SGLang official repository](https://github.com/sgl-project/sglang)
+- [PyTorch Distributed official documentation](https://pytorch.org/docs/stable/distributed.html)
+- [79 Distributed Parallel Benchmark](./79_Distributed_Parallel_Benchmark.md)
+- [80 MoE Expert Parallel Benchmark](./80_MoE_Expert_Parallel_Benchmark.md)
+- [74 Profiling-Driven End-to-End Optimization](./74_Profiling_Driven_End_to_End_Optimization.md)

@@ -1,6 +1,6 @@
 # 77. Long Sequence Memory Architecture Benchmark | 长序列记忆架构基准
 
-**难度：** Hard | **环境：** CPU-first；GPU 可选 | **标签：** `长上下文`, `Attention`, `SSM`, `架构基准` | **目标人群：** 架构选型与长序列学习者
+**Difficulty:** Hard | **Environment:** CPU-first; GPU optional | **Tags:** `long context`, `Attention`, `SSM`, `architecture benchmark` | **Audience:** learners working on architecture selection and long sequences
 
 > 🚀 **云端运行环境**
 >
@@ -12,57 +12,57 @@
 
 ---
 
-## 本节导读
+## Section Guide
 
-长序列模型的差别不只在“上下文窗口有多大”，还在历史以什么形式保存：显式 KV Attention 保留可检索的 token 状态，递推模型把历史压缩为固定形状状态，混合架构则让不同层承担不同记忆职责。本节从状态大小、历史读取能力、长距离质量与服务成本四个维度比较三类候选，并把结果整理为可复查的架构选型记录。
+Long-sequence models differ not only in "how large the context window is", but also in the form in which history is stored: explicit KV attention keeps retrievable token states, recurrent models compress history into a fixed-shape state, and hybrid architectures let different layers take on different memory responsibilities. This section compares the three candidate classes along four dimensions - state size, history read capability, long-distance quality, and serving cost - and organizes the results into a reviewable architecture selection record.
 
-不同公开模型的数字通常属于观察性证据：模型规模、训练数据、tokenizer 与实现路径都可能不同，不能把差异全部归因于记忆机制。
+The numbers of different public models are usually observational evidence: model scale, training data, tokenizer, and implementation path may all differ, so the differences cannot all be attributed to the memory mechanism.
 
-**关键词：** `KV Cache`, `Recurrent State`, `Hybrid Architecture`, `Long Context`, `Evidence Level`
-## 前置阅读
+**Keywords:** `KV Cache`, `Recurrent State`, `Hybrid Architecture`, `Long Context`, `Evidence Level`
+## Prerequisite Reading
 
-**导语：** 先区分完整 KV 历史、局部/稀疏访问和递推状态，再用同一组长度与任务条件比较它们的质量和成本。
+**Introduction:** First distinguish the full KV history, local/sparse access, and recurrent state, then compare their quality and cost under the same set of length and task conditions.
 
-- [45. Linear Attention and Recurrent State | 线性 Attention 与递推状态](./45_Linear_Attention_and_Recurrent_State.md)
-- [ARCH-HYBRID-MEMORY. Attention / SSM Hybrid | Attention 与 SSM 混合记忆](./ARCH-HYBRID-MEMORY_Attention_SSM_Hybrid.md)
-- [大模型架构 · 线性 Attention、SSM 与混合记忆](../topic_discussion/llm_architecture_evolution/10_linear_attention_ssm_and_hybrid.md)
-- [61. Model Architecture Exploration | 模型架构探索](./61_Model_Architecture_Exploration.md)
+- [45. Linear Attention and Recurrent State](./45_Linear_Attention_and_Recurrent_State.md)
+- [ARCH-HYBRID-MEMORY. Attention / SSM Hybrid](./ARCH-HYBRID-MEMORY_Attention_SSM_Hybrid.md)
+- [Large Model Architectures · Linear Attention, SSM, and Hybrid Memory](../topic_discussion/llm_architecture_evolution/10_linear_attention_ssm_and_hybrid.md)
+- [61. Model Architecture Exploration](./61_Model_Architecture_Exploration.md)
 
-### Step 1：把“历史如何保存”变成可比较的候选
+### Step 1: Turn "how history is stored" into comparable candidates
 
-三类候选应使用相同长度阶梯、任务、batch、dtype、backend 与硬件。显式 KV Attention 保存每个历史 token 的 K/V；递推模型持续更新固定形状状态；混合架构还要显式记录 `layer_schedule`、Attention 层数和 SSM 层数。先对齐输入与层级安排，才能把状态、质量与成本放在同一张证据表中。
+The three candidate classes should use the same length ladder, task, batch, dtype, backend, and hardware. Explicit KV attention stores the K/V of every history token; recurrent models continuously update a fixed-shape state; hybrid architectures must additionally record `layer_schedule`, the number of attention layers, and the number of SSM layers explicitly. Only after aligning the input and the layer arrangement can state, quality, and cost be placed in the same evidence table.
 
-![长序列记忆架构的受控比较](../public/02_PyTorch_Algorithms/77_memory_architecture_benchmark_map.svg)
-### Step 2：状态账本与历史读取是两件事
+![Controlled comparison of long-sequence memory architectures](../public/02_PyTorch_Algorithms/77_memory_architecture_benchmark_map.svg)
+### Step 2: The state ledger and history reading are two different things
 
-设 batch 为 `B`、序列长度为 `L`、注意力层数为 `N_a`、递推层数为 `N_r`、KV heads 为 `H_kv`、head dimension 为 `D_h`。显式 KV 的状态量近似随 `2 × B × L × N_a × H_kv × D_h` 增长；递推层的状态由 `B × N_r × state_dim × value_dim` 决定，不随 `L` 线性增长。状态更小只说明保存成本不同；是否还能读取任务需要的远程信息，要由独立质量检查回答。
+Let the batch be `B`, the sequence length be `L`, the number of attention layers be `N_a`, the number of recurrent layers be `N_r`, the KV heads be `H_kv`, and the head dimension be `D_h`. The explicit KV state volume grows approximately as `2 × B × L × N_a × H_kv × D_h`; the state of a recurrent layer is determined by `B × N_r × state_dim × value_dim` and does not grow linearly with `L`. A smaller state only means a different storage cost; whether the remote information required by the task can still be read must be answered by an independent quality check.
 
-| 候选 | 保存什么 | 如何读取历史 | 状态随长度变化 |
+| Candidate | What is stored | How history is read | How state changes with length |
 | --- | --- | --- | --- |
-| `explicit_kv` | 每 token 的 K/V | Query 可对保存的历史做内容相关检索 | 线性增长 |
-| `recurrent_state` | 固定形状累计状态 | 通过当前状态间接读取已压缩历史 | 近似固定 |
-| `hybrid` | 部分层 K/V + 部分层递推状态 | 全局读取与扫描式状态由层分工共同承担 | 随 Attention 层数线性增长 |
-### Step 3：质量、成本与可比性分别记录
+| `explicit_kv` | K/V of every token | The query can perform content-based retrieval over the stored history | Grows linearly |
+| `recurrent_state` | Fixed-shape accumulated state | Compressed history is read indirectly through the current state | Approximately fixed |
+| `hybrid` | K/V of some layers + recurrent state of other layers | Global reading and scan-style state are shared by the layer division of labor | Grows linearly with the number of attention layers |
+### Step 3: Record quality, cost, and comparability separately
 
-递推状态可能降低状态成本，却在精确远程读取上失败；显式 KV 可能保留更多信息，却提高长输入的 prefill、decode 与显存代价。真实比较应把质量、成本和可比性拆开记录，而不是把它们压成单一分数。
+A recurrent state may lower the state cost while failing at exact remote reading; explicit KV may retain more information while raising the prefill, decode, and memory cost of long inputs. A real comparison should record quality, cost, and comparability separately instead of compressing them into a single score.
 
-| 证据维度 | 最少记录 | 用途 |
+| Evidence dimension | Minimum record | Purpose |
 | --- | --- | --- |
-| 质量 | 任务、训练/评测长度、needle 或长依赖指标、失败样例 | 判断压缩后的历史是否仍支持目标任务 |
-| 成本 | prefill、TPOT、吞吐、模型常驻显存、运行期增量峰值、KV/state memory | 判断长度增长暴露在哪个阶段 |
-| 可比性 | checkpoint、tokenizer、revision、dtype、backend、hardware、对照说明 | 区分同家族近似对照与跨模型观察 |
-| 决策 | evidence level、accept/tune/reject、下一步 | 让质量和成本结论可回查、可复测 |
-### Step 4：代码设计——记忆接口、状态账本与证据门槛
+| Quality | Task, training/evaluation length, needle or long-dependency metric, failure examples | Judge whether the compressed history still supports the target task |
+| Cost | prefill, TPOT, throughput, model resident memory, runtime incremental peak, KV/state memory | Judge which stage the length growth exposes |
+| Comparability | checkpoint, tokenizer, revision, dtype, backend, hardware, comparison notes | Distinguish a near-matched comparison within the same family from a cross-model observation |
+| Decision | evidence level, accept/tune/reject, next step | Make the quality and cost conclusions reviewable and re-measurable |
+### Step 4: Code design - memory interface, state ledger, and evidence gate
 
-题目区先把三类候选的层数与状态维度写成可检查的结构契约，再分别验证状态增长与一个简化的远程读取行为，最后检查真实结果记录并形成决策。CPU 样例只演示记忆接口的差异，不把简化状态机当作真实 SSM 的任务质量结论。
+The problem area first writes the layer counts and state dimensions of the three candidate classes as a checkable structural contract, then verifies state growth and a simplified remote read behavior separately, and finally checks the real result records and forms a decision. The CPU example only demonstrates the differences between memory interfaces; it does not treat the simplified state machine as a task-quality conclusion of a real SSM.
 
-| TODO | 代码契约与机制责任 | 关键约束 | 测试证据 |
+| TODO | Code contract and mechanism responsibility | Key constraint | Test evidence |
 | --- | --- | --- | --- |
-| TODO 1 | 验证显式 KV、递推或混合候选的层数与维度 | `attention_layers + recurrent_layers = num_layers`；类型与层数匹配 | 三类合法候选与非法层数 |
-| TODO 2 | 建立 KV/state memory 账本 | KV 仅由 Attention 层按 `L` 增长；递推状态不随 `L` 增长 | 长度翻倍、三类候选比较 |
-| TODO 3 | 用简化历史接口比较精确读取与摘要读取 | 显式历史可按位置读取；递推状态只保留摘要；混合保留局部窗口 | 远程 token、近邻 token 与摘要状态 |
-| TODO 4 | 检查真实结果是否具备质量、成本、证据和失败字段 | 不用单个 `score` 代替任务与长度信息 | 完整记录与缺失质量记录 |
-| TODO 5 | 按质量门槛、显存预算和证据等级给出决策 | 观察性证据只能进入扩展评测，不能直接宣称因果收益 | accept、tune、reject 与 evidence gate |
+| TODO 1 | Validate the layer counts and dimensions of the explicit KV, recurrent, or hybrid candidate | `attention_layers + recurrent_layers = num_layers`; types match the layer counts | Three legal candidate classes and illegal layer counts |
+| TODO 2 | Build the KV/state memory ledger | KV grows with `L` only through attention layers; the recurrent state does not grow with `L` | Length doubling, comparison of the three candidate classes |
+| TODO 3 | Compare exact reading and summary reading with a simplified history interface | Explicit history can be read by position; the recurrent state keeps only a summary; hybrid keeps a local window | Remote token, neighboring token, and summary state |
+| TODO 4 | Check whether a real result has quality, cost, evidence, and failure fields | Do not use a single `score` in place of task and length information | Complete record and a record missing quality |
+| TODO 5 | Give a decision by quality threshold, memory budget, and evidence level | Observational evidence may only enter extended evaluation and cannot directly claim a causal benefit | accept, tune, reject, and evidence gate |
 
 ```python
 from typing import Dict, List
@@ -72,32 +72,32 @@ from typing import Dict, List
 
 ```python
 def validate_memory_architecture(spec: Dict[str, object]) -> Dict[str, object]:
-    """校验 explicit_kv、recurrent_state 或 hybrid 的层数与状态维度契约。"""
-    # TODO 1：结构契约——检查 architecture_type、层数分配与各类状态维度。
+    """Validate the layer-count and state-dimension contract of explicit_kv, recurrent_state, or hybrid."""
+    # TODO 1: structural contract - check architecture_type, layer allocation, and each kind of state dimension.
     # architecture_type = ???
     # issues = ???
     raise NotImplementedError("请先完成 TODO 1")
 
 
 def estimate_memory_state(spec: Dict[str, object], seq_len: int, batch_size: int = 1) -> Dict[str, object]:
-    """估算固定 workload 下的 KV 与递推状态字节数；结果是结构账本而非峰值显存。"""
-    # TODO 2：状态账本——KV 仅由 attention_layers 随 seq_len 增长；递推状态由 recurrent_layers 与 state/value 维度决定。
+    """Estimate the KV and recurrent-state byte counts under a fixed workload; the result is a structural ledger, not peak memory."""
+    # TODO 2: state ledger - KV grows with seq_len only through attention_layers; the recurrent state is determined by recurrent_layers and the state/value dimensions.
     # kv_bytes = ???
     # recurrent_state_bytes = ???
     raise NotImplementedError("请先完成 TODO 2")
 
 
 def simulate_memory_read(spec: Dict[str, object], tokens: List[str], target_index: int, local_window: int = 2) -> Dict[str, object]:
-    """用玩具记忆接口比较精确历史读取、摘要读取与局部窗口保留。"""
-    # TODO 3：历史读取——explicit_kv 返回 target token；recurrent_state 只返回是否见过的摘要；hybrid 只精确保留尾部 local_window。
+    """Compare exact history reading, summary reading, and local-window retention with a toy memory interface."""
+    # TODO 3: history reading - explicit_kv returns the target token; recurrent_state returns only a summary of whether the token was seen; hybrid retains exactly only the trailing local_window.
     # read_mode = ???
     # recovered = ???
     raise NotImplementedError("请先完成 TODO 3")
 
 
 def validate_memory_evidence(record: Dict[str, object]) -> Dict[str, object]:
-    """检查真实模型记录是否同时具备质量、成本、证据等级与失败状态。"""
-    # TODO 4：证据字段——quality 应包含 task、eval_length、metric；cost 应包含 prefill_ms、decode_tpot_ms、peak_memory_mb。
+    """Check whether a real model record has quality, cost, evidence level, and failure status at the same time."""
+    # TODO 4: evidence fields - quality should contain task, eval_length, and metric; cost should contain prefill_ms, decode_tpot_ms, and peak_memory_mb.
     # issues = ???
     raise NotImplementedError("请先完成 TODO 4")
 
@@ -105,8 +105,8 @@ def validate_memory_evidence(record: Dict[str, object]) -> Dict[str, object]:
 def recommend_memory_architecture(
     candidates: List[Dict[str, object]], *, min_quality: float, max_peak_memory_mb: float
 ) -> Dict[str, object]:
-    """按质量、显存和证据等级选择候选；返回 accept/tune/reject。"""
-    # TODO 5：决策门槛——先检查证据，再用 quality.metric 与 cost.peak_memory_mb 筛选候选。
+    """Select a candidate by quality, memory, and evidence level; return accept/tune/reject."""
+    # TODO 5: decision gate - check the evidence first, then filter candidates by quality.metric and cost.peak_memory_mb.
     # feasible = ???
     # decision = ???
     raise NotImplementedError("请先完成 TODO 5")
@@ -114,7 +114,7 @@ def recommend_memory_architecture(
 
 
 ```python
-# 每个测试函数只验证一个机制责任，便于定位失败原因。
+# Each test function verifies only one mechanism responsibility, which makes failures easier to locate.
 def test_architecture_contract():
     explicit = {
         'name': 'kv', 'architecture_type': 'explicit_kv', 'num_layers': 4,
@@ -184,13 +184,13 @@ print('✅ 长序列记忆架构项目 CPU 机制测试通过。')
 
 ---
 
-## 参考代码与解析
+## Reference Code and Analysis
 
 
 ```python
 def validate_memory_architecture(spec: Dict[str, object]) -> Dict[str, object]:
-    """校验 explicit_kv、recurrent_state 或 hybrid 的层数与状态维度契约。"""
-    # TODO 1：结构契约。
+    """Validate the layer-count and state-dimension contract of explicit_kv, recurrent_state, or hybrid."""
+    # TODO 1: structural contract.
     architecture_type = str(spec.get('architecture_type', ''))
     issues = []
     if architecture_type not in {'explicit_kv', 'recurrent_state', 'hybrid'}:
@@ -216,8 +216,8 @@ def validate_memory_architecture(spec: Dict[str, object]) -> Dict[str, object]:
 
 
 def estimate_memory_state(spec: Dict[str, object], seq_len: int, batch_size: int = 1) -> Dict[str, object]:
-    """估算固定 workload 下的 KV 与递推状态字节数；结果是结构账本而非峰值显存。"""
-    # TODO 2：状态账本。
+    """Estimate the KV and recurrent-state byte counts under a fixed workload; the result is a structural ledger, not peak memory."""
+    # TODO 2: state ledger.
     validation = validate_memory_architecture(spec)
     if not validation['ready']:
         raise ValueError(f"非法候选：{validation['issues']}")
@@ -235,8 +235,8 @@ def estimate_memory_state(spec: Dict[str, object], seq_len: int, batch_size: int
 
 
 def simulate_memory_read(spec: Dict[str, object], tokens: List[str], target_index: int, local_window: int = 2) -> Dict[str, object]:
-    """用玩具记忆接口比较精确历史读取、摘要读取与局部窗口保留。"""
-    # TODO 3：历史读取接口。
+    """Compare exact history reading, summary reading, and local-window retention with a toy memory interface."""
+    # TODO 3: history reading interface.
     if not tokens or not 0 <= target_index < len(tokens) or local_window <= 0:
         raise ValueError('tokens、target_index 与 local_window 不合法')
     architecture_type = str(spec['architecture_type'])
@@ -252,8 +252,8 @@ def simulate_memory_read(spec: Dict[str, object], tokens: List[str], target_inde
 
 
 def validate_memory_evidence(record: Dict[str, object]) -> Dict[str, object]:
-    """检查真实模型记录是否同时具备质量、成本、证据等级与失败状态。"""
-    # TODO 4：证据字段。
+    """Check whether a real model record has quality, cost, evidence level, and failure status at the same time."""
+    # TODO 4: evidence fields.
     issues = []
     for section in ('quality', 'cost', 'evidence'):
         if not isinstance(record.get(section), dict):
@@ -273,8 +273,8 @@ def validate_memory_evidence(record: Dict[str, object]) -> Dict[str, object]:
 
 
 def recommend_memory_architecture(candidates: List[Dict[str, object]], *, min_quality: float, max_peak_memory_mb: float) -> Dict[str, object]:
-    """按质量、显存和证据等级选择候选；返回 accept/tune/reject。"""
-    # TODO 5：决策门槛。
+    """Select a candidate by quality, memory, and evidence level; return accept/tune/reject."""
+    # TODO 5: decision gate.
     checked = [(candidate, validate_memory_evidence(candidate)) for candidate in candidates]
     valid = [candidate for candidate, check in checked if check['ready']]
     feasible = [candidate for candidate in valid if float(candidate['quality']['metric']) >= min_quality and float(candidate['cost']['peak_memory_mb']) <= max_peak_memory_mb]
@@ -286,29 +286,29 @@ def recommend_memory_architecture(candidates: List[Dict[str, object]], *, min_qu
     return {'decision': 'tune', 'recommended_name': best['name'], 'reason': '质量和显存达标，但跨模型结果只能作为观察性证据', 'next_action': 'find_matched_variant_or_expand_eval'}
 ```
 
-### 答案解析
+### Answer Analysis
 
-- **TODO 1：** 结构契约先排除不成立的候选：显式 KV 不能同时声明递推层，纯递推不能声明 Attention 层，混合候选必须说明两类层各占多少。
-- **TODO 2：** KV 状态随 `seq_len` 增长，递推状态只由层数和状态维度决定。这个账本只解释状态趋势，不等于 allocator、activation 或真实峰值显存。
-- **TODO 3：** 玩具接口把“是否精确保留历史”写成可测行为：显式历史可直接读取目标 token；递推状态只表示曾经见过；混合结构只精确保留局部窗口。真实 SSM 的质量仍需任务评测。
-- **TODO 4：** 真实记录必须同时有任务与评测长度、prefill/TPOT/峰值显存、证据等级和失败状态。只写一个 `score` 无法判断长上下文能力。
-- **TODO 5：** 同家族变体在质量和预算达标后可进入长度阶梯；跨模型观察即使数值更好，也只应进入 `tune`，继续寻找可比变体或扩大评测。
-### Step 5：可选 GPU 实验——真实模型长度阶梯对照
+- **TODO 1:** The structural contract first excludes candidates that do not hold: explicit KV cannot declare recurrent layers at the same time, pure recurrent models cannot declare attention layers, and a hybrid candidate must state how many layers of each kind it has.
+- **TODO 2:** The KV state grows with `seq_len`, while the recurrent state is determined only by the layer count and the state dimensions. This ledger only explains the state trend; it is not equal to the allocator, the activations, or the real peak memory.
+- **TODO 3:** The toy interface turns "whether history is retained exactly" into measurable behavior: explicit history can read the target token directly; the recurrent state only indicates that the token was once seen; the hybrid structure retains exactly only the local window. The quality of a real SSM still requires task evaluation.
+- **TODO 4:** A real record must simultaneously have the task and evaluation length, prefill/TPOT/peak memory, evidence level, and failure status. A single `score` cannot determine long-context capability.
+- **TODO 5:** After a same-family variant meets the quality and budget thresholds, it can enter the length ladder; a cross-model observation, even with better numbers, should only enter `tune` and continue to look for a comparable variant or expand the evaluation.
+### Step 5: Optional GPU experiment - length-ladder comparison of real models
 
-GPU 实验默认关闭。它在短、中、长三个长度档记录模型结构、远程读取 smoke、prefill、TPOT、模型常驻显存、运行期增量峰值和可见 KV/state 大小，并保存为独立 JSON。先用 Transformers 固定 tokenizer、输入和模型输出语义；只有候选均受支持时，才进入 vLLM 主基线或 SGLang 同口径对照。跨模型比较仍标记为观察性证据。环境与版本口径见[模型、执行栈与环境资产表](../gpu_environment_assets.md)。
+The GPU experiment is disabled by default. It records the model architecture, remote-read smoke, prefill, TPOT, model resident memory, runtime incremental peak, and visible KV/state size at short, medium, and long length rungs, and saves them as a separate JSON. It first fixes the tokenizer, input, and model output semantics with Transformers; only when all candidates are supported does it enter the vLLM main baseline or the SGLang same-protocol comparison. Cross-model comparisons are still marked as observational evidence. For the environment and version protocol, see the [model, execution stack, and environment asset table](../gpu_environment_assets.md).
 
-#### 5.1 环境、模型与固定条件
+#### 5.1 Environment, models, and fixed conditions
 
-| 条目 | 统一条件 | 记录目的 |
+| Item | Unified condition | Recording purpose |
 | --- | --- | --- |
-| 模型候选 | `model_id`、revision、声明的架构类型、比较说明 | 追踪显式 KV / 递推 / 混合候选的来源与可比性 |
-| 长度阶梯 | `seq_lens`、相同 prompt 模板、needle 位置 | 观察长度对质量与成本的影响 |
-| 生成条件 | batch、dtype、`max_new_tokens`、warmup、repeats | 固定服务侧测量口径 |
-| 质量 smoke | 输入中已验证的远程 needle 与失败输出 | 发现明显的长距离读取失败 |
-| 结果位置 | 独立时间戳 JSON | 保留 workload、hardware、metrics、failure、evidence、decision |
+| Model candidates | `model_id`, revision, declared architecture type, comparison notes | Track the source and comparability of the explicit KV / recurrent / hybrid candidates |
+| Length ladder | `seq_lens`, identical prompt template, needle position | Observe the effect of length on quality and cost |
+| Generation conditions | batch, dtype, `max_new_tokens`, warmup, repeats | Fix the serving-side measurement protocol |
+| Quality smoke | verified remote needle in the input and failed outputs | Detect obvious long-distance read failures |
+| Result location | separate timestamped JSON | Keep workload, hardware, metrics, failure, evidence, decision |
 
 ```python
-# GPU 配置：默认关闭；至少配置两个模型候选后才运行。
+# GPU configuration: disabled by default; run only after configuring at least two model candidates.
 import json
 import os
 from datetime import datetime, timezone
@@ -336,7 +336,7 @@ MEMORY_ARCH_GPU_CONFIG = {
 
 
 def resolve_tutorial_root() -> Path:
-    """在真正写入结果时解析本地仓库或标准 Colab 克隆目录。"""
+    """Resolve the local repository or the standard Colab clone directory when results are actually written."""
     configured = os.environ.get('LLM_ALGO_REPO_DIR')
     candidates = [Path(configured).expanduser()] if configured else []
     candidates.extend([Path.cwd(), Path('/content/llm-algo-leetcode')])
@@ -351,9 +351,9 @@ print('Memory architecture GPU benchmark is', 'enabled' if RUN_MEMORY_ARCH_GPU e
 print('Set MEMORY_ARCH_BASELINE_MODEL, MEMORY_ARCH_CANDIDATE_MODEL and RUN_MEMORY_ARCH_GPU=1 to run it.')
 ```
 
-#### 5.2 backend、模型与记忆接口预检
+#### 5.2 Backend, model, and memory-interface pre-check
 
-预检确认 CUDA、Transformers、模型 ID、架构类型和比较设计。代码会从真实 config 推断已知的递推或混合模型，并在声明与可识别结构冲突时停止；无法识别的模型会保留为声明值，但结果只能作为观察性记录。
+The pre-check confirms CUDA, Transformers, model IDs, architecture type, and comparison design. The code infers known recurrent or hybrid models from the real config and stops when the declaration conflicts with the identifiable structure; an unrecognized model keeps its declared value, but the result can only be an observational record.
 
 ```python
 if not RUN_MEMORY_ARCH_GPU:
@@ -378,14 +378,14 @@ else:
     print('comparison design:', MEMORY_ARCH_GPU_CONFIG['comparison_design'])
 ```
 
-#### 5.3 配置长度阶梯与质量探针
+#### 5.3 Configure the length ladder and the quality probe
 
-每个长度档使用相同 filler、needle、问题与生成长度。构造 prompt 时会先为 needle 和问题预留 token，并断言 needle 仍位于输入中；这样失败才可以被解释为模型的读取失败，而不是截断错误。单个 needle 只用于 smoke，后续应把独立任务集分数补入 JSON。
+Every length rung uses the same filler, needle, question, and generation length. When constructing the prompt, tokens are first reserved for the needle and the question, and the needle is asserted to still be in the input; this way a failure can be interpreted as a model read failure rather than a truncation error. A single needle is only used for smoke; independent task-set scores should later be added to the JSON.
 
 ```python
 if RUN_MEMORY_ARCH_GPU:
     def build_memory_arch_prompt(tokenizer, target_tokens: int, needle_phrase: str) -> str:
-        """构造含远程 needle 的近似目标长度 prompt，并为结尾问题预留 token。"""
+        """Build a prompt of approximately the target length that contains a remote needle, and reserve tokens for the trailing question."""
         suffix = f'\nHidden memory token: {needle_phrase}.\nQuestion: What is the hidden memory token?'
         suffix_tokens = len(tokenizer(suffix, add_special_tokens=False).input_ids)
         if suffix_tokens >= target_tokens:
@@ -399,9 +399,9 @@ if RUN_MEMORY_ARCH_GPU:
     print('length ladder:', MEMORY_ARCH_GPU_CONFIG['seq_lens'], '| repeats:', MEMORY_ARCH_GPU_CONFIG['repeats'])
 ```
 
-#### 5.4 执行长度阶梯并保存 JSON
+#### 5.4 Run the length ladder and save the JSON
 
-每个模型在每个长度档重复测量 prefill 与单步 decode，记录中位数；显存拆为模型常驻、运行期峰值和相对当前基线的增量峰值。代码优先读取 `past_key_values`、`cache_params`、`cache` 或 `state`；若模型没有暴露可读取状态接口，会写入 failure，不把空值误作可比的 KV/state 证据。
+Each model repeats the prefill and single-step decode measurement at each length rung and records the median; memory is split into model resident memory, runtime peak, and incremental peak relative to the current baseline. The code reads `past_key_values`, `cache_params`, `cache`, or `state` in that order; if a model does not expose a readable state interface, a failure is written and empty values are not mistaken for comparable KV/state evidence.
 
 ```python
 if RUN_MEMORY_ARCH_GPU:
@@ -412,7 +412,7 @@ if RUN_MEMORY_ARCH_GPU:
     dtype = getattr(torch, MEMORY_ARCH_GPU_CONFIG['dtype'])
 
     def infer_architecture_type(config) -> str:
-        """从已知 config 名称识别递推或混合模型；其余默认为显式 KV Decoder。"""
+        """Identify recurrent or hybrid models from known config names; everything else defaults to an explicit KV decoder."""
         model_type = str(getattr(config, 'model_type', '')).lower()
         if any(name in model_type for name in ('zamba', 'jamba')):
             return 'hybrid'
@@ -421,7 +421,7 @@ if RUN_MEMORY_ARCH_GPU:
         return 'explicit_kv'
 
     def tensor_bytes(value, seen=None) -> int | None:
-        """递归汇总 cache/state 对象中的 tensor；未知对象返回 None。"""
+        """Recursively sum the tensors in a cache/state object; return None for unknown objects."""
         seen = set() if seen is None else seen
         if id(value) in seen:
             return 0
@@ -443,7 +443,7 @@ if RUN_MEMORY_ARCH_GPU:
         return None
 
     def extract_runtime_state(outputs):
-        """返回模型公开的 cache/state 字段名与字节数；没有公开接口时显式标记缺失。"""
+        """Return the model's publicly exposed cache/state field name and byte count; explicitly mark the absence when no interface is exposed."""
         for field in ('past_key_values', 'cache_params', 'cache', 'state'):
             value = getattr(outputs, field, None)
             if value is not None:
@@ -451,14 +451,14 @@ if RUN_MEMORY_ARCH_GPU:
         return None, None
 
     def run_decode_step(model, next_token, state_field, state_value):
-        """按公开 cache/state 参数做单步 decode；接口不支持时抛出可记录的错误。"""
+        """Run a single-step decode with the public cache/state arguments; raise a recordable error when the interface does not support it."""
         kwargs = {'use_cache': True}
         if state_field is not None:
             kwargs[state_field] = state_value
         return model(next_token, **kwargs)
 
     def measure_memory_model(model_spec: Dict[str, str]) -> Dict[str, object]:
-        """运行一个 checkpoint 的长度阶梯，返回结构、质量 smoke、成本与失败记录。"""
+        """Run the length ladder of one checkpoint and return the structure, quality smoke, cost, and failure records."""
         model_id = model_spec['model_id']
         tokenizer = AutoTokenizer.from_pretrained(model_id, revision=MEMORY_ARCH_GPU_CONFIG['revision'])
         if tokenizer.pad_token_id is None:
@@ -549,9 +549,9 @@ if RUN_MEMORY_ARCH_GPU:
     print(f'Saved memory architecture benchmark: {MEMORY_ARCH_RESULT_PATH}')
 ```
 
-#### 5.5 读取结果、检查长度趋势与失败记录
+#### 5.5 Read the results, check length trends, and inspect failure records
 
-先比较同一 `seq_len` 下的 quality metric 与 failure，再看 prefill、TPOT、模型常驻显存、运行期增量峰值和 KV/state memory 如何随长度变化。没有公开状态接口、needle 不在输入中或 decode 接口不兼容，都应保留为 failure；这些记录说明当前模型或适配器尚不支持此项对照。
+First compare the quality metric and failure at the same `seq_len`, then see how prefill, TPOT, model resident memory, runtime incremental peak, and KV/state memory change with length. A missing public state interface, a needle absent from the input, or an incompatible decode interface should all be kept as failures; these records show that the current model or adapter does not yet support this comparison.
 
 ```python
 result_path = globals().get('MEMORY_ARCH_RESULT_PATH')
@@ -575,9 +575,9 @@ else:
             )
 ```
 
-#### 5.6 形成决策并进入扩展评测
+#### 5.6 Form a decision and move to extended evaluation
 
-只有候选在目标长度档保持质量门槛、满足成本预算、没有接口或读取 failure，并且证据设计足够可比时，才进入 `accept`。跨模型观察或单个 needle smoke 即使数值优异，也应先标记为 `tune`，再补独立任务集、更多长度档和可比变体。
+Only when a candidate keeps the quality threshold at the target length rung, meets the cost budget, has no interface or read failures, and has an evidence design that is comparable enough does it enter `accept`. A cross-model observation or a single needle smoke, even with excellent numbers, should first be marked `tune` and then supplemented with an independent task set, more length rungs, and comparable variants.
 
 ```python
 if 'MEMORY_ARCH_RECORD' in globals():
@@ -688,10 +688,10 @@ else:
     print('Run 5.4 before forming a decision.')
 ```
 
-## 相关阅读
+## Related Reading
 
 - [Mamba: Linear-Time Sequence Modeling with Selective State Spaces](https://arxiv.org/abs/2312.00752)
 - [Transformers are SSMs](https://arxiv.org/abs/2405.21060)
 - [45. Linear Attention and Recurrent State](./45_Linear_Attention_and_Recurrent_State.md)
 - [61. Model Architecture Exploration](./61_Model_Architecture_Exploration.md)
-- [大模型架构 · 线性 Attention、SSM 与混合记忆](../topic_discussion/llm_architecture_evolution/10_linear_attention_ssm_and_hybrid.md)
+- [Large Model Architectures · Linear Attention, SSM, and Hybrid Memory](../topic_discussion/llm_architecture_evolution/10_linear_attention_ssm_and_hybrid.md)
