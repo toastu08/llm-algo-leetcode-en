@@ -1,126 +1,130 @@
-# 专题路线总览
+# Topic Roadmap Overview
 
-`topic_discussion` 是跨 Part 的路线与证据导航层。它不复制 Notebook 的代码、题目或实验结果，而是回答三个问题：当前要解决什么问题、应按什么顺序学习、一个结论需要哪些机制与证据支持。
+`topic_discussion` is the cross-Part navigation layer for learning paths and evidence. It does not duplicate notebook code, exercises, or experimental results; instead it answers three questions: what problem is being solved now, in what order to learn, and which mechanisms and evidence a conclusion requires.
 
-![专题路线：主学习路线、横向工程能力、领域专题与项目收口](../public/topic_discussion/topic_discussion_overview.svg)
+![Topic roadmap: main learning paths, cross-cutting engineering capabilities, domain topics, and project close-out](../public/topic_discussion/topic_discussion_overview.svg)
 
-## 如何使用专题路线
+## How to Use the Topic Roadmap
 
-先按目标选择一条主学习路线；遇到量化、通信、部署或数据问题时进入横向工程专题；任务面向 Agent 或多模态时再补领域专题。Part 00／01 按知识缺口回查。“模型架构与训练”串联结构、梯度与更新，原模型架构和反向传播专题仍可独立学习。Part 05 再以独立输入和项目协议比较候选，形成端到端验证与采用判断。
+First choose a main learning path based on the goal; when encountering quantization, communication, deployment, or data problems, enter the cross-cutting engineering topics; when the task targets Agents or multimodality, add the domain topics. Look up Part 00/01 by knowledge gap. "Model Architecture and Training" connects structure, gradients, and updates; the original model architecture and backpropagation topics can still be studied independently. Part 05 then compares candidates with independent inputs and project protocols to form end-to-end validation and adoption decisions.
 
-专题页负责关系、判断条件和项目入口；代码实现、CPU 机制实验、GPU/backend benchmark 仍以对应 Part 的 Notebook 为准。
+Topic pages are responsible for relationships, decision conditions, and project entry points; code implementations, CPU mechanism experiments, and GPU/backend benchmarks remain governed by the notebooks in the corresponding Parts.
 
-## 五条主学习路线
+## Five Main Learning Paths
 
-五条路线可按目标独立进入；下表从模型结构、能力形成依次排到服务运行、性能诊断和底层实现，用来表达对象层次，而不是严格的前置依赖。
+The five paths can be entered independently according to the goal; the table below runs from model structure and capability formation through serving operation, performance diagnosis, and low-level implementation. It expresses the object hierarchy, not a strict prerequisite dependency.
 
-| 路线 | 解决的核心问题 | 主要入口 | 当前建设重点 |
+| Path | Core Question | Main Entry | Current Focus |
 |:---|:---|:---|:---|
-| 模型架构与训练 | 结构选择怎样改变前向计算、反向依赖和训练状态？ | [模型架构与训练](./model_architecture_and_training/intro.md) | 注意力、位置、专家与记忆分支，局部反向、有效更新和状态策略 |
-| 后训练优化 | 如何完成 SFT、偏好优化、RL 对齐及其工程交付？ | [后训练优化](./post_training_optimization/intro.md) | 数据、DPO、GRPO、RL 工程与评测 |
-| 推理优化 | 如何降低请求延迟、提高吞吐并稳定 Serving？ | [推理优化](./inference_optimization/intro.md) | decode、KV Cache、调度、PD 与分布式推理 |
-| 性能优化 | 如何在质量与资源约束下筛选、组合并复测优化方案？ | [性能优化](./performance_optimization/intro.md) | 候选代价、状态账本、执行准入与组合复测 |
-| 算子优化 | 怎样选择图编译、内核或运行时干预，并核对完整调用收益？ | [算子优化](./operator_optimization/intro.md) | 编译与融合、Triton／CUDA实现、执行归因与组件复测 |
+| Model Architecture and Training | How do structural choices change forward computation, backward dependencies, and training state? | [Model Architecture and Training](./model_architecture_and_training/intro.md) | Attention, position, expert, and memory branches; local backward, effective updates, and state strategies |
+| Post-Training Optimization | How do you complete SFT, preference optimization, RL alignment, and their engineering delivery? | [Post-Training Optimization](./post_training_optimization/intro.md) | Data, DPO, GRPO, RL engineering, and evaluation |
+| Inference Optimization | How do you reduce request latency, raise throughput, and stabilize serving? | [Inference Optimization](./inference_optimization/intro.md) | Decode, KV Cache, scheduling, PD, and distributed inference |
+| Performance Optimization | How do you screen, combine, and re-measure optimization plans under quality and resource constraints? | [Performance Optimization](./performance_optimization/intro.md) | Candidate cost, state ledger, execution admission, and combination re-measurement |
+| Operator Optimization | How do you choose graph compilation, kernel, or runtime intervention and verify the gain of the complete call? | [Operator Optimization](./operator_optimization/intro.md) | Compilation and fusion, Triton/CUDA implementation, execution attribution, and component re-measurement |
 
-## 横向工程专题
+<a id="横向工程专题"></a>
 
-这些专题服务多条主路线；它们不是彼此替代关系。
+## Cross-Cutting Engineering Topics
 
-| 专题 | 主要服务对象 | 当前判断 |
+These topics serve multiple main paths; they do not replace one another.
+
+| Topic | Main Audience | Current Assessment |
 |:---|:---|:---|
-| [量化与压缩](./quantization_compression/intro.md) | 推理、后训练、部署 | 主线已覆盖对象、校准、PTQ、QLoRA、运行时低精度、artifact 与 Serving 决策；剪枝、蒸馏和稀疏化仍是后续扩展，不应被默认当作已覆盖内容。 |
-| [通信与并行](./communication_parallelism/intro.md) | 训练、推理、MoE、性能 | 覆盖通信原语、状态切分、并行、EP hotspot、overlap 与 benchmark；真实多卡项目提供最终证据。 |
-| [数据工程](./data_engineering/intro.md) | 后训练、RAG、性能 | 已覆盖生命周期、解析、清洗、去重、配比、合成验证、后训练接口、血缘与下游采用。 |
-| [部署与异构系统](./deployment_heterogeneous/intro.md) | 推理、量化、通信、领域服务 | 把 artifact、backend、设备兼容、数据路径、服务分层、端边云、发布与成本收束为可交付部署方案。 |
+| [Quantization and Compression](./quantization_compression/intro.md) | Inference, post-training, deployment | The main line covers objects, calibration, PTQ, QLoRA, runtime low precision, artifacts, and serving decisions; pruning, distillation, and sparsification remain future extensions and should not be treated as covered by default. |
+| [Communication and Parallelism](./communication_parallelism/intro.md) | Training, inference, MoE, performance | Covers communication primitives, state partitioning, parallelism, EP hotspots, overlap, and benchmarks; real multi-GPU projects provide the final evidence. |
+| [Data Engineering](./data_engineering/intro.md) | Post-training, RAG, performance | Covers lifecycle, parsing, cleaning, deduplication, mixing, synthetic validation, post-training interfaces, lineage, and downstream adoption. |
+| [Deployment and Heterogeneous Systems](./deployment_heterogeneous/intro.md) | Inference, quantization, communication, domain services | Brings artifacts, backends, device compatibility, data paths, serving tiers, edge–device–cloud placement, release, and cost together into a deliverable deployment plan. |
 
-量化专题输出可复测的 artifact、质量与 Serving 候选；部署专题继续验证其目标设备、runtime、服务拓扑和成本。通信专题解释多设备机制；性能专题负责采集、归因和复测它们的系统代价。
+The quantization topic produces re-testable artifacts, quality, and serving candidates; the deployment topic continues to verify their target devices, runtimes, serving topologies, and costs. The communication topic explains multi-device mechanisms; the performance topic is responsible for collecting, attributing, and re-measuring their system cost.
 
-## 领域专题
+<a id="领域专题"></a>
 
-| 专题 | 关注的对象 | 当前建设阶段 |
+## Domain Topics
+
+| Topic | Objects of Focus | Current Stage |
 |:---|:---|:---|
-| [Agent 基础设施](./agent/intro.md) | 工具轨迹、沙盒、任务调度、可观测性与 Agentic RL | Task0–2 已有独立正文；Task3–6 仍主要依赖推理、评测和 Part 05 承接。 |
-| [多模态与视觉推理](./multimodal/intro.md) | 视觉表示、目标检测、VLM 请求、关键路径与部署决策 | 已形成检测与 VLM 两条图像主线；真实 GPU 和服务证据仍待补齐。 |
+| [Agent Infrastructure](./agent/intro.md) | Tool trajectories, sandboxes, task scheduling, observability, and Agentic RL | Task0–2 have standalone text; Task3–6 still rely mainly on inference, evaluation, and Part 05 coverage. |
+| [Multimodal and Visual Reasoning](./multimodal/intro.md) | Visual representation, object detection, VLM requests, critical paths, and deployment decisions | Two image mainlines, detection and VLM, are in place; real GPU and serving evidence still needs to be completed. |
 
-领域专题复用推理、后训练、数据、性能和部署的共同证据字段，但应保留自己的质量协议，例如任务完成率、VQA/OCR 指标或轨迹正确性。
+Domain topics reuse the shared evidence fields of inference, post-training, data, performance, and deployment, but should retain their own quality protocols, such as task completion rate, VQA/OCR metrics, or trajectory correctness.
 
-## 独立专题与分析入口
+## Standalone Topics and Analysis Entries
 
-| 入口 | 用途 | 何时进入 |
+| Entry | Purpose | When to Enter |
 |:---|:---|:---|
-| [模型架构演进](./llm_architecture_evolution/intro.md) | 解码器、注意力、位置、专家与递推记忆的结构比较 | 希望独立研究模型结构或审计具体模型时 |
-| [反向传播与训练机制](./backpropagation_training_mechanism/intro.md) | autograd、saved tensors、checkpoint、offload 与训练状态账本 | 训练、后训练或训练侧性能问题需要回补机制时 |
-| [性能分析](./performance_analysis/intro.md) | profiling、trace、回归验证与行动决策 | 需要先拿到时间、显存、通信或服务路径证据时 |
+| [Model Architecture Evolution](./llm_architecture_evolution/intro.md) | Structural comparison of decoders, attention, positions, experts, and recurrent memory | When you want to study model structure independently or audit a specific model |
+| [Backpropagation and Training Mechanisms](./backpropagation_training_mechanism/intro.md) | Autograd, saved tensors, checkpointing, offload, and the training state ledger | When training, post-training, or training-side performance problems need mechanism backfill |
+| [Performance Analysis](./performance_analysis/intro.md) | Profiling, traces, regression validation, and action decisions | When you first need evidence on time, memory, communication, or the serving path |
 
-SFT／LoRA 从[后训练优化](./post_training_optimization/intro.md) Task1–2 进入。图编译与融合从[算子优化](./operator_optimization/intro.md) Task1 进入，Task4 核对编译产物与配置，Task6 回到组件复测。训练与推理显存问题分别进入[性能优化](./performance_optimization/intro.md)的状态和缓存分支；需要先采集证据时，使用独立的性能分析专题。
+SFT/LoRA enters from [Post-Training Optimization](./post_training_optimization/intro.md) Task1–2. Graph compilation and fusion enter from [Operator Optimization](./operator_optimization/intro.md) Task1; Task4 checks compilation artifacts and configurations, and Task6 returns to component re-measurement. Training and inference memory problems enter the state and cache branches of [Performance Optimization](./performance_optimization/intro.md) respectively; when evidence must be collected first, use the standalone performance analysis topic.
 
-## 从现象选择入口
+## Choosing an Entry Point from Symptoms
 
-| 遇到的现象 | 优先进入 | 常见的下一跳 |
+| Symptom | Preferred Entry | Common Next Hop |
 |:---|:---|:---|
-| TTFT、TPOT、吞吐、排队或 KV Cache 问题 | 推理优化 | 性能优化、量化、部署与异构 |
-| OOM、activation、offload、显存预算问题 | 性能优化 | 反向传播与训练机制、量化 |
-| 单 kernel 慢、访存利用率低、融合无收益 | 算子优化 | 性能优化、算子优化 Task1 的图级变换与编译内容 |
-| SFT、偏好数据、DPO、GRPO、reward 问题 | 后训练优化 | 数据工程、反向传播与训练机制 |
-| 模型结构、上下文、MoE 或 Attention 选择 | [模型架构与训练](./model_architecture_and_training/intro.md) | 模型结构审计、推理优化、通信与并行 |
-| 量化 artifact、dtype、质量或低比特 Serving 问题 | 量化与压缩 | 部署与异构、性能优化 |
-| 多卡扩展、NCCL、EP 或通信等待 | 通信与并行 | 性能优化、部署与异构 |
-| 模型无法加载、目标设备不兼容、端边云放置 | 部署与异构系统 | 量化、通信与并行、Part 05 |
+| TTFT, TPOT, throughput, queueing, or KV Cache problems | Inference Optimization | Performance Optimization, Quantization, Deployment and Heterogeneous |
+| OOM, activation, offload, or memory budget problems | Performance Optimization | Backpropagation and Training Mechanisms, Quantization |
+| A single kernel is slow, memory-access utilization is low, or fusion yields no gain | Operator Optimization | Performance Optimization, graph-level transformation and compilation content in Operator Optimization Task1 |
+| SFT, preference data, DPO, GRPO, or reward problems | Post-Training Optimization | Data Engineering, Backpropagation and Training Mechanisms |
+| Model structure, context, MoE, or attention selection | [Model Architecture and Training](./model_architecture_and_training/intro.md) | Model structure audit, Inference Optimization, Communication and Parallelism |
+| Quantization artifacts, dtype, quality, or low-bit serving problems | Quantization and Compression | Deployment and Heterogeneous, Performance Optimization |
+| Multi-GPU scaling, NCCL, EP, or communication waits | Communication and Parallelism | Performance Optimization, Deployment and Heterogeneous |
+| The model cannot load, the target device is incompatible, or edge–device–cloud placement | Deployment and Heterogeneous Systems | Quantization, Communication and Parallelism, Part 05 |
 
-## 模型评测与决策的跨专题分工
+## Cross-Topic Division of Responsibilities for Model Evaluation and Decisions
 
-模型评测不是某一条路线末尾的附加步骤，而是所有会改变数据、模型表示、执行路径或部署环境的专题共同遵守的质量门槛。当前由[后训练优化 Task6](./post_training_optimization/10_evaluation_and_adoption_decision.md)维护共同的模型质量、对齐、鲁棒性、失败记录与 `accept / tune / reject` 协议；各专题只补充自己改变对象的专项证据。
+Model evaluation is not an additional step at the end of a path; it is a quality gate shared by every topic that changes data, model representation, execution path, or deployment environment. It is currently maintained by [Post-Training Optimization Task6](./post_training_optimization/10_evaluation_and_adoption_decision.md), which defines the shared model quality, alignment, robustness, failure-record, and `accept / tune / reject` protocol; each topic adds only the specialized evidence for the object it changes.
 
-| 专题 | 模型评测中的主责 | 需要交给其他专题的部分 |
+| Topic | Primary Responsibility in Model Evaluation | Part to Hand to Other Topics |
 |:---|:---|:---|
-| [数据工程](./data_engineering/intro.md) | 评测集版本、训练/评测隔离、去污染、覆盖与血缘 | 后训练判断能力提升；推理判断检索与服务效果 |
-| [后训练优化](./post_training_optimization/intro.md) | 任务质量、安全、有用性、鲁棒性、judge 一致性与在线回滚 | 数据工程保证评测可信；性能优化解释资源代价 |
-| [量化与压缩](./quantization_compression/intro.md) | 复用质量门槛，检查低比特表示造成的质量回归 | 性能与部署记录 artifact、延迟、显存和 backend 路径 |
-| [通信与并行](./communication_parallelism/intro.md) | 复用质量门槛，检查数值一致性和训练回归 | 性能优化记录通信、overflow 与扩展代价 |
-| [部署与异构系统](./deployment_heterogeneous/intro.md) | 复用固定质量集，检查跨 backend / 设备输出一致性 | Part05 收束兼容性、成本和交付选择 |
-| [性能优化](./performance_optimization/intro.md) | 保证性能收益不以降低质量条件为代价 | 后训练或任务页定义质量指标 |
+| [Data Engineering](./data_engineering/intro.md) | Evaluation-set version, train/eval isolation, decontamination, coverage, and lineage | Post-training judges capability improvement; inference judges retrieval and serving effects |
+| [Post-Training Optimization](./post_training_optimization/intro.md) | Task quality, safety, helpfulness, robustness, judge consistency, and online rollback | Data Engineering ensures evaluation credibility; Performance Optimization explains resource cost |
+| [Quantization and Compression](./quantization_compression/intro.md) | Reuses the quality gate and checks quality regression caused by low-bit representation | Performance and Deployment record artifacts, latency, memory, and backend paths |
+| [Communication and Parallelism](./communication_parallelism/intro.md) | Reuses the quality gate and checks numerical consistency and training regression | Performance Optimization records communication, overflow, and scaling costs |
+| [Deployment and Heterogeneous Systems](./deployment_heterogeneous/intro.md) | Reuses the fixed quality set and checks output consistency across backends/devices | Part 05 closes out compatibility, cost, and delivery choices |
+| [Performance Optimization](./performance_optimization/intro.md) | Ensures performance gains do not come at the cost of lowering quality conditions | Post-training or task pages define quality metrics |
 
-## 统一模型角色与结果可比性
+## Unified Model Roles and Result Comparability
 
-横向专题共享模型角色，但不强制所有实验使用同一模型。稳定功能基线用于验证代码和执行路径，现代兼容性候选用于检查新架构与新工具栈，性能工作负载和生产候选才用于形成资源与系统结论。
+Cross-cutting topics share model roles but do not require every experiment to use the same model. The stable functional baseline verifies code and execution paths, the modern compatibility candidate checks new architectures and tool stacks, and only performance workloads and production candidates are used to form resource and system conclusions.
 
-| 模型角色 | 默认选择 | 主要用途 | 能否形成性能结论 |
+| Model Role | Default Choice | Main Purpose | Can It Support Performance Conclusions? |
 |:---|:---|:---|:---|
-| 稳定功能基线 | `Qwen/Qwen2.5-0.5B-Instruct` | 加载、前向、量化、训练和分布式机制 smoke | 否，只证明功能路径可运行 |
-| 现代兼容性候选 | `Qwen/Qwen3-0.6B`，固定 `enable_thinking` | Qwen3 架构、tokenizer、chat template 与新版 backend 兼容性 | 否，只解释候选兼容性 |
-| 性能工作负载 | 各专题登记的 1.5B–7B 模型或合成大 Payload | 显存、吞吐、延迟、通信和扩展效率 | 可以，但必须固定比较契约 |
-| 生产候选 | 项目指定模型与产物 | 真实部署、成本和交付决策 | 只对登记环境与工作负载有效 |
+| Stable functional baseline | `Qwen/Qwen2.5-0.5B-Instruct` | Load, forward, quantization, training, and distributed-mechanism smoke tests | No; only proves the functional path runs |
+| Modern compatibility candidate | `Qwen/Qwen3-0.6B` with a fixed `enable_thinking` | Qwen3 architecture, tokenizer, chat template, and new-backend compatibility | No; only explains candidate compatibility |
+| Performance workload | The 1.5B–7B model or synthetic large payload registered by each topic | Memory, throughput, latency, communication, and scaling efficiency | Yes, but the comparison contract must be fixed |
+| Production candidate | The model and artifact specified by the project | Real deployment, cost, and delivery decisions | Valid only for the registered environment and workload |
 
-功能基线不能外推生产性能；Qwen2.5 与 Qwen3 的架构、KV Head、tokenizer 和 chat template 不同，不能直接比较结果。跨专题复用证据时，至少固定 `model_id`、revision、tokenizer、chat template、Thinking 模式和实际输入/输出 token。具体模型版本、技术栈要求和适用专题统一登记在 [模型、执行栈与环境资产表](../gpu_environment_assets.md)，各专题只解释为什么选择该角色。
+The functional baseline cannot be extrapolated to production performance; Qwen2.5 and Qwen3 differ in architecture, KV heads, tokenizer, and chat template, so their results cannot be compared directly. When reusing evidence across topics, at minimum fix `model_id`, revision, tokenizer, chat template, thinking mode, and the actual input/output tokens. Specific model versions, tool-stack requirements, and applicable topics are registered together in the [model, execution stack, and environment asset registry](../gpu_environment_assets.md); each topic only explains why that role was chosen.
 
-## 统一执行栈角色与版本口径
+## Unified Execution-Stack Roles and Version Conventions
 
-同一个模型可以经过不同执行栈运行，但这些工具回答的问题不同。专题页选择执行栈时先按实验目的分层，不用“都能生成文本”作为横向比较依据。
+The same model can run through different execution stacks, but these tools answer different questions. When choosing an execution stack, topic pages first separate by experimental purpose and do not use "they can all generate text" as a basis for cross-stack comparison.
 
-| 执行栈 | 教程中的主要角色 | 适合回答的问题 | 不直接承担的结论 |
+| Execution Stack | Main Role in the Tutorial | Questions It Is Suited to Answer | Conclusions It Does Not Directly Support |
 |:---|:---|:---|:---|
-| Transformers | 模型语义与固定输入参考路径 | 模型、tokenizer、chat template、训练接口和原生前向是否正确 | 生产 Serving 吞吐或调度优劣 |
-| vLLM | GPU Serving 主基线 | Continuous Batching、KV Cache、并发、TTFT、TPOT 与吞吐 | SGLang 或其他引擎在不同 workload 下的表现 |
-| SGLang | 结构化执行与缓存/调度对照 | Prefix Cache、RadixAttention、结构化生成与调度策略 | 无共同输入和版本条件时的跨引擎排名 |
-| llama.cpp | GGUF 与本地、CPU、端侧执行路径 | 低资源部署、CPU/GPU offload、端侧延迟和内存 | NVIDIA 数据中心 Serving 的替代基线 |
-| TensorRT-LLM | NVIDIA 优化引擎候选 | Engine 构建、插件与精度路径、目标 GPU 上的优化部署 | 脱离 CUDA、TensorRT、GPU 架构和构建产物的通用收益 |
+| Transformers | Reference path for model semantics and fixed inputs | Whether the model, tokenizer, chat template, training interface, and native forward pass are correct | Production serving throughput or scheduling quality |
+| vLLM | Main GPU serving baseline | Continuous batching, KV Cache, concurrency, TTFT, TPOT, and throughput | SGLang or other engines' behavior under different workloads |
+| SGLang | Structured execution and cache/scheduling comparison | Prefix cache, RadixAttention, structured generation, and scheduling strategies | Cross-engine ranking without common inputs and version conditions |
+| llama.cpp | GGUF and local, CPU, and edge execution paths | Low-resource deployment, CPU/GPU offload, edge latency, and memory | An alternative baseline for NVIDIA data-center serving |
+| TensorRT-LLM | NVIDIA optimized-engine candidate | Engine construction, plugins and precision paths, optimized deployment on the target GPU | General gains detached from CUDA, TensorRT, GPU architecture, and build artifacts |
 
-版本采用三层口径：requirements 记录仓库安装意图，模型、执行栈与环境资产表记录最低兼容与已验证快照，单次结果 JSON 记录真正参与实验的版本。文档中的“当前版本”不等于已验证版本；没有运行快照时只能标记为待验证。具体固定方式、官方矩阵和仓库状态见 [模型、执行栈与环境资产表](../gpu_environment_assets.md)。
+Versions use three layers of convention: requirements record the repository's installation intent, the model, execution stack, and environment asset registry records the minimum compatible and verified snapshots, and a single result JSON records the versions that actually participated in the experiment. "Current version" in the documentation does not equal a verified version; when there is no run snapshot, it can only be marked as pending verification. For the specific pinning method, official matrix, and repository status, see the [model, execution stack, and environment asset registry](../gpu_environment_assets.md).
 
-## 统一证据与项目复用
+## Unified Evidence and Project Reuse
 
-跨专题结论至少要说明以下内容：
+A cross-topic conclusion must describe at least the following:
 
-| 字段组 | 最少说明 |
+| Field Group | Minimum Description |
 |:---|:---|
-| workload | 输入/输出长度、并发、warmup、重复、质量集版本 |
-| candidate | 模型 revision、artifact、量化/并行/服务配置 |
-| environment | 设备、driver/runtime、backend、实际 dtype 与关键路径 |
-| metrics | 质量、TTFT、TPOT、吞吐、P95/P99、峰值显存、通信/传输等待、成本 |
-| evidence | CPU 模拟、GPU 探针、load smoke、固定 benchmark 或真实部署；失败记录与 `accept / tune / reject` |
+| workload | Input/output length, concurrency, warmup, repeats, quality-set version |
+| candidate | Model revision, artifact, quantization/parallelism/serving configuration |
+| environment | Device, driver/runtime, backend, actual dtype, and critical path |
+| metrics | Quality, TTFT, TPOT, throughput, P95/P99, peak memory, communication/transfer waits, cost |
+| evidence | CPU simulation, GPU probe, load smoke, fixed benchmark, or real deployment; failure records and `accept / tune / reject` |
 
-同一个 Part 02 或 Part 05 项目可以被多个专题引用，但只能有一个主叙事：主专题定义问题、质量协议和最终判断；关联专题只解释其中的机制或复用相应证据。例如，量化项目 67 的主叙事是量化部署，部署专题复用它的 artifact 与 backend 结论，性能专题复用其测量证据。
+The same Part 02 or Part 05 project can be referenced by multiple topics, but it can have only one primary narrative: the primary topic defines the problem, quality protocol, and final judgment; related topics only explain the mechanism within it or reuse the corresponding evidence. For example, the primary narrative of quantization project 67 is quantized deployment; the deployment topic reuses its artifact and backend conclusions, and the performance topic reuses its measurement evidence.
 
-## Part 05 收口
+## Part 05 Close-out
 
-[Part 05：综合项目与架构决策](../05_Integrated_Projects_and_Decisions/intro.md)负责将多条路线组合为真实工程项目：推理服务、训练优化、Agent、多模态，以及硬件、架构、引擎、部署和 TCO 选型。它不重复专题机制，而是要求项目说明候选、证据、约束、失败与最终决策。
+[Part 05: Integrated Projects and Architecture Decisions](../05_Integrated_Projects_and_Decisions/intro.md) is responsible for combining multiple paths into real engineering projects: inference serving, training optimization, Agents, multimodality, and hardware, architecture, engine, deployment, and TCO selection. It does not repeat topic mechanisms; instead it requires projects to state the candidate, evidence, constraints, failures, and final decision.
