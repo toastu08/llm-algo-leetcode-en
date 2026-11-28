@@ -1,8 +1,8 @@
 # PROGRESS.md — English Translation Progress
 
 > **Last updated:** 2026-11-28  
-> **Overall:** 209 / 472 source files translated (44.3%)  
-> **Current focus:** M4 Part 03 batch `03-P` (intro, 3_1–3_5) is complete; next is `03-1` (Triton notebooks 01–10)
+> **Overall:** 219 / 472 source files translated (46.4%)  
+> **Current focus:** M4 Part 03 batch `03-1` (Triton notebooks 01–10) is complete; next is `03-2` (notebooks 11–20)
 
 This file is the single source of truth for translation status. Update it
 after every file and every batch. Do not delete completed rows.
@@ -26,7 +26,7 @@ after every file and every batch. Do not delete completed rows.
 | M1 | Part 00 — Prerequisites | 26 | 26 | 0 | 0 | 0 | 100% |
 | M2 | Part 01 — Hardware, Math, and Systems | 41 | 41 | 0 | 0 | 0 | 100% |
 | M3 | Part 02 — PyTorch Algorithms | 136 | 136 | 0 | 0 | 0 | 100% |
-| M4 | Part 03 — Triton Kernels | 26 | 6 | 0 | 0 | 20 | 23.1% |
+| M4 | Part 03 — Triton Kernels | 26 | 16 | 0 | 0 | 10 | 61.5% |
 | M5 | Part 04 — CUDA and System Optimization | 25 | 0 | 0 | 0 | 25 | 0% |
 | M6 | Part 05 — Integrated Projects and Decisions | 13 | 0 | 0 | 0 | 13 | 0% |
 | M7 | Topic discussions | 180 | 0 | 0 | 0 | 180 | 0% |
@@ -34,7 +34,7 @@ after every file and every batch. Do not delete completed rows.
 | M9 | Docs-only pages | 14 | 0 | 0 | 0 | 14 | 0% |
 | M10 | Ancillary development and environment docs (optional) | 5 | 0 | 0 | 0 | 5 | 0% |
 | M11 | Regeneration and final QA | 0 | 0 | 0 | 0 | 0 | — |
-| **Total** | | **472** | **209** | **0** | **0** | **263** | **44.3%** |
+| **Total** | | **472** | **219** | **0** | **0** | **253** | **46.4%** |
 
 Update the counts as you go. A file counts as “Translated” only when it
 meets the definition of done in `AGENTS.md` §13. “Reviewed” means a second
@@ -42,12 +42,12 @@ agent checked it and confirmed the same criteria.
 
 ## Current focus
 
-**M4 Part 03 batch `03-P` is complete.** The Part 03 intro and group pages `3_1`–`3_5` are translated, mirrored, and checked.
+**M4 Part 03 batch `03-1` is complete.** Triton notebooks 01–10 are translated, mirrored, and checked.
 
 Next focus:
 
-- Translate `03-1` (Triton notebooks 01–10, 24,331 CJK), then `03-2` (notebooks 11–20), and close M4.
-- Each notebook batch completes the reading path described by the matching group page (`3_1`–`3_5`).
+- Translate `03-2` (Triton notebooks 11–20, 26,070 CJK) and close M4.
+- The remaining Part 03 pages cover Attention kernels, inference-side kernels, debugging/compilation, and the LLaMA Block project.
 
 ### M0 dry-run notes
 
@@ -346,16 +346,16 @@ notes. Append `· reviewed`, `· blocked: reason`, or a short note as needed.
 
 #### 03-1 — Notebooks 01–10 (10 files, 24,331 CJK)
 
-- [ ] `03_Triton_Kernels/01_Triton_Vector_Addition.ipynb`
-- [ ] `03_Triton_Kernels/02_Triton_Layouts_and_Memory_Access.ipynb`
-- [ ] `03_Triton_Kernels/03_Triton_Fused_SwiGLU.ipynb`
-- [ ] `03_Triton_Kernels/04_Triton_Fused_RMSNorm.ipynb`
-- [ ] `03_Triton_Kernels/05_Triton_GEMM_Tutorial.ipynb`
-- [ ] `03_Triton_Kernels/06_Triton_Persistent_GEMM_and_Tile_Scheduling.ipynb`
-- [ ] `03_Triton_Kernels/07_Triton_Fused_Softmax.ipynb`
-- [ ] `03_Triton_Kernels/08_Triton_Softmax_Backward.ipynb`
-- [ ] `03_Triton_Kernels/09_Triton_Autotune_and_Profiling.ipynb`
-- [ ] `03_Triton_Kernels/10_Triton_Fused_RoPE.ipynb`
+- [x] `03_Triton_Kernels/01_Triton_Vector_Addition.ipynb`
+- [x] `03_Triton_Kernels/02_Triton_Layouts_and_Memory_Access.ipynb`
+- [x] `03_Triton_Kernels/03_Triton_Fused_SwiGLU.ipynb`
+- [x] `03_Triton_Kernels/04_Triton_Fused_RMSNorm.ipynb`
+- [x] `03_Triton_Kernels/05_Triton_GEMM_Tutorial.ipynb`
+- [x] `03_Triton_Kernels/06_Triton_Persistent_GEMM_and_Tile_Scheduling.ipynb`
+- [x] `03_Triton_Kernels/07_Triton_Fused_Softmax.ipynb`
+- [x] `03_Triton_Kernels/08_Triton_Softmax_Backward.ipynb`
+- [x] `03_Triton_Kernels/09_Triton_Autotune_and_Profiling.ipynb`
+- [x] `03_Triton_Kernels/10_Triton_Fused_RoPE.ipynb`
 
 #### 03-2 — Notebooks 11–20 (10 files, 26,070 CJK)
 
@@ -721,6 +721,7 @@ notes. Append `· reviewed`, `· blocked: reason`, or a short note as needed.
 | 2026-11-28 | OpenCode | M3 `02-9` (INF-R…S + PAR + PERF-C…R + QUANT-QAT + TRAIN-MIXED, 14 notebooks) | 14 | Structure/AST (docstrings normalized) per cell, non-docstring literal multiset, heading level + Step/TODO token alignment, table row/column shapes, link/image target and `<a id>` sets, fence count, blank-line and trailing-newline state, cell ids/metadata/tags/execution_count/output equality, `json.tool` + `nbformat.validate` on all 14, in-page anchor and local-link resolution, mirror CJK scan, mirror check, chapter links | 0 CJK in markdown prose beyond the preserved H1 subtitles and 0 in code comments/docstrings; all 14 H1s byte-identical (every page has a standard ` \| ` separator); remaining code CJK is `raise`/`print`/`assert`/`reason`/`TODO` literals, left unchanged; stored Chinese outputs in QUANT-QAT and TRAIN-MIXED-PRECISION-BACKWARD preserved byte-identically; every in-page anchor and relative link resolves; mirrors regenerated for the 14 notebooks only with no out-of-scope rewrites; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by six parallel subagents and independently re-validated |
 | 2026-11-28 | OpenCode | M3 `02-10` (PERF-TRACE + PT-* + QUANT-MIXED-BIT, 10 notebooks) + M3 close-out | 10 | Structure/AST (docstrings normalized) per cell, non-docstring literal multiset, heading level + Step/TODO/N.M token alignment, table row/column shapes, link/image target and `<a id>` sets, fence count, blank-line and trailing-newline state, per-cell line-count equality, cell ids/metadata/tags/execution_count/output equality, `json.tool` + `nbformat.validate` on all 10, local-link resolution in source and mirrors, mirror CJK scan, mirror check, chapter links | 0 CJK in markdown prose beyond the preserved H1 subtitles and 0 in code comments/docstrings; the only extra markdown CJK is the preserved link anchor `#可选扩展` in PT-AGENTIC-RL; all 10 H1s byte-identical; heading levels preserved per page (PERF-TRACE/PT-* use `## Step`, QUANT-MIXED-BIT uses `### Step`); display metadata translated including QUANT-MIXED-BIT's ideographic-space separators; normalized 25 prose/comment/docstring `Token(s)` occurrences to lowercase `token(s)` for terminology consistency, leaving `Token` inside Chinese string literals untouched; remaining code CJK is `raise`/`print`/`assert`/`reason`/`TODO` literals, left unchanged; stored Chinese outputs in PT-RL-SYSTEM, PT-ROLLOUT-LIFECYCLE, and QUANT-MIXED-BIT preserved byte-identically; mirrors regenerated for the 10 notebooks only with no out-of-scope rewrites; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by five parallel subagents and independently re-validated. **M3 closed at 136/136.** |
 | 2026-11-28 | OpenCode | M4 `03-P` (Part 03 intro + group pages 3_1–3_5, 6 prose pages) | 6 | Structure diff vs HEAD (heading count and level sequence, table shapes, link/image target multiset, blank-line/`---`/fence counts, line counts), residual-CJK scan, local-link resolution in source and mirrors, mirror CJK scan, mirror check, chapter links | 0 CJK in all six pages; every bilingual heading kept its English half and dropped the Chinese half; tables, link/image targets, blank lines, and line counts match the baseline; standardized the mixed-language link label as `Operator Optimization Experiment Quickstart`, fixed one plural table header, one part-of-speech slip (`persistent` → `persistence`), and one alt-text gerund before validation; mirrors regenerated for the six pages only with no out-of-scope rewrites; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by three parallel subagents and independently re-validated; SVG diagrams remain Chinese (accepted) |
+| 2026-11-28 | OpenCode | M4 `03-1` (Triton notebooks 01–10, 10 notebooks) | 10 | Structure/AST (docstrings normalized) per cell, non-docstring literal multiset, heading level + Step/TODO/N.M token alignment, table row/column shapes, link/image target and `<a id>` sets, fence count, blank-line and trailing-newline state, cell ids/metadata/tags/execution_count/output equality, `json.tool` + `nbformat.validate` on all 10, in-page anchor and local-link resolution, mirror CJK scan, mirror check, chapter links | 0 CJK in markdown prose beyond the numbered H1 subtitles and 0 in code comments/docstrings; all 10 H1s byte-identical; the only structural deltas are the six sanctioned `<a id="performance-measurement"></a>` anchors added before the translated `## Performance Measurement (optional)` heading, with the matching `#性能测量-可选` → `#performance-measurement` link update in 01/04/05/07/09/10; remaining code CJK is `tl.static_assert`/`raise`/`print`/`assert` literals, left unchanged; no stored outputs; display metadata translated and audience phrases normalized to `learners who …`; mirrors regenerated for the 10 notebooks only with no out-of-scope rewrites; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by three parallel subagents and independently re-validated |
 
 ## Roadblocks and quirks
 
@@ -942,6 +943,13 @@ Add new terms discovered during translation. Later, merge them into
 | 特化 | specialization | `03_Triton_Kernels/3_5` | Per-shape or per-configuration compiled variant |
 | fullgraph | fullgraph | `03_Triton_Kernels/3_5` | `torch.compile` full-graph capture mode; kept as an identifier |
 | 分段核对 | segmented check | `03_Triton_Kernels/3_5` | Comparing intermediate segments instead of only the final output |
+| 网格 | grid | `03_Triton_Kernels/01` | Launch configuration that lists the Programs for one kernel launch |
+| 偏移 | offsets | `03_Triton_Kernels/01` | Element offsets relative to a pointer |
+| 部分和 | partial sum | `03_Triton_Kernels/05`, `06` | Accumulator for one output tile along the K dimension |
+| 流水级 | pipeline stage | `03_Triton_Kernels/06` | Software-pipeline depth used by a kernel configuration |
+| 候选配置 | candidate configuration | `03_Triton_Kernels/09` | Block size, warp count, and stage count searched by autotuning |
+| 原位写回 | in-place write-back | `03_Triton_Kernels/10` | Writing results back to the same positions that were read |
+| 算子环境 | operator environment | `03_Triton_Kernels/01`–`10` | The `OPERATOR`/`triton-environment` quickstart environment |
 
 ## Content issues
 
@@ -1066,6 +1074,12 @@ Translate it faithfully anyway; do not fix it.
 | `03_Triton_Kernels/3_2.md` | The source row `05、09短微基准；06独立Step5` has no spaces and no separator between the two run targets | Rendered as “05 and 09 short microbenchmarks; 06 independent Step 5” |
 | `03_Triton_Kernels/3_5.md` | The source writes `LLaMA风格Block`, `因果Attention`, `共享Attention`, and `20 不读取 11 Notebook` without spaces; the English half of the H1 uses no serial comma | Rendered naturally (`LLaMA-Style Block`, `causal attention`, `shared attention`, `Notebook 11`); the given English H1 kept as-is |
 | `03_Triton_Kernels/*.md` | The link label `算子优化实验 Quickstart` is a mixed-language page label | Standardized within the batch as `Operator Optimization Experiment Quickstart`; the existing corpus still has several variants |
+| `03_Triton_Kernels/07_Triton_Fused_Softmax.ipynb` | H1 English half reads “Triton Fused Softmax” while the Chinese half is 融合归约与数值稳定 (fused reduction and numerical stability) | H1 preserved per §9.1 |
+| `03_Triton_Kernels/03_Triton_Fused_SwiGLU.ipynb` | §5.4 lists eager/compile ratios below 1 in every table row while the prose says most small inputs make both candidates slower; cites an RTX 5070 Ti / PyTorch 2.11.0+cu128 record the read-mode notebook cannot reproduce | Translated as written; no outputs stored |
+| `03_Triton_Kernels/06_Triton_Persistent_GEMM_and_Tile_Scheduling.ipynb` | §5.4 keeps RTX 5070 Ti / PyTorch 2.11.0+cu128 / Triton 3.6.0 claims and a 46-SM timing table although the notebook stores no outputs | Translated as written |
+| `03_Triton_Kernels/08_Triton_Softmax_Backward.ipynb` | “Softmax 的各列概率共同满足行和为 1” is terse; translated literally as probabilities across the columns satisfying a row sum of 1 | Translated with the literal reading |
+| `03_Triton_Kernels/10_Triton_Fused_RoPE.ipynb` | The benchmark call includes the candidate `clone()`, so the reported time is not pure in-place kernel time; the prose states this caveat | Kept as written |
+| `03_Triton_Kernels/05_Triton_GEMM_Tutorial.ipynb` | The skeleton and reference cells repeat the same TODO commentary; forward references to notebooks 09/11/13/14 still point at pages translated in `03-2` | Duplication preserved; link targets unchanged |
 
 ## How to update this file
 

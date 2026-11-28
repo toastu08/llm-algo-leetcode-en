@@ -1,6 +1,6 @@
 # 10. Triton Fused RoPE | Triton 融合旋转位置编码
 
-**难度：** Hard | **环境：** [NVIDIA GPU 必需](#runtime-environment) | **标签：** `Triton`、`RoPE`、`位置编码` | **目标人群：** 理解二维旋转与张量索引
+**Difficulty:** Hard | **Environment:** [NVIDIA GPU required](#runtime-environment) | **Tags:** `Triton`, `RoPE`, `position encoding` | **Audience:** learners who understand two-dimensional rotation and tensor indexing
 
 > 🚀 **云端运行环境**
 >
@@ -10,66 +10,66 @@
 > [![Open In Studio](https://img.shields.io/badge/Open%20In-ModelScope-blueviolet?logo=alibabacloud)](https://modelscope.cn/my/mynotebook) *(国内推荐：魔搭社区免费实例)*
 
 
-## 本节导读
+## Section Guide
 
-同一个位置的多个注意力头共用旋转角度，却各有自己的特征值。怎样让每个Program找到对应位置和头，把两个相邻分量一起旋转，又不在写回时破坏仍需使用的原值？
+Multiple attention heads at the same position share the rotation angle while each has its own feature values. How can each Program find the corresponding position and head, rotate two adjacent components together, and avoid destroying the original values still needed when writing back?
 
-旋转位置编码（RoPE）的相邻配对版本中，输入已经是查询或键特征，位置角度表也已给出。本节连接角度寻址、成对旋转与原位写回，解释共享角度为何不等于混合头特征。
+In the adjacent-pair version of rotary position embedding (RoPE), the input is already the query or key features and the position angle table is also given. This section connects angle addressing, paired rotation, and in-place write-back, and explains why a shared angle does not mean mixing head features.
 
 <a id="runtime-environment"></a>
 
-## 运行环境
+## Runtime Environment
 
-- **GPU练习：** 使用[算子环境](../topic_discussion/operator_optimization/quickstart.md#triton-environment)，运行[题目与测试](#mechanism-practice)。需要NVIDIA GPU、CUDA版PyTorch与Triton。
-- **性能测量（可选）：** 沿用上述环境，运行[性能测量](#性能测量-可选)。
+- **GPU exercise:** use the [operator environment](../topic_discussion/operator_optimization/quickstart.md#triton-environment) and run the [problems and tests](#mechanism-practice). Requires an NVIDIA GPU, CUDA PyTorch, and Triton.
+- **Performance measurement (optional):** reuse the above environment and run [performance measurement](#performance-measurement).
 
-## 前置阅读
+## Prerequisite Reading
 
-先会用步长定位二维数据，再回顾位置角度与特征对的关系。
+First be able to locate 2D data with strides, then review the relationship between position angles and feature pairs.
 
-- [02 布局与矩阵转置](./02_Triton_Layouts_and_Memory_Access.md)：坐标、步长与连续存储。
-- [Part02·03 RoPE](../02_PyTorch_Algorithms/03_RoPE_Tutorial.md)：位置频率与相邻特征对的旋转。
+- [02 Layouts and Matrix Transpose](./02_Triton_Layouts_and_Memory_Access.md): coordinates, strides, and contiguous storage.
+- [Part02·03 RoPE](../02_PyTorch_Algorithms/03_RoPE_Tutorial.md): position frequencies and the rotation of adjacent feature pairs.
 
-## Step 1：两个相邻分量为什么必须一起旋转
+## Step 1: Why two adjacent components must be rotated together
 
-输入 $X$ 的形状为 $(S,H,D)$，依次表示序列位置数、注意力头数与每头特征维度；一个头是一份独立的特征向量，D 必须为偶数。固定位置 p 和头 h，第 i 对特征为 $a=X_{p,h,2i}$、$b=X_{p,h,2i+1}$。给定该位置与特征对的角度 $\theta_{p,i}$，输出为
+The input $X$ has shape $(S,H,D)$, denoting the number of sequence positions, the number of attention heads, and the feature dimension per head, respectively; a head is an independent feature vector, and D must be even. For a fixed position p and head h, the i-th feature pair is $a=X_{p,h,2i}$ and $b=X_{p,h,2i+1}$. Given the angle $\theta_{p,i}$ for that position and feature pair, the output is
 
 $$
 a'=a\cos\theta_{p,i}-b\sin\theta_{p,i},\qquad
 b'=a\sin\theta_{p,i}+b\cos\theta_{p,i}.
 $$
 
-例如 $(a,b)=(1,2)$，角度为 $\pi/2$ 时，$(\cos\theta,\sin\theta)=(0,1)$，得到 $(-2,1)$。两路输出都依赖原来的 a、b；若先覆盖 a，再用被改过的值计算 b'，就不再是同一个旋转。有效正弦、余弦对应的旋转保持每对特征的长度，但不会把不同注意力头的值混合。
+For example, with $(a,b)=(1,2)$ and an angle of $\pi/2$, $(\cos\theta,\sin\theta)=(0,1)$, giving $(-2,1)$. Both outputs depend on the original a and b; if a is overwritten first and the modified value is then used to compute b', it is no longer the same rotation. The rotation corresponding to valid sine and cosine values preserves the length of each feature pair, but does not mix the values of different attention heads.
 
-![同一对原始分量共同生成两个旋转输出](../public/03_Triton_Kernels/10_rope_pair_rotation.svg)
+![Two original components of the same pair jointly produce two rotated outputs](../public/03_Triton_Kernels/10_rope_pair_rotation.svg)
 
-## Step 2：Program 怎样同时找到头向量与位置角度
+## Step 2: How a Program finds both the head vector and the position angle
 
-每个 Program 负责一个位置的一个头，共有 $SH$ 份实例。编号 t 对应位置 $p=\lfloor t/H\rfloor$ 和头 $h=t\bmod H$；连续输入的头向量起点为 tD。角度表不包含头维度，形状为 $(S,D/2)$，因此第 i 对的表内偏移是 $p(D/2)+i$，不是 $t(D/2)+i$。
+Each Program is responsible for one head at one position, giving $SH$ instances in total. ID t corresponds to position $p=\lfloor t/H\rfloor$ and head $h=t\bmod H$; the head vector of a contiguous input starts at tD. The angle table does not contain the head dimension and has shape $(S,D/2)$, so the in-table offset of the i-th pair is $p(D/2)+i$, not $t(D/2)+i$.
 
-例如 H=2、D=6，Program 2 与3分别处理位置1的两个头，输入起点是12和18，但读取的角度表行都从偏移3开始。同一角度用于两个头称为广播，不代表两个头读取同一份特征。逻辑块补齐到规则宽度后，只对 $i<D/2$ 的特征对读取和写回。
+For example, with H=2 and D=6, Programs 2 and 3 process the two heads of position 1, with input start offsets 12 and 18, but the angle table rows they read both start at offset 3. Using the same angle for two heads is called broadcasting; it does not mean the two heads read the same features. After the logical block is padded to a regular width, only feature pairs with $i<D/2$ are read and written back.
 
-![同一位置的不同头读取各自特征并共用角度表行](../public/03_Triton_Kernels/10_rope_token_head_frequency.svg)
+![Different heads at the same position read their own features and share the angle table row](../public/03_Triton_Kernels/10_rope_token_head_frequency.svg)
 
-## Step 3：原位写回为什么必须保留两路原值
+## Step 3: Why in-place write-back must preserve both original values
 
-原位（in-place）表示结果写回输入的同一存储位置。每对特征由唯一Program处理，两路原值先读取、两个结果都算完后再写回，才不会让新的偶数分量混入奇数分量的计算。若先复制输入再返回新存储，即使数值相同，也不再具有原位修改的地址关系。 非连续视图同样可以定义原位旋转，但寻址必须遵循真实步长；连续布局只是其中一种地址简化。角度表可以有独立副本，但特征写回不能覆盖其他Program尚需读取的角度，否则头间原本独立的旋转会产生读写依赖。
+In-place means the result is written back to the same storage location of the input. Each feature pair is handled by a unique Program; both original values are loaded first, and both results are computed before write-back, so that a new even component does not leak into the computation of the odd component. If the input is copied first and a new storage is returned, even with identical values it no longer has the address relationship of an in-place modification. A non-contiguous view can also define an in-place rotation, but the addressing must follow the real stride; a contiguous layout is only one form of address simplification. The angle table may have an independent copy, but the feature write-back must not overwrite angles that other Programs still need to read, or the originally independent rotations between heads would create read-write dependencies.
 
-浮点旋转可先用FP32完成中间乘加，再按输入类型舍入。几何长度不变以有效角度对为前提，即 $\cos^2\theta+\sin^2\theta=1$；任意两张数值表不一定满足这一关系。舍入会产生微小长度偏差，而先覆盖原值造成的错误不是同一种精度现象。
+Floating-point rotation can first perform the intermediate multiply-adds in FP32 and then round to the input type. The geometric length is preserved only when the angle pairs are valid, that is, $\cos^2\theta+\sin^2\theta=1$; two arbitrary numeric tables need not satisfy this relationship. Rounding produces a small length deviation, whereas overwriting the original value first is a different kind of error, not a precision phenomenon of the same kind.
 
 <a id="mechanism-practice"></a>
 
-## Step 4：实现位置寻址、成对旋转与原位写回
+## Step 4: Implement position addressing, paired rotation, and in-place write-back
 
-输入 X 为连续非空的三维 CUDA FP16／FP32 张量，D 为2–256的偶数；cos／sin 形状均为 `(S,D/2)`，类型相同，可用输入类型或 FP32。骨架提供输入检查、Program 编号和特征读取，补全三个机制点。频率表保持不变，不与 X 共享存储；所有输入不带自动微分需求。
+The input X is a contiguous, non-empty 3D CUDA FP16/FP32 tensor, and D is an even number from 2 to 256; cos/sin both have shape `(S,D/2)` and the same type, either the input type or FP32. The skeleton provides input checks, the Program ID, and feature loading; complete the three mechanism points. The frequency table stays unchanged and does not share storage with X; no input requires automatic differentiation.
 
-原位结果须引用X的原存储，角度表可整理为连续布局；与X共享存储的角度表会被保守拒绝。测试使用真实角度，分别核对数值、配对长度与返回地址；接口本身不扫描单位圆关系。
+The in-place result must reference X's original storage; the angle table may be rearranged into a contiguous layout; an angle table that shares storage with X is rejected conservatively. The tests use real angles and check the values, the paired length, and the return address separately; the interface itself does not scan for the unit-circle relationship.
 
-| TODO / 函数 | 待实现的机制 | 必须满足的约束 | 测试证据 |
+| TODO / function | Mechanism to implement | Constraint to satisfy | Test evidence |
 | --- | --- | --- | --- |
-| TODO 1：定位角度表行<br>`fused_rope_kernel` | 从 Program 编号恢复位置并生成频率偏移 | 同一位置不同头共用角度，不串用位置 | 多位置、多头与非连续角度表对照 |
-| TODO 2：同时计算两个分量<br>`fused_rope_kernel` | 使用同一对原值计算旋转 | 符号和输入配对正确，FP32 中间运算 | 零角度、四分之一圈与配对长度检查 |
-| TODO 3：只写回有效特征对<br>`fused_rope_kernel` | 原位写出偶数、奇数分量 | 先完成两路计算，尾部受掩码保护 | 非2次幂维度、返回地址与参考数值检查 |
+| TODO 1: Locate the angle table row<br>`fused_rope_kernel` | Recover the position from the Program ID and generate the frequency offset | Different heads at the same position share the angle without using another position | Multiple positions, multiple heads, and non-contiguous angle tables compared |
+| TODO 2: Compute both components at once<br>`fused_rope_kernel` | Compute the rotation from the same pair of original values | Correct signs and input pairing, FP32 intermediate computation | Zero angle, quarter turn, and paired-length checks |
+| TODO 3: Write back only valid feature pairs<br>`fused_rope_kernel` | Write the even and odd components in place | Complete both computations first; the tail is protected by the mask | Non-power-of-2 dimensions, return address, and reference value checks |
 
 
 ```python
@@ -82,7 +82,7 @@ import triton.testing
 
 
 def reference_rope(x, cos, sin):
-    """以 FP32 完成相邻配对旋转，再写出与输入相同类型的新张量。"""
+    """Perform the adjacent-pair rotation in FP32, then write a new tensor of the same type as the input."""
     even, odd = x[..., 0::2].float(), x[..., 1::2].float()
     cosine, sine = cos[:, None, :].float(), sin[:, None, :].float()
     out = torch.empty_like(x)
@@ -97,7 +97,7 @@ def reference_rope(x, cos, sin):
 @triton.jit
 def fused_rope_kernel(t_ptr, cos_ptr, sin_ptr, seq_len, n_heads, head_dim,
                       BLOCK_SIZE: tl.constexpr):
-    """一个 Program 旋转一个位置的一份头特征，原位写回有效对。"""
+    """One Program rotates one head's features at one position and writes valid pairs back in place."""
     pid = tl.program_id(0)
     t_offset = pid * head_dim
     half_dim = head_dim // 2
@@ -107,26 +107,26 @@ def fused_rope_kernel(t_ptr, cos_ptr, sin_ptr, seq_len, n_heads, head_dim,
     x_evens = tl.load(t_ptr + t_offset + evens, mask=mask, other=0.0).to(tl.float32)
     x_odds = tl.load(t_ptr + t_offset + odds, mask=mask, other=0.0).to(tl.float32)
 
-    # TODO 1：用位置编号选择角度表行，头编号不进入表行偏移。
-    # token_idx = ???  # 使用 pid 与 n_heads。
-    # freq_offset = ???  # 使用 token_idx、half_dim 与 pairs。
+    # TODO 1: Select the angle table row by position ID; the head ID does not enter the table row offset.
+    # token_idx = ???  # Use pid and n_heads.
+    # freq_offset = ???  # Use token_idx, half_dim, and pairs.
     tl.static_assert(False, "TODO 1：补全上方实现并移除此断言")
     cos_vals = tl.load(cos_ptr + freq_offset, mask=mask, other=0.0).to(tl.float32)
     sin_vals = tl.load(sin_ptr + freq_offset, mask=mask, other=0.0).to(tl.float32)
 
-    # TODO 2：从同一对原值算完两个旋转分量。
+    # TODO 2: Compute both rotated components from the same pair of original values.
     # out_evens = ???
-    # out_odds = ???  # 两者均使用原来的 x_evens、x_odds。
+    # out_odds = ???  # Both use the original x_evens and x_odds.
     tl.static_assert(False, "TODO 2：补全上方实现并移除此断言")
 
-    # TODO 3：写回当前头的两个有效分量。
-    # tl.store(???, ???, mask=???)  # 偶数分量。
-    # tl.store(???, ???, mask=???)  # 奇数分量。
+    # TODO 3: Write back the two valid components of the current head.
+    # tl.store(???, ???, mask=???)  # Even component.
+    # tl.store(???, ???, mask=???)  # Odd component.
     tl.static_assert(False, "TODO 3：补全上方实现并移除此断言")
 
 
 def triton_apply_rope(x: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor):
-    """原位旋转连续三维 CUDA FP16/FP32 特征；频率表允许非连续。"""
+    """Rotate contiguous 3D CUDA FP16/FP32 features in place; the frequency table may be non-contiguous."""
     if x.ndim != 3 or x.numel() == 0:
         raise ValueError("X 须为非空三维张量")
     seq_len, n_heads, head_dim = x.shape
@@ -156,12 +156,12 @@ def triton_apply_rope(x: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor):
 
 ```
 
-## 正确性测试
+## Correctness Tests
 
 
 ```python
 def _check_rope_case(x, cos, sin):
-    """对照旋转数值、配对长度、原位地址和频率表不变。"""
+    """Compare the rotation values, paired length, in-place address, and unchanged frequency table."""
     original, cos_before, sin_before = x.clone(), cos.clone(), sin.clone()
     expected = reference_rope(original, cos, sin)
     actual = triton_apply_rope(x, cos, sin)
@@ -177,7 +177,7 @@ def _check_rope_case(x, cos, sin):
 
 
 def test_fused_rope():
-    """核对两种特征类型、位置／头映射、尾块、角度及频率布局。"""
+    """Check the two feature types, position/head mapping, tail block, angles, and frequency layout."""
     if not torch.cuda.is_available():
         print("SKIPPED: RoPE 正确性测试需要 NVIDIA GPU。")
         return {"status": "skipped"}
@@ -203,7 +203,7 @@ def test_fused_rope():
 
 
 def test_rope_input_contract():
-    """拒绝形状、类型、设备、特征布局、自动微分和角度别名错误。"""
+    """Reject errors in shape, type, device, feature layout, automatic differentiation, and angle aliasing."""
     if not torch.cuda.is_available():
         print("SKIPPED: RoPE 输入约束需要 NVIDIA GPU。")
         return {"status": "skipped"}
@@ -234,15 +234,15 @@ test_rope_input_contract()
 
 ```
 
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 ```python
 @triton.jit
 def fused_rope_kernel(t_ptr, cos_ptr, sin_ptr, seq_len, n_heads, head_dim,
                       BLOCK_SIZE: tl.constexpr):
-    """一个 Program 旋转一个位置的一份头特征，原位写回有效对。"""
+    """One Program rotates one head's features at one position and writes valid pairs back in place."""
     pid = tl.program_id(0)
     t_offset = pid * head_dim
     half_dim = head_dim // 2
@@ -252,23 +252,23 @@ def fused_rope_kernel(t_ptr, cos_ptr, sin_ptr, seq_len, n_heads, head_dim,
     x_evens = tl.load(t_ptr + t_offset + evens, mask=mask, other=0.0).to(tl.float32)
     x_odds = tl.load(t_ptr + t_offset + odds, mask=mask, other=0.0).to(tl.float32)
 
-    # TODO 1：用位置编号选择角度表行，头编号不进入表行偏移。
+    # TODO 1: Select the angle table row by position ID; the head ID does not enter the table row offset.
     token_idx = pid // n_heads
     freq_offset = token_idx * half_dim + pairs
     cos_vals = tl.load(cos_ptr + freq_offset, mask=mask, other=0.0).to(tl.float32)
     sin_vals = tl.load(sin_ptr + freq_offset, mask=mask, other=0.0).to(tl.float32)
 
-    # TODO 2：从同一对原值算完两个旋转分量。
+    # TODO 2: Compute both rotated components from the same pair of original values.
     out_evens = x_evens * cos_vals - x_odds * sin_vals
     out_odds = x_evens * sin_vals + x_odds * cos_vals
 
-    # TODO 3：写回当前头的两个有效分量。
+    # TODO 3: Write back the two valid components of the current head.
     tl.store(t_ptr + t_offset + evens, out_evens, mask=mask)
     tl.store(t_ptr + t_offset + odds, out_odds, mask=mask)
 
 
 def triton_apply_rope(x: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor):
-    """原位旋转连续三维 CUDA FP16/FP32 特征；频率表允许非连续。"""
+    """Rotate contiguous 3D CUDA FP16/FP32 features in place; the frequency table may be non-contiguous."""
     if x.ndim != 3 or x.numel() == 0:
         raise ValueError("X 须为非空三维张量")
     seq_len, n_heads, head_dim = x.shape
@@ -298,33 +298,35 @@ def triton_apply_rope(x: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor):
 
 ```
 
-### 解析
+### Analysis
 
-#### TODO 1：按位置而非头编号定位角度
+#### TODO 1: Locate the angle by position rather than head ID
 
-- Program 编号同时编码位置和头，除以头数才得到角度表行；同位置的头读取不同特征，却共用该行角度。
-- `token_idx * half_dim + pairs` 生成频率偏移；多位置、多头及非连续频率表用例核对表行与配对关系。
+- The Program ID encodes both the position and the head; only dividing by the number of heads yields the angle table row; heads at the same position read different features but share that row's angle.
+- `token_idx * half_dim + pairs` generates the frequency offset; the multiple-position, multiple-head, and non-contiguous frequency table cases check the table row and the pairing relationship.
 
-#### TODO 2：从两路原值计算旋转
+#### TODO 2: Compute the rotation from the two original values
 
-- 偶数输出用减号、奇数输出用加号，两者都依赖同一对原值；不能用已经写回的结果替代输入。
-- 两条公式以 FP32 计算，零角度、四分之一圈与配对长度检查分别约束恒等、方向和旋转不变量。
+- The even output uses the minus sign and the odd output uses the plus sign; both depend on the same pair of original values, and the already written-back result cannot replace the input.
+- The two formulas are computed in FP32; the zero-angle, quarter-turn, and paired-length checks constrain identity, direction, and the rotation invariant, respectively.
 
-#### TODO 3：带掩码原位写出两个分量
+#### TODO 3: Write out both components in place with a mask
 
-- 每个有效特征对由唯一 Program 写回，补齐位置即使算出数值也没有写入权限。
-- 两次 store 共用配对掩码；6／48／96等非2次幂维度检查尾部，地址相同与频率表不变检查原位契约。
+- Each valid feature pair is written back by a unique Program; a padded position has no write permission even if a value is computed.
+- The two stores share the pair mask; dimensions that are not powers of 2, such as 6/48/96, check the tail, and the identical address and unchanged frequency table check the in-place contract.
 
-## 性能测量（可选）
+<a id="performance-measurement"></a>
 
-比较两条保留原输入的完整调用：PyTorch 参考分配新输出，Triton 候选先复制特征再原位旋转该副本。因此候选时间包含 clone，不是纯原位 kernel 时间；频率表已在 GPU 上，首次编译和输入搬运不计入。两条路径使用同一 FP32 中间计算约定，参考表达式不是成熟融合后端。
+## Performance Measurement (optional)
 
-每轮交替改变测量顺序，保留五轮耗时及逐轮比值，先检查数值再计时，不要求候选必须更快。
+Compare two complete calls that preserve the input: the PyTorch reference allocates a new output, and the Triton candidate first copies the features and then rotates the copy in place. The candidate time therefore includes the clone and is not the pure in-place kernel time; the frequency table is already on the GPU, and the first compilation and input transfer are excluded. Both paths use the same FP32 intermediate-computation convention; the reference expression is not a mature fused backend.
+
+Each round alternates the measurement order, keeping five rounds of duration and the per-round ratio; check the values before timing, and the candidate is not required to be faster.
 
 
 ```python
 def benchmark_fused_rope(warmup_ms=25, repeat_ms=100, repeats=5):
-    """比较保留输入的完整 RoPE 调用，明确包含候选的特征副本。"""
+    """Compare complete RoPE calls that preserve the input, explicitly including the candidate's feature copy."""
     if not torch.cuda.is_available():
         print("SKIPPED: RoPE benchmark 需要 NVIDIA GPU。")
         return {"status": "skipped"}
@@ -357,8 +359,8 @@ benchmark_fused_rope()
 
 ```
 
-## 相关阅读
+## Related Reading
 
-把旋转后的查询与键放进分块注意力，继续观察它们怎样参与打分与归一化。
+Put the rotated queries and keys into blockwise attention and continue observing how they participate in scoring and normalization.
 
-- [11 FlashAttention](./11_Triton_Flash_Attention.md)：查询、键和值如何参与分块前向计算。
+- [11 FlashAttention](./11_Triton_Flash_Attention.md): how queries, keys, and values participate in the blockwise forward computation.

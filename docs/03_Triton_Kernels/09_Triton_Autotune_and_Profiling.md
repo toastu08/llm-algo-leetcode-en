@@ -1,6 +1,6 @@
 # 09. Triton Autotune and Profiling | Triton 自动调优与基准测量
 
-**难度：** Medium | **环境：** [NVIDIA GPU 必需](#runtime-environment) | **标签：** `Triton`、`自动调优`、`基准测量` | **目标人群：** 能运行基础 Triton 内核
+**Difficulty:** Medium | **Environment:** [NVIDIA GPU required](#runtime-environment) | **Tags:** `Triton`, `autotuning`, `benchmarking` | **Audience:** learners who can run basic Triton kernels
 
 > 🚀 **云端运行环境**
 >
@@ -10,69 +10,69 @@
 > [![Open In Studio](https://img.shields.io/badge/Open%20In-ModelScope-blueviolet?logo=alibabacloud)](https://modelscope.cn/my/mynotebook) *(国内推荐：魔搭社区免费实例)*
 
 
-## 本节导读
+## Section Guide
 
-同一段向量加法，为什么换一个块大小，运行时间就可能改变？如果第一次调用还包含编译和搜索，怎样判断耗时来自准备过程，还是选定配置后的执行？
+For the same vector addition, why can the runtime change when the block size changes? If the first call also includes compilation and search, how do you judge whether the elapsed time comes from the preparation process or from execution after the configuration is chosen?
 
-配置是否合法、计算是否正确、某次选择是否更快，是三个不同判断。输入长度改变网格与尾部比例，准备阶段改变首次调用成本；本节分别解释这些因素如何影响自动调优与可比测量。
+Whether a configuration is legal, whether the computation is correct, and whether a given choice is faster are three different judgments. The input length changes the grid and the tail-block ratio, and the preparation phase changes the first-call cost; this section explains separately how these factors affect autotuning and comparable measurement.
 
 <a id="runtime-environment"></a>
 
-## 运行环境
+## Runtime Environment
 
-- **GPU练习：** 使用[算子环境](../topic_discussion/operator_optimization/quickstart.md#triton-environment)，运行[题目与测试](#mechanism-practice)。需要NVIDIA GPU、CUDA版PyTorch与Triton。
-- **性能测量（可选）：** 沿用上述环境，运行[性能测量](#性能测量-可选)。
+- **GPU exercise:** use the [operator environment](../topic_discussion/operator_optimization/quickstart.md#triton-environment) and run the [problems and tests](#mechanism-practice). It requires an NVIDIA GPU, CUDA-enabled PyTorch, and Triton.
+- **Performance measurement (optional):** reuse the above environment and run [performance measurement](#performance-measurement).
 
-## 前置阅读
+## Prerequisite Reading
 
-先会生成向量加法的索引与掩码，再区分工作量和计时窗口。
+First be able to generate the indices and mask for vector addition, then distinguish workload from the timing window.
 
-- [01 向量加法](./01_Triton_Vector_Addition.md)：Program、网格与尾块掩码。
-- [Part01·13 性能分析与瓶颈定位](../01_Hardware_Math_and_Systems/13_Profiling_and_Bottleneck_Analysis.md)：测量范围与瓶颈假设。
+- [01 Vector addition](./01_Triton_Vector_Addition.md): Program, grid, and tail-block masks.
+- [Part 01 · 13 Profiling and bottleneck localization](../01_Hardware_Math_and_Systems/13_Profiling_and_Bottleneck_Analysis.md): measurement scope and bottleneck hypotheses.
 
-## Step 1：同一段加法为什么需要比较配置
+## Step 1: Why the same addition needs configuration comparisons
 
-向量加法始终为每个位置读取x、y并写出x+y。BLOCK_SIZE决定每个Program处理的元素数，num_warps决定使用的warp数；warp是NVIDIA GPU的32线程执行组，与块内元素数分别计量。较大的块可以减少Program数量，同时会改变尾部浪费和资源需求。对于带分块循环的矩阵内核，还可选择流水级数，即数据准备与计算的交错深度；本页加法没有这类循环，当前候选比较块宽与warp数。
+Vector addition always reads x and y for each position and writes x+y. BLOCK_SIZE determines the number of elements each Program handles, and num_warps determines the number of warps used; a warp is a 32-thread execution group on an NVIDIA GPU and is counted separately from the number of elements in a block. A larger block can reduce the number of Programs, and at the same time changes tail waste and resource requirements. For matrix kernels with a tiled loop, the number of pipeline stages can also be chosen, that is, the interleaving depth of data preparation and computation; the addition on this page has no such loop, so the current candidates compare block width and warp count.
 
-自动调优（autotune）让给定候选分别运行，选择其中测得较快的配置。它比较的是有限集合，不会替代算法设计，也不保证所有输入和设备都采用同一选择。候选的编译与试跑可能交错进行，图中将两者归到准备阶段。基准测量随后回答另一件事：选定路径在相同工作量下，比PyTorch快还是慢。
+Autotuning (autotune) runs the given candidates separately and selects the configuration measured to be faster. It compares a finite set, does not replace algorithm design, and does not guarantee that all inputs and devices use the same choice. Compilation and trial runs of candidates may be interleaved; the figure groups both into the preparation phase. Benchmarking then answers a different question: is the selected path faster or slower than PyTorch under the same workload?
 
-![调优准备与稳态计时](../public/03_Triton_Kernels/autotune_cost_phases.svg)
+![Autotuning preparation and steady-state timing](../public/03_Triton_Kernels/autotune_cost_phases.svg)
 
-## Step 2：输入长度怎样改变网格与调优选择
+## Step 2: How the input length changes the grid and the tuning choice
 
-输入有10000个元素时，块宽512、1024、2048分别需要20、10、5个Program，尾块有效元素分别为272、784、1808；三者都覆盖10240个逻辑位置，由掩码排除多出的240项。块宽在编译时已知，不同块宽因此对应不同的代码版本，这称为特化；Program数减少并不意味着总逻辑位置数按比例减少。
+With 10000 input elements, block widths 512, 1024, and 2048 need 20, 10, and 5 Programs respectively, and the tail blocks have 272, 784, and 1808 valid elements; all three cover 10240 logical positions, and the mask excludes the extra 240 items. The block width is known at compile time, so different block widths correspond to different code versions, which is called specialization; a smaller number of Programs does not mean that the total number of logical positions shrinks proportionally.
 
-调优键用于区分需要分别选择配置的输入条件。将长度作为调优键，就会为不同长度查找或比较相应配置。编译缓存保存可用代码，调优选择缓存保存候选比较后的选择，二者各有复用条件：新长度可能已有代码，却还没有对应的调优结果。本页固定类型与布局，只按长度区分；扩展到不同数据类型、步长、矩阵形状或设备时，应把影响配置选择的条件纳入区分，并重新核对候选的适用范围。
+The tuning key distinguishes the input conditions for which configurations must be chosen separately. Making the length a tuning key means looking up or comparing the corresponding configuration for different lengths. The compilation cache stores usable code, and the tuning-selection cache stores the choice made after comparing candidates; the two have different reuse conditions: a new length may already have code but no corresponding tuning result yet. This page fixes the type and layout and distinguishes only by length; when extending to different data types, strides, matrix shapes, or devices, the conditions that affect configuration choice should be included in the distinction, and the applicability range of the candidates should be re-checked.
 
-![同一长度下三种块大小的逻辑覆盖与尾块](../public/03_Triton_Kernels/09_autotune_grid_tail.svg)
+![Logical coverage and tail blocks of three block sizes at the same length](../public/03_Triton_Kernels/09_autotune_grid_tail.svg)
 
-## Step 3：分开准备成本与稳态耗时
+## Step 3: Separate preparation cost from steady-state elapsed time
 
-首次调用可能同时包含编译、候选搜索和执行。把这段总时间直接与已预热的 PyTorch 调用比较，会把准备成本和运行成本混在一起。比较稳态路径时，先让编译和搜索完成，再按相同输入、类型、设备及预热策略重复测量；若关注短任务是否值得调优，还需另测准备时间和可摊销调用次数。
+The first call may include compilation, candidate search, and execution at the same time. Comparing this total time directly with an already warmed-up PyTorch call mixes preparation cost with running cost. When comparing steady-state paths, first let compilation and search finish, then repeat the measurement with the same inputs, types, devices, and warm-up strategy; if you care whether short tasks are worth tuning, you also need to measure the preparation time and the number of amortizable calls separately.
 
-自动调优会多次运行 kernel。覆盖式写出不会因为重复执行而累加旧输出；原地累加则会改变后续试跑的初始状态，需要重置或恢复。计时只提供耗时，不提供缓存命中率或实际显存流量；接近 1 的速度比应结合重复样本判断，不急于归因于硬件瓶颈。
+Autotuning runs the kernel multiple times. Overwriting writes does not accumulate old outputs because of repeated execution; in-place accumulation would change the initial state of subsequent trial runs and needs to be reset or restored. Timing only provides elapsed time, not cache hit rates or actual memory traffic; a speed ratio close to 1 should be judged together with repeated samples, without rushing to attribute it to a hardware bottleneck.
 
-| 阶段 | 发生的工作 | 对比较的影响 |
+| Phase | Work that happens | Effect on the comparison |
 | --- | --- | --- |
-| 编译 | 生成候选代码 | 影响首次调用，缓存命中时可能被省去 |
-| 搜索 | 比较候选并确定配置 | 会多次执行计算，不能混入选定路径的稳态耗时 |
-| 预热 | 进入可重复执行的状态 | 两条路径需要一致的准备条件 |
-| 稳态测量 | 重复执行选定路径 | 固定输入与窗口后比较耗时分布 |
+| Compilation | Generate candidate code | Affects the first call and may be skipped on a cache hit |
+| Search | Compare candidates and determine the configuration | Executes the computation multiple times and must not be mixed into the steady-state elapsed time of the selected path |
+| Warm-up | Enter a state where execution can be repeated | Both paths need consistent preparation conditions |
+| Steady-state measurement | Repeatedly execute the selected path | Compare elapsed-time distributions after fixing inputs and windows |
 
 <a id="mechanism-practice"></a>
 
-## Step 4：实现候选搜索与动态网格
+## Step 4: Implement candidate search and a dynamic grid
 
-骨架提供向量加法索引、掩码、输出分配与延迟创建调优对象的函数，补全候选集合、两路加载、加法和动态网格。输入为连续非空的一维CUDA FP32张量。`BLOCK_SIZE: tl.constexpr`表示编译期块宽，`key=['n_elements']`用长度区分选择；启动时的`meta`字典提供当前候选参数，grid应随其中的块宽变化。调优对象首次调用时才创建，定义题目不会启动搜索。
+The skeleton provides vector-addition indexing, masks, output allocation, and a function that lazily creates the tuning object; complete the candidate set, the two loads, the addition, and the dynamic grid. The input is a contiguous, non-empty one-dimensional CUDA FP32 tensor. `BLOCK_SIZE: tl.constexpr` denotes the compile-time block width, `key=['n_elements']` distinguishes choices by length; the `meta` dictionary at launch provides the current candidate parameters, and the grid should change with the block width in it. The tuning object is created only on the first call, so defining the problem does not start the search.
 
-测试直接运行每个候选，再检查自动选择路径，避免只有被选中配置正确。补全`configs`与`grid`后检查会继续；kernel填写局部变量后移除对应TODO断言。独立微基准统一预热、记录多长度稳态样本，不单测编译与搜索成本，也不要求必须快于PyTorch。
+The tests run each candidate directly and then check the automatic selection path, so that not only the selected configuration is verified. After completing `configs` and `grid`, the checks continue; after filling in the local kernel variables, remove the corresponding TODO assertions. The standalone microbenchmark uses a uniform warm-up and records steady-state samples at multiple lengths; it does not measure compilation and search cost separately, nor does it require being faster than PyTorch.
 
-| TODO / 函数 | 待实现的机制 | 必须满足的约束 | 测试证据 |
+| TODO / Function | Mechanism to implement | Constraint that must hold | Test evidence |
 | --- | --- | --- | --- |
-| TODO 1：限定候选集合<br>`make_add_configs` | 选择不同块大小与 warp 数 | 配置有限、合法、不重复，执行同一加法 | 逐候选检查完整块、最小尾块及多块输入 |
-| TODO 2：加载有效元素<br>`vector_add_autotune_kernel` | 按同一掩码读取 x、y | 无效位置不访问输入 | 每个候选的块宽前后边界均与参考一致 |
-| TODO 3：计算逐元素和<br>`vector_add_autotune_kernel` | 生成当前位置的 x+y | 不修改两路输入 | 随机数值对照及调用前后输入比较 |
-| TODO 4：按候选生成网格<br>`add_triton` | 根据当前配置计算 Program 数 | 向上取整，不写死块大小 | 多长度自动调优调用与参考结果一致 |
+| TODO 1: Limit the candidate set<br>`make_add_configs` | Choose different block sizes and warp counts | The configurations are finite, legal, and non-duplicate, and all execute the same addition | Check each candidate on a full block, the smallest tail block, and multi-block inputs |
+| TODO 2: Load valid elements<br>`vector_add_autotune_kernel` | Read x and y with the same mask | Invalid positions do not access the inputs | The boundaries before and after each candidate's block width match the reference |
+| TODO 3: Compute the element-wise sum<br>`vector_add_autotune_kernel` | Produce x+y for the current position | Do not modify the two inputs | Random numeric comparison and comparison of the inputs before and after the call |
+| TODO 4: Generate the grid from the candidate<br>`add_triton` | Compute the number of Programs from the current configuration | Round up; do not hard-code the block size | Autotuned calls at multiple lengths match the reference result |
 
 
 ```python
@@ -88,9 +88,9 @@ from functools import lru_cache
 
 ```python
 def make_add_configs():
-    """给出当前设备上准备比较的有限配置集合。"""
-    # TODO 1：选择块大小与 warp 数候选
-    # 在相同加法语义下比较有限配置，而不是穷举全部参数。
+    """Give the finite set of configurations to compare on the current device."""
+    # TODO 1: Choose block size and warp count candidates
+    # Compare a finite set of configurations under the same addition semantics, rather than enumerating all parameters.
     # configs = [triton.Config({'BLOCK_SIZE': ???}, num_warps=???), ...]
     configs = None
     if configs is None:
@@ -100,16 +100,16 @@ def make_add_configs():
 
 @triton.jit
 def vector_add_autotune_kernel(x_ptr, y_ptr, out_ptr, n_elements, BLOCK_SIZE: tl.constexpr):
-    """按当前候选块大小计算带尾部掩码的向量和。"""
+    """Compute the vector sum with a tail mask for the current candidate block size."""
     offsets = tl.program_id(0) * BLOCK_SIZE + tl.arange(0, BLOCK_SIZE)
     mask = offsets < n_elements
-    # TODO 2：加载两路输入
-    # 同一掩码保护 x、y 的尾部访问，无效位置补零。
+    # TODO 2: Load the two inputs
+    # The same mask protects the tail accesses of x and y, padding invalid positions with zero.
     # x = ???
     # y = ???
     tl.static_assert(False, "TODO 2：补全 x、y 的加载并移除此断言")
-    # TODO 3：计算当前块的逐元素和
-    # 输出必须依赖两路输入，写回和掩码由骨架提供。
+    # TODO 3: Compute the element-wise sum of the current block
+    # The output must depend on both inputs; the write-back and mask are provided by the skeleton.
     # out = ???
     tl.static_assert(False, "TODO 3：补全逐元素和并移除此断言")
     tl.store(out_ptr + offsets, out, mask=mask)
@@ -117,14 +117,14 @@ def vector_add_autotune_kernel(x_ptr, y_ptr, out_ptr, n_elements, BLOCK_SIZE: tl
 
 @lru_cache(maxsize=1)
 def get_autotuned_add():
-    """延迟建立调优对象，题目定义阶段不执行搜索或编译。"""
+    """Lazily build the tuning object; the problem-definition stage performs no search or compilation."""
     return triton.autotune(configs=make_add_configs(), key=['n_elements'])(
         vector_add_autotune_kernel
     )
 
 
 def add_triton(x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
-    """计算同设备、连续 FP32 一维 CUDA 张量的逐元素和。"""
+    """Compute the element-wise sum of same-device, contiguous FP32 one-dimensional CUDA tensors."""
     if x.ndim != 1 or x.shape != y.shape:
         raise ValueError("x、y 必须是相同形状的一维张量")
     if not (x.is_cuda and y.is_cuda) or x.device != y.device:
@@ -136,8 +136,8 @@ def add_triton(x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
     n_elements = x.numel()
     out = torch.empty_like(x)
     kernel = get_autotuned_add()
-    # TODO 4：按当前候选生成启动网格
-    # 用 meta 中的 BLOCK_SIZE 向上取整，覆盖所有有效元素。
+    # TODO 4: Generate the launch grid from the current candidate
+    # Round up with BLOCK_SIZE from meta to cover all valid elements.
     # grid = lambda meta: (???,)
     grid = None
     if grid is None:
@@ -148,19 +148,19 @@ def add_triton(x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
 
 ```
 
-## 正确性测试
+## Correctness Tests
 
 
 ```python
 def _assert_add_output(x, y, actual):
-    """检查加法数值与输出形状、类型、设备和连续布局。"""
+    """Check the addition values and the output shape, type, device, and contiguous layout."""
     assert actual.shape == x.shape and actual.dtype == x.dtype and actual.device == x.device
     assert actual.is_contiguous()
     torch.testing.assert_close(actual, x + y)
 
 
 def test_add_candidates():
-    """逐个候选检查合法配置和块宽前后的实际 kernel 输出。"""
+    """Check each candidate for a legal configuration and for actual kernel output before and after the block width."""
     if not torch.cuda.is_available():
         print("SKIPPED: 候选核对需要 NVIDIA GPU。")
         return {"status": "skipped"}
@@ -196,7 +196,7 @@ def test_add_candidates():
 
 
 def test_autotune_correctness():
-    """核对自动选择路径的多长度覆盖、输入保护和非法输入。"""
+    """Check multi-length coverage, input protection, and invalid inputs on the automatic selection path."""
     if not torch.cuda.is_available():
         print("SKIPPED: autotune 正确性测试需要 NVIDIA GPU。")
         return {"status": "skipped"}
@@ -228,16 +228,16 @@ test_autotune_correctness()
 
 ```
 
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 
 ```python
 def make_add_configs():
-    """给出当前设备上准备比较的有限配置集合。"""
-    # TODO 1：选择块大小与 warp 数候选
-    # 在相同加法语义下比较有限配置，而不是穷举全部参数。
+    """Give the finite set of configurations to compare on the current device."""
+    # TODO 1: Choose block size and warp count candidates
+    # Compare a finite set of configurations under the same addition semantics, rather than enumerating all parameters.
     # configs = [triton.Config({'BLOCK_SIZE': ???}, num_warps=???), ...]
     configs = [
         triton.Config({'BLOCK_SIZE': 512}, num_warps=2),
@@ -251,29 +251,29 @@ def make_add_configs():
 
 @triton.jit
 def vector_add_autotune_kernel(x_ptr, y_ptr, out_ptr, n_elements, BLOCK_SIZE: tl.constexpr):
-    """按当前候选块大小计算带尾部掩码的向量和。"""
+    """Compute the vector sum with a tail mask for the current candidate block size."""
     offsets = tl.program_id(0) * BLOCK_SIZE + tl.arange(0, BLOCK_SIZE)
     mask = offsets < n_elements
-    # TODO 2：加载两路输入
-    # 同一掩码保护 x、y 的尾部访问，无效位置补零。
+    # TODO 2: Load the two inputs
+    # The same mask protects the tail accesses of x and y, padding invalid positions with zero.
     x = tl.load(x_ptr + offsets, mask=mask, other=0.0)
     y = tl.load(y_ptr + offsets, mask=mask, other=0.0)
-    # TODO 3：计算当前块的逐元素和
-    # 输出必须依赖两路输入，写回和掩码由骨架提供。
+    # TODO 3: Compute the element-wise sum of the current block
+    # The output must depend on both inputs; the write-back and mask are provided by the skeleton.
     out = x + y
     tl.store(out_ptr + offsets, out, mask=mask)
 
 
 @lru_cache(maxsize=1)
 def get_autotuned_add():
-    """延迟建立调优对象，题目定义阶段不执行搜索或编译。"""
+    """Lazily build the tuning object; the problem-definition stage performs no search or compilation."""
     return triton.autotune(configs=make_add_configs(), key=['n_elements'])(
         vector_add_autotune_kernel
     )
 
 
 def add_triton(x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
-    """计算同设备、连续 FP32 一维 CUDA 张量的逐元素和。"""
+    """Compute the element-wise sum of same-device, contiguous FP32 one-dimensional CUDA tensors."""
     if x.ndim != 1 or x.shape != y.shape:
         raise ValueError("x、y 必须是相同形状的一维张量")
     if not (x.is_cuda and y.is_cuda) or x.device != y.device:
@@ -285,8 +285,8 @@ def add_triton(x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
     n_elements = x.numel()
     out = torch.empty_like(x)
     kernel = get_autotuned_add()
-    # TODO 4：按当前候选生成启动网格
-    # 用 meta 中的 BLOCK_SIZE 向上取整，覆盖所有有效元素。
+    # TODO 4: Generate the launch grid from the current candidate
+    # Round up with BLOCK_SIZE from meta to cover all valid elements.
     # grid = lambda meta: (???,)
     grid = lambda meta: (triton.cdiv(n_elements, meta['BLOCK_SIZE']),)
     if grid is None:
@@ -297,38 +297,40 @@ def add_triton(x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
 
 ```
 
-### 解析
+### Analysis
 
-#### TODO 1：限定候选集合
+#### TODO 1: Limit the candidate set
 
-- 块大小和 warp 数组成有限搜索集合；每个候选必须保持相同加法，不能把配置选择当成算法正确性的保证。
-- `triton.Config` 给出三个不同块宽，输入键区分长度；直接逐候选测试覆盖块宽前后边界，而非只核对自动选择的赢家。
+- The block size and warp count form a finite search set; each candidate must preserve the same addition, and configuration choice cannot be treated as a guarantee of algorithmic correctness.
+- `triton.Config` gives three different block widths, and the input key distinguishes lengths; direct per-candidate tests cover the boundaries before and after the block width rather than only checking the winner of the automatic choice.
 
-#### TODO 2：读取当前 Program 的有效元素
+#### TODO 2: Read the valid elements of the current Program
 
-- 两路输入共享 offsets 和 mask，无效位置补零；输入读取安全不能替代输出写回保护。
-- 两次 `tl.load` 使用相同掩码；各候选的最小尾块与多块输入对照参考，检查元素配对和边界。
+- Both inputs share offsets and mask, and invalid positions are padded with zero; safe input reads cannot replace output write-back protection.
+- The two `tl.load` calls use the same mask; each candidate's smallest tail block and multi-block inputs are compared with the reference to check element pairing and boundaries.
 
-#### TODO 3：计算逐元素和
+#### TODO 3: Compute the element-wise sum
 
-- 当前输出必须依赖两路对应输入，不能改成相减或覆盖其中一路。
-- `out = x + y` 配合给定写回；数值对照与输入不变检查约束运算及写入对象，重复搜索覆盖输出但不累加输入状态。
+- The current output must depend on the two corresponding inputs and must not be changed to subtraction or overwrite one of them.
+- `out = x + y` works with the given write-back; the numeric comparison and the input-unchanged check constrain the operation and the write target, and the repeated search overwrites the output without accumulating input state.
 
-#### TODO 4：按当前候选生成网格
+#### TODO 4: Generate the grid from the current candidate
 
-- 每个候选的块宽不同，Program 数必须从当前 meta 取得，不能写死为某一档块宽。
-- `triton.cdiv(n_elements, meta['BLOCK_SIZE'])` 向上取整；多个候选边界附近的长度检查自动选择路径是否完整覆盖输出。
+- Each candidate has a different block width, so the number of Programs must come from the current meta and must not be hard-coded to one block width.
+- `triton.cdiv(n_elements, meta['BLOCK_SIZE'])` rounds up; lengths near the boundaries of multiple candidates check whether the automatic selection path covers the output completely.
 
-## 性能测量（可选）
+<a id="performance-measurement"></a>
 
-每个长度先完成配置选择并检查输出，再做五轮正序／逆序交替测量，记录选择的块大小、warp 数与每轮耗时。报告同时保留两条路径的耗时中位数和逐轮速度比中位数，后者不一定等于前两者直接相除。
+## Performance Measurement (optional)
 
-计时调用包含输出分配，不含输入搬运、首次编译和搜索。`do_bench` 使用预热与重复执行窗口估计设备耗时；本页不单独测准备成本，也不采集硬件计数，因此不能仅从速度比推断缓存或带宽原因。
+For each length, first complete the configuration selection and check the output, then run five rounds of alternating forward/reverse measurement, recording the selected block size, warp count, and per-round elapsed time. The report keeps both the median elapsed time of the two paths and the median per-round speed ratio; the latter is not necessarily equal to the direct quotient of the former two.
+
+The timed call includes output allocation and excludes input transfer, first compilation, and search. `do_bench` uses warm-up and repeated-execution windows to estimate device elapsed time; this page does not measure preparation cost separately or collect hardware counters, so cache or bandwidth causes cannot be inferred from the speed ratio alone.
 
 
 ```python
 def benchmark_autotune_vector_add(warmup_ms=25, repeat_ms=100, repeats=5):
-    """核对输出后，用交替顺序记录固定长度下两条路径的设备计时窗口。"""
+    """After checking the output, record the device timing windows of the two paths at fixed lengths in alternating order."""
     if not torch.cuda.is_available():
         print("SKIPPED: autotune benchmark 需要 NVIDIA GPU。")
         return {"status": "skipped", "reason": "cuda_unavailable"}
@@ -370,9 +372,9 @@ benchmark_autotune_vector_add()
 
 ```
 
-## 相关阅读
+## Related Reading
 
-从计时继续追问配置为什么有差异时，可分别检查硬件资源和调优接口。
+To ask further, starting from timing, why configurations differ, you can examine hardware resources and the tuning interface separately.
 
-- [Part01·24：SRAM 优化](../01_Hardware_Math_and_Systems/24_SRAM_Optimization_Techniques.md)：片上工作集和资源取舍。
-- [Triton：autotune](https://triton-lang.org/main/python-api/generated/triton.autotune.html)：输入键、重复执行与状态重置。
+- [Part 01 · 24 SRAM optimization](../01_Hardware_Math_and_Systems/24_SRAM_Optimization_Techniques.md): on-chip working sets and resource trade-offs.
+- [Triton: autotune](https://triton-lang.org/main/python-api/generated/triton.autotune.html): input keys, repeated execution, and state reset.

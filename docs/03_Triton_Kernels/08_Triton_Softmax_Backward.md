@@ -1,6 +1,6 @@
 # 08. Triton Softmax Backward | Triton Softmax 反向梯度
 
-**难度：** Hard | **环境：** [NVIDIA GPU 必需](#runtime-environment) | **标签：** `Triton`、`Softmax`、`反向传播` | **目标人群：** 理解 Softmax 与链式法则
+**Difficulty:** Hard | **Environment:** [NVIDIA GPU required](#runtime-environment) | **Tags:** `Triton`, `Softmax`, `backpropagation` | **Audience:** learners who understand Softmax and the chain rule
 
 > 🚀 **云端运行环境**
 >
@@ -10,62 +10,62 @@
 > [![Open In Studio](https://img.shields.io/badge/Open%20In-ModelScope-blueviolet?logo=alibabacloud)](https://modelscope.cn/my/mynotebook) *(国内推荐：魔搭社区免费实例)*
 
 
-## 本节导读
+## Section Guide
 
-Softmax的各列概率共同满足行和为1。修改一个输入分数，会同时改变其他位置的概率，那么反向传播能否只把对应位置的两个数相乘？
+The probabilities across the columns of a Softmax row jointly satisfy a row sum of 1. Changing one input score simultaneously changes the probabilities of other positions, so can backpropagation simply multiply the two numbers at the corresponding position?
 
-前向概率与损失传来的梯度共同决定一个整行共享的修正项，再由各列分别得到输入梯度。本节从链式法则展开这一关系，并解释“整行平移不改变概率”为何约束反向结果。
+The forward probabilities and the gradient passed in by the loss jointly determine a correction term shared by an entire row, from which each column then obtains its input gradient. This section expands this relationship from the chain rule and explains why "a uniform shift of the whole row does not change the probabilities" constrains the backward result.
 
 <a id="runtime-environment"></a>
 
-## 运行环境
+## Runtime Environment
 
-- **GPU练习：** 使用[算子环境](../topic_discussion/operator_optimization/quickstart.md#triton-environment)，运行[题目与测试](#mechanism-practice)。需要NVIDIA GPU、CUDA版PyTorch与Triton。
+- **GPU exercise:** use the [operator environment](../topic_discussion/operator_optimization/quickstart.md#triton-environment) and run the [problems and tests](#mechanism-practice). Requires an NVIDIA GPU, CUDA PyTorch, and Triton.
 
-## 前置阅读
+## Prerequisite Reading
 
-先理解一行概率如何共同归一化，再回顾链式法则中的上游梯度。
+First understand how the probabilities of one row are normalized together, then review the upstream gradient in the chain rule.
 
-- [07 Softmax 前向](./07_Triton_Fused_Softmax.md)：行内最大值、指数和与归约。
-- [Part00·07 自动微分与反向传播](../00_Prerequisites/07_PyTorch_Autograd_and_Backward.md)：输出梯度如何沿计算图传回输入。
+- [07 Softmax Forward](./07_Triton_Fused_Softmax.md): row-wise maximum, exponential sum, and reduction.
+- [Part00·07 Autograd and Backward](../00_Prerequisites/07_PyTorch_Autograd_and_Backward.md): how the output gradient is passed back to the input along the computation graph.
 
-## Step 1：一个位置的梯度为什么依赖整行概率
+## Step 1: Why the gradient of one position depends on the whole row of probabilities
 
-设一行分数为 $x_i$，Softmax概率为 $y_i$，损失为L，上游梯度 $g_i=\partial L/\partial y_i$ 表示后续计算对当前概率位置的梯度。所有概率共用分母，改变一个分数会影响整行输出；记录各输出对各输入导数的矩阵称为雅可比矩阵，其元素为 $\partial y_j/\partial x_i=y_j(\mathbf{1}_{i=j}-y_i)$，指示量在索引相等时为1、否则为0。把各输出带来的贡献乘以上游梯度，再沿输出索引求和，链式法则给出：
+Let a row of scores be $x_i$, the Softmax probabilities be $y_i$, and the loss be L; the upstream gradient $g_i=\partial L/\partial y_i$ represents the gradient of the subsequent computation with respect to the current probability position. All probabilities share the denominator, so changing one score affects the whole row of outputs; the matrix recording the derivatives of each output with respect to each input is called the Jacobian matrix, whose elements are $\partial y_j/\partial x_i=y_j(\mathbf{1}_{i=j}-y_i)$, where the indicator is 1 when the indices are equal and 0 otherwise. Multiplying the contribution of each output by the upstream gradient and summing over the output index, the chain rule gives:
 
 $$
 \frac{\partial L}{\partial x_i}=\sum_j g_j\frac{\partial y_j}{\partial x_i}
 =y_i\left(g_i-\sum_j y_jg_j\right).
 $$
 
-每行先求共享标量 $d=\sum_j y_jg_j$，各列再计算 $y_i(g_i-d)$，便可保留归一化分母带来的全部梯度贡献，无需显式存储整张雅可比矩阵。若只计算 $y_i g_i$，就会漏掉这个与整行概率有关的校正项。
+First compute the shared scalar $d=\sum_j y_jg_j$ for each row, then have each column compute $y_i(g_i-d)$; this retains all gradient contributions brought by the normalization denominator without explicitly storing the whole Jacobian matrix. Computing only $y_i g_i$ would miss this correction term related to the whole row of probabilities.
 
-![前向概率与上游梯度共同形成共享修正项](../public/03_Triton_Kernels/08_softmax_backward_row_dot.svg)
+![Forward probabilities and the upstream gradient jointly form a shared correction term](../public/03_Triton_Kernels/08_softmax_backward_row_dot.svg)
 
-## Step 2：同一个行点积怎样修正每列梯度
+## Step 2: How the same row dot product corrects each column's gradient
 
-例如 $y=(1/4,3/4)$、$g=(2,-1)$，先逐列相乘得到 $(1/2,-3/4)$，求和得到 $d=-1/4$。第一列梯度为 $(1/4)(2+1/4)=9/16$，第二列为 $(3/4)(-1+1/4)=-9/16$。两列都用了同一个 $d$，但各自的概率与上游梯度不同；不能把某一列的乘积当作整行修正项。
+For example, with $y=(1/4,3/4)$ and $g=(2,-1)$, multiply column by column to get $(1/2,-3/4)$ and sum to get $d=-1/4$. The gradient of the first column is $(1/4)(2+1/4)=9/16$, and of the second column is $(3/4)(-1+1/4)=-9/16$. Both columns use the same $d$, but their own probabilities and upstream gradients differ; the product of one column cannot be used as the whole-row correction term.
 
-一个 Program 负责一行，先读取该行的概率和上游梯度，归约乘积，再将标量 $d$ 用于各列，这一步称为广播。行宽补到规则块宽后，无效列的两路输入都置零，使它们不贡献点积；只有有效列写回。若以连续二维布局处理各行，行起点由真实行宽决定；非连续视图则必须考虑实际步长，或先整理存储。两种处理都不应改变概率与梯度按行对应的关系。
+One Program is responsible for one row; it first loads that row's probabilities and upstream gradients, reduces the products, and then applies the scalar $d$ to each column — this step is called broadcasting. After the row width is padded to a regular block width, both inputs of the invalid columns are set to zero so that they do not contribute to the dot product; only valid columns are written back. If each row is processed in a contiguous 2D layout, the row start is determined by the real row width; a non-contiguous view must take the actual stride into account, or have its storage rearranged first. Neither treatment should change the row-wise correspondence between probabilities and gradients.
 
-## Step 3：怎样用平移不变性检查反向结果
+## Step 3: How to check the backward result with shift invariance
 
-给整行输入同时加上相同常数，Softmax 概率不变，因此沿这个共同变化方向的损失导数应为零，也就是 $\sum_i \partial L/\partial x_i=0$。这不是要求每个位置的梯度都为零，而是整行正负贡献相互抵消；上例的 $9/16$ 与 $-9/16$ 正好满足这一关系。
+Adding the same constant to the whole row of inputs leaves the Softmax probabilities unchanged, so the loss derivative along this common direction of change should be zero, that is, $\sum_i \partial L/\partial x_i=0$. This does not require the gradient at each position to be zero; rather, the positive and negative contributions of the whole row cancel each other; the $9/16$ and $-9/16$ in the example above satisfy exactly this relationship.
 
-另一个可直接检查的输入是整行上游梯度均为常数 $c$：因为 $\sum_i y_i=1$，共享项为 $d=c$，于是每列的 $y_i(c-d)$ 都为零。漏减行点积的实现即使输出形状正确，也不能通过这类输入。整行梯度和为零只是必要条件，并不能唯一确定每个位置的梯度。 这些关系以有效的前向概率为前提，有限精度会带来微小偏差；补齐位置不属于真实概率或合法输出。
+Another directly checkable input is a whole row whose upstream gradients are all the constant $c$: because $\sum_i y_i=1$, the shared term is $d=c$, so $y_i(c-d)$ is zero for every column. An implementation that omits the row dot product subtraction cannot pass such inputs even if its output shape is correct. A zero row gradient sum is only a necessary condition; it does not uniquely determine the gradient at each position. These relationships presuppose valid forward probabilities, and finite precision introduces small deviations; padded positions are not real probabilities or legal outputs.
 
-![两种由概率归一化推出的反向不变量](../public/03_Triton_Kernels/08_softmax_backward_invariants.svg)
+![Two backward invariants derived from probability normalization](../public/03_Triton_Kernels/08_softmax_backward_invariants.svg)
 
 <a id="mechanism-practice"></a>
 
-## Step 4：实现行点积与输入梯度
+## Step 4: Implement the row dot product and the input gradient
 
-输入为同设备、同形状、非空的二维 CUDA FP32 张量，分别保存有效 Softmax 概率和上游梯度；行宽不超过 4096。骨架提供连续化、地址、尾部掩码和启动器，补全行内点积与逐列修正两个 TODO。测试对照自动微分，并覆盖非整除行宽、非连续布局、常量梯度和接近单点集中的概率。 填写变量后移除对应局部断言，题目与答案共用给定启动函数。
+The inputs are same-device, same-shape, non-empty 2D CUDA FP32 tensors holding valid Softmax probabilities and upstream gradients respectively; the row width does not exceed 4096. The skeleton provides contiguization, addressing, the tail mask, and the launcher; complete the two TODOs for the row dot product and the per-column correction. The tests compare against automatic differentiation and cover non-divisible row widths, non-contiguous layouts, constant gradients, and probabilities concentrated near a single point. After filling in the variables, remove the corresponding local assertions; the problems and the answer share the given launcher.
 
-| TODO / 函数 | 待实现的机制 | 必须满足的约束 | 测试证据 |
+| TODO / function | Mechanism to implement | Constraint to satisfy | Test evidence |
 | --- | --- | --- | --- |
-| TODO 1：归约行点积<br>`softmax_backward_kernel` | 汇总本行概率与上游梯度的乘积 | 每行独立，补齐列贡献零 | 多行、非整除行宽与两类视图输入对照自动微分 |
-| TODO 2：修正逐列梯度<br>`softmax_backward_kernel` | 用本行共享点积计算输入梯度 | 每列使用自身概率与上游梯度 | 常量／零上游梯度、行梯度和与集中概率检查 |
+| TODO 1: Reduce the row dot product<br>`softmax_backward_kernel` | Aggregate the products of this row's probabilities and upstream gradients | Each row independent; padded columns contribute zero | Multiple rows, non-divisible row widths, and two view inputs compared with automatic differentiation |
+| TODO 2: Correct the per-column gradient<br>`softmax_backward_kernel` | Compute the input gradient with the row-shared dot product | Each column uses its own probability and upstream gradient | Constant/zero upstream gradient, row gradient sum, and concentrated probability checks |
 
 
 ```python
@@ -81,7 +81,7 @@ def softmax_backward_kernel(
     grad_input_ptr, softmax_output_ptr, grad_output_ptr,
     row_stride, n_cols, BLOCK_SIZE: tl.constexpr,
 ):
-    """先归约行内点积，再写回该行的输入梯度。"""
+    """Reduce the row dot product first, then write back the input gradient of that row."""
     row = tl.program_id(0)
     cols = tl.arange(0, BLOCK_SIZE)
     mask = cols < n_cols
@@ -89,18 +89,18 @@ def softmax_backward_kernel(
     y = tl.load(softmax_output_ptr + row_offset + cols, mask=mask, other=0.0)
     grad_y = tl.load(grad_output_ptr + row_offset + cols, mask=mask, other=0.0)
 
-    # TODO 1：由本行 y、grad_y 归约出共享标量。
-    # row_dot = ???  # 对逐列乘积求和，不跨其他行。
+    # TODO 1: Reduce the shared scalar from this row's y and grad_y.
+    # row_dot = ???  # Sum the per-column products; do not cross into other rows.
     tl.static_assert(False, "TODO 1：请填写 row_dot 并移除此断言")
 
-    # TODO 2：每列使用自身概率与同一 row_dot 修正梯度。
-    # grad_x = ???  # 使用 y、grad_y 和本行 row_dot。
+    # TODO 2: Each column corrects its gradient with its own probability and the same row_dot.
+    # grad_x = ???  # Use y, grad_y, and this row's row_dot.
     tl.static_assert(False, "TODO 2：请填写 grad_x 并移除此断言")
     tl.store(grad_input_ptr + row_offset + cols, grad_x, mask=mask)
 
 
 def triton_softmax_backward(softmax_output: torch.Tensor, grad_output: torch.Tensor) -> torch.Tensor:
-    """从二维 CUDA FP32 概率和上游梯度计算输入梯度，支持非连续视图。"""
+    """Compute the input gradient from 2D CUDA FP32 probabilities and upstream gradients; supports non-contiguous views."""
     if softmax_output.ndim != 2 or grad_output.shape != softmax_output.shape:
         raise ValueError("两个输入必须是形状相同的二维张量")
     if softmax_output.device != grad_output.device or not softmax_output.is_cuda:
@@ -122,11 +122,11 @@ def triton_softmax_backward(softmax_output: torch.Tensor, grad_output: torch.Ten
 
 ```
 
-## 正确性测试
+## Correctness Tests
 
 ```python
 def _check_backward_case(logits, upstream, layout="contiguous"):
-    """以相同概率和上游梯度，对照自动微分并检查行不变量。"""
+    """With the same probabilities and upstream gradients, compare against automatic differentiation and check the row invariants."""
     logits = logits.detach().requires_grad_(True)
     probabilities = torch.softmax(logits, dim=-1)
     expected, = torch.autograd.grad(probabilities, logits, grad_outputs=upstream)
@@ -153,7 +153,7 @@ def _check_backward_case(logits, upstream, layout="contiguous"):
 
 
 def test_softmax_backward():
-    """覆盖整行归约、特殊上游梯度、数值范围与非连续布局。"""
+    """Cover whole-row reduction, special upstream gradients, numeric ranges, and non-contiguous layouts."""
     if not torch.cuda.is_available():
         print("SKIPPED: Softmax 反向核对需要 NVIDIA GPU。")
         return {"status": "skipped"}
@@ -183,7 +183,7 @@ def test_softmax_backward():
 
 
 def test_backward_input_contract():
-    """在启动 kernel 前拒绝错误形状、设备、类型与空输入。"""
+    """Reject wrong shapes, devices, types, and empty inputs before launching the kernel."""
     if not torch.cuda.is_available():
         print("SKIPPED: 输入契约核对需要 NVIDIA GPU。")
         return {"status": "skipped"}
@@ -208,9 +208,9 @@ test_backward_input_contract()
 
 ```
 
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 
 ```python
@@ -219,7 +219,7 @@ def softmax_backward_kernel(
     grad_input_ptr, softmax_output_ptr, grad_output_ptr,
     row_stride, n_cols, BLOCK_SIZE: tl.constexpr,
 ):
-    """先归约行内点积，再写回该行的输入梯度。"""
+    """Reduce the row dot product first, then write back the input gradient of that row."""
     row = tl.program_id(0)
     cols = tl.arange(0, BLOCK_SIZE)
     mask = cols < n_cols
@@ -227,16 +227,16 @@ def softmax_backward_kernel(
     y = tl.load(softmax_output_ptr + row_offset + cols, mask=mask, other=0.0)
     grad_y = tl.load(grad_output_ptr + row_offset + cols, mask=mask, other=0.0)
 
-    # TODO 1：由本行 y、grad_y 归约出共享标量。
+    # TODO 1: Reduce the shared scalar from this row's y and grad_y.
     row_dot = tl.sum(y * grad_y, axis=0)
 
-    # TODO 2：每列使用自身概率与同一 row_dot 修正梯度。
+    # TODO 2: Each column corrects its gradient with its own probability and the same row_dot.
     grad_x = y * (grad_y - row_dot)
     tl.store(grad_input_ptr + row_offset + cols, grad_x, mask=mask)
 
 
 def triton_softmax_backward(softmax_output: torch.Tensor, grad_output: torch.Tensor) -> torch.Tensor:
-    """从二维 CUDA FP32 概率和上游梯度计算输入梯度，支持非连续视图。"""
+    """Compute the input gradient from 2D CUDA FP32 probabilities and upstream gradients; supports non-contiguous views."""
     if softmax_output.ndim != 2 or grad_output.shape != softmax_output.shape:
         raise ValueError("两个输入必须是形状相同的二维张量")
     if softmax_output.device != grad_output.device or not softmax_output.is_cuda:
@@ -258,21 +258,21 @@ def triton_softmax_backward(softmax_output: torch.Tensor, grad_output: torch.Ten
 
 ```
 
-### 解析
+### Analysis
 
-#### TODO 1：归约本行概率与梯度的点积
+#### TODO 1: Reduce the dot product of this row's probabilities and gradients
 
-- 各列通过共同分母耦合，行共享项必须包含全部有效位置的 `y * grad_y`，而不能取一列或只累加上游梯度。
-- `tl.sum(y * grad_y, axis=0)` 得到当前行标量；非整除行宽和非连续输入经给定骨架加载后，与自动微分逐元素对照。
+- The columns are coupled through a common denominator, so the row-shared term must include `y * grad_y` at every valid position; it cannot take one column or accumulate only the upstream gradients.
+- `tl.sum(y * grad_y, axis=0)` yields the scalar for the current row; after the given skeleton loads non-divisible row widths and non-contiguous inputs, compare element by element with automatic differentiation.
 
-#### TODO 2：使用共享项修正逐列梯度
+#### TODO 2: Correct the per-column gradient with the shared term
 
-- 本列的概率乘 `grad_y - row_dot`，保留局部影响并减去整行贡献；遗漏减法会破坏平移不变性。
-- 常量／零上游梯度应得到零输出，普通输入还需满足行梯度和接近零；这些断言与参考梯度同时检查，不能互相替代。
+- The probability of this column multiplies `grad_y - row_dot`, retaining the local influence and subtracting the whole-row contribution; omitting the subtraction breaks shift invariance.
+- Constant/zero upstream gradients should yield zero output, and ordinary inputs must also satisfy a row gradient sum close to zero; these assertions are checked together with the reference gradient and cannot replace each other.
 
-## 相关阅读
+## Related Reading
 
-继续把当前行梯度公式接到分块注意力与模型的反向路径。
+Continue by connecting the current row-gradient formula to blockwise attention and the model's backward path.
 
-- [Part02·10：Attention 反向与自定义 Autograd](../02_PyTorch_Algorithms/10_Attention_Backward_and_Custom_Autograd.md)：Softmax 梯度怎样继续传给 Q、K、V。
-- [11 FlashAttention](./11_Triton_Flash_Attention.md)：前向概率不完整写出时，跨块归一化状态怎样保留。
+- [Part02·10: Attention Backward and Custom Autograd](../02_PyTorch_Algorithms/10_Attention_Backward_and_Custom_Autograd.md): how the Softmax gradient continues to Q, K, and V.
+- [11 FlashAttention](./11_Triton_Flash_Attention.md): how the cross-block normalization state is preserved when the forward probabilities are not fully written out.

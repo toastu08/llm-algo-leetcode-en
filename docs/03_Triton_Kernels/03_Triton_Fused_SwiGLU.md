@@ -1,6 +1,6 @@
 # 03. Triton Fused SwiGLU | Triton 融合门控激活函数
 
-**难度：** Medium | **环境：** [NVIDIA GPU 必需](#runtime-environment) | **标签：** `Triton`、`算子融合` | **目标人群：** 掌握逐元素张量运算
+**Difficulty:** Medium | **Environment:** [NVIDIA GPU required](#runtime-environment) | **Tags:** `Triton`, `operator fusion` | **Audience:** learners who have mastered element-wise tensor operations
 
 > 🚀 **云端运行环境**
 >
@@ -10,61 +10,61 @@
 > [![Open In Studio](https://img.shields.io/badge/Open%20In-ModelScope-blueviolet?logo=alibabacloud)](https://modelscope.cn/my/mynotebook) *(国内推荐：魔搭社区免费实例)*
 
 
-## 本节导读
+## Section Guide
 
-输入经过两路线性变换（投影）后，一路先做SiLU激活，紧接着与另一路逐元素相乘。既然中间激活马上就被消费，能否不单独保存整张张量，直接得到门控输出？
+After the input passes through two linear transforms (projections), one path first applies the SiLU activation and is then immediately multiplied element-wise by the other path. Since the intermediate activation is consumed right away, can the gated output be obtained directly without separately storing the whole tensor?
 
-这两步可以放进同一个kernel，但融合同时涉及数据流与浮点舍入：省去中间张量，并不意味着中间值可以任意改变计算类型。本节沿对应元素、尾部边界和中间精度解释这两种约束。
+The two steps can go into the same kernel, but fusion involves both the dataflow and floating-point rounding: eliminating the intermediate tensor does not mean the intermediate values may arbitrarily change computation type. This section explains these two constraints along corresponding elements, tail boundaries, and intermediate precision.
 
 <a id="runtime-environment"></a>
 
-## 运行环境
+## Runtime Environment
 
-- **GPU练习：** 使用[算子环境](../topic_discussion/operator_optimization/quickstart.md#triton-environment)，运行[题目与测试](#mechanism-practice)。需要NVIDIA GPU、CUDA版PyTorch与Triton。
-- **独立实验（可选）：** 运行[Step 5](#gpu-experiment)，环境与固定负载见[5.1](#gpu-experiment-setup)。
+- **GPU exercise:** use the [operator environment](../topic_discussion/operator_optimization/quickstart.md#triton-environment) and run the [problems and tests](#mechanism-practice). It requires an NVIDIA GPU, CUDA-enabled PyTorch, and Triton.
+- **Standalone experiment (optional):** run [Step 5](#gpu-experiment); the environment and fixed workload are described in [5.1](#gpu-experiment-setup).
 
-**执行条件：** 按Quickstart完成仓库运行时登记，使当前解释器可导入本页使用的tools模块。
+**Execution condition:** complete the repository runtime registration as described in the Quickstart so that the current interpreter can import the tools module used by this page.
 
-## 前置阅读
+## Prerequisite Reading
 
-先会按 Program 定位有效元素，再回顾门控乘法的两个输入。
+First be able to locate valid elements by Program, then review the two inputs of the gated multiplication.
 
-- [Part 03 · 01 向量加法](./01_Triton_Vector_Addition.md)：连续偏移与尾块掩码。
-- [Part 02 · 02 SwiGLU](../02_PyTorch_Algorithms/02_SwiGLU_Activation.md)：投影、SiLU 与门控乘法的关系。
+- [Part 03 · 01 Vector addition](./01_Triton_Vector_Addition.md): contiguous offsets and tail-block masks.
+- [Part 02 · 02 SwiGLU](../02_PyTorch_Algorithms/02_SwiGLU_Activation.md): the relationship between projection, SiLU, and the gated multiplication.
 
-## Step 1：激活结果怎样被门控乘法消费
+## Step 1: How the activation result is consumed by the gated multiplication
 
-输入 $x,y$ 是同形状的连续张量，总元素数记为 $N$，输出每个位置为 $z_i=\operatorname{SiLU}(x_i)y_i$，其中 $\operatorname{SiLU}(x_i)=x_i\sigma(x_i)$、$\sigma$ 是 Sigmoid 函数，$\sigma(x)=1/(1+e^{-x})$，把输入映射到 0 与 1 之间，决定该位置保留多少激活。这里接收的是两路投影结果，线性投影本身由上游完成。每个输出只依赖对应的 $x_i,y_i$，不需要合并其他位置的计算结果。
+The inputs $x,y$ are contiguous tensors of the same shape, the total number of elements is denoted $N$, and the output at each position is $z_i=\operatorname{SiLU}(x_i)y_i$, where $\operatorname{SiLU}(x_i)=x_i\sigma(x_i)$ and $\sigma$ is the Sigmoid function, $\sigma(x)=1/(1+e^{-x})$, which maps the input between 0 and 1 and determines how much activation this position retains. What is received here is the result of the two projections; the linear projections themselves are performed upstream. Each output depends only on the corresponding $x_i,y_i$ and does not need to combine computation results from other positions.
 
-若先计算 $u=\operatorname{SiLU}(x)$ 再计算 $z=u\odot y$，两次调用之间要保存中间值 $u$。按逐元素逻辑读写计数，分离路径读取 $x$、写出 $u$、读取 $u,y$ 并写出 $z$，共 $5N$ 次；融合可在读取 $x,y$ 后直接写出 $z$，共 $3N$ 次。省去的是 $u$ 的一次写和一次读，实际显存事务与耗时仍受缓存、生成代码和输入规模影响。
+If $u=\operatorname{SiLU}(x)$ is computed first and then $z=u\odot y$, the intermediate value $u$ must be stored between the two calls. Counting element-wise logical reads and writes, the separate path reads $x$, writes $u$, reads $u,y$, and writes $z$, for $5N$ accesses in total; fusion can write $z$ directly after reading $x,y$, for $3N$ accesses in total. What is saved is one write and one read of $u$; the actual memory transactions and elapsed time are still affected by caches, generated code, and input size.
 
-![分离与融合执行中激活中间值的消费位置](../public/03_Triton_Kernels/03_swiglu_intermediate_lifetime.svg)
+![Where the activation intermediate value is consumed during separate and fused execution](../public/03_Triton_Kernels/03_swiglu_intermediate_lifetime.svg)
 
-## Step 2：一个 Program 怎样处理两路对应元素
+## Step 2: How one Program handles two paths of corresponding elements
 
-将连续张量按存储顺序视为长度 $N$ 的向量。块宽为 $B$ 时，Program $p$ 的块内位置 $r$ 对应全局位置 $i=pB+r$；两路输入与输出都使用同一位置。张量原来的形状保留在输出中，展平只用于确定地址。
+View the contiguous tensor as a vector of length $N$ in storage order. With block width $B$, in-block position $r$ of Program $p$ corresponds to global position $i=pB+r$; both input paths and the output use the same position. The tensor's original shape is retained in the output; flattening is only used to determine addresses.
 
-例如 $N=10,B=4$ 时，三个 Program 分别覆盖 0–3、4–7、8–11，最后只有 8、9 有效。若两路输入用了不同起点，仍可能得到形状正确的结果，却把不同位置的门控值相乘；若写回位置遗漏 Program 起点，不同 Program 还会互相覆盖。有效位置的读取和写入必须配对。
+For example, with $N=10,B=4$, the three Programs cover 0–3, 4–7, and 8–11 respectively, and only 8 and 9 are valid at the end. If the two input paths used different starting points, a result with the correct shape could still be produced while multiplying gate values from different positions; if the write-back position omits the Program starting point, different Programs would also overwrite each other. Reads and writes of valid positions must be paired.
 
-## Step 3：尾块与中间精度怎样影响结果
+## Step 3: How the tail block and intermediate precision affect the result
 
-尾块的无效位置补零，只对 $i<N$ 的位置写回。读取与写回都需要掩码：保护写回不能阻止先前的越界读取。两个输入是零、正值或负值时，计算仍按同一公式进行，例如 $x_i=0$ 时输出为零，不能把门控计算误写成输入相加。
+Invalid positions in the tail block are padded with zeros, and write-back happens only at positions where $i<N$. Both reads and writes need masks: protecting the write-back cannot prevent the earlier out-of-bounds read. Whether the two inputs are zero, positive, or negative, the computation still follows the same formula; for example, when $x_i=0$ the output is zero, and the gated computation must not be mistakenly written as adding the inputs.
 
-FP16 与 FP32 分别是16位与32位浮点格式，将一个中间值转换成某种格式时，不能精确表示的数会舍入为邻近的可表示值。参考路径先得到与输入同类型的 SiLU 张量，再与 $y$ 相乘。FP16 输入下，若将 Sigmoid 提前舍入到 FP16，可能改变后面的结果。若要保留先形成SiLU张量的舍入顺序，可先以FP32计算Sigmoid与第一次乘法，再把SiLU结果转回输入类型，最后完成第二次乘法。不同指数实现仍可能有微小误差；保持中间精度与要求逐位相同是不同的条件。
+FP16 and FP32 are 16-bit and 32-bit floating-point formats respectively; when an intermediate value is converted to some format, numbers that format cannot represent exactly are rounded to nearby representable values. The reference path first obtains a SiLU tensor of the same type as the input, then multiplies it by $y$. With FP16 inputs, rounding the Sigmoid to FP16 early may change later results. To preserve the rounding order in which the SiLU tensor is formed first, compute the Sigmoid and the first multiplication in FP32, convert the SiLU result back to the input type, and finally complete the second multiplication. Different exponent implementations may still have small errors; keeping intermediate precision and requiring bitwise identity are different conditions.
 
-![同一条计算链，舍入位置不同会改变结果](../public/03_Triton_Kernels/03_swiglu_rounding_order.svg)
+![In the same computation chain, different rounding positions change the result](../public/03_Triton_Kernels/03_swiglu_rounding_order.svg)
 
 <a id="mechanism-practice"></a>
 
-## Step 4：实现融合 SwiGLU 并核对尾块
+## Step 4: Implement fused SwiGLU and check the tail block
 
-输入限定为同设备、同形状、非空且连续的 CUDA FP16/FP32 张量，至少一维。地址与掩码、输入检查和启动器已经提供；补全三个机制点。题目在 kernel 的局部 TODO 处停止，补全对应语句后移除该处断言，Python 启动函数无需另行解除保护。
+The inputs are restricted to same-device, same-shape, non-empty, contiguous CUDA FP16/FP32 tensors with at least one dimension. Addresses and masks, input checks, and the launcher are already provided; complete the three mechanism points. The problems stop at local TODOs in the kernel; remove the assertion at each point after completing the corresponding statement, and the Python launcher needs no separate unprotection.
 
-| TODO / 函数 | 待实现的机制 | 必须满足的约束 | 测试证据 |
+| TODO / Function | Mechanism to implement | Constraint that must hold | Test evidence |
 | --- | --- | --- | --- |
-| TODO 1 / `fused_swiglu_kernel` | 读取两路对应输入 | 同一 offsets 与 mask，无效位置补零 | 1023／1024／1025 长度、多维连续输入 |
-| TODO 2 / `fused_swiglu_kernel` | 计算 SiLU 门控与第二次乘法 | 保持中间精度与参考路径一致 | FP16／FP32、正负值、零及较大幅值 |
-| TODO 3 / `fused_swiglu_kernel` | 写出有效位置 | 输出位置对应输入，不修改输入 | 尾块数值、形状／类型／设备与输入保持不变 |
+| TODO 1 / `fused_swiglu_kernel` | Read the two corresponding inputs | Same offsets and mask, zero padding at invalid positions | Lengths 1023/1024/1025, multi-dimensional contiguous inputs |
+| TODO 2 / `fused_swiglu_kernel` | Compute the SiLU gate and the second multiplication | Keep intermediate precision consistent with the reference path | FP16/FP32, positive and negative values, zero, and large magnitudes |
+| TODO 3 / `fused_swiglu_kernel` | Write the valid positions | Output positions correspond to the inputs, and the inputs are not modified | Tail-block values; shape/type/device stay the same as the inputs |
 
 
 ```python
@@ -83,7 +83,7 @@ from tools.project_runtime import resolve_project_root, save_json_record_once
 
 
 def reference_swiglu(x, y):
-    """PyTorch SiLU 输出与第二路输入相乘，保留中间张量类型。"""
+    """Multiply the second input by the PyTorch SiLU output, preserving the intermediate tensor type."""
     return torch.nn.functional.silu(x) * y
 
 ```
@@ -96,25 +96,25 @@ def fused_swiglu_kernel(x_ptr, y_ptr, out_ptr, n_elements,
     offsets = tl.program_id(0) * BLOCK_SIZE + tl.arange(0, BLOCK_SIZE)
     mask = offsets < n_elements
 
-    # TODO 1：读取同一位置的两路输入；无效位置补零。
-    # x = ???  # 使用 x_ptr、offsets、mask。
-    # y = ???  # 使用相同位置读取 y_ptr。
+    # TODO 1: Read the two inputs at the same position; zero-fill invalid positions.
+    # x = ???  # Use x_ptr, offsets, mask.
+    # y = ???  # Read y_ptr at the same position.
     tl.static_assert(False, "TODO 1：请填写 x、y，并移除此断言")
 
-    # TODO 2：计算 SiLU 门控，再乘第二路输入。
-    # SiLU 结果先转回输入类型，与参考路径的中间舍入一致。
+    # TODO 2: Compute the SiLU gate, then multiply by the second input.
+    # The SiLU result is converted back to the input type first, matching the intermediate rounding of the reference path.
     # x_f32 = ???
-    # silu = ???  # FP32 激活与乘法后，转回 x 的类型。
-    # out = ???  # 使用 silu 和 y。
+    # silu = ???  # After the FP32 activation and multiplication, convert back to x's type.
+    # out = ???  # Use silu and y.
     tl.static_assert(False, "TODO 2：请填写门控计算，并移除此断言")
 
-    # TODO 3：只向有效输出位置写回。
-    # 使用 out_ptr、offsets、out、mask 写出结果。
+    # TODO 3: Write back only to valid output positions.
+    # Use out_ptr, offsets, out, mask to write the result.
     tl.static_assert(False, "TODO 3：请填写有效位置写回，并移除此断言")
 
 
 def triton_fused_swiglu(x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
-    """计算同形状连续 CUDA FP16/FP32 张量的 SiLU(x) * y。"""
+    """Compute SiLU(x) * y for same-shape contiguous CUDA FP16/FP32 tensors."""
     if not (x.is_cuda and y.is_cuda) or x.device != y.device:
         raise ValueError("两路输入必须位于同一 CUDA 设备")
     if x.ndim == 0 or x.shape != y.shape or x.numel() == 0:
@@ -132,12 +132,12 @@ def triton_fused_swiglu(x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
 
 ```
 
-## 正确性测试
+## Correctness Tests
 
 
 ```python
 def test_fused_swiglu():
-    """核对门控、类型、尾块、形状保持及非法输入拒绝。"""
+    """Check the gating, the type, the tail block, shape preservation, and rejection of invalid inputs."""
     if not torch.cuda.is_available():
         print("SKIPPED: SwiGLU 正确性测试需要 NVIDIA GPU。")
         return {"status": "skipped", "reason": "cuda_unavailable"}
@@ -183,9 +183,9 @@ test_fused_swiglu()
 
 ```
 
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 
 ```python
@@ -195,22 +195,22 @@ def fused_swiglu_kernel(x_ptr, y_ptr, out_ptr, n_elements,
     offsets = tl.program_id(0) * BLOCK_SIZE + tl.arange(0, BLOCK_SIZE)
     mask = offsets < n_elements
 
-    # TODO 1：读取同一位置的两路输入；无效位置补零。
+    # TODO 1: Read the two inputs at the same position; zero-fill invalid positions.
     x = tl.load(x_ptr + offsets, mask=mask, other=0.0)
     y = tl.load(y_ptr + offsets, mask=mask, other=0.0)
 
-    # TODO 2：计算 SiLU 门控，再乘第二路输入。
-    # SiLU 结果先转回输入类型，与参考路径的中间舍入一致。
+    # TODO 2: Compute the SiLU gate, then multiply by the second input.
+    # The SiLU result is converted back to the input type first, matching the intermediate rounding of the reference path.
     x_f32 = x.to(tl.float32)
     silu = (x_f32 * tl.sigmoid(x_f32)).to(x.dtype)
     out = silu.to(tl.float32) * y.to(tl.float32)
 
-    # TODO 3：只向有效输出位置写回。
+    # TODO 3: Write back only to valid output positions.
     tl.store(out_ptr + offsets, out, mask=mask)
 
 
 def triton_fused_swiglu(x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
-    """计算同形状连续 CUDA FP16/FP32 张量的 SiLU(x) * y。"""
+    """Compute SiLU(x) * y for same-shape contiguous CUDA FP16/FP32 tensors."""
     if not (x.is_cuda and y.is_cuda) or x.device != y.device:
         raise ValueError("两路输入必须位于同一 CUDA 设备")
     if x.ndim == 0 or x.shape != y.shape or x.numel() == 0:
@@ -228,69 +228,69 @@ def triton_fused_swiglu(x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
 
 ```
 
-### 解析
+### Analysis
 
-#### TODO 1：读取两路对应输入
+#### TODO 1: Read the two corresponding inputs
 
-- 激活输入与门控输入必须来自同一个元素位置；尾块的两路读取都需要保护。
-- 两个 `tl.load` 共享 offsets 和 mask，并对无效位置补零；边界长度和多维连续输入核对配对与覆盖。
+- The activation input and the gate input must come from the same element position; both tail-block reads need protection.
+- Both `tl.load` calls share offsets and mask and pad invalid positions with zeros; boundary lengths and multi-dimensional contiguous inputs check pairing and coverage.
 
-#### TODO 2：保留 SiLU 的中间舍入顺序
+#### TODO 2: Preserve the intermediate rounding order of SiLU
 
-- 参考路径中的 SiLU 张量与输入同类型，因此应在整个 SiLU 计算完成后舍入，而不是提前舍入 Sigmoid。
-- 以 FP32 完成 `x * sigmoid(x)`，转回输入类型后再乘 y；两种类型、正负值、零与大幅值输入检查门控计算及误差。
+- The SiLU tensor in the reference path has the same type as the input, so rounding should happen after the whole SiLU computation is complete, not by rounding the Sigmoid early.
+- Complete `x * sigmoid(x)` in FP32, convert back to the input type, and then multiply by y; both types, positive and negative values, zero, and large-magnitude inputs check the gated computation and the error.
 
-#### TODO 3：写回有效输出位置
+#### TODO 3: Write back to valid output positions
 
-- 读取保护与写入保护约束不同的访问，不能互相替代。
-- `tl.store` 继续使用同一 offsets 与 mask；尾块数值、输出属性和输入保持不变的断言共同检查写入位置。
+- Read protection and write protection constrain different accesses and cannot replace each other.
+- `tl.store` keeps using the same offsets and mask; the tail-block values, the output attributes, and the assertion that the inputs stay unchanged together check the write positions.
 
 <a id="gpu-experiment"></a>
 
-## Step 5：比较 eager、图编译与手写融合的调用成本（可选）
+## Step 5: Compare the invocation cost of eager, graph compilation, and hand-written fusion (optional)
 
-Step 4已经检查手写kernel的门控计算与边界；这里进一步判断：相同输入交给eager、图编译和手写融合后，省下的设备调用是否足以抵消各自的提交与准备成本？先看已有记录，再选择是否在当前设备复测；测得更慢同样能回答这个问题。
+Step 4 has checked the gated computation and boundaries of the hand-written kernel; here we go one step further: when the same inputs are handed to eager, graph compilation, and hand-written fusion, is the device-call saving enough to offset each path's own submission and preparation cost? First look at the existing record, then decide whether to re-measure on the current device; measuring slower also answers this question.
 
 <a id="gpu-experiment-setup"></a>
 
-### 5.1 环境与固定工作负载
+### 5.1 Environment and fixed workload
 
-使用[算子优化Quickstart中的Triton环境](../topic_discussion/operator_optimization/quickstart.md#triton-environment)，先完成仓库运行时注册与设备预检；已有记录和验证范围见[实验资产表](../topic_discussion/operator_optimization/experiment_assets.md)。读取记录不启动GPU测量，整页导入仍需要PyTorch、Triton和仓库运行时。
+Use the [Triton environment in the operator optimization Quickstart](../topic_discussion/operator_optimization/quickstart.md#triton-environment), and first complete the repository runtime registration and the device pre-check; the existing records and verification scope are listed in the [experiment asset table](../topic_discussion/operator_optimization/experiment_assets.md). Reading a record does not start GPU measurement, but importing the whole page still requires PyTorch, Triton, and the repository runtime.
 
-即时执行（eager）按PyTorch操作逐项执行；图编译路径选择Inductor、固定形状和fullgraph，不允许图中断后分段执行，但不保证只有一个设备kernel。关闭CUDA Graph重放，单独比较当前三种完整调用。手写路径保留SiLU中间舍入，编译路径可能省去该舍入，因此使用共同容差，不要求逐位相同；每条路径同时对照eager与FP64数学参考。随机输入加入零、正负大幅值和小值，并检查输入不变。
+Eager execution runs the PyTorch operations one by one; the graph-compilation path chooses Inductor, fixed shapes, and fullgraph, does not allow execution in segments after a graph break, but does not guarantee a single device kernel. CUDA Graph replay is disabled to compare the three current complete invocations separately. The hand-written path keeps the SiLU intermediate rounding, while the compilation path may omit that rounding; a common tolerance is therefore used, and bitwise identity is not required. Each path is checked against both eager and an FP64 mathematical reference. The random inputs include zero, large positive and negative magnitudes, and small values, and the inputs are checked to be unchanged.
 
-| 配置或协议 | 默认值与含义 | 修改规则 |
+| Configuration or protocol | Default value and meaning | Modification rule |
 | --- | --- | --- |
-| 运行模式 | read读取已有JSON；measure执行并保存 | 复测时显式切换，不把读取记为新实测 |
-| 标签与结果路径 | default；根目录benchmarks/results下已登记v1 | 测量时同时更换唯一标签和新文件名，已有文件拒绝覆盖 |
-| 输入矩阵 | 4096／65536／1048576元素，FP16／FP32，种子42 | 长度变化另存记录；类型、种子与数值协议固定 |
-| 数值要求 | FP16：atol=rtol=0.002；FP32：atol=0.000001、rtol=0.00001 | 运行前确定，不按结果放宽；逐元素门槛为atol+rtol·参考值绝对值 |
-| 重复策略 | 预热5轮，每窗口50次，共6轮 | 轮数须为6的倍数，三路径六种排列等量出现 |
-| 准备与稳态 | 包装器构建、当前形状首次调用分别记录；之后测完整调用 | 缓存不清空，首次调用不称纯编译或冷启动；不将准备混入稳态 |
+| Run mode | read reads an existing JSON; measure executes and saves | Switch explicitly when re-measuring; do not record reading as a new measurement |
+| Label and result path | default; v1 is already registered under the root benchmarks/results | When measuring, change both to a unique label and a new file name; existing files refuse to be overwritten |
+| Input matrix | 4096/65536/1048576 elements, FP16/FP32, seed 42 | Length changes are saved as separate records; types, seed, and numeric protocol stay fixed |
+| Numeric requirement | FP16: atol=rtol=0.002; FP32: atol=0.000001, rtol=0.00001 | Decide before running; do not relax based on results; the per-element threshold is atol+rtol·absolute value of the reference |
+| Repetition strategy | 5 warm-up rounds, 50 calls per window, 6 rounds in total | The round count must be a multiple of 6 so that the six permutations of the three paths appear in equal numbers |
+| Preparation and steady state | Wrapper build and the first call at the current shape recorded separately; complete calls measured afterwards | The cache is not cleared; the first call is not called pure compilation or cold start; preparation is not mixed into the steady state |
 
 
 ```python
-RUN_MODE = "read"  # 默认read读取已有记录；改为measure后才执行GPU矩阵。
-RUN_LABEL = "default"  # 默认default；测量前改为唯一字母数字标签，可含下划线或连字符。
-RESULT_PATH = "benchmarks/results/swiglu_three_path_rtx5070ti_20261111_v1.json"  # 默认已有v1；复测须换新文件名，不覆盖历史。
-LENGTHS = (4096, 65536, 1048576)  # 默认三档元素数；每项至少7，改变后另存结果。
-WARMUP = 5  # 默认5轮预热；不计入稳态，改变后记录新配置。
-ITERATIONS = 50  # 默认每窗口50次完整调用；增大会延长测量。
-REPEATS = 6  # 默认6轮；必须为6的倍数，保持三路径前后次序平衡。
+RUN_MODE = "read"  # By default read loads an existing record; the GPU matrix runs only after switching to measure.
+RUN_LABEL = "default"  # Default is default; before measuring, change to a unique alphanumeric label that may contain underscores or hyphens.
+RESULT_PATH = "benchmarks/results/swiglu_three_path_rtx5070ti_20261111_v1.json"  # v1 already exists by default; re-measurement must use a new file name and must not overwrite history.
+LENGTHS = (4096, 65536, 1048576)  # Three element counts by default; each must be at least 7, and changes are saved as separate results.
+WARMUP = 5  # 5 warm-up rounds by default; not counted in the steady state, and a new configuration is recorded after changes.
+ITERATIONS = 50  # 50 complete calls per window by default; increasing it lengthens the measurement.
+REPEATS = 6  # 6 rounds by default; must be a multiple of 6 to keep the three paths balanced in order.
 
 ```
 
-### 5.2 执行并保存结果
+### 5.2 Execute and save the results
 
-measure模式先拒绝已有输出，再按5.1配置调用三路径基准；read模式只解析路径，直接进入5.3。包装器构建与各形状首次调用单列，后者可能包含编译或缓存读取、分配和首次执行。
+The measure mode first rejects an existing output, then invokes the three-path benchmark with the 5.1 configuration; the read mode only parses the path and goes straight to 5.3. The wrapper build and the first call for each shape are listed separately; the latter may include compilation or cache reads, allocation, and first execution.
 
-稳态使用主机墙钟，每个窗口两端同步设备，包含Python提交、输出分配和完成等待；不含输入生成、H2D搬运、高精度核对或profiler。窗口外另采集设备活动，检查手写kernel确实出现；设备事件名称不等于产物唯一身份，也不直接证明HBM流量。数值或路径核对失败时保留异常，不生成成功记录。
+The steady state uses the host wall clock, with the device synchronized at both ends of each window; it includes Python submission, output allocation, and the completion wait, and excludes input generation, H2D transfer, high-precision checks, and the profiler. Device activity is collected separately outside the windows to check that the hand-written kernel really appears; a device event name is not a unique product identity and does not directly prove HBM traffic. If a value or path check fails, the exception is kept and no success record is generated.
 
 
 ```python
 def benchmark_fused_swiglu(lengths=(4096, 65536, 1048576),
                            warmup=5, iterations=50, repeats=6):
-    """按预定容差核对三条路径，分开准备、活动采集与稳态配对窗口。"""
+    """Check the three paths against the predetermined tolerances, separating preparation, activity collection, and steady-state paired windows."""
     if not torch.cuda.is_available():
         print("SKIPPED: benchmark 需要 NVIDIA GPU。")
         return {"status": "skipped", "reason": "cuda_unavailable"}
@@ -313,7 +313,7 @@ def benchmark_fused_swiglu(lengths=(4096, 65536, 1048576),
     wrapper_build_ms = (time.perf_counter() - started) * 1000
 
     def completed_call_ms(call, count):
-        """同步窗口两端，以主机墙钟测完整调用的平均完成时间。"""
+        """Synchronize both ends of the window and measure the mean completion time of a complete call with the host wall clock."""
         torch.cuda.synchronize()
         started = time.perf_counter()
         for _ in range(count):
@@ -323,7 +323,7 @@ def benchmark_fused_swiglu(lengths=(4096, 65536, 1048576),
         return (time.perf_counter() - started) * 1000 / count
 
     def check_output(actual, expected, mathematical, x, atol, rtol):
-        """同时检查输出契约、教学参考与高精度数学参考。"""
+        """Check the output contract, the teaching reference, and the high-precision mathematical reference at the same time."""
         assert actual.shape == x.shape and actual.dtype == x.dtype
         assert actual.device == x.device and actual.is_contiguous()
         assert torch.isfinite(actual).all().item()
@@ -353,7 +353,7 @@ def benchmark_fused_swiglu(lengths=(4096, 65536, 1048576),
                     "compile": lambda: compiled_swiglu(x, y),
                     "triton": lambda: triton_fused_swiglu(x, y),
                 }
-                # 本进程当前形状的第一次调用；不声称编译缓存为空。
+                # First call for the current shape in this process; no claim that the compilation cache is empty.
                 preparation_ms = {
                     name: completed_call_ms(calls[name], 1) for name in path_names
                 }
@@ -381,7 +381,7 @@ def benchmark_fused_swiglu(lengths=(4096, 65536, 1048576),
                     sample["compile_over_triton"] = sample["compile_ms"] / sample["triton_ms"]
                     pairs.append(sample)
 
-                # profiler 与计时分开；只核对当前调用的活动，不用事件名称推断HBM计数。
+                # The profiler is separate from timing; only the current call's activity is checked, and event names are not used to infer HBM counts.
                 activities = {}
                 for name in path_names:
                     with torch.profiler.profile(activities=[
@@ -484,9 +484,9 @@ else:
 
 ```
 
-### 5.3 读取与核对结果
+### 5.3 Read and check the results
 
-运行导入单元和5.1配置后，可直接运行本单元，不必执行5.2。下面只读取所选JSON，核对协议、输入矩阵、数值状态、设备活动、六种排列和逐轮比值，再显示该记录的准备成本与稳态摘要。输出使用记录本身的配置，不用当前WARMUP等变量改写历史数据。
+After running the import cell and the 5.1 configuration, you can run this cell directly without executing 5.2. The following only reads the selected JSON, checks the protocol, the input matrix, the numeric status, the device activity, the six permutations, and the per-round ratios, and then displays that record's preparation cost and steady-state summary. The output uses the record's own configuration and does not rewrite historical data with the current WARMUP and other variables.
 
 
 ```python
@@ -567,11 +567,11 @@ print(json.dumps({
 
 ```
 
-### 5.4 解释结果与适用条件
+### 5.4 Interpret the results and applicable conditions
 
-RTX 5070 Ti Laptop、PyTorch 2.11.0+cu128、Triton 3.6.0的[三路径记录 v1](../../benchmarks/results/swiglu_three_path_rtx5070ti_20261111_v1.json)通过六组形状／类型的数值核对与设备活动检查。下表为每轮比值的中位数；大于1表示分母路径在当前完整调用窗口中更快，而不是纯设备kernel吞吐比例。
+The [three-path record v1](../../benchmarks/results/swiglu_three_path_rtx5070ti_20261111_v1.json) from RTX 5070 Ti Laptop, PyTorch 2.11.0+cu128, and Triton 3.6.0 passed the numeric checks for six shape/type combinations and the device activity checks. The table below gives the median of the per-round ratios; a value greater than 1 means the denominator path is faster in the current complete invocation window, not a pure device-kernel throughput ratio.
 
-| 类型 | 元素数 | eager/compile | eager/Triton | compile/Triton |
+| Type | Elements | eager/compile | eager/Triton | compile/Triton |
 | --- | --- | --- | --- | --- |
 | float16 | 4096 | 0.296 | 0.561 | 1.901 |
 | float16 | 65536 | 0.378 | 0.677 | 1.692 |
@@ -580,11 +580,11 @@ RTX 5070 Ti Laptop、PyTorch 2.11.0+cu128、Triton 3.6.0的[三路径记录 v1](
 | float32 | 65536 | 0.421 | 0.711 | 1.697 |
 | float32 | 1048576 | 0.656 | 1.108 | 1.685 |
 
-多数小输入中，两条候选路径都慢于eager；FP32最大输入的手写路径出现局部收益。设备采集中eager为两个计算事件，compile和手写路径各一个，说明减少设备调用并不足以保证完整调用更快。准备时间保留在原始记录，不与稳态混算；本次未测峰值显存、真实HBM事务或完整模型收益。
+For most small inputs, both candidate paths are slower than eager; the hand-written path shows a local gain at the largest FP32 input. In the device collection, eager has two compute events, while compile and the hand-written path have one each, which shows that reducing device calls is not enough to guarantee a faster complete invocation. Preparation time is kept in the original record and is not mixed into the steady state; this run did not measure peak memory, real HBM transactions, or full-model gains.
 
-## 相关阅读
+## Related Reading
 
-继续检查另一类融合计算，或学习如何比较配置：
+Continue with another kind of fused computation, or learn how to compare configurations:
 
-- [04 行级 RMSNorm](./04_Triton_Fused_RMSNorm.md)：从独立元素转向共享行尺度。
-- [09 自动调优与基准测量](./09_Triton_Autotune_and_Profiling.md)：分开编译、搜索和稳态时间。
+- [04 Row-wise RMSNorm](./04_Triton_Fused_RMSNorm.md): move from independent elements to a shared row scale.
+- [09 Autotuning and benchmarking](./09_Triton_Autotune_and_Profiling.md): separate compilation, search, and steady-state time.

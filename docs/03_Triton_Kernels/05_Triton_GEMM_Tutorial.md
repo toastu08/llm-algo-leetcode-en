@@ -1,6 +1,6 @@
 # 05. Triton GEMM Tutorial | Triton 矩阵乘法：分块与累加
 
-**难度：** Advanced | **环境：** [NVIDIA GPU 必需](#runtime-environment) | **标签：** `Triton`、`GEMM`、`分块` | **目标人群：** 理解矩阵乘法
+**Difficulty:** Advanced | **Environment:** [NVIDIA GPU required](#runtime-environment) | **Tags:** `Triton`, `GEMM`, `tiling` | **Audience:** learners who understand matrix multiplication
 
 > 🚀 **云端运行环境**
 >
@@ -10,61 +10,61 @@
 > [![Open In Studio](https://img.shields.io/badge/Open%20In-ModelScope-blueviolet?logo=alibabacloud)](https://modelscope.cn/my/mynotebook) *(国内推荐：魔搭社区免费实例)*
 
 
-## 本节导读
+## Section Guide
 
-通用矩阵乘法（GEMM）中，一个输出元素要读取A的一行与B的一列，相邻输出又会用到其中许多相同的数据。怎样让一个Program计算一块输出，在多个输出之间复用输入子块？
+In general matrix multiplication (GEMM), one output element reads a row of A and a column of B, and neighboring outputs reuse much of the same data. How can one Program compute one block of outputs and reuse input sub-blocks across multiple outputs?
 
-本节沿两个输入相乘的共享维度（K维）解释分轮累加，跟踪部分和如何保留，并处理不满块的边界；再比较两种输出块编号方式涉及的输入子块集合，区分复用机会与实际缓存收益。
+This section explains round-by-round accumulation along the shared dimension in which the two inputs are multiplied (the K dimension), tracks how the partial sums are retained, and handles boundaries of incomplete blocks; it then compares the input sub-block sets involved in two output-block numbering schemes, distinguishing reuse opportunities from actual cache gains.
 
 <a id="runtime-environment"></a>
 
-## 运行环境
+## Runtime Environment
 
-- **GPU练习：** 使用[算子环境](../topic_discussion/operator_optimization/quickstart.md#triton-environment)，运行[题目与测试](#mechanism-practice)。需要NVIDIA GPU、CUDA版PyTorch与Triton。
-- **性能测量（可选）：** 沿用上述环境，运行[性能测量](#性能测量-可选)。
+- **GPU exercise:** use the [operator environment](../topic_discussion/operator_optimization/quickstart.md#triton-environment) and run the [problems and tests](#mechanism-practice). It requires an NVIDIA GPU, CUDA-enabled PyTorch, and Triton.
+- **Performance measurement (optional):** reuse the above environment and run [performance measurement](#performance-measurement).
 
-## 前置阅读
+## Prerequisite Reading
 
-先核对二维坐标与地址步长；不熟悉片上复用与显存关系时，再回看硬件说明。
+First check two-dimensional coordinates and address strides; if on-chip reuse and its relation to memory are unfamiliar, review the hardware notes again.
 
-- [Part03·02：布局与访存](./02_Triton_Layouts_and_Memory_Access.md)：二维索引、stride 与边界掩码。
-- [Part01·03：GPU 架构与内存](../01_Hardware_Math_and_Systems/03_GPU_Architecture_and_Memory.md)：按需回看计算单元、缓存与数据供给。
+- [Part 03 · 02 Layouts and memory access](./02_Triton_Layouts_and_Memory_Access.md): two-dimensional indexing, stride, and boundary masks.
+- [Part 01 · 03 GPU architecture and memory](../01_Hardware_Math_and_Systems/03_GPU_Architecture_and_Memory.md): review compute units, caches, and data supply as needed.
 
-## Step 1：一个 Program 怎样负责一个输出块
+## Step 1: How one Program is responsible for one output block
 
-矩阵乘法 $C_{M\times N}=A_{M\times K}B_{K\times N}$ 中，M、N 分别是输出行数与列数，K 是两个输入相乘并求和的维度。一个输出需要沿整个 K 维累加。本节让一个 Program 负责 $B_M\times B_N$ 个输出：每轮读取一个 $B_M\times B_K$ 的 A 子块和一个 $B_K\times B_N$ 的 B 子块，乘加到同一累加器中，最后只写回自己的输出区域。累加器是保存当前输出块中间结果的变量；遍历完 K 之前保留的结果称为部分和，使用32位浮点数（FP32）保存部分和，可避免每轮都将累加结果舍入回FP16。
+In matrix multiplication $C_{M\times N}=A_{M\times K}B_{K\times N}$, M and N are the number of output rows and columns respectively, and K is the dimension along which the two inputs are multiplied and summed. One output must be accumulated along the whole K dimension. This section lets one Program handle $B_M\times B_N$ outputs: in each round it reads a $B_M\times B_K$ sub-block of A and a $B_K\times B_N$ sub-block of B, multiplies and adds them into the same accumulator, and finally writes back only its own output region. The accumulator is the variable that holds the intermediate result of the current output block; the result retained before K has been traversed completely is called the partial sum, and storing partial sums in 32-bit floating point (FP32) avoids rounding the accumulated result back to FP16 in every round.
 
-例如 $B_M=B_N=B_K=16$ 时，每轮读取的 256 个 A 元素分别参与 16 列输出，256 个 B 元素分别参与 16 行输出，共完成 4096 次乘加。这里的复用发生在一个 Program 内；其他 Program 是否能从缓存取得相同数据，要看访问次序、缓存容量和实际执行。 若矩阵乘后接SiLU激活，融合有机会直接消费完整累加结果，省去中间张量读写；这与另有门控输入的SwiGLU不同，且须保留参考路径要求的中间舍入。激活应作用于全部K分段合成的结果，不能将各段激活后再相加。
+For example, with $B_M=B_N=B_K=16$, the 256 A elements read in each round each participate in 16 output columns, and the 256 B elements each participate in 16 output rows, completing 4096 multiply-adds. The reuse here happens within one Program; whether other Programs can obtain the same data from the cache depends on access order, cache capacity, and actual execution. If a SiLU activation follows the matrix multiplication, fusion has an opportunity to consume the complete accumulated result directly and save intermediate-tensor reads and writes; this differs from SwiGLU, which has an additional gate input, and the intermediate rounding required by the reference path must be preserved. The activation should apply to the result synthesized from all K segments, not to each segment before summing them.
 
-![GEMM 子块沿 K 累加](../public/03_Triton_Kernels/gemm_tile_accumulation.svg)
+![GEMM sub-blocks accumulated along K](../public/03_Triton_Kernels/gemm_tile_accumulation.svg)
 
-## Step 2：沿 K 维推进，并处理最后一个子块
+## Step 2: Advance along the K dimension and handle the last sub-block
 
-假设 $K=35$、$B_K=16$，同一输出块需要经历三轮累加，分别处理 K 坐标 0–15、16–31、32–34。最后一轮只有三个有效位置，其余位置加载为零。累加器必须跨轮保留，A、B 指针则分别沿列、行方向前进 16 个元素，不能每轮重新从 K=0 读取。
+Suppose $K=35$ and $B_K=16$; the same output block must go through three rounds of accumulation, handling K coordinates 0–15, 16–31, and 32–34 respectively. Only three positions are valid in the last round, and the remaining positions are loaded as zero. The accumulator must be retained across rounds, while the A and B pointers advance by 16 elements along the column and row directions respectively, and must not restart from K=0 in each round.
 
-M、N 尾块也可能不完整：加载 A 时保护输出行，加载 B 时保护输出列，写回时同时保护两者。K 的掩码保证补零项不改变部分和；M、N 的掩码保证边缘输出不会访问矩阵之外的位置。
+The M and N tail blocks may also be incomplete: protect the output rows when loading A, protect the output columns when loading B, and protect both when writing back. The K mask ensures that zero-padded terms do not change the partial sum; the M and N masks ensure that edge outputs do not access positions outside the matrix.
 
-## Step 3：分组映射怎样提供缓存复用机会
+## Step 3: How grouped mapping provides cache reuse opportunities
 
-输出块可以先按分组高度合并若干行，组内沿M方向分配Program ID，再进入下一列；最后一组用实际剩余行数换算坐标，保持输出块既不重复也不遗漏。以4×4个输出块、分组高度2为例，固定同一段K，逐行排列的前四个ID涉及一个A子块和四个B子块；两行一组则涉及两个A子块和两个B子块。分组改变这些Program的输入访问足迹，使相邻ID有机会复用同一B子块，实际执行顺序仍由GPU调度决定。
+Output blocks can first merge several rows by group height, with Program IDs assigned along the M direction within a group, and then move on to the next column; the last group converts coordinates with the actual number of remaining rows, keeping output blocks neither duplicated nor missing. Taking 4×4 output blocks with group height 2 as an example, with the same K segment fixed, the first four IDs in row-by-row order involve one A sub-block and four B sub-blocks; two rows per group involve two A sub-blocks and two B sub-blocks. Grouping changes the input access footprint of these Programs so that adjacent IDs have an opportunity to reuse the same B sub-block; the actual execution order is still decided by GPU scheduling.
 
-访问足迹描述潜在复用，缓存命中率与显存流量需要进一步测量。块内设计还涉及片上资源：较大的输出tile需要更多累加状态，软件流水将不同轮次的数据准备与计算交错安排，更多流水级可延长预取距离，也会增加寄存器或共享内存需求。逻辑Tile和Program经过编译才映射到线程与指令，可通过[编译产物与执行核对](./18_Triton_Compilation_Artifacts_and_Execution.md)观察实际矩阵指令和资源；换设备后，再按目标支持范围与资源预算判断这些复用安排是否成立。
+The access footprint describes potential reuse; the cache hit rate and memory traffic need further measurement. In-block design also involves on-chip resources: a larger output tile needs more accumulator state, and software pipelining interleaves data preparation of different rounds with computation; more pipeline stages can extend the prefetch distance but also increase register or shared-memory demand. Logical tiles and Programs map to threads and instructions only after compilation; the actual matrix instructions and resources can be observed through [compilation artifacts and execution checks](./18_Triton_Compilation_Artifacts_and_Execution.md); after changing devices, judge whether these reuse arrangements still hold according to the target's supported range and resource budget.
 
-![前四个 Program ID 的二维位置与输入足迹](../public/03_Triton_Kernels/05_gemm_grouped_footprint.svg)
+![Two-dimensional positions and input footprints of the first four Program IDs](../public/03_Triton_Kernels/05_gemm_grouped_footprint.svg)
 
 <a id="mechanism-practice"></a>
 
-## Step 4：实现分块加载、累加与指针推进
+## Step 4: Implement tiled loading, accumulation, and pointer advancement
 
-补全 `matmul_kernel` 的三个位置，让同一输出块完成全部 K 维累加。Program 映射、候选配置和输出写回已给出；本题重点是加载地址、部分和与归约步进的配合；补全变量后移除对应局部TODO断言，保持启动函数与测试不变。
+Complete the three positions of `matmul_kernel` so that the same output block completes accumulation along the whole K dimension. The Program mapping, candidate configurations, and output write-back are already given; this problem focuses on the coordination of load addresses, partial sums, and the reduction step; after completing the variables, remove the corresponding local TODO assertions and keep the launcher and tests unchanged.
 
-给定的 `@triton.autotune` 会按 M、N、K 这组形状键，在列出的候选中计时选择配置。`num_warps` 表示每个 Program 使用的 warp 数；warp 是 NVIDIA GPU 的32线程执行组，不等于逻辑 tile 的元素数。块宽等 `tl.constexpr` 参数在编译时已知，可用于生成固定形状的计算块。
+The given `@triton.autotune` times the listed candidates under the shape key of M, N, and K and selects a configuration. `num_warps` is the number of warps used by each Program; a warp is a 32-thread execution group on an NVIDIA GPU and is not equal to the number of elements in a logical tile. `tl.constexpr` parameters such as the block width are known at compile time and can be used to generate fixed-shape computation blocks.
 
-| TODO / 函数 | 待实现的机制 | 必须满足的约束 | 测试证据 |
+| TODO / Function | Mechanism to implement | Constraint that must hold | Test evidence |
 | --- | --- | --- | --- |
-| TODO 1 / `matmul_kernel` | 加载 A、B 子块 | 分别保护 M/K 与 K/N 边界，无效位置补零 | 非方阵、非 tile 整除形状的数值核对 |
-| TODO 2 / `matmul_kernel` | 将矩阵乘积累加到部分和 | 不在 K 循环内重置累加器 | 与 PyTorch 矩阵乘结果比较 |
-| TODO 3 / `matmul_kernel` | 推进 A、B 的 K 维指针 | 使用各自 stride，覆盖后续 K 子块 | 多轮 K 累加及尾块结果核对 |
+| TODO 1 / `matmul_kernel` | Load the A and B sub-blocks | Protect the M/K and K/N boundaries separately, padding invalid positions with zero | Numeric checks on non-square, non-tile-divisible shapes |
+| TODO 2 / `matmul_kernel` | Accumulate the matrix product into the partial sum | Do not reset the accumulator inside the K loop | Comparison with the PyTorch matrix multiplication result |
+| TODO 3 / `matmul_kernel` | Advance the K-dimension pointers of A and B | Use the respective strides to cover subsequent K sub-blocks | Multi-round K accumulation and tail-block result checks |
 
 
 ```python
@@ -100,8 +100,8 @@ def matmul_kernel(
     BLOCK_SIZE_M: tl.constexpr, BLOCK_SIZE_N: tl.constexpr, BLOCK_SIZE_K: tl.constexpr,
     GROUP_SIZE_M: tl.constexpr,
 ):
-    """计算矩阵乘法 C = A @ B."""
-    # 按组映射 Program ID；实际缓存收益需另测
+    """Compute the matrix multiplication C = A @ B."""
+    # Map Program IDs by group; the actual cache gain must be measured separately
     pid = tl.program_id(axis=0)
     num_pid_m = tl.cdiv(M, BLOCK_SIZE_M)
     num_pid_n = tl.cdiv(N, BLOCK_SIZE_N)
@@ -112,49 +112,49 @@ def matmul_kernel(
     pid_m = first_pid_m + ((pid % num_pid_in_group) % group_size_m)
     pid_n = (pid % num_pid_in_group) // group_size_m
 
-    # 2. 定位当前 Program 处理的 A, B, C 块的数据指针
-    # 注意：这里不使用取模回绕，边界通过 mask 显式处理。
+    # 2. Locate the data pointers of the A, B, C blocks handled by the current Program
+    # Note: no modulo wraparound is used here; boundaries are handled explicitly through masks.
     offs_am = pid_m * BLOCK_SIZE_M + tl.arange(0, BLOCK_SIZE_M)
     offs_bn = pid_n * BLOCK_SIZE_N + tl.arange(0, BLOCK_SIZE_N)
     offs_k = tl.arange(0, BLOCK_SIZE_K)
-
+    
     a_ptrs = a_ptr + (offs_am[:, None] * stride_am + offs_k[None, :] * stride_ak)
     b_ptrs = b_ptr + (offs_k[:, None] * stride_bk + offs_bn[None, :] * stride_bn)
 
-    # 保留逻辑输出块的 FP32 部分和，物理资源由编译结果决定
+    # Retain the FP32 partial sum of the logical output block; the physical resources are decided by the compiled result
     accumulator = tl.zeros((BLOCK_SIZE_M, BLOCK_SIZE_N), dtype=tl.float32)
 
-    # 4. 沿 K 维分块加载数据并累加
+    # 4. Load data in tiles along the K dimension and accumulate
     for k in range(0, tl.cdiv(K, BLOCK_SIZE_K)):
         k_offset = k * BLOCK_SIZE_K
         k_remaining = K - k_offset
         k_mask = offs_k < k_remaining
 
-        # TODO 1：加载两个输入子块
-        # M/K 与 K/N 掩码共同保护边界，无效项补零。
+        # TODO 1: Load the two input sub-blocks
+        # The M/K and K/N masks together protect the boundaries, padding invalid terms with zero.
         # a = ???
         # b = ???
         tl.static_assert(False, "TODO 1：补全 a、b 的加载并移除此断言")
-
-        # TODO 2：累加当前子块乘积
-        # 更新跨 K 轮次保留的部分和。
+        
+        # TODO 2: Accumulate the product of the current sub-block
+        # Update the partial sum retained across K rounds.
         # accumulator += ???
         tl.static_assert(False, "TODO 2：补全部分和更新并移除此断言")
-
-        # TODO 3：沿 K 维推进两路指针
-        # 分别使用 A、B 的归约维 stride，避免重读首块。
+        
+        # TODO 3: Advance both pointers along the K dimension
+        # Use the reduction-dimension stride of A and B respectively to avoid rereading the first block.
         # a_ptrs += ???
         # b_ptrs += ???
         tl.static_assert(False, "TODO 3：补全指针步进并移除此断言")
 
-    # 5. 将有效输出写入 C
+    # 5. Write the valid outputs into C
     c_ptrs = c_ptr + stride_cm * offs_am[:, None] + stride_cn * offs_bn[None, :]
     c_mask = (offs_am[:, None] < M) & (offs_bn[None, :] < N)
     tl.store(c_ptrs, accumulator.to(tl.float16), mask=c_mask)
 
 def triton_gemm(a: torch.Tensor, b: torch.Tensor):
-    """运行自动调优 GEMM；输入为 CUDA FP16 矩阵。"""
-    # 检查维度和类型
+    """Run the autotuned GEMM; the inputs are CUDA FP16 matrices."""
+    # Check dimensions and types
     if not (a.is_cuda and b.is_cuda):
         raise ValueError("a 和 b 必须是 CUDA 张量")
     if a.ndim != 2 or b.ndim != 2 or a.shape[1] != b.shape[0]:
@@ -167,13 +167,13 @@ def triton_gemm(a: torch.Tensor, b: torch.Tensor):
         raise ValueError("本节要求非空矩阵")
     M, K = a.shape
     K, N = b.shape
-
-    # 预分配连续的输出张量
+    
+    # Preallocate a contiguous output tensor
     c = torch.empty((M, N), device=a.device, dtype=torch.float16)
-
-    # 启动 1D Grid (包含所有计算块的扁平化数组)
+    
+    # Launch a 1D Grid (a flattened array containing all computation blocks)
     grid = lambda META: (triton.cdiv(M, META['BLOCK_SIZE_M']) * triton.cdiv(N, META['BLOCK_SIZE_N']), )
-
+    
     with torch.cuda.device(a.device):
         matmul_kernel[grid](
             a, b, c,
@@ -186,12 +186,12 @@ def triton_gemm(a: torch.Tensor, b: torch.Tensor):
 
 ```
 
-## 正确性测试
+## Correctness Tests
 
 
 ```python
 def test_fused_gemm():
-    """核对 K 累加、分组末尾、输出布局与输入约束。"""
+    """Check K accumulation, the end of a group, the output layout, and input constraints."""
     if not torch.cuda.is_available():
         print("SKIPPED: GEMM 数值测试需要 NVIDIA GPU。")
         return {"status": "skipped", "reason": "cuda_unavailable"}
@@ -233,9 +233,9 @@ test_fused_gemm()
 
 ```
 
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 
 ```python
@@ -262,8 +262,8 @@ def matmul_kernel(
     BLOCK_SIZE_M: tl.constexpr, BLOCK_SIZE_N: tl.constexpr, BLOCK_SIZE_K: tl.constexpr,
     GROUP_SIZE_M: tl.constexpr,
 ):
-    """计算矩阵乘法 C = A @ B."""
-    # 按组映射 Program ID；实际缓存收益需另测
+    """Compute the matrix multiplication C = A @ B."""
+    # Map Program IDs by group; the actual cache gain must be measured separately
     pid = tl.program_id(axis=0)
     num_pid_m = tl.cdiv(M, BLOCK_SIZE_M)
     num_pid_n = tl.cdiv(N, BLOCK_SIZE_N)
@@ -274,46 +274,46 @@ def matmul_kernel(
     pid_m = first_pid_m + ((pid % num_pid_in_group) % group_size_m)
     pid_n = (pid % num_pid_in_group) // group_size_m
 
-    # 2. 定位当前 Program 处理的 A, B, C 块的数据指针
-    # 注意：这里不使用取模回绕，边界通过 mask 显式处理。
+    # 2. Locate the data pointers of the A, B, C blocks handled by the current Program
+    # Note: no modulo wraparound is used here; boundaries are handled explicitly through masks.
     offs_am = pid_m * BLOCK_SIZE_M + tl.arange(0, BLOCK_SIZE_M)
     offs_bn = pid_n * BLOCK_SIZE_N + tl.arange(0, BLOCK_SIZE_N)
     offs_k = tl.arange(0, BLOCK_SIZE_K)
-
+    
     a_ptrs = a_ptr + (offs_am[:, None] * stride_am + offs_k[None, :] * stride_ak)
     b_ptrs = b_ptr + (offs_k[:, None] * stride_bk + offs_bn[None, :] * stride_bn)
 
-    # 保留逻辑输出块的 FP32 部分和，物理资源由编译结果决定
+    # Retain the FP32 partial sum of the logical output block; the physical resources are decided by the compiled result
     accumulator = tl.zeros((BLOCK_SIZE_M, BLOCK_SIZE_N), dtype=tl.float32)
 
-    # 4. 沿 K 维分块加载数据并累加
+    # 4. Load data in tiles along the K dimension and accumulate
     for k in range(0, tl.cdiv(K, BLOCK_SIZE_K)):
         k_offset = k * BLOCK_SIZE_K
         k_remaining = K - k_offset
         k_mask = offs_k < k_remaining
 
-        # TODO 1：加载两个输入子块
-        # M/K 与 K/N 掩码共同保护边界，无效项补零。
+        # TODO 1: Load the two input sub-blocks
+        # The M/K and K/N masks together protect the boundaries, padding invalid terms with zero.
         a = tl.load(a_ptrs, mask=(offs_am[:, None] < M) & k_mask[None, :], other=0.0)
         b = tl.load(b_ptrs, mask=k_mask[:, None] & (offs_bn[None, :] < N), other=0.0)
-
-        # TODO 2：累加当前子块乘积
-        # 更新跨 K 轮次保留的部分和。
+        
+        # TODO 2: Accumulate the product of the current sub-block
+        # Update the partial sum retained across K rounds.
         accumulator += tl.dot(a, b)
-
-        # TODO 3：沿 K 维推进两路指针
-        # 分别使用 A、B 的归约维 stride，避免重读首块。
+        
+        # TODO 3: Advance both pointers along the K dimension
+        # Use the reduction-dimension stride of A and B respectively to avoid rereading the first block.
         a_ptrs += BLOCK_SIZE_K * stride_ak
         b_ptrs += BLOCK_SIZE_K * stride_bk
 
-    # 5. 将有效输出写入 C
+    # 5. Write the valid outputs into C
     c_ptrs = c_ptr + stride_cm * offs_am[:, None] + stride_cn * offs_bn[None, :]
     c_mask = (offs_am[:, None] < M) & (offs_bn[None, :] < N)
     tl.store(c_ptrs, accumulator.to(tl.float16), mask=c_mask)
 
 def triton_gemm(a: torch.Tensor, b: torch.Tensor):
-    """运行自动调优 GEMM；输入为 CUDA FP16 矩阵。"""
-    # 检查维度和类型
+    """Run the autotuned GEMM; the inputs are CUDA FP16 matrices."""
+    # Check dimensions and types
     if not (a.is_cuda and b.is_cuda):
         raise ValueError("a 和 b 必须是 CUDA 张量")
     if a.ndim != 2 or b.ndim != 2 or a.shape[1] != b.shape[0]:
@@ -326,13 +326,13 @@ def triton_gemm(a: torch.Tensor, b: torch.Tensor):
         raise ValueError("本节要求非空矩阵")
     M, K = a.shape
     K, N = b.shape
-
-    # 预分配连续的输出张量
+    
+    # Preallocate a contiguous output tensor
     c = torch.empty((M, N), device=a.device, dtype=torch.float16)
-
-    # 启动 1D Grid (包含所有计算块的扁平化数组)
+    
+    # Launch a 1D Grid (a flattened array containing all computation blocks)
     grid = lambda META: (triton.cdiv(M, META['BLOCK_SIZE_M']) * triton.cdiv(N, META['BLOCK_SIZE_N']), )
-
+    
     with torch.cuda.device(a.device):
         matmul_kernel[grid](
             a, b, c,
@@ -345,29 +345,31 @@ def triton_gemm(a: torch.Tensor, b: torch.Tensor):
 
 ```
 
-### 解析
+### Analysis
 
-#### TODO 1：按两个矩阵各自的维度加载
+#### TODO 1: Load according to the dimensions of each matrix
 
-- A 子块要同时满足 M、K 边界，B 子块要同时满足 K、N 边界；尾部无效项补零才不改变乘积。
-- 两路 `tl.load` 使用各自掩码，K 条件随轮次更新；非方阵与 M/N/K 非整除输入核对尾块结果。
+- The A sub-block must satisfy the M and K boundaries at once, and the B sub-block must satisfy the K and N boundaries at once; only zero-padded tail terms leave the product unchanged.
+- The two `tl.load` calls use their respective masks, and the K condition is updated with each round; non-square inputs and M/N/K non-divisible inputs check the tail-block results.
 
-#### TODO 2：保留并更新输出块的部分和
+#### TODO 2: Retain and update the partial sum of the output block
 
-- 同一个输出块的全部 K 段应相加，不能用本轮乘积覆盖此前结果。
-- `accumulator += tl.dot(a, b)` 保留 FP32 部分和；K 超过一个子块的用例能捕获循环内重置或只保留最后一段的错误。
+- All K segments of the same output block should be summed; the product of the current round must not overwrite earlier results.
+- `accumulator += tl.dot(a, b)` retains the FP32 partial sum; a case with K larger than one sub-block can catch errors that reset inside the loop or keep only the last segment.
 
-#### TODO 3：沿归约方向推进指针
+#### TODO 3: Advance the pointers along the reduction direction
 
-- A 与 B 必须进入同一段新的 K 坐标，但两者归约维步长不同，输出块坐标不变。
-- 分别增加 `BLOCK_SIZE_K * stride_ak` 与 `BLOCK_SIZE_K * stride_bk`；多轮 K 及尾块输入能暴露重复读取首块的错误。
+- A and B must enter the same new K coordinates, but their reduction-dimension strides differ, and the output-block coordinates stay unchanged.
+- Add `BLOCK_SIZE_K * stride_ak` and `BLOCK_SIZE_K * stride_bk` respectively; multi-round K and tail-block inputs can expose errors that reread the first block.
 
-## 性能测量（可选）
+<a id="performance-measurement"></a>
+
+## Performance Measurement (optional)
 
 
 ```python
 def benchmark_gemm(m=1024, n=1024, k=1024, warmup_ms=25, repeat_ms=100):
-    """检查固定 FP16 GEMM 形状后，测量 PyTorch 与 Triton 路径耗时。"""
+    """After checking the fixed FP16 GEMM shape, measure the elapsed time of the PyTorch and Triton paths."""
     if not torch.cuda.is_available():
         print("SKIPPED: GEMM benchmark 需要 NVIDIA GPU。")
         return {"status": "skipped", "reason": "cuda_unavailable"}
@@ -408,9 +410,9 @@ benchmark_gemm()
 
 ```
 
-## 相关阅读
+## Related Reading
 
-继续核对矩阵乘的硬件路径，或查看分组映射的完整推导。
+Continue with the hardware path of matrix multiplication, or look at the complete derivation of grouped mapping.
 
-- [Part01·23：Tensor Core](../01_Hardware_Math_and_Systems/23_TensorCore_Deep_Dive.md)：矩阵指令、输入类型和累加路径。
-- [Triton：Matrix Multiplication](https://triton-lang.org/main/getting-started/tutorials/03-matrix-multiplication.html)：Program 分组与缓存局部性。
+- [Part 01 · 23 Tensor Core](../01_Hardware_Math_and_Systems/23_TensorCore_Deep_Dive.md): matrix instructions, input types, and the accumulation path.
+- [Triton: Matrix Multiplication](https://triton-lang.org/main/getting-started/tutorials/03-matrix-multiplication.html): Program grouping and cache locality.

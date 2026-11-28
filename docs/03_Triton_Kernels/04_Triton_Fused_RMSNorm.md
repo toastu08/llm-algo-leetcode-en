@@ -1,6 +1,6 @@
 # 04. Triton Fused RMSNorm | Triton 融合均方根归一化
 
-**难度：** Hard | **环境：** [NVIDIA GPU 必需](#runtime-environment) | **标签：** `Triton`、`RMSNorm`、`归约` | **目标人群：** 理解张量归约
+**Difficulty:** Hard | **Environment:** [NVIDIA GPU required](#runtime-environment) | **Tags:** `Triton`, `RMSNorm`, `reduction` | **Audience:** learners who understand tensor reductions
 
 > 🚀 **云端运行环境**
 >
@@ -10,63 +10,63 @@
 > [![Open In Studio](https://img.shields.io/badge/Open%20In-ModelScope-blueviolet?logo=alibabacloud)](https://modelscope.cn/my/mynotebook) *(国内推荐：魔搭社区免费实例)*
 
 
-## 本节导读
+## Section Guide
 
-一行特征共用一个归一化尺度，每个位置又有自己的缩放权重。多维张量的下一行从哪里开始，补齐列是否改变分母，权重又怎样与相应列对应？
+A row of features shares one normalization scale, and each position also has its own scaling weight. Where does the next row of a multidimensional tensor start, does padding a column change the denominator, and how does the weight correspond to the respective column?
 
-RMSNorm把整行归约得到的尺度广播回各列，再乘逐列权重。行地址、真实行宽和权重索引共同决定输出；本节通过多维输入和非整除行宽展开它们的关系。
+RMSNorm broadcasts the scale obtained by reducing the entire row back to each column, then multiplies by the per-column weight. Row addresses, the real row width, and weight indexing jointly determine the output; this section develops their relationships through multidimensional inputs and non-divisible row widths.
 
 <a id="runtime-environment"></a>
 
-## 运行环境
+## Runtime Environment
 
-- **GPU练习：** 使用[算子环境](../topic_discussion/operator_optimization/quickstart.md#triton-environment)，运行[题目与测试](#mechanism-practice)。需要NVIDIA GPU、CUDA版PyTorch与Triton。
-- **性能测量（可选）：** 沿用上述环境，运行[性能测量](#性能测量-可选)。
+- **GPU exercise:** Use the [operator environment](../topic_discussion/operator_optimization/quickstart.md#triton-environment) and run the [problems and tests](#mechanism-practice). Requires an NVIDIA GPU, CUDA-enabled PyTorch, and Triton.
+- **Performance measurement (optional):** reuse the above environment and run [performance measurement](#performance-measurement).
 
-## 前置阅读
+## Prerequisite Reading
 
-先理解二维逻辑行与内存步长，再回顾 RMSNorm 中的归约与权重。
+First understand two-dimensional logical rows and memory strides, then review the reduction and weights in RMSNorm.
 
-- [Part 03 · 02 二维布局](./02_Triton_Layouts_and_Memory_Access.md)：坐标、步长与连续存储。
-- [Part 02 · 01 RMSNorm](../02_PyTorch_Algorithms/01_RMSNorm_Tutorial.md)：均方归约、epsilon 与逐列缩放。
+- [Part 03 · 02 Two-dimensional layouts](./02_Triton_Layouts_and_Memory_Access.md): Coordinates, strides, and contiguous storage.
+- [Part 02 · 01 RMSNorm](../02_PyTorch_Algorithms/01_RMSNorm_Tutorial.md): Mean-square reduction, epsilon, and per-column scaling.
 
-## Step 1：整行尺度与逐列权重怎样共同决定输出
+## Step 1: How the full-row scale and per-column weights jointly determine the output
 
-输入最后一维有 $N$ 个特征，其余维度的每一种索引组合对应一行，称为逻辑行。将一行中的多个数汇总成一个结果称为归约，例如对各列的平方求和。对每一行，先计算共享尺度，再按列乘长度为 $N$ 的权重 $\gamma$：
+The last dimension of the input has $N$ features, and each index combination of the remaining dimensions corresponds to a row, called a logical row. Aggregating the multiple numbers in a row into a single result is called a reduction, for example summing the squares of each column. For each row, first compute the shared scale, then multiply column by column by the weight $\gamma$ of length $N$:
 
 $$
 s=\frac{1}{N}\sum_{j=0}^{N-1}x_j^2,\qquad r=(s+\epsilon)^{-1/2},\qquad y_i=x_i r\gamma_i.
 $$
 
-$s$ 是均方值，$r$ 是整行共享的均方根倒数，$\epsilon$（epsilon）是正的稳定项，避免零输入时分母为零。把同一行尺度用于该行每一列的运算称为广播。RMSNorm 不减均值。例如 $x=(1,2,3)$ 的平方和为 14，尺度使用 $14/3$；若 $\gamma=(1,0,-1)$，第二个输出为零，第三个输出改变符号。归约正确并不保证权重使用正确，两者需要分别检查。
+$s$ is the mean square, $r$ is the reciprocal square root shared by the entire row, and $\epsilon$ (epsilon) is a positive stabilizing term that prevents the denominator from being zero for zero input. Applying the same row scale to every column of that row is called broadcasting. RMSNorm does not subtract the mean. For example, the sum of squares of $x=(1,2,3)$ is 14, and the scale uses $14/3$; if $\gamma=(1,0,-1)$, the second output is zero and the third changes sign. A correct reduction does not guarantee correct weight usage; the two must be checked separately.
 
-![行内归约产生共享尺度，逐列权重参与输出](../public/03_Triton_Kernels/04_rmsnorm_row_scale.svg)
+![In-row reduction produces a shared scale, and per-column weights participate in the output](../public/03_Triton_Kernels/04_rmsnorm_row_scale.svg)
 
-## Step 2：多维张量怎样映射到逻辑行
+## Step 2: How a multidimensional tensor maps to logical rows
 
-一个 Program 处理一个逻辑行，先定位行起点，再读取该行的列位置。连续形状 $(2,3,4)$ 可以视为六行四列：行起点依次是 0、4、8、12、16、20。原始首维步长 12 跨过的是一组三行，不能用作这六行之间的间距；否则从第三个 Program 起就可能越过输入范围。
+A Program handles one logical row: it first locates the row start, then reads the column positions of that row. A contiguous shape $(2,3,4)$ can be viewed as six rows of four columns: the row starts are 0, 4, 8, 12, 16, and 20 in order. The original first-dimension stride of 12 crosses a group of three rows and cannot be used as the spacing between these six rows; otherwise, starting from the third Program, the input range may be exceeded.
 
-将非连续输入整理为连续存储后，行起点可按真实列数 $N$ 推进；若直接读取原视图，则需要其实际步长。连续化改变存储布局，不改变原始张量的形状含义。权重只随列编号变化，不跟随行起点偏移。同一份权重作用于每一行，行的平方和则由各行独立计算。
+After converting a non-contiguous input into contiguous storage, row starts can advance by the real column count $N$; if the original view is read directly, its actual strides are needed. Contiguization changes the storage layout but not the shape semantics of the original tensor. The weight varies only with the column number and does not follow the row start offset. The same weight applies to every row, while the sum of squares of a row is computed independently for each row.
 
-![把多维张量展开为逻辑行，不改变行内列数](../public/03_Triton_Kernels/04_rmsnorm_logical_rows.svg)
+![Flattening a multidimensional tensor into logical rows does not change the number of columns within a row](../public/03_Triton_Kernels/04_rmsnorm_logical_rows.svg)
 
-## Step 3：补齐列为什么不能改变归约分母
+## Step 3: Why padding columns must not change the reduction denominator
 
-行宽 $N=3$、计算块宽为 4 时，加载结果可以是 $(1,2,3,0)$。补零后的平方和仍为 14，但分母必须是 3；若除以块宽 4，整行都会被错误缩放。写回也仅覆盖三个有效列。补齐让程序使用规则块宽，不会增加真实特征数。
+When the row width is $N=3$ and the compute block width is 4, the loaded result can be $(1,2,3,0)$. The sum of squares after zero-padding is still 14, but the denominator must be 3; dividing by the block width of 4 would scale the entire row incorrectly. Write-back also covers only the three valid columns. Padding lets the program use a regular block width without increasing the real feature count.
 
-平方与累加使用32位浮点数（FP32），避免较大的16位浮点输入（FP16）在平方阶段溢出。例如输入为 1000 时，平方是 $10^6$，不能先在 FP16 中完成平方再转类型。先求均方值、再加 epsilon；零输入因此得到零输出，较小输入则对 epsilon 更敏感。行宽增大时，整行处理还会增加单个Program的资源需求，数值公式本身不规定固定的行宽上限。
+Squaring and accumulation use 32-bit floating point (FP32) to avoid overflow during the squaring stage for larger 16-bit floating-point inputs (FP16). For example, when the input is 1000, the square is $10^6$, which cannot be squared in FP16 first and then converted. Compute the mean square first, then add epsilon; zero input therefore yields zero output, while smaller inputs are more sensitive to epsilon. As the row width grows, handling the entire row also increases the resource requirements of a single Program, and the numerical formula itself does not prescribe a fixed upper bound on the row width.
 
 <a id="mechanism-practice"></a>
 
-## Step 4：实现行级 RMSNorm 并核对权重与边界
+## Step 4: Implement row-level RMSNorm and check weights and boundaries
 
-输入为至少一维的非空 CUDA FP16/FP32 张量，最后一维不超过 4096；权重为同设备、同类型的一维连续张量，长度等于行宽，epsilon 为有限正数。连续化与启动器已给出，补全读取、归约和缩放写回三个 TODO；填写变量后移除对应局部断言。
+The input is a non-empty CUDA FP16/FP32 tensor with at least one dimension, and the last dimension is no larger than 4096; the weight is a one-dimensional contiguous tensor on the same device and of the same type, with length equal to the row width, and epsilon is a finite positive number. Contiguization and the launcher are provided; fill in the three TODOs for reading, reduction, and scaled write-back; remove the corresponding local assertion after filling in the variables.
 
-| TODO / 函数 | 待实现的机制 | 必须满足的约束 | 测试证据 |
+| TODO / Function | Mechanism to implement | Constraint that must hold | Test evidence |
 | --- | --- | --- | --- |
-| TODO 1 / `_rmsnorm_fwd_fused` | 按行读输入、按列读权重 | 行间隔为 N，补齐列为零 | 一维／二维／三维、非连续输入及 127 列尾块 |
-| TODO 2 / `_rmsnorm_fwd_fused` | 归约得到共享尺度 | FP32 平方与累加，除以 N，再加 epsilon | 3 列反例、零输入、大幅值与两档 epsilon |
-| TODO 3 / `_rmsnorm_fwd_fused` | 广播尺度并乘权重写回 | 每列使用自身权重，只写有效列 | 非均匀／零／负权重、输出属性与输入不变 |
+| TODO 1 / `_rmsnorm_fwd_fused` | Read input by row and weight by column | The row spacing is N, and padded columns are zero | One-, two-, and three-dimensional inputs, non-contiguous input, and a 127-column tail block |
+| TODO 2 / `_rmsnorm_fwd_fused` | Reduce to obtain the shared scale | FP32 squaring and accumulation, divide by N, then add epsilon | 3-column counterexample, zero input, large values, and two epsilon settings |
+| TODO 3 / `_rmsnorm_fwd_fused` | Broadcast the scale, multiply by the weight, and write back | Each column uses its own weight, and only valid columns are written | Non-uniform/zero/negative weights, output attributes, and input unchanged |
 
 
 ```python
@@ -77,9 +77,8 @@ import torch
 import triton
 import triton.language as tl
 import triton.testing
-
 def reference_rmsnorm(x, weight, eps=1e-6):
-    """FP32 归约与缩放后，将最后一维 RMSNorm 结果转回输入类型。"""
+    """After FP32 reduction and scaling, convert the last-dimension RMSNorm result back to the input type."""
     xf = x.float()
     inverse_rms = torch.rsqrt(xf.square().mean(-1, keepdim=True) + eps)
     return (xf * inverse_rms * weight.float()).to(x.dtype)
@@ -95,26 +94,26 @@ def _rmsnorm_fwd_fused(X_ptr, Y_ptr, W_ptr, N, eps,
     columns = tl.arange(0, BLOCK_SIZE)
     mask = columns < N
 
-    # TODO 1：按行读取特征，按列读取权重；补齐列贡献为零。
-    # x = ???  # 当前行起点、列偏移与有效位置。
-    # w = ???  # 权重只随列编号变化，无效位置补零。
+    # TODO 1: Read features by row and weights by column; padded columns contribute zero.
+    # x = ???  # Current row start, column offsets, and valid positions.
+    # w = ???  # The weight varies only with the column index; invalid positions are filled with zero.
     tl.static_assert(False, "TODO 1：请填写 x、w，并移除此断言")
 
-    # TODO 2：以 FP32 计算平方和，除以真实列数，再加 epsilon。
+    # TODO 2: Compute the sum of squares in FP32, divide by the real column count, then add epsilon.
     # x_f32 = ???
-    # sum_sq = ???  # 在当前行上归约。
-    # inverse_rms = ???  # 使用真实 N 和 eps。
+    # sum_sq = ???  # Reduce over the current row.
+    # inverse_rms = ???  # Use the real N and eps.
     tl.static_assert(False, "TODO 2：请填写行尺度，并移除此断言")
 
-    # TODO 3：将行尺度广播到各列，乘权重并写回有效位置。
-    # normalized = ???  # 行尺度与各列权重一起参与计算。
-    # 将结果写到当前行，只写有效列。
+    # TODO 3: Broadcast the row scale to each column, multiply by the weight, and write back to valid positions.
+    # normalized = ???  # The row scale and per-column weights participate in the computation together.
+    # Write the result to the current row, writing only valid columns.
     tl.static_assert(False, "TODO 3：请填写缩放写回，并移除此断言")
 
 
 def triton_rmsnorm(x: torch.Tensor, weight: torch.Tensor,
                    eps: float = 1e-6) -> torch.Tensor:
-    """对 CUDA FP16/FP32 张量的最后一维归一化；本题行宽为 1–4096。"""
+    """Normalize the last dimension of a CUDA FP16/FP32 tensor; the row width in this problem is 1–4096."""
     if not (x.is_cuda and weight.is_cuda) or x.device != weight.device:
         raise ValueError("输入和权重必须位于同一 CUDA 设备")
     if x.ndim == 0 or x.numel() == 0:
@@ -130,7 +129,7 @@ def triton_rmsnorm(x: torch.Tensor, weight: torch.Tensor,
         raise ValueError("epsilon 须为有限正数")
     if not math.isfinite(eps) or eps <= 0:
         raise ValueError("epsilon 须为有限正数")
-    # 无论原始维数是多少，连续副本的每个逻辑行都恰有 columns 个元素。
+    # Regardless of the original number of dimensions, each logical row of the contiguous copy has exactly columns elements.
     contiguous_x = x.contiguous()
     out = torch.empty_like(contiguous_x)
     rows = x.numel() // columns
@@ -143,12 +142,12 @@ def triton_rmsnorm(x: torch.Tensor, weight: torch.Tensor,
 
 ```
 
-## 正确性测试
+## Correctness Tests
 
 
 ```python
 def test_triton_rmsnorm():
-    """核对多维行地址、非均匀权重、epsilon、补齐与输入保护。"""
+    """Check multidimensional row addresses, non-uniform weights, epsilon, padding, and input protection."""
     if not torch.cuda.is_available():
         print("SKIPPED: RMSNorm 正确性测试需要 NVIDIA GPU。")
         return {"status": "skipped", "reason": "cuda_unavailable"}
@@ -209,9 +208,9 @@ test_triton_rmsnorm()
 
 ```
 
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 
 ```python
@@ -222,23 +221,23 @@ def _rmsnorm_fwd_fused(X_ptr, Y_ptr, W_ptr, N, eps,
     columns = tl.arange(0, BLOCK_SIZE)
     mask = columns < N
 
-    # TODO 1：按行读取特征，按列读取权重；补齐列贡献为零。
+    # TODO 1: Read features by row and weights by column; padded columns contribute zero.
     x = tl.load(X_ptr + row * N + columns, mask=mask, other=0.0)
     w = tl.load(W_ptr + columns, mask=mask, other=0.0)
 
-    # TODO 2：以 FP32 计算平方和，除以真实列数，再加 epsilon。
+    # TODO 2: Compute the sum of squares in FP32, divide by the real column count, then add epsilon.
     x_f32 = x.to(tl.float32)
     sum_sq = tl.sum(x_f32 * x_f32, axis=0)
     inverse_rms = tl.rsqrt(sum_sq / N + eps)
 
-    # TODO 3：将行尺度广播到各列，乘权重并写回有效位置。
+    # TODO 3: Broadcast the row scale to each column, multiply by the weight, and write back to valid positions.
     normalized = x_f32 * inverse_rms * w.to(tl.float32)
     tl.store(Y_ptr + row * N + columns, normalized, mask=mask)
 
 
 def triton_rmsnorm(x: torch.Tensor, weight: torch.Tensor,
                    eps: float = 1e-6) -> torch.Tensor:
-    """对 CUDA FP16/FP32 张量的最后一维归一化；本题行宽为 1–4096。"""
+    """Normalize the last dimension of a CUDA FP16/FP32 tensor; the row width in this problem is 1–4096."""
     if not (x.is_cuda and weight.is_cuda) or x.device != weight.device:
         raise ValueError("输入和权重必须位于同一 CUDA 设备")
     if x.ndim == 0 or x.numel() == 0:
@@ -254,7 +253,7 @@ def triton_rmsnorm(x: torch.Tensor, weight: torch.Tensor,
         raise ValueError("epsilon 须为有限正数")
     if not math.isfinite(eps) or eps <= 0:
         raise ValueError("epsilon 须为有限正数")
-    # 无论原始维数是多少，连续副本的每个逻辑行都恰有 columns 个元素。
+    # Regardless of the original number of dimensions, each logical row of the contiguous copy has exactly columns elements.
     contiguous_x = x.contiguous()
     out = torch.empty_like(contiguous_x)
     rows = x.numel() // columns
@@ -267,31 +266,33 @@ def triton_rmsnorm(x: torch.Tensor, weight: torch.Tensor,
 
 ```
 
-### 解析
+### Analysis
 
-#### TODO 1：分别使用行地址和列权重
+#### TODO 1: Use row addresses and column weights separately
 
-- 连续化后每行有 N 个特征，行地址按 `row * N` 前进；同一份权重只随列变化。
-- 输入与权重分别按行列地址加载，补齐位置置零；多维及非连续输入检查行映射，非均匀权重检查列配对。
+- After contiguization, each row has N features, and the row address advances by `row * N`; the same weight varies only with the column.
+- The input and weight are loaded by row and column addresses respectively, and padded positions are set to zero; multidimensional and non-contiguous inputs check the row mapping, and non-uniform weights check the column pairing.
 
-#### TODO 2：由真实特征数计算均方根倒数
+#### TODO 2: Compute the reciprocal square root from the real feature count
 
-- 均方分母是有效列数 N，平方前须转 FP32，epsilon 加在均方值上而非平方和上。
-- 求平方和后计算 `rsqrt(sum_sq / N + eps)`；非整除行宽、大幅值、零输入和不同 epsilon 分别检验分母、精度与稳定项。
+- The mean-square denominator is the valid column count N; convert to FP32 before squaring, and add epsilon to the mean square rather than to the sum of squares.
+- After computing the sum of squares, compute `rsqrt(sum_sq / N + eps)`; a non-divisible row width, large values, zero input, and different epsilons check the denominator, precision, and the stabilizing term respectively.
 
-#### TODO 3：广播行尺度并按列缩放
+#### TODO 3: Broadcast the row scale and scale by column
 
-- 各列共享行尺度，但必须乘自己的权重，再仅向有效列写回。
-- `x_f32 * inverse_rms * w` 形成输出；零权重与负权重检验逐列缩放，输入不变及输出属性断言检查写回契约。
+- Every column shares the row scale but must be multiplied by its own weight, and then written back only to valid columns.
+- `x_f32 * inverse_rms * w` forms the output; zero and negative weights check per-column scaling, and the input-unchanged and output-attribute assertions check the write-back contract.
 
-## 性能测量（可选）
+<a id="performance-measurement"></a>
 
-基准使用连续 FP16 输入与非均匀权重，先核对输出，再交替进行五轮预热后计时。完整调用包含输出分配；若换成非连续输入，连续化复制也属于调用成本。首次编译与主机到 GPU 的输入搬运（H2D）不计入，PyTorch 参考是显式 FP32 归约表达式，不代表成熟 RMSNorm 内核的最优速度。
+## Performance Measurement (optional)
+
+The benchmark uses contiguous FP16 inputs and non-uniform weights, checks the output first, then alternates five rounds of warmup before timing. A full call includes output allocation; if non-contiguous input is used, the contiguous copy is also part of the call cost. First compilation and host-to-GPU input transfer (H2D) are not counted, and the PyTorch reference is an explicit FP32 reduction expression that does not represent the optimal speed of a mature RMSNorm kernel.
 
 
 ```python
 def benchmark_rmsnorm(rows=1024, columns=1024, warmup_ms=10, repeat_ms=50, repeats=5):
-    """独立核对当前输入后，交替测量完整 GPU 调用；不含 H2D 和首次编译。"""
+    """After independently checking the current inputs, alternately measure the full GPU call; excludes H2D and first compilation."""
     if not torch.cuda.is_available():
         print("SKIPPED: benchmark 需要 NVIDIA GPU。")
         return {"status": "skipped", "reason": "cuda_unavailable"}
@@ -327,9 +328,9 @@ benchmark_rmsnorm()
 
 ```
 
-## 相关阅读
+## Related Reading
 
-继续比较行归约的数值要求，或进入矩阵分块：
+Continue comparing the numerical requirements of row reductions, or move on to matrix tiling:
 
-- [07 融合 Softmax](./07_Triton_Fused_Softmax.md)：最大值与指数和的行归约。
-- [05 GEMM](./05_Triton_GEMM_Tutorial.md)：从行级计算扩展到二维输出块。
+- [07 Fused Softmax](./07_Triton_Fused_Softmax.md): Row reduction of the maximum and the sum of exponentials.
+- [05 GEMM](./05_Triton_GEMM_Tutorial.md): From row-level computation to two-dimensional output blocks.

@@ -1,6 +1,6 @@
 # 06. Triton Persistent GEMM and Tile Scheduling | Triton 持久化 GEMM 与任务分配
 
-**难度：** 进阶 | **环境：** [NVIDIA GPU 必需](#runtime-environment) | **标签：** `Triton`、`GEMM`、`任务分配` | **目标人群：** 能实现分块 GEMM
+**Difficulty:** Advanced | **Environment:** [NVIDIA GPU required](#runtime-environment) | **Tags:** `Triton`, `GEMM`, `task assignment` | **Audience:** learners who can implement a tiled GEMM
 
 > 🚀 **云端运行环境**
 >
@@ -10,64 +10,64 @@
 > [![Open In Studio](https://img.shields.io/badge/Open%20In-ModelScope-blueviolet?logo=alibabacloud)](https://modelscope.cn/my/mynotebook) *(国内推荐：魔搭社区免费实例)*
 
 
-## 本节导读
+## Section Guide
 
-矩阵乘法有几百个输出块，是否一定要分配同样多的 Program？若一个 Program 完成当前块后继续处理下一块，任务怎样分配才不会遗漏，上一块的部分和又该在什么时候清零？
+Matrix multiplication has hundreds of output tiles; must you necessarily assign just as many Programs? If a Program continues with the next tile after finishing the current one, how should the tasks be assigned so that nothing is missed, and when should the partial sum of the previous tile be cleared?
 
-本节对照“一 Program 一块”和“有限 Program 循环领块”两种分工，沿任务归属、块间状态与可并行任务数量解释它们的差别。矩阵乘法本身不变，改变的是输出块的执行次序；更少的 Program 并不必然带来更短的时间。
+This section compares two task splits, "one Program per tile" and "a finite number of Programs looping over tiles", and explains their differences along task ownership, inter-tile state, and the number of parallelizable tasks. The matrix multiplication itself does not change; what changes is the execution order of the output tiles. Fewer Programs do not necessarily mean a shorter time.
 
 <a id="runtime-environment"></a>
 
-## 运行环境
+## Runtime Environment
 
-- **GPU练习：** 使用[算子环境](../topic_discussion/operator_optimization/quickstart.md#triton-environment)，运行[题目与测试](#mechanism-practice)。需要NVIDIA GPU、CUDA版PyTorch与Triton。
-- **独立实验（可选）：** 运行[Step 5](#gpu-experiment)，环境与固定负载见[5.1](#gpu-experiment-setup)。
+- **GPU exercise:** use the [operator environment](../topic_discussion/operator_optimization/quickstart.md#triton-environment) and run the [problems and tests](#mechanism-practice). Requires an NVIDIA GPU, CUDA PyTorch, and Triton.
+- **Standalone experiment (optional):** run [Step 5](#gpu-experiment); the environment and fixed workload are described in [5.1](#gpu-experiment-setup).
 
-**执行条件：** 按Quickstart完成仓库运行时登记，使当前解释器可导入本页使用的tools模块。
+**Execution condition:** complete the repository runtime registration as described in the Quickstart so that the current interpreter can import the tools module used by this page.
 
-## 前置阅读
+## Prerequisite Reading
 
-先会沿 K 维累加一个输出块，再学习如何把多个输出块交给同一个 Program。
+You should first be able to accumulate one output tile along the K dimension, then learn how to hand multiple output tiles to the same Program.
 
-- [05. GEMM 分块与累加](./05_Triton_GEMM_Tutorial.md)：输出块、K 子块、部分和与掩码。
-- [09. 自动调优与基准测量](./09_Triton_Autotune_and_Profiling.md)：配置控制、准备成本与可比计时。
+- [05. GEMM Tiling and Accumulation](./05_Triton_GEMM_Tutorial.md): output tiles, K subtiles, partial sums, and masks.
+- [09. Autotuning and Benchmark Measurement](./09_Triton_Autotune_and_Profiling.md): configuration control, preparation cost, and comparable timing.
 
-## Step 1：同一个 GEMM 怎样采用两种任务分工
+## Step 1: How the same GEMM can adopt two task splits
 
-输入 $A$ 的形状为 $M\times K$，$B$ 为 $K\times N$，输出仍是 $C=AB$。将 C 按 32 行、64 列切成输出 tile 后，可以给每个 tile 一个 Program，也可以只启动较少的 Program，让它们完成当前块后再处理下一块。持久化改变的是这些工作由谁、按什么次序完成，不改变一个输出元素所需的 K 维点积。
+The input $A$ has shape $M\times K$, $B$ has shape $K\times N$, and the output is still $C=AB$. After slicing C into output tiles of 32 rows and 64 columns, you can give each tile one Program, or launch fewer Programs and let them process the next tile after finishing the current one. Persistence changes who completes this work and in what order; it does not change the K-dimension dot product required by one output element.
 
-图中有 7 个输出 tile。普通分工用 7 个 Program，各处理一项；有限分工只用 3 个，Program 0 依次处理 0、3、6，其余分别处理 1、4 和 2、5。流式多处理器（SM）是 GPU 中承载线程块执行的硬件单元。这里的 Program 编号不等于 SM 编号，启动数量接近 SM 数也不表示把它们逐个绑定到 SM。
+The figure has 7 output tiles. The ordinary split uses 7 Programs, each handling one item; the finite split uses only 3, with Program 0 processing 0, 3, and 6 in turn, and the others processing 1, 4 and 2, 5 respectively. A streaming multiprocessor (SM) is the hardware unit in the GPU that hosts thread-block execution. Here the Program ID is not the SM ID, and launching a number close to the SM count does not mean binding the Programs to SMs one by one.
 
-![普通单块分工与有限 Program 循环分工](../public/03_Triton_Kernels/persistent_gemm_tile_assignment.svg)
+![Ordinary one-tile split and finite-Program cyclic split](../public/03_Triton_Kernels/persistent_gemm_tile_assignment.svg)
 
-## Step 2：一个 Program 怎样领取后续输出块
+## Step 2: How a Program claims subsequent output tiles
 
-设共有 $T$ 个输出tile，启动 $P$ 个Program，编号p负责 $p,p+P,p+2P,\ldots$，直到编号达到T。合法tile编号除以P得到唯一余数，因而每项都有唯一归属；P超过T时，网格可裁剪到T。一个Program每领到新的输出tile，都先清零FP32累加器，再完整遍历该tile的K分段；只有同一tile的不同K段共享部分和。
+Suppose there are $T$ output tiles in total and $P$ Programs are launched; Program p is responsible for $p,p+P,p+2P,\ldots$ until the ID reaches T. A legal tile ID divided by P gives a unique remainder, so every item has a unique owner; when P exceeds T, the grid can be trimmed to T. Each time a Program receives a new output tile, it first clears the FP32 accumulator, then walks all K segments of that tile; only the different K segments of the same tile share a partial sum.
 
-例如 $M=65,N=193$，按32×64分块得到3行、4列共12个输出tile。启动5个Program时，Program 0依次处理编号0、5、10，按行优先映射为(0,0)、(1,1)、(2,2)；块行来自编号除以tile列数，块列来自余数。若K=61、K块宽32，每项输出都需完成两轮，第二轮29个位置有效、其余补零；M与N尾部也各自屏蔽。完成编号0后要重新开始编号5的累加，上一项结果不会成为下一项的初值。
+For example, with $M=65,N=193$, slicing by 32×64 gives 3 rows and 4 columns, 12 output tiles in total. When 5 Programs are launched, Program 0 processes IDs 0, 5, and 10 in turn, which map row-major to (0,0), (1,1), and (2,2); the tile row comes from the ID divided by the number of tile columns, and the tile column comes from the remainder. If K=61 and the K tile width is 32, each output requires two rounds, the second round has 29 valid positions and the rest are zero-padded; the M and N tails are also masked separately. After finishing ID 0, accumulation for ID 5 must start over; the previous result does not become the initial value of the next item.
 
-![同一 Program 换 tile 时清零，同一 tile 沿 K 累加](../public/03_Triton_Kernels/06_persistent_accumulator_reset.svg)
+![Clearing when a Program switches tiles, accumulation along K within the same tile](../public/03_Triton_Kernels/06_persistent_accumulator_reset.svg)
 
-## Step 3：减少 Program 数量，会获得和失去什么
+## Step 3: What is gained and lost by reducing the number of Programs
 
-普通网格与有限网格都由CPU发起一次kernel启动，变化发生在设备如何分配输出tile。减少Program可能减少设备侧块调度工作、改变访问次序，同时也减少可并行输出块，让每个Program运行更久。循环分配使各Program的任务数至多相差一项，尾块有效数据量还会影响完成时间；任务数小于两档Program预算时，两种方案会被裁剪成相同网格，工作分配也就相同。
+Both the ordinary grid and the finite grid issue one kernel launch from the CPU; the change happens in how the device assigns output tiles. Fewer Programs may reduce device-side block scheduling work and change the access order, while also reducing the parallelizable output tiles and making each Program run longer. Cyclic assignment makes the task counts of the Programs differ by at most one item, and the amount of valid data in tail blocks also affects completion time; when the number of tasks is smaller than both Program budgets, the two schemes are trimmed to the same grid and the work assignment is therefore the same.
 
-这些逻辑任务还要由生成代码映射到线程和线程块。warp是32线程执行组，流水级数表示循环中数据准备与计算的交错深度；tile大小、warp数与流水级数共同影响寄存器和共享内存需求。输入复用则受访问次序、缓存容量和其他并发工作影响。保持块内计算与编译配置相同，再改变任务规模和Program预算，才能观察循环长度、可并行块数与数据复用之间的取舍。
+These logical tasks also have to be mapped to threads and thread blocks by the generated code. A warp is a 32-thread execution group, and the number of pipeline stages indicates the depth of interleaving between data preparation and computation in the loop; tile size, warp count, and pipeline stages jointly affect register and shared-memory requirements. Input reuse is then affected by access order, cache capacity, and other concurrent work. Only by keeping the intra-tile computation and compilation configuration the same and then changing the task scale and Program budget can you observe the trade-off among loop length, parallelizable blocks, and data reuse.
 
 <a id="mechanism-practice"></a>
 
-## Step 4：实现循环任务分配并核对真实覆盖
+## Step 4: Implement cyclic task assignment and check the real coverage
 
-补全CPU计划与kernel中的四个机制点。计划在零任务时返回空列表、预算超过任务数时裁剪网格；kernel则要把计划落实到真实输出块。输入限定为同设备、连续、非空的二维FP16矩阵，累加使用FP32；输出tile为32×64、K块宽32，固定4个warp、2个流水级，不搜索候选。填写变量后移除对应局部TODO断言。
+Complete the four mechanism points in the CPU plan and the kernel. The plan returns an empty list for zero tasks and trims the grid when the budget exceeds the number of tasks; the kernel then has to apply the plan to real output tiles. Inputs are restricted to same-device, contiguous, non-empty 2D FP16 matrices, with FP32 accumulation; the output tile is 32×64, the K tile width is 32, with a fixed 4 warps and 2 pipeline stages and no candidate search. After filling in the variables, remove the corresponding local TODO assertions.
 
-正确性测试读取GPU写出的tile访问次数和Program归属，并对照普通／有限分工的数值；CPU计划通过不能代替实际覆盖核对。性能路径关闭额外记录，保持相同tile、warp、流水级和行优先映射，核对二进制与资源后再配对计时；PyTorch只作数值参考。
+The correctness test reads the tile visit counts and Program ownership written by the GPU and compares them against the ordinary/finite split values; passing the CPU plan cannot replace the actual coverage check. The performance path disables extra recording, keeps the same tile, warps, pipeline stages, and row-major mapping, and checks the binary and resources before pairing the timings; PyTorch serves only as a numerical reference.
 
-| TODO / 函数 | 待实现的机制 | 必须满足的约束 | 测试证据 |
+| TODO / function | Mechanism to implement | Constraint to satisfy | Test evidence |
 | --- | --- | --- | --- |
-| TODO 1 / `plan_tiles` | 为每个 Program 列出任务 | 不遗漏、不重复，处理零任务与预算超过任务数 | 7 项／3 Program、余数及空任务计划 |
-| TODO 2 / `scheduled_gemm_kernel` | 把 tile 编号映射到块行、块列 | 除数为输出 tile 列数，保持行优先 | 非方阵输出、M/N 尾块与数值参考 |
-| TODO 3 / `scheduled_gemm_kernel` | 为当前 tile 重置部分和 | 每个新 tile 重新开始，同一 K 循环内累加 | 一个 Program 多轮计算、K 尾块及普通路径逐元素一致 |
-| TODO 4 / `scheduled_gemm_kernel` | 领取下一个归属任务 | 按实际 Program 数步进，不能加一 | GPU 实际访问次数均为 1，归属与循环计划一致 |
+| TODO 1 / `plan_tiles` | List the tasks for each Program | No omissions, no duplicates; handle zero tasks and a budget exceeding the task count | 7 items / 3 Programs, remainder and empty-task plans |
+| TODO 2 / `scheduled_gemm_kernel` | Map the tile ID to the tile row and column | Divisor is the number of output tile columns; keep row-major | Non-square output, M/N tail blocks and numerical reference |
+| TODO 3 / `scheduled_gemm_kernel` | Reset the partial sum for the current tile | Start over for every new tile; accumulate within the same K loop | Multiple rounds per Program, K tail block, and element-wise match with the ordinary path |
+| TODO 4 / `scheduled_gemm_kernel` | Claim the next owned task | Step by the actual number of Programs, not by one | Actual GPU visit counts are all 1; ownership matches the cyclic plan |
 
 
 ```python
@@ -90,7 +90,7 @@ from tools.project_runtime import resolve_project_root, save_json_record_once
 
 ```python
 def plan_tiles(total_tiles, requested_workers):
-    """按循环步进分配 tile；任务数为零时不启动 Program。"""
+    """Assign tiles by cyclic stepping; launch no Program when the task count is zero."""
     if type(total_tiles) is not int or total_tiles < 0:
         raise ValueError("total_tiles 必须是非负整数")
     if type(requested_workers) is not int or requested_workers <= 0:
@@ -99,9 +99,9 @@ def plan_tiles(total_tiles, requested_workers):
         return []
     workers = min(total_tiles, requested_workers)
     # ==========================================
-    # TODO 1：列出每个 Program 处理的 tile 编号
-    # 作用：从自身编号出发，按实际 Program 数步进，覆盖且不重复。
-    # assignments = ???  # 返回 workers 个列表。
+    # TODO 1: List the tile IDs handled by each Program
+    # Purpose: start from your own ID, step by the actual number of Programs, cover without duplicates.
+    # assignments = ???  # Return a list of workers lists.
     # ==========================================
     assignments = None
     if assignments is None:
@@ -113,7 +113,7 @@ def plan_tiles(total_tiles, requested_workers):
 def scheduled_gemm_kernel(A, B, C, VISITS, OWNERS, M, N, K,
                           BM: tl.constexpr, BN: tl.constexpr, BK: tl.constexpr,
                           RECORD_ASSIGNMENT: tl.constexpr):
-    """同一二进制根据网格大小采用单 tile 或多 tile 的循环分工。"""
+    """The same binary uses a single-tile or multi-tile cyclic split depending on the grid size."""
     num_m = tl.cdiv(M, BM)
     num_n = tl.cdiv(N, BN)
     total_tiles = num_m * num_n
@@ -121,8 +121,8 @@ def scheduled_gemm_kernel(A, B, C, VISITS, OWNERS, M, N, K,
     workers = tl.num_programs(0)
     while tile_id < total_tiles:
         # ==========================================
-        # TODO 2：将扁平 tile 编号映射到输出块的行、列
-        # 作用：按行优先遍历 num_m × num_n 个输出块。
+        # TODO 2: Map the flat tile ID to the output-block row and column
+        # Purpose: traverse the num_m × num_n output blocks in row-major order.
         # tile_m = ???
         # tile_n = ???
         # ==========================================
@@ -131,8 +131,8 @@ def scheduled_gemm_kernel(A, B, C, VISITS, OWNERS, M, N, K,
         cols = tile_n * BN + tl.arange(0, BN)
         k_offsets = tl.arange(0, BK)
         # ==========================================
-        # TODO 3：为当前输出块初始化 FP32 部分和
-        # 作用：K 循环内累加，同一 Program 的下一 tile 必须重新开始。
+        # TODO 3: Initialize the FP32 partial sum for the current output block
+        # Purpose: accumulate within the K loop; the next tile of the same Program must start over.
         # accumulator = ???
         # ==========================================
         tl.static_assert(False, "TODO 3：初始化 accumulator 并移除此断言")
@@ -149,15 +149,15 @@ def scheduled_gemm_kernel(A, B, C, VISITS, OWNERS, M, N, K,
             tl.atomic_add(VISITS + tile_id, 1, sem="relaxed")
             tl.store(OWNERS + tile_id, tl.program_id(0))
         # ==========================================
-        # TODO 4：领取本 Program 的下一项任务
-        # 作用：按实际网格步进，而不是加一或按 tile 列数步进。
+        # TODO 4: Claim the next task of this Program
+        # Purpose: step by the actual grid, not by one or by the number of tile columns.
         # tile_id += ???
         # ==========================================
         tl.static_assert(False, "TODO 4：补全 tile_id 步进并移除此断言")
 
 
 def prepare_gemm(a, b, requested_workers, *, record_assignment=False):
-    """固定 tile 和编译选项，只改变网格 Program 数量。"""
+    """Fix the tile and compilation options; only change the number of grid Programs."""
     if a.ndim != 2 or b.ndim != 2 or a.shape[1] != b.shape[0]:
         raise ValueError("a、b 必须是可相乘的二维矩阵")
     if not (a.is_cuda and b.is_cuda) or a.device != b.device:
@@ -190,7 +190,7 @@ def prepare_gemm(a, b, requested_workers, *, record_assignment=False):
         runner = compiled[(workers, 1, 1)]
 
     def run():
-        """启动已准备的同一产物；输出与记录缓冲区由调用者持有。"""
+        """Launch the same prepared artifact; the output and record buffers are held by the caller."""
         with torch.cuda.device(a.device):
             runner(a, b, output, visits, owners, m, n, k, bm, bn, bk, record_assignment)
 
@@ -203,7 +203,7 @@ def prepare_gemm(a, b, requested_workers, *, record_assignment=False):
 
 
 def verify_assignment(prepared):
-    """读取实际 kernel 写入的访问次数和归属，不只检查 CPU 计划。"""
+    """Read the visit counts and ownership written by the actual kernel, not just the CPU plan."""
     if not prepared["record_assignment"]:
         raise ValueError("本次运行未启用任务记录")
     total = prepared["total_tiles"]
@@ -215,7 +215,7 @@ def verify_assignment(prepared):
 
 
 def compiled_identity(prepared):
-    """记录当前二进制与编译资源，不把 Program 数直接当成占用率。"""
+    """Record the current binary and compiled resources; do not treat the Program count as occupancy."""
     compiled = prepared["compiled"]
     return {
         "compile_hash": compiled.hash,
@@ -229,7 +229,7 @@ def compiled_identity(prepared):
 
 
 def capture_repeated_launches(prepared, launches=50, warmup=5):
-    """准备统一计时载体，避免小 kernel 的 Python 循环空隙主导比较。"""
+    """Prepare a unified timing carrier so that Python loop gaps around a small kernel do not dominate the comparison."""
     if prepared["record_assignment"]:
         raise ValueError("计时不得包含访问计数或归属记录")
     with torch.cuda.device(prepared["output"].device):
@@ -244,7 +244,7 @@ def capture_repeated_launches(prepared, launches=50, warmup=5):
 
 
 def time_graph_window(graph, launches):
-    """记录同一批固定地址 kernel 的 GPU 完成窗口，不计捕获和输入更新。"""
+    """Record the GPU completion window of the same batch of fixed-address kernels; capture and input updates are excluded."""
     start = torch.cuda.Event(enable_timing=True)
     end = torch.cuda.Event(enable_timing=True)
     start.record()
@@ -255,12 +255,12 @@ def time_graph_window(graph, launches):
 
 ```
 
-## 正确性与任务覆盖核对
+## Correctness and Task Coverage Check
 
 
 ```python
 def test_persistent_gemm():
-    """先核对 CPU 覆盖，再检查真实 kernel 的任务记录及多 tile 数值。"""
+    """Check CPU coverage first, then the actual kernel task records and multi-tile values."""
     assert plan_tiles(0, 3) == []
     assert plan_tiles(1, 8) == [[0]]
     assert plan_tiles(7, 3) == [[0, 3, 6], [1, 4], [2, 5]]
@@ -331,16 +331,16 @@ test_persistent_gemm()
 ```
 
 ---
-> 先完成题目区并运行测试，再查看参考实现。
+> Complete the problem area and run the tests first, then view the reference implementation.
 
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 
 ```python
 def plan_tiles(total_tiles, requested_workers):
-    """按循环步进分配 tile；任务数为零时不启动 Program。"""
+    """Assign tiles by cyclic stepping; launch no Program when the task count is zero."""
     if type(total_tiles) is not int or total_tiles < 0:
         raise ValueError("total_tiles 必须是非负整数")
     if type(requested_workers) is not int or requested_workers <= 0:
@@ -349,9 +349,9 @@ def plan_tiles(total_tiles, requested_workers):
         return []
     workers = min(total_tiles, requested_workers)
     # ==========================================
-    # TODO 1：列出每个 Program 处理的 tile 编号
-    # 作用：从自身编号出发，按实际 Program 数步进，覆盖且不重复。
-    # assignments = ???  # 返回 workers 个列表。
+    # TODO 1: List the tile IDs handled by each Program
+    # Purpose: start from your own ID, step by the actual number of Programs, cover without duplicates.
+    # assignments = ???  # Return a list of workers lists.
     # ==========================================
     assignments = [list(range(worker, total_tiles, workers)) for worker in range(workers)]
     if assignments is None:
@@ -363,7 +363,7 @@ def plan_tiles(total_tiles, requested_workers):
 def scheduled_gemm_kernel(A, B, C, VISITS, OWNERS, M, N, K,
                           BM: tl.constexpr, BN: tl.constexpr, BK: tl.constexpr,
                           RECORD_ASSIGNMENT: tl.constexpr):
-    """同一二进制根据网格大小采用单 tile 或多 tile 的循环分工。"""
+    """The same binary uses a single-tile or multi-tile cyclic split depending on the grid size."""
     num_m = tl.cdiv(M, BM)
     num_n = tl.cdiv(N, BN)
     total_tiles = num_m * num_n
@@ -371,8 +371,8 @@ def scheduled_gemm_kernel(A, B, C, VISITS, OWNERS, M, N, K,
     workers = tl.num_programs(0)
     while tile_id < total_tiles:
         # ==========================================
-        # TODO 2：将扁平 tile 编号映射到输出块的行、列
-        # 作用：按行优先遍历 num_m × num_n 个输出块。
+        # TODO 2: Map the flat tile ID to the output-block row and column
+        # Purpose: traverse the num_m × num_n output blocks in row-major order.
         # tile_m = ???
         # tile_n = ???
         # ==========================================
@@ -382,8 +382,8 @@ def scheduled_gemm_kernel(A, B, C, VISITS, OWNERS, M, N, K,
         cols = tile_n * BN + tl.arange(0, BN)
         k_offsets = tl.arange(0, BK)
         # ==========================================
-        # TODO 3：为当前输出块初始化 FP32 部分和
-        # 作用：K 循环内累加，同一 Program 的下一 tile 必须重新开始。
+        # TODO 3: Initialize the FP32 partial sum for the current output block
+        # Purpose: accumulate within the K loop; the next tile of the same Program must start over.
         # accumulator = ???
         # ==========================================
         accumulator = tl.zeros((BM, BN), dtype=tl.float32)
@@ -400,15 +400,15 @@ def scheduled_gemm_kernel(A, B, C, VISITS, OWNERS, M, N, K,
             tl.atomic_add(VISITS + tile_id, 1, sem="relaxed")
             tl.store(OWNERS + tile_id, tl.program_id(0))
         # ==========================================
-        # TODO 4：领取本 Program 的下一项任务
-        # 作用：按实际网格步进，而不是加一或按 tile 列数步进。
+        # TODO 4: Claim the next task of this Program
+        # Purpose: step by the actual grid, not by one or by the number of tile columns.
         # tile_id += ???
         # ==========================================
         tile_id += workers
 
 
 def prepare_gemm(a, b, requested_workers, *, record_assignment=False):
-    """固定 tile 和编译选项，只改变网格 Program 数量。"""
+    """Fix the tile and compilation options; only change the number of grid Programs."""
     if a.ndim != 2 or b.ndim != 2 or a.shape[1] != b.shape[0]:
         raise ValueError("a、b 必须是可相乘的二维矩阵")
     if not (a.is_cuda and b.is_cuda) or a.device != b.device:
@@ -441,7 +441,7 @@ def prepare_gemm(a, b, requested_workers, *, record_assignment=False):
         runner = compiled[(workers, 1, 1)]
 
     def run():
-        """启动已准备的同一产物；输出与记录缓冲区由调用者持有。"""
+        """Launch the same prepared artifact; the output and record buffers are held by the caller."""
         with torch.cuda.device(a.device):
             runner(a, b, output, visits, owners, m, n, k, bm, bn, bk, record_assignment)
 
@@ -454,7 +454,7 @@ def prepare_gemm(a, b, requested_workers, *, record_assignment=False):
 
 
 def verify_assignment(prepared):
-    """读取实际 kernel 写入的访问次数和归属，不只检查 CPU 计划。"""
+    """Read the visit counts and ownership written by the actual kernel, not just the CPU plan."""
     if not prepared["record_assignment"]:
         raise ValueError("本次运行未启用任务记录")
     total = prepared["total_tiles"]
@@ -466,7 +466,7 @@ def verify_assignment(prepared):
 
 
 def compiled_identity(prepared):
-    """记录当前二进制与编译资源，不把 Program 数直接当成占用率。"""
+    """Record the current binary and compiled resources; do not treat the Program count as occupancy."""
     compiled = prepared["compiled"]
     return {
         "compile_hash": compiled.hash,
@@ -480,7 +480,7 @@ def compiled_identity(prepared):
 
 
 def capture_repeated_launches(prepared, launches=50, warmup=5):
-    """准备统一计时载体，避免小 kernel 的 Python 循环空隙主导比较。"""
+    """Prepare a unified timing carrier so that Python loop gaps around a small kernel do not dominate the comparison."""
     if prepared["record_assignment"]:
         raise ValueError("计时不得包含访问计数或归属记录")
     with torch.cuda.device(prepared["output"].device):
@@ -495,7 +495,7 @@ def capture_repeated_launches(prepared, launches=50, warmup=5):
 
 
 def time_graph_window(graph, launches):
-    """记录同一批固定地址 kernel 的 GPU 完成窗口，不计捕获和输入更新。"""
+    """Record the GPU completion window of the same batch of fixed-address kernels; capture and input updates are excluded."""
     start = torch.cuda.Event(enable_timing=True)
     end = torch.cuda.Event(enable_timing=True)
     start.record()
@@ -506,74 +506,74 @@ def time_graph_window(graph, launches):
 
 ```
 
-### 解析
+### Analysis
 
-#### TODO 1：形成不相交的任务序列
+#### TODO 1: Form disjoint task sequences
 
-- 每个 Program 从自身编号开始，按实际 Program 数步进；不同余数的任务序列不相交。
-- `range(worker, total_tiles, workers)` 形成归属计划；CPU 用例检查余数、预算超过任务数及零任务，但不替代 GPU 执行记录。
+- Each Program starts from its own ID and steps by the actual number of Programs; task sequences with different remainders are disjoint.
+- `range(worker, total_tiles, workers)` forms the ownership plan; the CPU cases check the remainder, a budget exceeding the task count, and zero tasks, but they do not replace the GPU execution record.
 
-#### TODO 2：将扁平编号映射到输出块坐标
+#### TODO 2: Map the flat ID to output-block coordinates
 
-- 行优先网格的除数是输出 tile 列数，不是矩阵元素列数或 tile 行数。
-- 以 `tile_id // num_n`、`tile_id % num_n` 定位块行列；非方阵与尾块数值核对能暴露除错维度的错误。
+- The divisor of a row-major grid is the number of output tile columns, not the number of matrix element columns or tile rows.
+- Locate the block row and column with `tile_id // num_n`, `tile_id % num_n`; non-square and tail-block numerical checks expose an error in the divided dimension.
 
-#### TODO 3：为每个新 tile 重置部分和
+#### TODO 3: Reset the partial sum for every new tile
 
-- 清零应位于 tile 循环内、K 循环外：同一 tile 累加，不同 tile 重新开始。
-- 为当前 tile 创建 FP32 累加器；一个 Program 领取多项任务的输入检查串块污染，并要求两种分工的输出逐元素一致。
+- The clear should sit inside the tile loop and outside the K loop: accumulate within the same tile, start over for a different tile.
+- Create an FP32 accumulator for the current tile; an input check where one Program receives multiple tasks catches cross-block contamination and requires the outputs of the two splits to match element by element.
 
-#### TODO 4：按网格数量领取下一项任务
+#### TODO 4: Claim the next task by the grid size
 
-- 实际网格宽决定下一项归属，步长写成 1 会让多个 Program 重复处理任务。
-- 按 `workers` 推进 tile 编号；GPU 访问次数与归属记录检验恰好处理一次，避免重复写出相同数值仍通过参考对照。
+- The actual grid width determines the next ownership; writing the step as 1 makes multiple Programs process the same task repeatedly.
+- Advance the tile ID by `workers`; the GPU visit count and ownership record verify that it is processed exactly once, avoiding a duplicate write of the same value that would still pass the reference comparison.
 
 <a id="gpu-experiment"></a>
 
-## Step 5：比较普通网格与有限 Program 的执行成本（可选）
+## Step 5: Compare the execution cost of an ordinary grid and a finite number of Programs (optional)
 
-任务记录已经检查每个输出块的访问次数与归属。接下来保持计算和二进制相同，比较一Program一块与有限Program循环处理的设备时间：任务越多时，减少并行Program带来的调度变化能否抵消更长的块内循环？
+The task record has already checked the visit count and ownership of every output block. Next, keeping the computation and binary the same, compare the device time of one Program per tile versus cyclic processing by a finite number of Programs: as the number of tasks grows, can the scheduling change from fewer parallel Programs offset the longer intra-block loop?
 
 <a id="gpu-experiment-setup"></a>
 
-### 5.1 环境与固定工作负载
+### 5.1 Environment and fixed workload
 
-使用[算子优化Quickstart](../topic_discussion/operator_optimization/quickstart.md#triton-environment)准备环境与仓库运行时，设备与工具链要求沿用本页运行环境；已有记录见[实验资产表](../topic_discussion/operator_optimization/experiment_assets.md)。读取只核对JSON，整页仍需要导入本节所用框架。
+Use the [operator optimization Quickstart](../topic_discussion/operator_optimization/quickstart.md#triton-environment) to prepare the environment and repository runtime; the device and toolchain requirements follow this page's runtime environment; existing records are listed in the [experiment asset table](../topic_discussion/operator_optimization/experiment_assets.md). Reading only checks JSON, and the whole page still requires importing the frameworks used in this section.
 
-固定32×64×32 tile、4个warp和2个流水级，只改变网格Program数量。普通网格与1×／2×SM预算使用同一二进制；小任务会把预算裁剪到实际tile数量。
+Fix the 32×64×32 tile, 4 warps, and 2 pipeline stages, and change only the number of grid Programs. The ordinary grid and the 1×/2×SM budgets use the same binary; small tasks trim the budget to the actual number of tiles.
 
-| 配置或协议 | 默认值与含义 | 修改规则 |
+| Configuration or protocol | Default value and meaning | Modification rule |
 | --- | --- | --- |
-| 模式、标签与结果 | read；default；根目录已有记录 | 测量时改为measure，使用唯一标签和新文件名 |
-| 工作负载 | 四组M/N/K；FP16输入、FP32累加，种子37 | 改形状另存记录；tile、类型与预算倍数保持原协议 |
-| 重复策略 | 预热、窗口次数与六轮正逆序或AB/BA配对 | 次数在下方集中配置；轮数取正的偶数 |
-| 比较要求 | 数值检查先通过，再解释执行、资源与耗时 | 门槛沿用已给实现，变慢样本同样保留 |
+| Mode, label, and result | read; default; an existing record in the root directory | Change to measure when measuring, with a unique label and a new file name |
+| Workload | Four groups of M/N/K; FP16 input, FP32 accumulation, seed 37 | Change the shape and save a separate record; keep the tile, types, and budget multiple under the original protocol |
+| Repetition strategy | Warmup, window count, and six rounds of forward/reverse or AB/BA pairing | Counts are configured together below; rounds must be a positive even number |
+| Comparison requirement | Numerical checks pass first, then explain execution, resources, and duration | The thresholds follow the given implementation; slower samples are also kept |
 
 
 ```python
-RUN_MODE = "read"  # 默认read读取已有记录；改为measure才执行设备实验。
-RUN_LABEL = "default"  # 默认default；测量前换为唯一字母数字标签，可含下划线或连字符。
-RESULT_PATH = "benchmarks/results/persistent_gemm_rtx5070ti_20261110.json"  # 默认已有记录；测量时换新文件名，拒绝覆盖。
-SHAPES = ((128, 128, 128), (512, 512, 256), (1024, 1536, 512), (1536, 1024, 768))  # 默认四组M/N/K；均为正整数，更改后另存记录。
-LAUNCHES = 50  # 默认每张Graph包含50次相同启动，改变后计时范围随之变化。
-WARMUP = 5  # 默认5次预热，不进入稳态窗口。
-REPEATS = 6  # 默认6轮；使用正的偶数，平衡正序与逆序。
+RUN_MODE = "read"  # Default read loads an existing record; switch to measure to run the device experiment.
+RUN_LABEL = "default"  # Default is default; before measuring, change to a unique alphanumeric label that may contain underscores or hyphens.
+RESULT_PATH = "benchmarks/results/persistent_gemm_rtx5070ti_20261110.json"  # Default existing record; use a new file name when measuring; overwriting is refused.
+SHAPES = ((128, 128, 128), (512, 512, 256), (1024, 1536, 512), (1536, 1024, 768))  # Default four M/N/K groups; all positive integers; save a separate record after changing.
+LAUNCHES = 50  # Default 50 identical launches per Graph; changing it changes the timing window.
+WARMUP = 5  # Default 5 warmup runs, excluded from the steady-state window.
+REPEATS = 6  # Default 6 rounds; use a positive even number to balance forward and reverse order.
 
 ```
 
-### 5.2 执行并保存结果
+### 5.2 Execute and save the results
 
-按5.1的形状矩阵比较普通网格，以及请求1×、2×SM数量的有限Program网格；预算决定实例数量，实际驻留由设备调度。每组先核对数值、二进制与编译资源，再按配置轮数交换正逆顺序，保留全部配对样本。
+Using the shape matrix from 5.1, compare the ordinary grid and the finite-Program grids requesting 1× and 2× the SM count; the budget determines the number of instances, and actual residency is decided by device scheduling. For each group, check the values, binary, and compiled resources first, then swap the forward and reverse order for the configured number of rounds, keeping all paired samples.
 
-为减少 Python 重复提交小 kernel 的空隙，三条路径统一使用 CUDA Graph（预先捕获 GPU 操作、之后整段重放的执行图）承载 50 次固定地址的启动；编译、预热、捕获、分配、输入更新与任务记录都不进入计时。CUDA event（设备侧计时事件）记录重放窗口并除以 50，不代表单次 Python 调用的端到端延迟。普通与有限分工的 kernel 启动次数相同，不能把此结果解释为持久化减少 CPU 调用。重放机制可按需回看 [Part04·11](../04_CUDA_and_System_Optimization/11_CUDA_Graph_and_JIT_Compile.md)，不属于本页题目。
+To reduce the Python gap of repeatedly submitting a small kernel, all three paths use a CUDA Graph (an execution graph that pre-captures GPU operations and later replays them as a whole) to carry 50 fixed-address launches; compilation, warmup, capture, allocation, input updates, and task recording are all excluded from timing. A CUDA event (device-side timing event) records the replay window and divides by 50; it does not represent the end-to-end latency of a single Python call. The ordinary and finite splits have the same number of kernel launches, so this result cannot be interpreted as persistence reducing CPU calls. For the replay mechanism, see [Part04·11](../04_CUDA_and_System_Optimization/11_CUDA_Graph_and_JIT_Compile.md) as needed; it is not part of the problems on this page.
 
-measure模式检查新标签与输出路径后执行，完成才以独占方式保存；read模式跳过设备执行。数值、编译或计时异常保留为失败，已有结果不会覆盖。
+measure mode executes after checking the new label and output path, and saves only after completion, exclusively; read mode skips device execution. Numerical, compilation, or timing exceptions are kept as failures, and existing results are not overwritten.
 
 
 ```python
 def benchmark_persistent_gemm(shapes=((128, 128, 128), (512, 512, 256), (1024, 1536, 512), (1536, 1024, 768)),
                               launches=50, warmup=5, repeats=6):
-    """固定 kernel 与二进制，用四组形状、两档有限 Program 预算做六轮配对。"""
+    """Fix the kernel and binary; pair six rounds using four shapes and two finite Program budgets."""
     if not torch.cuda.is_available():
         print("SKIPPED: 持久化 GEMM 计时需要 NVIDIA GPU。")
         return {"status": "skipped"}
@@ -680,9 +680,9 @@ else:
 
 ```
 
-### 5.3 读取与核对结果
+### 5.3 Read and check the results
 
-运行导入和5.1配置后，可直接运行下面的读取单元，无需执行5.2。它按记录本身的协议核对样本、配对次序和汇总值，随后显示该记录的比较结果。
+After running the imports and the 5.1 configuration, you can run the read cell below directly without executing 5.2. It checks the samples, pairing order, and summary values according to the record's own protocol, then displays the comparison results of that record.
 
 
 ```python
@@ -739,26 +739,26 @@ print(json.dumps({"status": "record_checked", "source": RESULT_PATH,
 
 ```
 
-### 5.4 解释结果与适用条件
+### 5.4 Interpret the results and applicable conditions
 
-2026-11-10，RTX 5070 Ti Laptop GPU（46 个 SM）、PyTorch 2.11.0+cu128、Triton 3.6.0。题目按预期停在未完成 TODO，答案通过 7 组 GPU 场景；输出与普通分工逐元素一致，实际访问记录确认每个 tile 恰好处理一次、归属符合轮转计划。映射错误、跨 tile 累加和重复处理三个反例均被测试拒绝。
+2026-11-10, RTX 5070 Ti Laptop GPU (46 SMs), PyTorch 2.11.0+cu128, Triton 3.6.0. As expected, the problems stop at the unfinished TODOs, and the answer passes 7 GPU scenarios; the output matches the ordinary split element by element, and the actual visit record confirms that each tile is processed exactly once and that ownership follows the round-robin plan. The three counterexamples — a mapping error, cross-tile accumulation, and duplicate processing — are all rejected by the tests.
 
-下表为同一 kernel 在三种网格下的稳态耗时中位数，单位 ms。两档有限 Program 预算为 46 和 92；配对比值按每轮“普通耗时 ÷ 候选耗时”计算后取中位数，不是表中两个中位数的直接相除。
+The table below shows the median steady-state duration of the same kernel under three grids, in ms. The two finite Program budgets are 46 and 92; the paired ratio is computed per round as "ordinary duration ÷ candidate duration" and then the median is taken, not the direct division of the two medians in the table.
 
-| M×N×K | 普通网格 | 有限 Program：46 | 有限 Program：92 | 两档配对比值 |
+| M×N×K | Ordinary grid | Finite Programs: 46 | Finite Programs: 92 | Paired ratio for the two budgets |
 | --- | --- | --- | --- | --- |
 | 128×128×128 | 0.00341 | 0.00342 | 0.00339 | 1.003× / 1.004× |
 | 512×512×256 | 0.00747 | 0.01674 | 0.01187 | 0.442× / 0.623× |
 | 1024×1536×512 | 0.07256 | 0.25390 | 0.13692 | 0.299× / 0.563× |
 | 1536×1024×768 | 0.14747 | 0.42469 | 0.23165 | 0.350× / 0.606× |
 
-128×128×128 只有 8 个 tile，三条路径的实际网格都为 8，微小差异不表示持久化收益。其余三组中，有限 Program 均慢于普通网格；两档预算之间的差别也说明减少 Program 不是单向优化。这里只比较固定 tile、编译配置和两档预算，不据此判断所有持久化 GEMM，更不能把原因直接归结为某一种硬件瓶颈。
+128×128×128 has only 8 tiles, and the actual grid of all three paths is 8, so the tiny differences do not indicate a persistence benefit. In the other three groups, the finite Programs are all slower than the ordinary grid; the difference between the two budgets also shows that reducing Programs is not a one-way optimization. This compares only a fixed tile, compilation configuration, and two budgets; it does not judge all persistent GEMMs, and the cause certainly cannot be attributed directly to some hardware bottleneck.
 
-[完整结果与逐轮样本](../../benchmarks/results/persistent_gemm_rtx5070ti_20261110.json)保留 72 个窗口、编译资源及源码／二进制摘要。较大形状有轮间波动，未删除慢样本或重新调参挑选收益；编译、捕获、分配、输入更新和访问记录均不计入窗口。PyTorch 只作数值参考，没有测量库性能。
+The [complete results and per-round samples](../../benchmarks/results/persistent_gemm_rtx5070ti_20261110.json) keep 72 windows, the compiled resources, and the source/binary digests. Larger shapes fluctuate between rounds; no slow sample was deleted and no retuning was used to pick a benefit; compilation, capture, allocation, input updates, and visit recording are all excluded from the window. PyTorch is only a numerical reference; library performance was not measured.
 
-## 相关阅读
+## Related Reading
 
-先核对网格中的Program数量，再按目标设备的支持条件比较持久化矩阵乘的不同实现。
+Check the number of Programs in the grid first, then compare different implementations of persistent matrix multiplication under the target device's support conditions.
 
-- [Triton：num_programs](https://triton-lang.org/main/python-api/generated/triton.language.num_programs.html)：实际网格中的 Program 数量。
-- [Triton：Persistent Matmul](https://triton-lang.org/main/getting-started/tutorials/09-persistent-matmul.html)：对照普通持久化与硬件辅助数据搬运的扩展路径。
+- [Triton: num_programs](https://triton-lang.org/main/python-api/generated/triton.language.num_programs.html): the number of Programs in the actual grid.
+- [Triton: Persistent Matmul](https://triton-lang.org/main/getting-started/tutorials/09-persistent-matmul.html): an extension path that compares ordinary persistence with hardware-assisted data movement.
