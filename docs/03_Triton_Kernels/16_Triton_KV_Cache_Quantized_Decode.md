@@ -1,6 +1,6 @@
 # 16. Triton KV Cache Quantized Decode | Triton KV Cache 量化解码
 
-**难度：** Hard | **环境：** [NVIDIA GPU 必需](#runtime-environment) | **标签：** `Triton`、`KV Cache`、`INT8` | **目标人群：** 理解注意力与对称量化
+**Difficulty:** Hard | **Environment:** [NVIDIA GPU required](#runtime-environment) | **Tags:** `Triton`, `KV Cache`, `INT8` | **Audience:** learners who understand attention and symmetric quantization
 
 > 🚀 **云端运行环境**
 >
@@ -10,28 +10,28 @@
 > [![Open In Studio](https://img.shields.io/badge/Open%20In-ModelScope-blueviolet?logo=alibabacloud)](https://modelscope.cn/my/mynotebook) *(国内推荐：魔搭社区免费实例)*
 
 
-## 本节导读
+## Section Guide
 
-把每个缓存元素从四字节改成一字节，并不代表缓存一定缩小四倍：还要保存尺度，读回时也只能近似恢复。量化怎样改变K/V，注意力输出又会受到哪两种误差的影响？
+Changing each cache element from four bytes to one byte does not necessarily mean the cache shrinks by four times: the scale must also be stored, and reading it back can only approximately restore the value. How does quantization change K/V, and which two kinds of error affect the attention output?
 
-每个Token、每个头的K或V向量分别保存INT8编码与FP32尺度，读取时再恢复为浮点数。本节连接编码、尺度与注意力的数据路径，解释表示误差如何传递，以及尺度开销怎样影响真实存储比例。
+The K or V vector of each token and each head stores an INT8 code and an FP32 scale separately, which are restored to floating point on read. This section connects encoding, scales, and the attention data path, and explains how representation error propagates and how scale overhead affects the real storage ratio.
 
 <a id="runtime-environment"></a>
 
-## 运行环境
+## Runtime Environment
 
-- **GPU练习：** 使用[算子环境](../topic_discussion/operator_optimization/quickstart.md#triton-environment)，运行[题目与测试](#mechanism-practice)。需要NVIDIA GPU、CUDA版PyTorch与Triton。
+- **GPU exercise:** use the [operator environment](../topic_discussion/operator_optimization/quickstart.md#triton-environment) and run the [problems and tests](#mechanism-practice). Requires an NVIDIA GPU, CUDA PyTorch, and Triton.
 
-## 前置阅读
+## Prerequisite Reading
 
-先理解缓存量化粒度，再回顾有效长度怎样约束解码归一化。
+First understand the quantization granularity of the cache, then review how the effective length constrains decode normalization.
 
-- [Part02·54 KV Cache量化策略](../02_PyTorch_Algorithms/54_KV_Cache_Quantization_Strategies.md)：尺度粒度与K、V误差的影响。
-- [12 变长GQA解码](./12_Triton_Variable_Length_GQA.md)：连续缓存的有效位置与归约；本节头数一一对应，不加入GQA。
+- [Part02·54 KV Cache Quantization Strategies](../02_PyTorch_Algorithms/54_KV_Cache_Quantization_Strategies.md): scale granularity and the impact of K and V errors.
+- [12 Variable-Length GQA Decode](./12_Triton_Variable_Length_GQA.md): valid positions and reductions in a contiguous cache; the head counts here correspond one-to-one, and GQA is not included.
 
-## Step 1：一条缓存向量怎样保存为编码与尺度
+## Step 1: How one cache vector is stored as a code and a scale
 
-查询 Q 的形状为 $(B,H,D)$，连续K/V缓存为 $(B,H,T,D)$，B是请求数，H是头数，T是预留位置数，D是每个头的特征宽度。对固定请求、头和位置的一条向量 x，沿D维求绝对值最大值，生成尺度和整数编码：
+The query Q has shape $(B,H,D)$, and the contiguous K/V cache has shape $(B,H,T,D)$; B is the number of requests, H is the number of heads, T is the number of reserved positions, and D is the feature width of each head. For a vector x at a fixed request, head, and position, take the maximum absolute value along the D dimension to generate the scale and integer code:
 
 $$
 s=\max\left(\frac{\max_d|x_d|}{127},10^{-8}\right),\qquad
@@ -39,13 +39,13 @@ z_d=\operatorname{clip}\left(\operatorname{round}_{away}(x_d/s),-127,127\right),
 \widehat x_d=z_ds.
 $$
 
-尺度下限保证零向量不会除零；编码为有符号INT8，不使用-128。舍入采用最近整数、半值远离零，例如0.5变1、-0.5变-1；不能直接用截断或默认半值取偶代替。K与V分别量化，每条向量各存一个尺度，不跨头或跨位置共用。 例如 x=[127,-127,0.5,-0.5] 得到s=1、z=[127,-127,1,-1]，重建时两个半值发生变化。因此编码正确不等于无损恢复；它定义了后续解码实际看到的K/V。
+The scale lower bound ensures that a zero vector does not divide by zero; the code is signed INT8 and does not use -128. Rounding uses the nearest integer with half values away from zero, for example 0.5 becomes 1 and -0.5 becomes -1; truncation or the default round-half-to-even cannot be substituted for it. K and V are quantized separately, and each vector stores one scale, not shared across heads or positions. For example, x=[127,-127,0.5,-0.5] gives s=1 and z=[127,-127,1,-1], and both half values change on reconstruction. Therefore a correct code does not mean lossless restoration; it defines the K/V that subsequent decoding actually sees.
 
-![每条KV向量分别生成整数编码和尺度并在读取时重建](../public/03_Triton_Kernels/16_kv_vector_quantization.svg)
+![Each KV vector generates an integer code and a scale separately and is reconstructed on read](../public/03_Triton_Kernels/16_kv_vector_quantization.svg)
 
-## Step 2：K与V的尺度分别在哪一步参与解码
+## Step 2: At which step do the K and V scales participate in decoding
 
-每个Program处理一个请求、一个头。有效长度L决定哪些位置参与计算；从INT8 K读出的编码先乘自己的K尺度，恢复为FP32，再与查询点积形成分数。对有效分数减最大值、求指数并归一化，随后读取INT8 V及其V尺度，恢复V后进行加权归约：
+Each Program processes one request and one head. The effective length L determines which positions participate in the computation; the code read from INT8 K is first multiplied by its own K scale and restored to FP32, then forms scores through a dot product with the query. Subtract the maximum from the valid scores, exponentiate and normalize, then read INT8 V and its V scale, restore V, and perform the weighted reduction:
 
 $$
 s_t=\frac{\sum_d q_d(z^K_{t,d}s^K_t)}{\sqrt D},\qquad
@@ -53,29 +53,29 @@ w_t=\operatorname{softmax}_{t<L}(s_t),\qquad
 o_d=\sum_{t<L}w_t(z^V_{t,d}s^V_t).
 $$
 
-K的误差先改变分数，再影响所有位置的相对权重；V的误差直接改变被加权的数据，两者不能交换尺度。比如同一位置K尺度为0.1、V尺度为0.01，读V时误用K尺度会将该位置的重建值放大十倍。 位置尾部和特征补齐都要屏蔽。无效位置不仅不读缓存与尺度，其分数也必须为负无穷，避免补齐零点积进入分母；尺度的加载掩码应与对应向量使用相同的有效长度。
+The K error changes the scores first and then affects the relative weights of all positions; the V error directly changes the weighted data, and the two scales cannot be swapped. For example, if the K scale at a position is 0.1 and the V scale is 0.01, using the K scale when reading V would amplify the reconstructed value at that position tenfold. Both the position tail and the feature padding must be masked. Invalid positions not only skip reading the cache and scale, but their scores must also be negative infinity, so that padded zero dot products do not enter the denominator; the scale load mask should use the same effective length as the corresponding vector.
 
-![K尺度进入打分V尺度进入加权归约两者不可混用](../public/03_Triton_Kernels/16_kv_scales_attention.svg)
+![The K scale enters scoring and the V scale enters the weighted reduction; the two cannot be mixed](../public/03_Triton_Kernels/16_kv_scales_attention.svg)
 
-## Step 3：量化误差与尺度开销怎样影响输出和容量
+## Step 3: How quantization error and scale overhead affect the output and capacity
 
-逐向量编码定义了重建值 $\widehat K,\widehat V$。对有限输入，最近整数舍入使单个分量的重建误差约不超过半个尺度，再叠加浮点舍入。正确的量化缓存解码应计算 $F(Q,\widehat K,\widehat V)$，其中F表示注意力；它与原始 $F(Q,K,V)$ 的差异来自表示变化。若程序连同一重建缓存的注意力都没有算对，则另有索引、尺度或归约错误，不能全部解释为量化误差。
+Per-vector encoding defines the reconstructed values $\widehat K,\widehat V$. For finite inputs, nearest-integer rounding keeps the reconstruction error of a single component at about half a scale or less, with floating-point rounding added on top. Correct quantized cache decoding should compute $F(Q,\widehat K,\widehat V)$, where F denotes attention; its difference from the original $F(Q,K,V)$ comes from the change in representation. If a program does not even compute attention over the same reconstructed cache correctly, then there is also an indexing, scale, or reduction error, and it cannot all be explained as quantization error.
 
-令缓存向量条数为R=BHT，原始FP32 K/V占 $8RD$ 字节，编码与尺度占 $2R(D+4)$ 字节。D=16时比值为0.3125，而D=1时比值为1.25，加入尺度后反而变大。尺度开销随向量条数增加，不能只看INT8元素本身的一字节。 这里比较的是覆盖全部预留T位置的两种缓存表示，不是进程峰值显存。如果原始缓存、临时副本和量化结果同时保留，进程实际占用可能明显更大；若每次调用都重新量化全部历史位置，还会重复付出转换成本。持久缓存的追加与复用因此是另一个需要考虑的数据生命周期问题。
+Let the number of cache vectors be R=BHT; the original FP32 K/V occupies $8RD$ bytes, and the codes and scales occupy $2R(D+4)$ bytes. When D=16 the ratio is 0.3125, while when D=1 the ratio is 1.25, becoming larger after adding scales. Scale overhead grows with the number of vectors, and the one byte of an INT8 element alone is not the whole story. This comparison is between the two cache representations covering all reserved T positions, not the process peak memory. If the original cache, a temporary copy, and the quantized result are all retained at the same time, the actual process usage may be significantly larger; if all historical positions are re-quantized on every call, the conversion cost is also paid repeatedly. Appending to and reusing a persistent cache is therefore another data-lifecycle concern to consider.
 
 <a id="mechanism-practice"></a>
 
-## Step 4：实现逐向量量化与两路尺度恢复
+## Step 4: Implement per-vector quantization and two-way scale restoration
 
-骨架提供输入检查、缓存形状恢复与启动。补全三个kernel机制：编码与尺度、K恢复及有效权重、V恢复及归约。测试先检查独立编码公式，再用重建缓存核对实现，原始浮点缓存只用于另行观察量化误差。
+The skeleton provides input checks, cache shape restoration, and launch. Complete the three kernel mechanisms: encoding and scale, K restoration and valid weights, and V restoration and reduction. The tests first check the standalone encoding formula, then verify the implementation with the reconstructed cache; the original floating-point cache is used only to observe quantization error separately.
 
-输入为有限CUDA FP32，容量1–128、头维1–64；非连续输入显式连续化，启动前拒绝空上下文、越界长度及自动求导输入。包装函数每次重新量化给定缓存，仅展示编码与解码，不实现持久INT8缓存追加。
+The input is finite CUDA FP32, with capacity 1–128 and head dimension 1–64; non-contiguous inputs are made contiguous explicitly, and empty contexts, out-of-range lengths, and inputs requiring automatic differentiation are rejected before launch. The wrapper re-quantizes the given cache on every call and only demonstrates encoding and decoding; it does not implement persistent INT8 cache appending.
 
-| TODO / 函数 | 待实现的机制 | 必须满足的约束 | 测试证据 |
+| TODO / function | Mechanism to implement | Constraint to satisfy | Test evidence |
 | --- | --- | --- | --- |
-| TODO 1 · `quantize_rows_kernel` 编码 | 行尺度、舍入与INT8饱和 | 正尺度、半值远离零、范围[-127,127] | 零行、正负半值、非整块宽度 |
-| TODO 2 · `quantized_decode_kernel` K与权重 | 恢复K、打分和归一化 | K尺度按位置广播，无效位置不进分母 | 重建缓存参考、变长与补齐扰动 |
-| TODO 3 · `quantized_decode_kernel` V与输出 | 恢复V、位置加权归约 | 使用V尺度，输出维度不变 | K/V幅度不同、零V与字节公式 |
+| TODO 1 · `quantize_rows_kernel` encoding | Row scale, rounding, and INT8 saturation | Positive scale, half values away from zero, range [-127,127] | Zero rows, positive and negative half values, non-whole-block width |
+| TODO 2 · `quantized_decode_kernel` K and weights | Restore K, scoring, and normalization | K scale broadcast by position, invalid positions excluded from the denominator | Reconstructed-cache reference, variable length and padding perturbation |
+| TODO 3 · `quantized_decode_kernel` V and output | Restore V, position-weighted reduction | Use the V scale, output dimension unchanged | Different K/V magnitudes, zero V, and the byte formula |
 
 
 ```python
@@ -93,11 +93,11 @@ def quantize_rows_kernel(X, Q, S, ROWS: tl.constexpr, D: tl.constexpr, BLOCK_D: 
     row = tl.program_id(0)
     dims = tl.arange(0, BLOCK_D)
     x = tl.load(X + row * D + dims, mask=dims < D, other=0).to(tl.float32)
-    # TODO 1：每条向量独立尺度，半值远离零。
-    # scale = ???  # 行绝对值最大值除以127，下限1e-8。
-    # scaled = ???  # 使用x与scale。
-    # rounded = ???  # 最近整数，正负半值都远离零。
-    # quantized = ???  # 限制范围[-127,127]再转为INT8。
+    # TODO 1: Independent scale for each vector, half values away from zero.
+    # scale = ???  # Row absolute maximum divided by 127, lower bound 1e-8.
+    # scaled = ???  # Use x and scale.
+    # rounded = ???  # Nearest integer, with positive and negative half values away from zero.
+    # quantized = ???  # Clamp to [-127,127], then convert to INT8.
     tl.static_assert(False, "TODO 1：补全量化编码并移除此断言")
     tl.store(Q + row * D + dims, quantized, mask=dims < D)
     tl.store(S + row, scale)
@@ -119,23 +119,23 @@ def quantized_decode_kernel(Q, KQ, VQ, SK, SV, LENGTHS, O,
     cache_mask = (positions[:, None] < valid_length) & (dims[None, :] < D)
     kq = tl.load(KQ + cache_offsets, mask=cache_mask, other=0).to(tl.float32)
     sk = tl.load(SK + row_base, mask=positions < valid_length, other=1.0).to(tl.float32)
-    # TODO 2：恢复K后计算有效位置的稳定权重。
-    # k = ???  # kq乘每个位置的sk。
-    # scores = ???  # 与q沿特征点积并乘SCALE。
-    # scores = ???  # positions超过valid_length时设为负无穷。
-    # weights = ???  # 减最大值、求指数并按位置归一化。
+    # TODO 2: After restoring K, compute stable weights for valid positions.
+    # k = ???  # kq times the sk of each position.
+    # scores = ???  # Dot with q along the features, then multiply by SCALE.
+    # scores = ???  # Set to negative infinity when positions exceed valid_length.
+    # weights = ???  # Subtract the maximum, exponentiate, and normalize by position.
     tl.static_assert(False, "TODO 2：补全K恢复与权重并移除此断言")
     vq = tl.load(VQ + cache_offsets, mask=cache_mask, other=0).to(tl.float32)
     sv = tl.load(SV + row_base, mask=positions < valid_length, other=1.0).to(tl.float32)
-    # TODO 3：V使用自己的尺度，与K尺度无关。
-    # v = ???  # vq乘每个位置的sv。
-    # output = ???  # weights加权v，沿位置轴归约。
+    # TODO 3: V uses its own scale, independent of the K scale.
+    # v = ???  # vq times the sv of each position.
+    # output = ???  # Weight v by weights, then reduce along the position axis.
     tl.static_assert(False, "TODO 3：补全V恢复与归约并移除此断言")
     tl.store(O + (batch * H + head) * D + dims, output, mask=dims < D)
 
 
 def quantize_kv_rows(x):
-    """将连续二维 float32 行量化为对称 INT8 并返回逐行 scale。"""
+    """Quantize contiguous two-dimensional float32 rows into symmetric INT8 and return a per-row scale."""
     if x.ndim != 2 or any(size == 0 for size in x.shape) or x.shape[1] > 64:
         raise ValueError("量化输入须为非空二维张量，行宽1–64")
     if not x.is_cuda or x.dtype != torch.float32:
@@ -153,7 +153,7 @@ def quantize_kv_rows(x):
 
 
 def triton_quantized_kv_decode(q, k, v, context_lens):
-    """量化连续 KV Cache，并用 INT8 缓存计算单步注意力输出。"""
+    """Quantize the contiguous KV Cache and compute the single-step attention output with the INT8 cache."""
     if q.ndim != 3 or k.ndim != 4 or v.shape != k.shape:
         raise ValueError('q 必须为 [B,H,D]，k/v 必须为形状相同的 [B,H,T,D]')
     if any(size == 0 for tensor in (q, k, v) for size in tensor.shape):
@@ -202,12 +202,12 @@ def triton_quantized_kv_decode(q, k, v, context_lens):
 
 ```
 
-## 正确性测试
+## Correctness Tests
 
 
 ```python
 def reference_kv_decode(q, k, v, context_lens):
-    """使用逐请求、逐头的FP32直接注意力参考。"""
+    """FP32 direct-attention reference per request and per head."""
     out = torch.empty_like(q)
     for batch, length in enumerate(context_lens.tolist()):
         scores = torch.einsum('hd,htd->ht', q[batch], k[batch, :, :length]) / math.sqrt(q.shape[-1])
@@ -216,7 +216,7 @@ def reference_kv_decode(q, k, v, context_lens):
 
 
 def reference_quantization(x):
-    """独立Torch公式定义半值远离零，不使用默认round。"""
+    """A standalone Torch formula defines half values away from zero without using the default round."""
     scales = (x.abs().amax(dim=-1) / 127).clamp_min(1e-8)
     normalized = x / scales[..., None]
     rounded = normalized.sign() * (normalized.abs() + 0.5).floor()
@@ -224,7 +224,7 @@ def reference_quantization(x):
 
 
 def test_kv_row_quantization():
-    """精确检查编码、尺度、重建界及布局。"""
+    """Exactly check the codes, scales, reconstruction bound, and layout."""
     if not torch.cuda.is_available():
         print("SKIPPED: KV量化需要NVIDIA GPU。")
         return
@@ -250,7 +250,7 @@ def test_kv_row_quantization():
 
 
 def _check_quantized_decode(q, k, v, lengths):
-    """严格比较相同重建缓存，并独立记录原始缓存误差与表示字节数。"""
+    """Strictly compare the same reconstructed cache, and independently record the original-cache error and representation bytes."""
     originals = [t.clone() for t in (q, k, v, lengths)]
     actual, cache_bytes, original_bytes = triton_quantized_kv_decode(q, k, v, lengths)
     kq, sk = reference_quantization(k);vq, sv = reference_quantization(v)
@@ -266,7 +266,7 @@ def _check_quantized_decode(q, k, v, lengths):
 
 
 def test_quantized_kv_decode():
-    """分开核对解码实现、量化误差、长度屏蔽与存储公式。"""
+    """Check the decode implementation, quantization error, length masking, and storage formula separately."""
     if not torch.cuda.is_available():
         print("SKIPPED: KV解码需要NVIDIA GPU。")
         return
@@ -278,10 +278,10 @@ def test_quantized_kv_decode():
         lengths = torch.tensor([1, max_t], device="cuda", dtype=torch.int32)
         actual, error, ratio = _check_quantized_decode(q, k, v, lengths)
         errors.append(error);ratios.append(ratio);count += 1
-    assert ratios[0] > 1 and ratios[-1] < 1  # 尺度开销不能忽略。
+    assert ratios[0] > 1 and ratios[-1] < 1  # Scale overhead cannot be ignored.
     q = torch.randn(2, 2, 14, device="cuda")[..., ::2] * 0.3
     k = torch.randn(2, 2, 19, 14, device="cuda")[..., ::2]
-    v = torch.randn_like(k) * 0.03  # 与K幅度不同，避免交换尺度仍偶然接近。
+    v = torch.randn_like(k) * 0.03  # A different magnitude from K, so that swapping scales does not happen to be close.
     lengths = torch.tensor([3, 0, 11, 0], device="cuda", dtype=torch.int64)[::2]
     original, error, _ = _check_quantized_decode(q, k, v, lengths);errors.append(error);count += 1
     for batch, length in enumerate(lengths.tolist()):k[batch, :, length:] = 10;v[batch, :, length:] = -10
@@ -289,14 +289,14 @@ def test_quantized_kv_decode():
     torch.testing.assert_close(original, changed, atol=0, rtol=0)
     actual, _, _ = _check_quantized_decode(q, k, torch.zeros_like(v), lengths);count += 1
     torch.testing.assert_close(actual, torch.zeros_like(actual), atol=0, rtol=0)
-    # 仅对这一组固定幅度的随机输入使用质量观察阈值，不放宽重建参考的实现容差。
+    # The quality observation threshold applies only to this group of fixed-magnitude random inputs; the implementation tolerance of the reconstruction reference is not relaxed.
     assert max(errors) < 0.02, errors
     print({"status": "passed", "decode_cases": count, "max_abs_error_vs_original_for_fixed_cases": max(errors),
            "storage_ratios": ratios, "implementation_reference": "same reconstructed KV"})
 
 
 def test_kv_input_contract():
-    """检查逐行量化和解码接口的形状、范围与有限值。"""
+    """Check the shapes, ranges, and finite values of the row-quantization and decode interfaces."""
     if not torch.cuda.is_available():
         print("SKIPPED: KV输入约束需要NVIDIA GPU。")
         return
@@ -335,9 +335,9 @@ test_kv_input_contract()
 
 ```
 
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 
 ```python
@@ -346,7 +346,7 @@ def quantize_rows_kernel(X, Q, S, ROWS: tl.constexpr, D: tl.constexpr, BLOCK_D: 
     row = tl.program_id(0)
     dims = tl.arange(0, BLOCK_D)
     x = tl.load(X + row * D + dims, mask=dims < D, other=0).to(tl.float32)
-    # TODO 1：每条向量独立尺度，半值远离零。
+    # TODO 1: Independent scale for each vector, half values away from zero.
     absmax = tl.max(tl.abs(x), axis=0)
     scale = tl.maximum(absmax / 127.0, 1.0e-8)
     scaled = x / scale
@@ -372,7 +372,7 @@ def quantized_decode_kernel(Q, KQ, VQ, SK, SV, LENGTHS, O,
     cache_mask = (positions[:, None] < valid_length) & (dims[None, :] < D)
     kq = tl.load(KQ + cache_offsets, mask=cache_mask, other=0).to(tl.float32)
     sk = tl.load(SK + row_base, mask=positions < valid_length, other=1.0).to(tl.float32)
-    # TODO 2：恢复K后计算有效位置的稳定权重。
+    # TODO 2: After restoring K, compute stable weights for valid positions.
     k = kq * sk[:, None]
     scores = tl.sum(k * q[None, :], axis=1) * SCALE
     scores = tl.where(positions < valid_length, scores, -float('inf'))
@@ -381,14 +381,14 @@ def quantized_decode_kernel(Q, KQ, VQ, SK, SV, LENGTHS, O,
     weights = weights / tl.sum(weights, axis=0)
     vq = tl.load(VQ + cache_offsets, mask=cache_mask, other=0).to(tl.float32)
     sv = tl.load(SV + row_base, mask=positions < valid_length, other=1.0).to(tl.float32)
-    # TODO 3：V使用自己的尺度，与K尺度无关。
+    # TODO 3: V uses its own scale, independent of the K scale.
     v = vq * sv[:, None]
     output = tl.sum(weights[:, None] * v, axis=0)
     tl.store(O + (batch * H + head) * D + dims, output, mask=dims < D)
 
 
 def quantize_kv_rows(x):
-    """将连续二维 float32 行量化为对称 INT8 并返回逐行 scale。"""
+    """Quantize contiguous two-dimensional float32 rows into symmetric INT8 and return a per-row scale."""
     if x.ndim != 2 or any(size == 0 for size in x.shape) or x.shape[1] > 64:
         raise ValueError("量化输入须为非空二维张量，行宽1–64")
     if not x.is_cuda or x.dtype != torch.float32:
@@ -406,7 +406,7 @@ def quantize_kv_rows(x):
 
 
 def triton_quantized_kv_decode(q, k, v, context_lens):
-    """量化连续 KV Cache，并用 INT8 缓存计算单步注意力输出。"""
+    """Quantize the contiguous KV Cache and compute the single-step attention output with the INT8 cache."""
     if q.ndim != 3 or k.ndim != 4 or v.shape != k.shape:
         raise ValueError('q 必须为 [B,H,D]，k/v 必须为形状相同的 [B,H,T,D]')
     if any(size == 0 for tensor in (q, k, v) for size in tensor.shape):
@@ -455,26 +455,26 @@ def triton_quantized_kv_decode(q, k, v, context_lens):
 
 ```
 
-### 解析
+### Analysis
 
-#### TODO 1：保存逐向量尺度与有符号编码
+#### TODO 1: Store a per-vector scale and a signed code
 
-- 沿特征维求绝对值最大值，尺度下限避免零行除零；正负半值分别用floor／ceil保证远离零，最后饱和到[-127,127]。
-- 编码与独立Torch公式逐项核对，半值构造检查默认round可能掩盖的规则差异；重建界与尺度字节同时验证。
+- Take the maximum absolute value along the feature dimension; the scale lower bound prevents division by zero on zero rows; positive and negative half values use floor/ceil respectively to stay away from zero, and are finally saturated to [-127,127].
+- The codes are checked item by item against a standalone Torch formula, and the half-value construction checks rule differences that the default round may hide; the reconstruction bound and the scale bytes are verified together.
 
-#### TODO 2：先恢复K再形成有效位置权重
+#### TODO 2: Restore K first, then form valid-position weights
 
-- 每个位置的K编码乘自己的K尺度，再与Q点积；补齐分数设负无穷，减最大值后求稳定Softmax。
-- 严格参考使用相同编码规则重建的K/V，不用宽松量化误差阈值代替实现检查。改变补齐数据不应改变真实上下文结果。
+- The K code at each position is multiplied by its own K scale and then dotted with Q; padded scores are set to negative infinity, and a stable Softmax is computed after subtracting the maximum.
+- The strict reference uses K/V reconstructed by the same encoding rules, and a loose quantization-error threshold is not substituted for an implementation check. Changing the padded data should not change the real context result.
 
-#### TODO 3：用V自己的尺度恢复加权数据
+#### TODO 3: Restore the weighted data with V's own scale
 
-- 读取V编码及V尺度后逐位置相乘，再按注意力权重沿位置求和；尺度轴和头、请求地址必须一致。
-- K/V不同幅度及零V测试可暴露尺度交换或漏乘。表示字节必须包括K、V各自尺度，D=1时压缩后反而更大也是有效结果。
+- After reading the V code and V scale, multiply them per position, then sum along positions by the attention weights; the scale axis and the head and request addresses must be consistent.
+- Tests with different K/V magnitudes and zero V can expose a scale swap or a missing multiplication. The representation bytes must include the K and V scales; becoming larger after compression when D=1 is also a valid result.
 
-## 相关阅读
+## Related Reading
 
-量化表示、分页寻址与权重融合分别回答不同问题。
+Quantized representation, paged addressing, and weight fusion answer different questions respectively.
 
-- [13 PagedAttention](./13_Triton_PagedAttention.md)：逻辑上下文怎样定位物理KV页。
-- [14 W8A16 GEMM](./14_Triton_Quantization.md)：量化对象改为权重后，反量化怎样融合进乘加。
+- [13 PagedAttention](./13_Triton_PagedAttention.md): how a logical context locates physical KV pages.
+- [14 W8A16 GEMM](./14_Triton_Quantization.md): after the quantized object becomes weights, how dequantization is fused into the multiply-add.

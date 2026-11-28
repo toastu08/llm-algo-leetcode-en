@@ -1,6 +1,6 @@
 # 19. Triton PyTorch Op Integration | 将 Triton kernel 接入 PyTorch
 
-**难度：** Advanced | **环境：** [NVIDIA GPU 必需](#runtime-environment) | **标签：** `Triton`、`torch.library`、`autograd` | **目标人群：** 已能编写 Triton kernel，需接入自动微分与编译流程
+**Difficulty:** Advanced | **Environment:** [NVIDIA GPU required](#runtime-environment) | **Tags:** `Triton`, `torch.library`, `autograd` | **Audience:** learners who can already write a Triton kernel and need to integrate it with autograd and compilation
 
 > 🚀 **云端运行环境**
 >
@@ -10,59 +10,59 @@
 > [![Open In Studio](https://img.shields.io/badge/Open%20In-ModelScope-blueviolet?logo=alibabacloud)](https://modelscope.cn/my/mynotebook) *(国内推荐：魔搭社区免费实例)*
 
 
-## 本节导读
+## Section Guide
 
-一个Triton kernel能独立计算，还不等于框架知道它是否修改输入、该如何传播梯度，或编译时能否继续追踪。前向结果相同，为何仍可能在训练或图编译中表现不同？
+A Triton kernel that computes correctly on its own does not yet mean the framework knows whether it modifies the input, how to propagate gradients, or whether tracing can continue at compile time. With the same forward result, why can it still behave differently in training or graph compilation?
 
-本节以逐元素缩放连接算子语义、链式法则与编译可见性。输出值、输入梯度和图中的调用各自表达不同要求，不能用其中一项替代其余两项。
+This section uses elementwise scaling to connect operator semantics, the chain rule, and compilation visibility. The output value, the input gradient, and the call in the graph each express different requirements, and none of them can replace the other two.
 
 
 <a id="runtime-environment"></a>
 
-## 运行环境
+## Runtime Environment
 
-- **GPU练习：** 使用[算子环境](../topic_discussion/operator_optimization/quickstart.md#triton-environment)，运行[题目与测试](#mechanism-practice)。需要NVIDIA GPU、CUDA版PyTorch、Triton及PyTorch的Triton算子注册接口；普通调用与完整图调用分别核对前向和反向。
+- **GPU exercise:** use the [operator environment](../topic_discussion/operator_optimization/quickstart.md#triton-environment) and run the [problems and tests](#mechanism-practice). Requires an NVIDIA GPU, CUDA PyTorch, Triton, and PyTorch's Triton operator registration interface; plain calls and full-graph calls check the forward and backward separately.
 
-## 前置阅读
+## Prerequisite Reading
 
-先理解逻辑块的尾部覆盖，再回顾上游梯度沿计算图传播的含义。
+First understand tail coverage of a logical block, then review what it means for the upstream gradient to propagate along the computation graph.
 
-- [01 向量加法](./01_Triton_Vector_Addition.md)：Program索引和尾部掩码。
-- [Part 00 · 07 自动求导](../00_Prerequisites/07_PyTorch_Autograd_and_Backward.md)：上游梯度与链式法则。
+- [01 Vector addition](./01_Triton_Vector_Addition.md): Program indexing and tail masking.
+- [Part 00 · 07 Autograd](../00_Prerequisites/07_PyTorch_Autograd_and_Backward.md): upstream gradient and the chain rule.
 
-## Step 1：缩放算子需要向 PyTorch 暴露什么
+## Step 1: What the scale operator must expose to PyTorch
 
-输入张量为 $x$，标量为 $\alpha$，输出为 $y=\alpha x$。算子不修改输入，也不返回输入的别名；别名是共享同一底层存储的另一张量，值相同不一定是别名。这里的纯函数约定指给定输入与系数产生独立输出，不隐式修改外部状态，使 PyTorch 能明确处理算子调用。
+The input tensor is $x$, the scalar is $\alpha$, and the output is $y=\alpha x$. The operator does not modify the input and does not return an alias of the input; an alias is another tensor sharing the same underlying storage, and equal values do not necessarily mean an alias. The pure-function convention here means that given inputs and a coefficient it produces an independent output without implicitly modifying external state, so that PyTorch can handle the operator call unambiguously.
 
-![缩放算子的前向、独立输出与上游梯度传播](../public/03_Triton_Kernels/19_scale_forward_backward.svg)
+![Forward, independent output, and upstream gradient propagation of the scale operator](../public/03_Triton_Kernels/19_scale_forward_backward.svg)
 
-## Step 2：算子边界怎样保留内部计算关系
+## Step 2: How the operator boundary preserves internal computation relationships
 
-图追踪是记录张量运算及其依赖，供编译器继续分析。一个算子可以作为整体进入图中，内部实现却仍保持不透明；例如不透明封装只暴露缩放调用的输入、输出与修改约定，编译器不会沿这个边界继续展开内部计算。因此“能被编译调用”与“内部计算可被追踪”是两项不同性质。
+Graph tracing records tensor operations and their dependencies for the compiler to analyze further. An operator can enter the graph as a whole while its internal implementation stays opaque; for example, an opaque wrapper exposes only the inputs, outputs, and mutation contract of the scale call, and the compiler does not continue expanding the internal computation across this boundary. So “can be called by compiled code” and “internal computation can be traced” are two different properties.
 
-可追踪的Triton封装允许编译器继续看到输出分配和内核调用。本页采用的triton_op属于这种接口，而custom_op提供不透明边界；两者都能表达自定义算子，并非前者一定更快。若要求完整图捕获，不能纳入图的操作还可能使捕获失败，而不是静默接回普通执行。能够追踪只提供分析机会，是否发生融合仍要查看生成结果；反向传播也仍需单独定义。
+A traceable Triton wrapper lets the compiler keep seeing the output allocation and the kernel call. The `triton_op` used on this page is this kind of interface, while `custom_op` provides an opaque boundary; both can express a custom operator, and the former is not necessarily faster. If full-graph capture is required, an operation that cannot enter the graph may also make capture fail instead of silently falling back to ordinary execution. Being traceable only provides an opportunity for analysis; whether fusion happens still has to be checked in the generated result, and the backward pass still has to be defined separately.
 
-![不透明算子边界与可追踪Triton封装的分析范围](../public/03_Triton_Kernels/19_operator_boundary_visibility.svg)
+![Analysis scope of an opaque operator boundary and a traceable Triton wrapper](../public/03_Triton_Kernels/19_operator_boundary_visibility.svg)
 
-## Step 3：上游梯度怎样通过缩放传回输入
+## Step 3: How the upstream gradient travels back to the input through scaling
 
-对 $y_i=\alpha x_i$，若上游梯度为 $g_i=\partial L/\partial y_i$，链式法则给出 $\partial L/\partial x_i=\alpha g_i$。例如 $\alpha=0.5$、$g=(-2,0,3)$，输入梯度为 $(-1,0,1.5)$；只返回常数0.5会丢失损失对各位置的不同影响。
+For $y_i=\alpha x_i$, if the upstream gradient is $g_i=\partial L/\partial y_i$, the chain rule gives $\partial L/\partial x_i=\alpha g_i$. For example, with $\alpha=0.5$ and $g=(-2,0,3)$, the input gradient is $(-1,0,1.5)$; returning only the constant 0.5 would lose the loss's different influence at each position.
 
-把输出直接求和时，各位置上游梯度都为1，输入梯度才恰好全为α。这是一个特殊损失，不是缩放算子的通用反向公式。编译应保持给定输入与系数下的前向及反向语义，而代码是否可追踪、结果是否正确与运行是否更快仍是不同判断。
+When the output is summed directly, the upstream gradient at every position is 1, and only then is the input gradient exactly all α. This is a special loss, not the general backward formula of a scale operator. Compilation should preserve the forward and backward semantics for the given inputs and coefficient, while whether the code is traceable, whether the results are correct, and whether it runs faster remain separate judgments.
 
 <a id="mechanism-practice"></a>
 
-## Step 4：接入缩放算子的前向与反向
+## Step 4: Wire the forward and backward of the scale operator
 
-补全三个局部机制点。骨架给出算子注册、独立输出分配、尾部掩码、设备保护与启动；输入限定为非空、连续 CUDA FP32 张量，缩放系数为有限 Python float，系数本身不求梯度。反向以 PyTorch 运算实现，无需另写 Triton 反向 kernel。
+Complete three local mechanism points. The skeleton provides operator registration, independent output allocation, tail masking, device protection, and the launch; inputs are restricted to non-empty, contiguous CUDA FP32 tensors, the scale coefficient is a finite Python float, and the coefficient itself does not require gradients. The backward pass is implemented with PyTorch operations, so no separate Triton backward kernel is needed.
 
-测试覆盖零、正、负系数，整块与尾块，非均匀及零上游梯度；普通与完整图编译调用分别核对前向和输入梯度，同时检查输入不变和输出不共享存储。
+The tests cover zero, positive, and negative coefficients, full blocks and tail blocks, and non-uniform and zero upstream gradients; plain calls and full-graph compiled calls check the forward and input gradient separately, while also checking that the input is unchanged and the output does not share storage.
 
-| TODO / 函数 | 待实现的机制 | 必须满足的约束 | 测试证据 |
+| TODO / function | Mechanism to implement | Constraint to satisfy | Test evidence |
 | --- | --- | --- | --- |
-| TODO 1 / `scale_kernel` | 计算逐元素缩放 | 使用当前系数，只写有效位置 | 五档长度与四种系数的参考对照 |
-| TODO 2 / `setup_context` | 保存当前缩放系数 | 反向读取同一次前向的系数 | 正负及零系数下的输入梯度 |
-| TODO 3 / `backward` | 将上游梯度乘以系数 | 保留各位置不同的梯度，标量返回None | 非均匀、零上游梯度及编译反向对照 |
+| TODO 1 / `scale_kernel` | Compute the elementwise scale | Use the current coefficient and write only valid positions | Reference comparison across five lengths and four coefficients |
+| TODO 2 / `setup_context` | Save the current scale coefficient | The backward reads the coefficient of the same forward | Input gradients with positive, negative, and zero coefficients |
+| TODO 3 / `backward` | Multiply the upstream gradient by the coefficient | Preserve the different gradients at each position, and return None for the scalar | Non-uniform and zero upstream gradients, and compiled backward comparison |
 
 
 ```python
@@ -82,14 +82,14 @@ def scale_kernel(X, Y, N, alpha: tl.constexpr, BLOCK: tl.constexpr):
     offsets = tl.program_id(0) * BLOCK + tl.arange(0, BLOCK)
     mask = offsets < N
     x = tl.load(X + offsets, mask=mask, other=0.0)
-    # TODO 1：缩放当前元素；y = ???，有效位置的系数来自 alpha。
+    # TODO 1: Scale the current element; y = ???, the coefficient at valid positions comes from alpha.
     tl.static_assert(False, "TODO 1：补全 y 并移除此断言")
     tl.store(Y + offsets, y, mask=mask)
 
 
 @triton_op("part03_lesson19::scale", mutates_args={})
 def triton_scale(x: torch.Tensor, alpha: float) -> torch.Tensor:
-    """将非空连续 CUDA FP32 张量缩放到独立输出，保留输入。"""
+    """Scale a non-empty contiguous CUDA FP32 tensor into an independent output, preserving the input."""
     if not x.is_cuda or x.dtype != torch.float32 or not x.is_contiguous() or x.numel() == 0:
         raise ValueError("输入必须是非空连续 CUDA float32 张量")
     if type(alpha) is not float or not math.isfinite(alpha):
@@ -103,9 +103,9 @@ def triton_scale(x: torch.Tensor, alpha: float) -> torch.Tensor:
 
 
 def setup_context(ctx, inputs, output):
-    """保存反向传播所需的标量；本算子无需保存输入张量。"""
+    """Save the scalar needed by the backward pass; this operator does not need to save the input tensor."""
     _, alpha = inputs
-    # TODO 2：保存本轮缩放系数；saved_alpha = ???，由 inputs 取得。
+    # TODO 2: Save this call's scale coefficient; saved_alpha = ???, obtained from inputs.
     saved_alpha = None
     if saved_alpha is None:
         raise NotImplementedError("TODO 2：填写 saved_alpha")
@@ -113,8 +113,8 @@ def setup_context(ctx, inputs, output):
 
 
 def backward(ctx, grad_output):
-    """将任意上游梯度传回输入；Python 标量不求梯度。"""
-    # TODO 3：应用链式法则；grad_input = ???，使用 grad_output 与 ctx.alpha。
+    """Pass an arbitrary upstream gradient back to the input; the Python scalar does not require a gradient."""
+    # TODO 3: Apply the chain rule; grad_input = ???, using grad_output and ctx.alpha.
     grad_input = None
     if grad_input is None:
         raise NotImplementedError("TODO 3：填写 grad_input")
@@ -125,14 +125,14 @@ triton_scale.register_autograd(backward, setup_context=setup_context)
 
 ```
 
-## 正确性测试
+## Correctness Tests
 
-先运行普通调用的数值与梯度矩阵，再核对完整图编译调用。未完成题目时，测试应在局部TODO停止；设备、编译或数值错误保持失败。
+First run the numerical and gradient matrix of plain calls, then check the full-graph compiled call. Before the exercise is completed, the tests should stop at the local TODO; device, compilation, or numerical errors stay as failures.
 
 
 ```python
 def check_scale_behavior(function, size, alpha):
-    """用非均匀及零上游梯度核对前向、反向、别名与输入不变。"""
+    """Use non-uniform and zero upstream gradients to check the forward, backward, aliasing, and input invariance."""
     x = torch.randn(size, device="cuda", dtype=torch.float32, requires_grad=True)
     original = x.detach().clone()
     actual = function(x, alpha)
@@ -149,7 +149,7 @@ def check_scale_behavior(function, size, alpha):
 
 
 def test_triton_op_integration():
-    """分别检查普通调用、编译前后向及非法输入；不进行性能计时。"""
+    """Check plain calls, compiled forward/backward, and invalid inputs separately; no performance timing is performed."""
     if not torch.cuda.is_available():
         print("SKIPPED: 前向、梯度及编译核对需要 NVIDIA GPU。")
         return {"status": "skipped"}
@@ -157,7 +157,7 @@ def test_triton_op_integration():
     errors = [check_scale_behavior(triton_scale, size, alpha)
               for size in (1, 255, 256, 257, 1003)
               for alpha in (0.0, 1.0, -0.5, 0.375)]
-    # 不使用 detach：使编译候选也接受任意上游梯度。
+    # Do not use detach: let the compiled candidate also accept an arbitrary upstream gradient.
     compiled = torch.compile(triton_scale, fullgraph=True)
     compiled_errors = [check_scale_behavior(compiled, 1003, alpha)
                        for alpha in (0.375, -0.5)]
@@ -191,11 +191,11 @@ test_triton_op_integration()
 
 🛑 **STOP HERE** 🛑
 
-先完成题目并通过测试，再查看参考实现。
+Complete the exercise and pass the tests before looking at the reference implementation.
 
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 
 ```python
@@ -204,14 +204,14 @@ def scale_kernel(X, Y, N, alpha: tl.constexpr, BLOCK: tl.constexpr):
     offsets = tl.program_id(0) * BLOCK + tl.arange(0, BLOCK)
     mask = offsets < N
     x = tl.load(X + offsets, mask=mask, other=0.0)
-    # TODO 1：缩放当前元素；y = ???，有效位置的系数来自 alpha。
+    # TODO 1: Scale the current element; y = ???, the coefficient at valid positions comes from alpha.
     y = alpha * x
     tl.store(Y + offsets, y, mask=mask)
 
 
 @triton_op("part03_lesson19::scale", mutates_args={})
 def triton_scale(x: torch.Tensor, alpha: float) -> torch.Tensor:
-    """将非空连续 CUDA FP32 张量缩放到独立输出，保留输入。"""
+    """Scale a non-empty contiguous CUDA FP32 tensor into an independent output, preserving the input."""
     if not x.is_cuda or x.dtype != torch.float32 or not x.is_contiguous() or x.numel() == 0:
         raise ValueError("输入必须是非空连续 CUDA float32 张量")
     if type(alpha) is not float or not math.isfinite(alpha):
@@ -225,9 +225,9 @@ def triton_scale(x: torch.Tensor, alpha: float) -> torch.Tensor:
 
 
 def setup_context(ctx, inputs, output):
-    """保存反向传播所需的标量；本算子无需保存输入张量。"""
+    """Save the scalar needed by the backward pass; this operator does not need to save the input tensor."""
     _, alpha = inputs
-    # TODO 2：保存本轮缩放系数；saved_alpha = ???，由 inputs 取得。
+    # TODO 2: Save this call's scale coefficient; saved_alpha = ???, obtained from inputs.
     saved_alpha = alpha
     if saved_alpha is None:
         raise NotImplementedError("TODO 2：填写 saved_alpha")
@@ -235,8 +235,8 @@ def setup_context(ctx, inputs, output):
 
 
 def backward(ctx, grad_output):
-    """将任意上游梯度传回输入；Python 标量不求梯度。"""
-    # TODO 3：应用链式法则；grad_input = ???，使用 grad_output 与 ctx.alpha。
+    """Pass an arbitrary upstream gradient back to the input; the Python scalar does not require a gradient."""
+    # TODO 3: Apply the chain rule; grad_input = ???, using grad_output and ctx.alpha.
     grad_input = grad_output * ctx.alpha
     if grad_input is None:
         raise NotImplementedError("TODO 3：填写 grad_input")
@@ -247,26 +247,26 @@ triton_scale.register_autograd(backward, setup_context=setup_context)
 
 ```
 
-### 解析
+### Analysis
 
-#### TODO 1：系数参与每个有效元素的计算
+#### TODO 1: The coefficient participates in the computation of every valid element
 
-- 每个有效位置使用当前系数乘以输入，结果写到骨架分配的独立输出。
-- 零、负数及单位系数分别检查清零、符号和存储独立性；五档长度覆盖整块与尾块，防止直接返回输入或写死系数。
+- Each valid position multiplies the input by the current coefficient, and the result is written to the independent output allocated by the skeleton.
+- Zero, negative, and unit coefficients check zeroing, sign, and storage independence respectively; the five lengths cover full blocks and tail blocks, preventing a direct return of the input or a hard-coded coefficient.
 
-#### TODO 2：反向需要同一次前向的系数
+#### TODO 2: The backward needs the coefficient of the same forward
 
-- 缩放的局部导数只依赖系数，保存同一次前向的这个标量即可，无需保存整份输入。
-- 正、负、零系数的梯度对照要求使用各自前向的系数；固定一个常数无法同时通过这些用例。
+- The local derivative of scaling depends only on the coefficient, so saving this scalar from the same forward is enough; the whole input need not be saved.
+- The gradient comparisons with positive, negative, and zero coefficients require each forward's own coefficient; fixing one constant cannot pass all these cases.
 
-#### TODO 3：保留上游梯度的逐位置差异
+#### TODO 3: Preserve the per-position differences of the upstream gradient
 
-- 链式法则要求把每个位置的上游梯度乘以前向系数，并为不求梯度的Python标量返回None。
-- 非均匀与零上游梯度能发现只返回常数的错误；完整图调用仍保留输入求导，另行核对同一公式，而非只比较前向。
+- The chain rule requires multiplying the upstream gradient at each position by the forward coefficient and returning None for the Python scalar that does not require a gradient.
+- Non-uniform and zero upstream gradients can expose the error of returning only a constant; the full-graph call still keeps input differentiation and checks the same formula separately, rather than comparing only the forward.
 
-## 相关阅读
+## Related Reading
 
-需要核对注册和编译接口的具体条件时，查阅官方说明。
+When you need to check the specific conditions of the registration and compilation interfaces, consult the official documentation.
 
-- [PyTorch：Triton内核与torch.compile组合教程](https://docs.pytorch.org/tutorials/recipes/torch_compile_user_defined_triton_kernel_tutorial.html)：对照封装与反向注册示例；接口条件以本页固定环境和下面的版本文档为准。
-- [PyTorch 2.11：triton_op](https://docs.pytorch.org/docs/2.11/library.html#torch.library.triton_op)：核对可追踪封装、输入修改约定与wrap_triton的调用要求。
+- [PyTorch: Triton kernels and torch.compile tutorial](https://docs.pytorch.org/tutorials/recipes/torch_compile_user_defined_triton_kernel_tutorial.html): compare the wrapper and backward registration examples; the interface conditions follow this page's fixed environment and the version documentation below.
+- [PyTorch 2.11: triton_op](https://docs.pytorch.org/docs/2.11/library.html#torch.library.triton_op): check the traceable wrapper, the input mutation contract, and the calling requirements of wrap_triton.

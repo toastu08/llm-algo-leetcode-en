@@ -1,6 +1,6 @@
 # 18. Triton Compilation Artifacts and Execution | Triton 编译产物与实际执行核对
 
-**难度：** 进阶 | **环境：** [NVIDIA GPU 必需](#runtime-environment) | **标签：** `Triton`、`编译特化`、`执行核对` | **目标人群：** 能实现基础 Triton kernel，准备检查生成代码与实际调用
+**Difficulty:** Advanced | **Environment:** [NVIDIA GPU required](#runtime-environment) | **Tags:** `Triton`, `compilation specialization`, `execution checking` | **Audience:** learners who can implement basic Triton kernels and are ready to inspect generated code and actual calls
 
 > 🚀 **云端运行环境**
 >
@@ -10,67 +10,67 @@
 > [![Open In Studio](https://img.shields.io/badge/Open%20In-ModelScope-blueviolet?logo=alibabacloud)](https://modelscope.cn/my/mynotebook) *(国内推荐：魔搭社区免费实例)*
 
 
-## 本节导读
+## Section Guide
 
-同一段向量计算，改变块大小后生成的还是同一份代码吗？新的缩放系数又为什么可能复用已有产物？
+For the same vector computation, is the code generated after changing the block size still the same code? And why might a new scale factor reuse an existing artifact?
 
-源码定义计算，输入类型、编译期常量与目标设备共同影响生成结果；主机准备了代码，也不等于GPU已经执行。本节以缩放加偏置连接源码、特化产物和实际调用，解释它们各自能说明什么。
+The source code defines the computation, while the input types, compile-time constants, and target device jointly affect the generated result; the host having prepared code does not mean that the GPU has already executed it. This section uses scale plus bias to connect the source code, the specialized artifact, and the actual call, and explains what each of them can show.
 
 <a id="runtime-environment"></a>
 
-## 运行环境
+## Runtime Environment
 
-- **GPU练习：** 使用[算子环境](../topic_discussion/operator_optimization/quickstart.md#triton-environment)，运行[题目与测试](#mechanism-practice)。需要NVIDIA GPU、CUDA版PyTorch与Triton。
-- **编译观察：** 正确性与路径测试使用torch.profiler采集CUDA活动；运行答案后，可继续[查看编译产物](#查看当前编译产物)。
+- **GPU exercise:** use the [operator environment](../topic_discussion/operator_optimization/quickstart.md#triton-environment) and run the [problems and tests](#mechanism-practice). Requires an NVIDIA GPU, CUDA PyTorch, and Triton.
+- **Compilation observation:** the correctness and path tests use torch.profiler to capture CUDA activity; after running the reference answer, you can continue to [view the compilation artifacts](#view-current-compilation-artifact).
 
-## 前置阅读
+## Prerequisite Reading
 
-先理解 Program 的输入范围，以及编译、搜索和计时为什么是不同阶段。
+First understand the input range of a Program, and why compilation, search, and timing are different stages.
 
-- [01. Triton 向量加法](./01_Triton_Vector_Addition.md)：Program 索引与尾部掩码。
-- [09. 自动调优与基准测量](./09_Triton_Autotune_and_Profiling.md)：编译期参数、调优键与准备成本。
+- [01. Triton Vector Addition](./01_Triton_Vector_Addition.md): Program indexing and tail masks.
+- [09. Autotuning and Benchmark Measurement](./09_Triton_Autotune_and_Profiling.md): compile-time parameters, tuning keys, and preparation cost.
 
-## Step 1：从同一段源码追到本次调用
+## Step 1: Trace from the same source code to this call
 
-给定连续 FP32 向量，先计算缩放再加偏置，两个操作可以在一个 kernel 内完成。源码定义了计算，但生成的实现还取决于输入类型、编译期常量、编译选项与目标 GPU。例如，BLOCK=128 和 BLOCK=256 会改变一个 Program 的工作范围；即使两者输出相同，也不能只用函数名认定它们是同一份产物。
+Given a contiguous FP32 vector, compute the scale first and then add the bias; both operations can be completed within one kernel. The source code defines the computation, but the generated implementation also depends on the input type, the compile-time constants, the compilation options, and the target GPU. For example, BLOCK=128 and BLOCK=256 change the working range of one Program; even though both produce the same output, you cannot conclude from the function name alone that they are the same artifact.
 
-多份特化产物可能共用入口名称，因此名称本身不是唯一身份。源码、编译期常量与目标条件共同确定生成代码的上下文；实际调用还需要关联到其中一份产物，而不是只知道同名函数曾被执行。
+Several specialized artifacts may share an entry-point name, so the name itself is not a unique identity. The source code, the compile-time constants, and the target conditions jointly determine the context of the generated code; an actual call still has to be associated with one of those artifacts, instead of merely knowing that a function with the same name was executed.
 
-![源码、特化产物与实际调用的对应关系](../public/03_Triton_Kernels/compilation_artifact_execution.svg)
+![Correspondence between the source code, the specialized artifact, and the actual call](../public/03_Triton_Kernels/compilation_artifact_execution.svg)
 
-## Step 2：哪些条件可以在编译时确定
+## Step 2: Which conditions can be determined at compile time
 
-长度512、BLOCK=128时，网格包含四个完整块，可以为这一条件生成省去逐元素边界判断的路径；长度513时，第五个块仅一个位置有效，需要掩码。FULL_BLOCK用编译期布尔常量表达网格是否全由完整块组成，BLOCK也在编译期确定。改变这些常量会改变编译身份；二进制大小则是另一项观测量，应结合产物读取。
+With length 512 and BLOCK=128, the grid contains four complete blocks, and a path that omits the per-element boundary check can be generated for this condition; with length 513, the fifth block has only one valid position and needs a mask. FULL_BLOCK uses a compile-time boolean constant to express whether the grid consists entirely of complete blocks, and BLOCK is also determined at compile time. Changing these constants changes the compilation identity; the binary size is another observable quantity and should be read together with the artifacts.
 
-若长度、缩放系数与偏置保留为不按数值特化的运行时参数，同设备、相同输入签名下，512与768个元素可复用BLOCK=128的完整块实现；系数从0.5改为−1.5时，新值仍须作用于输出。复用依赖相同源码、目标与编译选项等上下文，版本或源码位置改变也可能改变产物身份，因此应在明确条件下比较。
+If the length, the scale factor, and the bias are kept as runtime parameters that are not specialized by value, then under the same device and the same input signature, 512 and 768 elements can reuse the BLOCK=128 complete-block implementation; when the factor changes from 0.5 to −1.5, the new value must still be applied to the output. Reuse depends on the same source code, target, compilation options, and other context; a version or source-location change may also change artifact identity, so comparisons should be made under explicitly stated conditions.
 
-| 参数或条件 | 在当前计算中的角色 | 改变后要核对什么 |
+| Parameter or condition | Role in the current computation | What to check after it changes |
 | --- | --- | --- |
-| BLOCK、FULL_BLOCK | 编译期常量 | 编译身份、代码形态和输入适用条件 |
-| 长度、alpha、bias | 运行时参数；关闭值特化 | 新的输入和系数是否被正确处理 |
-| 输入类型、目标与编译选项 | 编译身份的一部分 | 不能只凭源码相同就跨环境认定同一产物 |
+| BLOCK, FULL_BLOCK | Compile-time constants | Compilation identity, code form, and applicable input conditions |
+| length, alpha, bias | Runtime parameters; value specialization disabled | Whether the new inputs and factors are handled correctly |
+| input type, target, and compilation options | Part of the compilation identity | They cannot be treated as the same artifact across environments just because the source code is the same |
 
-## Step 3：怎样区分生成代码、启动和真实执行
+## Step 3: How to distinguish generated code, launch, and actual execution
 
-即时编译（JIT）按当前特化需求生成或读取可执行代码，中间表示（IR）记录同一计算逐步降低的过程：TTIR描述较高层Triton计算，TTGIR进一步表达GPU布局，LLVM IR衔接目标代码生成；PTX是NVIDIA虚拟指令表示，cubin是目标GPU二进制，SASS表示对应机器指令。以缩放加偏置为例，块内逐元素关系先映射到GPU数据布局，再进入目标指令；这是编译转换过程。各环境可提供的产物有所不同，实际指令序列需结合相应代码或反汇编观察。
+Just-in-time compilation (JIT) generates or reads executable code for the current specialization requirements, and the intermediate representation (IR) records the stepwise lowering of the same computation: TTIR describes the higher-level Triton computation, TTGIR further expresses the GPU layout, and LLVM IR bridges to target code generation; PTX is NVIDIA's virtual instruction representation, cubin is the target GPU binary, and SASS denotes the corresponding machine instructions. Taking scale plus bias as an example, the element-wise relation within a block is first mapped to the GPU data layout and then enters the target instructions; this is the compilation transformation process. Each environment may provide different artifacts, and the actual instruction sequence has to be observed together with the corresponding code or disassembly.
 
-准备阶段可能命中缓存，此时记录的是代码准备时间。接着启动这份[编译对象](https://github.com/triton-lang/triton/blob/v3.6.0/python/triton/compiler/compiler.py)：观察器记录对象、网格与参数，[profiler设备事件](https://docs.pytorch.org/docs/2.11/profiler.html)记录GPU活动，再以输出数值检查本次结果。若只有主机标记，就沿调用是否发出、采集是否可用和事件关联继续定位。多份产物可能共用入口名，摘要与对象调用记录因而共同连接“准备了哪份代码”和“本次调用了什么”；精确指令分析由前述产物观察承担。
+The preparation stage may hit the cache, in which case what is recorded is the code preparation time. Next, launch this [compiled object](https://github.com/triton-lang/triton/blob/v3.6.0/python/triton/compiler/compiler.py): the observer records the object, the grid, and the arguments, the [profiler device events](https://docs.pytorch.org/docs/2.11/profiler.html) record GPU activity, and the output values are then used to check the result of this call. If there is only a host-side marker, continue localizing along whether the call was issued, whether collection is available, and event correlation. Several artifacts may share an entry-point name, so the summary and the object-call record together connect "which code was prepared" and "what was called this time"; precise instruction analysis is handled by the artifact inspection described above.
 
-![从块级计算逐步降低为目标设备代码](../public/03_Triton_Kernels/18_compiler_representation_layers.svg)
+![Stepwise lowering from block-level computation to target device code](../public/03_Triton_Kernels/18_compiler_representation_layers.svg)
 
 <a id="mechanism-practice"></a>
 
-## Step 4：连接特化条件、融合计算与实际启动
+## Step 4: Connect the specialization conditions, the fused computation, and the actual launch
 
-补全完整块条件、缩放加偏置计算、已编译对象启动三个机制点。骨架提供编译产物读取、导出与profiler观察；kernel及启动函数均在页内。输入限定为连续、非空、无需梯度的一维CUDA FP32张量，BLOCK比较128、256、512。Python空缺保留具名变量或调用提示，kernel局部TODO断言在补全计算后移除。
+Complete the three mechanism points: the full-block condition, the scale-plus-bias computation, and the launch of the compiled object. The skeleton provides artifact reading, export, and profiler observation; the kernel and the launch function are both on this page. Inputs are limited to contiguous, non-empty, gradient-free one-dimensional CUDA FP32 tensors, and BLOCK compares 128, 256, and 512. Python blanks keep named variables or call hints, and the kernel-local TODO assertions are removed after the computation is completed.
 
-编译准备前将输出填为NaN，先检查准备阶段保持输出不变，再直接启动该对象，联合核对对象调用、CUDA事件与数值；绕过对象但返回正确数值的替代实现应被拒绝。导出后重新计算SHA256检查内容，同一轮对照相同条件的复用与BLOCK变化后的特化身份。CPU条件判断与设备编译、执行分别报告，摘要比较限定在当前版本和调用上下文。
+Before the compilation preparation, fill the output with NaN; first check that the preparation stage leaves the output unchanged, then launch that object directly and jointly check the object call, the CUDA events, and the values; an alternative implementation that bypasses the object but returns correct values should be rejected. After export, recompute SHA256 to check the content, and in the same round compare reuse under identical conditions with the specialization identity after BLOCK changes. The CPU condition checks and the device compilation and execution are reported separately, and summary comparisons are limited to the current version and call context.
 
-| TODO / 函数 | 待实现的机制 | 必须满足的约束 | 测试证据 |
+| TODO / Function | Mechanism to implement | Constraint that must hold | Test evidence |
 | --- | --- | --- | --- |
-| TODO 1 / `choose_full_block` | 判断完整块路径是否成立 | 非整除长度不能省去掩码 | 1、127、128、257、512、768 的条件判断与非法输入 |
-| TODO 2 / `inspected_affine_kernel` | 完成缩放和偏置计算 | 使用本次 alpha、bias，不写死常数 | 不同长度、块大小与系数的 PyTorch 数值对照 |
-| TODO 3 / `launch_compiled_affine` | 直接启动当前编译对象 | 使用已核对产物、网格和完整参数序列 | 对象调用与网格、真实 CUDA 事件、当前输入输出共同核对 |
+| TODO 1 / `choose_full_block` | Decide whether the full-block path holds | A non-divisible length must not drop the mask | Condition checks and invalid inputs for 1, 127, 128, 257, 512, and 768 |
+| TODO 2 / `inspected_affine_kernel` | Complete the scale and bias computation | Use this call's alpha and bias; do not hard-code constants | PyTorch numeric comparison across lengths, block sizes, and factors |
+| TODO 3 / `launch_compiled_affine` | Launch the current compiled object directly | Use the checked artifact, the grid, and the complete argument sequence | Joint check of the object call and grid, real CUDA events, and the current input and output |
 
 
 ```python
@@ -89,14 +89,14 @@ import triton.language as tl
 
 ```python
 def choose_full_block(n_elements, block):
-    """判断本轮网格是否可以完全省去尾部掩码。"""
+    """Decide whether the grid for this round can omit the tail mask entirely."""
     if type(n_elements) is not int or n_elements <= 0:
         raise ValueError("n_elements 必须是正整数")
     if type(block) is not int or block not in (128, 256, 512):
         raise ValueError("本节仅比较 BLOCK=128、256、512")
     # ==========================================
-    # TODO 1：判断无尾部路径是否成立
-    # 作用：只在每个 Program 都覆盖完整有效块时省去掩码。
+    # TODO 1: Decide whether the no-tail path holds
+    # Purpose: omit the mask only when every Program covers a complete valid block.
     # full_block = ???
     # ==========================================
     full_block = None
@@ -108,15 +108,15 @@ def choose_full_block(n_elements, block):
 @triton.jit(do_not_specialize=["n_elements", "alpha", "bias"])
 def inspected_affine_kernel(X, Y, n_elements, alpha, bias,
                             FULL_BLOCK: tl.constexpr, BLOCK: tl.constexpr):
-    """同一段融合计算，分别生成完整块与带尾部掩码的代码。"""
+    """The same fused computation, generating full-block and tail-masked code respectively."""
     offsets = tl.program_id(0) * BLOCK + tl.arange(0, BLOCK)
     if FULL_BLOCK:
         x = tl.load(X + offsets)
     else:
         x = tl.load(X + offsets, mask=offsets < n_elements, other=0.0)
     # ==========================================
-    # TODO 2：在同一 kernel 中完成缩放与偏置
-    # 作用：alpha、bias 是运行时输入，不能把一次测试的常数写死。
+    # TODO 2: Complete the scale and bias in the same kernel
+    # Purpose: alpha and bias are runtime inputs; constants from one test cannot be hard-coded.
     # y = ???
     # ==========================================
     tl.static_assert(False, "TODO 2：补全 y 的计算并移除此断言")
@@ -127,7 +127,7 @@ def inspected_affine_kernel(X, Y, n_elements, alpha, bias,
 
 
 def prepare_affine(x, alpha, bias, block=256, *, full_block=None):
-    """核对输入并准备特化产物，不执行 kernel。"""
+    """Check the inputs and prepare the specialized artifact without executing the kernel."""
     if (not isinstance(x, torch.Tensor) or not x.is_cuda or x.ndim != 1
             or x.dtype != torch.float32 or not x.is_contiguous() or x.requires_grad):
         raise ValueError("输入必须是连续、无需梯度的一维 CUDA float32 张量")
@@ -154,22 +154,22 @@ def prepare_affine(x, alpha, bias, block=256, *, full_block=None):
 
 
 def launch_compiled_affine(compiled, x, output, alpha, bias, full_block, block):
-    """直接启动准备过的同一个产物，避免另一次 JIT 调用切换实现。"""
+    """Launch the same prepared artifact directly, avoiding another JIT call that switches the implementation."""
     if full_block and not choose_full_block(x.numel(), block):
         raise ValueError("不能对有尾部的输入启动无掩码产物")
     grid = (triton.cdiv(x.numel(), block), 1, 1)
     with torch.cuda.device(x.device):
         # ==========================================
-        # TODO 3：启动当前编译对象
-        # 作用：使用该对象和给定 grid，不改走 PyTorch 或重新选择 JIT 路径。
+        # TODO 3: Launch the current compiled object
+        # Purpose: use this object and the given grid; do not switch to PyTorch or re-select a JIT path.
         # compiled[grid](???)
-        # 注意：参数顺序与 kernel 签名一致，包括两个编译期参数的位置。
+        # Note: the argument order matches the kernel signature, including the positions of the two compile-time parameters.
         # ==========================================
         raise NotImplementedError("TODO 3：请启动当前 compiled 对象")
 
 
 def artifact_payloads(compiled):
-    """读取本次产物的文本 IR、PTX 和二进制，不推测指令路径。"""
+    """Read the text IR, PTX, and binary of this artifact; do not infer the instruction path."""
     required = {"ttir", "ptx", "cubin"}
     if not required.issubset(compiled.asm):
         raise RuntimeError(f"需要 NVIDIA 产物 {sorted(required)}，实际为 {sorted(compiled.asm)}")
@@ -180,7 +180,7 @@ def artifact_payloads(compiled):
 
 
 def compilation_manifest(compiled):
-    """把源码、签名、常量与每份产物的摘要连接起来。"""
+    """Connect the source code, the signature, the constants, and the digest of each artifact."""
     payloads = artifact_payloads(compiled)
     return {
         "source_sha256": hashlib.sha256(compiled.src.fn.src.encode("utf-8")).hexdigest(),
@@ -197,7 +197,7 @@ def compilation_manifest(compiled):
 
 
 def export_compilation(compiled, directory):
-    """导出可逐字核对的产物；已有同名文件时停止，不覆盖。"""
+    """Export artifacts that can be checked byte by byte; stop when a file with the same name exists and do not overwrite it."""
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     payloads = artifact_payloads(compiled)
@@ -215,14 +215,14 @@ def export_compilation(compiled, directory):
 
 
 def profile_compiled_launch(compiled, x, output, alpha, bias, full_block, block):
-    """采集一次实际 CUDA 调用，要求事件名与当前产物入口一致。"""
+    """Capture one actual CUDA call; the event name must match the entry point of the current artifact."""
     activities = [torch.profiler.ProfilerActivity.CPU, torch.profiler.ProfilerActivity.CUDA]
     if torch.profiler.ProfilerActivity.CUDA not in torch.profiler.supported_activities():
         raise RuntimeError("CUDA profiler 不可用，不能把无设备事件记为路径核对通过")
     observed_launches = []
 
     class LaunchObserver:
-        """将被调用对象绑定到本次产物，并记录实际启动参数。"""
+        """Bind the invoked object to this artifact and record the actual launch arguments."""
 
         def __getitem__(self, grid):
             def launch(*args, **kwargs):
@@ -260,12 +260,12 @@ def profile_compiled_launch(compiled, x, output, alpha, bias, full_block, block)
 
 ```
 
-## 正确性与路径测试
+## Correctness and Path Tests
 
 
 ```python
 def test_compilation_artifacts_and_execution():
-    """先检查特化条件，再核对数值、产物身份、导出与实际 CUDA 事件。"""
+    """Check the specialization conditions first, then verify the values, the artifact identity, the export, and the actual CUDA events."""
     for size, block, expected in ((1, 128, False), (127, 128, False),
                                   (128, 128, True), (257, 256, False),
                                   (512, 256, True), (768, 128, True),
@@ -334,7 +334,7 @@ def test_compilation_artifacts_and_execution():
             "max_abs_error": (output - expected).abs().max().item(),
         })
 
-    # 运行时系数和长度变化仍执行新输入；不要求它们生成不同代码。
+    # Runtime factor and length changes still execute the new inputs; they are not required to generate different code.
     assert examples[(512, 128)]["manifest"]["compile_hash"] == examples[(768, 128)]["manifest"]["compile_hash"]
     assert examples[(512, 128)]["manifest"]["compile_hash"] != examples[(512, 256)]["manifest"]["compile_hash"]
     x = torch.randn(257, device="cuda", dtype=torch.float32)
@@ -366,11 +366,11 @@ def test_compilation_artifacts_and_execution():
         else:
             raise AssertionError(f"非法输入用例{index}未被拒绝")
 
-    # 检查启动器不会跳到同名的其他实现；不制造非法设备访问。
+    # Check that the launcher does not jump to another implementation with the same name; do not manufacture illegal device accesses.
     original_launcher = globals()["launch_compiled_affine"]
 
     def substituted_launch(compiled, values, destination, alpha, bias, full_block, block):
-        """模拟输出正确、却完全绕过当前编译对象的错误实现。"""
+        """Simulate a wrong implementation that returns correct output while bypassing the current compiled object entirely."""
         destination.copy_(alpha * values + bias)
 
     try:
@@ -413,23 +413,23 @@ test_compilation_artifacts_and_execution()
 ```
 
 ---
-> 先完成题目区并运行测试，再查看参考实现。
+> Complete the problem area and run the tests first, then look at the reference implementation.
 
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 
 ```python
 def choose_full_block(n_elements, block):
-    """判断本轮网格是否可以完全省去尾部掩码。"""
+    """Decide whether the grid for this round can omit the tail mask entirely."""
     if type(n_elements) is not int or n_elements <= 0:
         raise ValueError("n_elements 必须是正整数")
     if type(block) is not int or block not in (128, 256, 512):
         raise ValueError("本节仅比较 BLOCK=128、256、512")
     # ==========================================
-    # TODO 1：判断无尾部路径是否成立
-    # 作用：只在每个 Program 都覆盖完整有效块时省去掩码。
+    # TODO 1: Decide whether the no-tail path holds
+    # Purpose: omit the mask only when every Program covers a complete valid block.
     # full_block = ???
     # ==========================================
     full_block = n_elements % block == 0
@@ -441,15 +441,15 @@ def choose_full_block(n_elements, block):
 @triton.jit(do_not_specialize=["n_elements", "alpha", "bias"])
 def inspected_affine_kernel(X, Y, n_elements, alpha, bias,
                             FULL_BLOCK: tl.constexpr, BLOCK: tl.constexpr):
-    """同一段融合计算，分别生成完整块与带尾部掩码的代码。"""
+    """The same fused computation, generating full-block and tail-masked code respectively."""
     offsets = tl.program_id(0) * BLOCK + tl.arange(0, BLOCK)
     if FULL_BLOCK:
         x = tl.load(X + offsets)
     else:
         x = tl.load(X + offsets, mask=offsets < n_elements, other=0.0)
     # ==========================================
-    # TODO 2：在同一 kernel 中完成缩放与偏置
-    # 作用：alpha、bias 是运行时输入，不能把一次测试的常数写死。
+    # TODO 2: Complete the scale and bias in the same kernel
+    # Purpose: alpha and bias are runtime inputs; constants from one test cannot be hard-coded.
     # y = ???
     # ==========================================
     y = alpha * x + bias
@@ -460,7 +460,7 @@ def inspected_affine_kernel(X, Y, n_elements, alpha, bias,
 
 
 def prepare_affine(x, alpha, bias, block=256, *, full_block=None):
-    """核对输入并准备特化产物，不执行 kernel。"""
+    """Check the inputs and prepare the specialized artifact without executing the kernel."""
     if (not isinstance(x, torch.Tensor) or not x.is_cuda or x.ndim != 1
             or x.dtype != torch.float32 or not x.is_contiguous() or x.requires_grad):
         raise ValueError("输入必须是连续、无需梯度的一维 CUDA float32 张量")
@@ -487,22 +487,22 @@ def prepare_affine(x, alpha, bias, block=256, *, full_block=None):
 
 
 def launch_compiled_affine(compiled, x, output, alpha, bias, full_block, block):
-    """直接启动准备过的同一个产物，避免另一次 JIT 调用切换实现。"""
+    """Launch the same prepared artifact directly, avoiding another JIT call that switches the implementation."""
     if full_block and not choose_full_block(x.numel(), block):
         raise ValueError("不能对有尾部的输入启动无掩码产物")
     grid = (triton.cdiv(x.numel(), block), 1, 1)
     with torch.cuda.device(x.device):
         # ==========================================
-        # TODO 3：启动当前编译对象
-        # 作用：使用该对象和给定 grid，不改走 PyTorch 或重新选择 JIT 路径。
+        # TODO 3: Launch the current compiled object
+        # Purpose: use this object and the given grid; do not switch to PyTorch or re-select a JIT path.
         # compiled[grid](???)
-        # 注意：参数顺序与 kernel 签名一致，包括两个编译期参数的位置。
+        # Note: the argument order matches the kernel signature, including the positions of the two compile-time parameters.
         # ==========================================
         compiled[grid](x, output, x.numel(), float(alpha), float(bias), full_block, block)
 
 
 def artifact_payloads(compiled):
-    """读取本次产物的文本 IR、PTX 和二进制，不推测指令路径。"""
+    """Read the text IR, PTX, and binary of this artifact; do not infer the instruction path."""
     required = {"ttir", "ptx", "cubin"}
     if not required.issubset(compiled.asm):
         raise RuntimeError(f"需要 NVIDIA 产物 {sorted(required)}，实际为 {sorted(compiled.asm)}")
@@ -513,7 +513,7 @@ def artifact_payloads(compiled):
 
 
 def compilation_manifest(compiled):
-    """把源码、签名、常量与每份产物的摘要连接起来。"""
+    """Connect the source code, the signature, the constants, and the digest of each artifact."""
     payloads = artifact_payloads(compiled)
     return {
         "source_sha256": hashlib.sha256(compiled.src.fn.src.encode("utf-8")).hexdigest(),
@@ -530,7 +530,7 @@ def compilation_manifest(compiled):
 
 
 def export_compilation(compiled, directory):
-    """导出可逐字核对的产物；已有同名文件时停止，不覆盖。"""
+    """Export artifacts that can be checked byte by byte; stop when a file with the same name exists and do not overwrite it."""
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     payloads = artifact_payloads(compiled)
@@ -548,14 +548,14 @@ def export_compilation(compiled, directory):
 
 
 def profile_compiled_launch(compiled, x, output, alpha, bias, full_block, block):
-    """采集一次实际 CUDA 调用，要求事件名与当前产物入口一致。"""
+    """Capture one actual CUDA call; the event name must match the entry point of the current artifact."""
     activities = [torch.profiler.ProfilerActivity.CPU, torch.profiler.ProfilerActivity.CUDA]
     if torch.profiler.ProfilerActivity.CUDA not in torch.profiler.supported_activities():
         raise RuntimeError("CUDA profiler 不可用，不能把无设备事件记为路径核对通过")
     observed_launches = []
 
     class LaunchObserver:
-        """将被调用对象绑定到本次产物，并记录实际启动参数。"""
+        """Bind the invoked object to this artifact and record the actual launch arguments."""
 
         def __getitem__(self, grid):
             def launch(*args, **kwargs):
@@ -593,26 +593,28 @@ def profile_compiled_launch(compiled, x, output, alpha, bias, full_block, block)
 
 ```
 
-### 解析
+### Analysis
 
-#### TODO 1：只有没有尾部时才省去掩码
+#### TODO 1: Omit the mask only when there is no tail
 
-- 判断长度是否能被块大小整除。向上取整的网格只保证覆盖全部元素，不保证最后一个块全部有效。
-- 测试既检查 128/128 的完整块，也检查 257/256 的尾块，并拒绝零长度、非法块大小；强制无掩码的尾部输入在编译前就应被拒绝。
+- Check whether the length is divisible by the block size. A grid rounded up only guarantees that all elements are covered; it does not guarantee that the last block is entirely valid.
+- The tests check both the complete 128/128 block and the 257/256 tail block, and reject zero length and an illegal block size; a tail input forced onto the unmasked path should be rejected before compilation.
 
-#### TODO 2：用本次运行时系数形成输出
+#### TODO 2: Form the output with this call's runtime factors
 
-- `y = alpha * x + bias` 保留完整计算依赖。系数没有声明为编译期常量，所以不能把首次测试的数值固定进实现。
-- 完整块和尾部路径共用计算，仅加载、写回的边界条件不同。不同系数与长度的参考对照能暴露返回旧结果、遗漏偏置或写死系数的问题。
+- `y = alpha * x + bias` preserves the complete computation dependency. The factors are not declared as compile-time constants, so the values from the first test cannot be fixed into the implementation.
+- The full-block and tail paths share the computation, and only the boundary conditions of loading and writing back differ. Reference comparisons with different factors and lengths can expose a stale result, a missing bias, or hard-coded factors.
 
-#### TODO 3：启动刚才读取的编译对象
+#### TODO 3: Launch the compiled object that was just read
 
-- 对当前 `compiled` 应用三维 grid，再按 kernel 签名传入指针、长度、系数和常量位置参数。不要重新通过 JIT 选择器或 PyTorch 计算输出。
-- 输出数值、观察器记录、CUDA 事件和编译摘要一起核对。入口名相同不能区分全部特化版本，因此记录仍保留源码、常量与每份产物的摘要；测试也检查同条件复用与 BLOCK 改变后的身份差异。
+- Apply a three-dimensional grid to the current `compiled`, then pass the pointers, the length, the factors, and the constant positional arguments according to the kernel signature. Do not recompute the output through the JIT selector or through PyTorch.
+- The output values, the observer record, the CUDA events, and the compilation summary are checked together. An identical entry-point name cannot distinguish all specialization versions, so the record still keeps the source code, the constants, and the digest of each artifact; the tests also check reuse under identical conditions and the identity difference after BLOCK changes.
 
-### 查看当前编译产物
+<a id="view-current-compilation-artifact"></a>
 
-运行答案和测试后，可读取保存在内存中的代表性编译对象。下面只打印有限行数；需要完整文本时查看 `compiled.asm` 的对应项，导出函数接受显式目标目录且拒绝覆盖同名文件。本页测试只在临时目录验证导出，不向仓库写入编译缓存。
+### View the Current Compilation Artifact
+
+After running the answer and the tests, you can read a representative compiled object kept in memory. Below, only a limited number of lines is printed; when you need the complete text, look at the corresponding entry of `compiled.asm`. The export function accepts an explicit target directory and refuses to overwrite files with the same name. The tests on this page verify export only in a temporary directory and do not write compilation caches into the repository.
 
 
 ```python
@@ -628,9 +630,9 @@ else:
 
 ```
 
-## 相关阅读
+## Related Reading
 
-先进一步了解运行时参数的特化规则，再把核对过的内核接入PyTorch算子。
+First learn more about the specialization rules for runtime parameters, then integrate the verified kernel into a PyTorch operator.
 
-- [Triton：jit](https://triton-lang.org/main/python-api/generated/triton.jit.html)：运行时参数与特化控制。
-- [19. PyTorch 算子集成](./19_Triton_PyTorch_Op_Integration.md)：前向、梯度和完整图调用的核对。
+- [Triton: jit](https://triton-lang.org/main/python-api/generated/triton.jit.html): runtime parameters and specialization control.
+- [19. PyTorch Operator Integration](./19_Triton_PyTorch_Op_Integration.md): checking the forward pass, gradients, and full-graph calls.

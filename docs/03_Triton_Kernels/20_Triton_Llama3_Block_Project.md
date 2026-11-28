@@ -1,6 +1,6 @@
 # 20. Triton Llama3 Block Project | LLaMA 风格 Block 接入 Triton Attention
 
-**难度：** Advanced | **环境：** [NVIDIA GPU 必需](#runtime-environment) | **标签：** `Triton`、`Attention`、`Block 集成` | **目标人群：** 理解注意力与解码块结构
+**Difficulty:** Advanced | **Environment:** [NVIDIA GPU required](#runtime-environment) | **Tags:** `Triton`, `Attention`, `Block integration` | **Audience:** learners who understand attention and decoder block structure
 
 > 🚀 **云端运行环境**
 >
@@ -10,65 +10,65 @@
 > [![Open In Studio](https://img.shields.io/badge/Open%20In-ModelScope-blueviolet?logo=alibabacloud)](https://modelscope.cn/my/mynotebook) *(国内推荐：魔搭社区免费实例)*
 
 
-## 本节导读
+## Section Guide
 
-一个注意力内核的结果与参考接近，把它放进带投影、位置编码和残差的Block后，是否仍保持同一计算？中间布局变化与后续运算会怎样影响最终输出？
+When an attention kernel's result is close to the reference, does placing it into a Block with projections, position encoding, and a residual still preserve the same computation? How do intermediate layout changes and the subsequent operations affect the final output?
 
-输入先经过归一化、投影和位置变换，再进入注意力，随后通过输出投影、残差与前馈网络。本节在同一份解码块中只替换注意力，跟踪每头结果怎样接回后续计算，并检查最终输出。
+The input first passes through normalization, projection, and the position transform, then enters attention, and afterward goes through the output projection, the residual, and the feed-forward network. This section replaces only the attention in the same decoder block, tracks how each head's result is connected back into the subsequent computation, and checks the final output.
 
 
 <a id="runtime-environment"></a>
 
-## 运行环境
+## Runtime Environment
 
-- **GPU练习：** 使用[算子环境](../topic_discussion/operator_optimization/quickstart.md#triton-environment)，运行[题目与测试](#mechanism-practice)。需要NVIDIA GPU、CUDA版PyTorch与Triton。
-- **独立实验（可选）：** 运行[Step 5](#gpu-experiment)，环境与固定负载见[5.1](#gpu-experiment-setup)。
+- **GPU exercise:** use the [operator environment](../topic_discussion/operator_optimization/quickstart.md#triton-environment) and run the [problems and tests](#mechanism-practice). Requires an NVIDIA GPU, CUDA PyTorch, and Triton.
+- **Standalone experiment (optional):** run [Step 5](#gpu-experiment); the environment and fixed workload are described in [5.1](#gpu-experiment-setup).
 
-**执行条件：** 按Quickstart完成仓库运行时登记，使当前解释器可导入本页使用的tools模块。
+**Execution condition:** complete the repository runtime registration as described in the Quickstart so that the current interpreter can import the tools module used by this page.
 
-## 前置阅读
+## Prerequisite Reading
 
-先理解注意力内部的分块状态，再回顾它在解码块中的投影、位置变换与残差关系。
+First understand the blockwise state inside attention, then review its projections, position transform, and residual relations within the decoder block.
 
-- [11 Triton Flash Attention](./11_Triton_Flash_Attention.md)：分块前向、在线Softmax与因果条件。
-- [Part02·05 LLaMA风格Block](../02_PyTorch_Algorithms/05_LLaMA3_Block_Tutorial.md)：归一化、注意力、残差与MLP的组合。
+- [11 Triton Flash Attention](./11_Triton_Flash_Attention.md): the tiled forward pass, online softmax, and the causal condition.
+- [Part02·05 LLaMA-Style Block](../02_PyTorch_Algorithms/05_LLaMA3_Block_Tutorial.md): the combination of normalization, attention, residual, and MLP.
 
-## Step 1：LLaMA 风格 Block 的输入如何变成注意力输出
+## Step 1: How the input to a LLaMA-style Block becomes the attention output
 
-输入隐状态按“批量、序列位置、特征”排列，这种把批量放在首维的布局称为batch-first。Q/K/V分别是查询、键和值；投影后，将特征维拆成“注意力头数、每头特征数”，再排列为“批量、头、序列位置、每头特征”。位置编码作用于查询和键，注意力的每头输出合并回序列特征后，继续进入输出投影与残差分支。
+The input hidden states are arranged as "batch, sequence position, features"; this layout, with the batch on the first dimension, is called batch-first. Q/K/V are query, key, and value respectively; after projection, the feature dimension is split into "number of attention heads, features per head" and then arranged as "batch, head, sequence position, features per head". The position encoding acts on the query and the key, and after each head's attention output is merged back into sequence features, it continues into the output projection and the residual branch.
 
-例如输入形状为[2,73,256]，分别表示2条序列、每条73个位置、每位置256个特征。分为4头后，每头64个特征，注意力输入为[2,4,73,64]；输出再恢复为[2,73,256]。合并时保留各头原有的特征顺序，输出投影的每一列才能读到原来对应的分量。PyTorch的缩放点积注意力接口简称SDPA（Scaled Dot Product Attention）；接口可按输入与环境选择不同后端，因此SDPA不等于某个固定kernel。下图两条分支使用相同输入和权重，只替换注意力计算。
+For example, an input shape of [2,73,256] means 2 sequences, 73 positions per sequence, and 256 features per position. After splitting into 4 heads, each head has 64 features, and the attention input is [2,4,73,64]; the output is then restored to [2,73,256]. Merging preserves each head's original feature order, so that each column of the output projection can read the corresponding component. PyTorch's scaled dot-product attention interface is abbreviated SDPA (Scaled Dot Product Attention); the interface can select different backends depending on the input and the environment, so SDPA is not the same as one fixed kernel. The two branches in the figure use the same inputs and weights and replace only the attention computation.
 
-![注意力替换的同权重组件边界](../public/03_Triton_Kernels/20_attention_replacement_boundary.svg)
+![Same-weight component boundary of the attention replacement](../public/03_Triton_Kernels/20_attention_replacement_boundary.svg)
 
-## Step 2：注意力子图的替换边界在哪里
+## Step 2: Where the replacement boundary of the attention subgraph lies
 
-注意力接收已经投影并加入位置变换的Q/K，以及投影后的V，产生每头的加权结果。其数学边界是相同Q/K/V上的缩放点积、有效位置归一化与V加权；把这一子图换成另一实现，不需要同时改变前面的权重或后面的输出投影。
+Attention receives the already projected Q/K with the position transform applied, and the projected V, and produces a weighted result per head. Its mathematical boundary is the scaled dot product over the same Q/K/V, normalization over valid positions, and weighting of V; replacing this subgraph with another implementation does not require changing the preceding weights or the subsequent output projection at the same time.
 
-子图边界之外，布局仍需从每头输出恢复为序列特征，再经过输出投影和残差。相同元素用错维度拼接，虽然可能仍有相同张量形状，却会把不同头的分量送入错误的投影列。局部替换的关键是保留边界两侧的数据含义，而非仅让函数可以被调用。
+Outside the subgraph boundary, the layout still has to be restored from per-head outputs to sequence features, and then pass through the output projection and the residual. Concatenating the same elements along the wrong dimension may still produce the same tensor shape, but it sends components of different heads into the wrong projection columns. The key to a local replacement is to preserve the data meaning on both sides of the boundary, not merely to make the function callable.
 
-![交换头与位置维后恢复同一位置的特征顺序](../public/03_Triton_Kernels/20_head_merge_order.svg)
+![Restoring the feature order of the same position after swapping the head and position dimensions](../public/03_Triton_Kernels/20_head_merge_order.svg)
 
-## Step 3：局部误差怎样沿残差与MLP继续传播
+## Step 3: How local error continues to propagate through the residual and the MLP
 
-因果注意力中，当前位置只读取自身和更早位置的键值；扰动未来位置时，历史输出应保持不变。替换实现需要同时保持这一可见关系、位置变换和分数缩放方式。
+In causal attention, the current position reads only itself and the keys and values of earlier positions; when future positions are perturbed, the historical output should stay unchanged. A replacement implementation needs to preserve this visibility relation, the position transform, and the score scaling at the same time.
 
-注意力输出随后经过线性投影、残差、归一化和前馈网络（MLP）。有限精度造成的小差异会沿这些运算传播，因此需要分别观察局部注意力与完整Block的输出误差。对照使用相同权重和输入，才能把变化归因到被替换的计算。 当前对照只核对前向替换；用于训练时，反向传播还需另行确认。
+The attention output then passes through a linear projection, the residual, normalization, and the feed-forward network (MLP). Small differences caused by finite precision propagate through these operations, so the output error of the local attention and of the full Block must be observed separately. Only a comparison that uses the same weights and inputs can attribute a change to the replaced computation. The current comparison checks only the forward replacement; when used for training, backpropagation still needs separate confirmation.
 
 <a id="mechanism-practice"></a>
 
-## Step 4：接入注意力并恢复组件布局
+## Step 4: Connect attention and restore the component layout
 
-归一化、Q/K/V投影、RoPE、残差和MLP由骨架给出；补全拆头、连续布局适配、因果注意力调用和合头四个机制点。两个模型使用相同权重，只切换注意力实现。输入为CUDA FP16，位置表与序列、头维匹配；共享内核用于前向推理。
+Normalization, Q/K/V projection, RoPE, the residual, and the MLP are provided by the skeleton; complete the four mechanism points: head splitting, contiguous-layout adaptation, the causal attention call, and head merging. The two models use the same weights and switch only the attention implementation. The input is CUDA FP16, the position table matches the sequence and head dimensions, and the shared kernel is used for forward inference.
 
-先用带编号的CPU张量分别检查拆头与合头，明确某个位置的特征进入了哪个头；再用三路非连续CUDA输入单独检查注意力适配。最后在五种组件形状下核对Q/K/V、原始注意力输出、恢复布局及完整Block输出，结合输入不变、因果前缀和目标设备事件定位差异。GPU不可用时，只报告布局检查结果，组件核对记为未运行。
+First use numbered CPU tensors to check head splitting and head merging separately, making clear which head a position's features enter; then use three non-contiguous CUDA inputs to check the attention adaptation on its own. Finally, check Q/K/V, the raw attention output, the restored layout, and the full Block output under five component shapes, and localize differences together with the unchanged inputs, the causal prefix, and the target device events. When the GPU is unavailable, report only the layout check results and record the component checks as not run.
 
-| TODO / 函数 | 待实现的机制 | 必须满足的约束 | 测试证据 |
+| TODO / Function | Mechanism to implement | Constraint that must hold | Test evidence |
 | --- | --- | --- | --- |
-| TODO 1 / `split_heads` | 生成 `heads`，拆分特征并交换头与序列维 | [B,S,D]变为连续[B,H,S,d]，保留每头特征归属 | 编号张量的逐头切片对照、非连续投影输入 |
-| TODO 2 / `apply_attention` | 生成 `q_ready、k_ready、v_ready` | 三路布局连续，数值、类型、设备与顺序不变 | 非连续Q/K/V与调用边界的逐路对照 |
-| TODO 3 / `apply_attention` | 生成 `attn_output`，接入共享因果计算 | 传递同一Q/K/V，明确因果条件，真实调用目标实现 | 独立适配与SDPA对照、接口调用与CUDA入口、未来扰动 |
-| TODO 4 / `merge_heads` | 生成 `restored`，恢复序列特征 | 先交换头与序列维，再按原顺序拼接头特征 | 独立头标记拼接、恢复后的投影输入与完整组件输出 |
+| TODO 1 / `split_heads` | Produce `heads`, split the features, and swap the head and sequence dimensions | [B,S,D] becomes contiguous [B,H,S,d], preserving each head's feature ownership | Per-head slice comparison of numbered tensors, non-contiguous projection inputs |
+| TODO 2 / `apply_attention` | Produce `q_ready`, `k_ready`, `v_ready` | All three layouts are contiguous, with values, types, device, and order unchanged | Per-path comparison of non-contiguous Q/K/V and the call boundary |
+| TODO 3 / `apply_attention` | Produce `attn_output` and connect the shared causal computation | Pass the same Q/K/V, make the causal condition explicit, and actually call the target implementation | Independent adapter comparison with SDPA, the interface call and CUDA entry point, future perturbation |
+| TODO 4 / `merge_heads` | Produce `restored` and restore the sequence features | First swap the head and sequence dimensions, then concatenate the head features in the original order | Concatenation of independent head markers, the restored projection input, and the full component output |
 
 
 ```python
@@ -91,12 +91,12 @@ from tools.triton_attention_runtime import triton_flash_attention
 
 ```python
 def rmsnorm_reference(x, weight, eps=1e-5):
-    """教学 decoder block 使用的 RMSNorm 参考实现。"""
+    """RMSNorm reference implementation used by the teaching decoder block."""
     return x * torch.rsqrt(x.pow(2).mean(dim=-1, keepdim=True) + eps) * weight
 
 
 def rope_reference(q, k, cos, sin):
-    """对 Q、K 应用成对维度的 RoPE 参考实现。"""
+    """RoPE reference implementation that applies paired dimensions to Q and K."""
     cos = cos.to(device=q.device, dtype=q.dtype)[None, None, :, :]
     sin = sin.to(device=q.device, dtype=q.dtype)[None, None, :, :]
 
@@ -108,16 +108,16 @@ def rope_reference(q, k, cos, sin):
 
 
 def swiglu_reference(x, gate_weight, up_weight, down_weight):
-    """计算 block 使用的 SwiGLU 参考投影。"""
+    """Compute the SwiGLU reference projections used by the block."""
     gate = x @ gate_weight.T
     up = x @ up_weight.T
     return (torch.nn.functional.silu(gate) * up) @ down_weight.T
 
 
 class LlamaBlockWithAttention(nn.Module):
-    """同权重前向组件，仅切换因果注意力计算。"""
+    """Same-weight forward component that switches only the causal attention computation."""
     def __init__(self, dim, hidden_dim, n_heads, attention_backend):
-        """创建共享的投影、归一化参数及MLP。"""
+        """Create the shared projections, normalization parameters, and MLP."""
         super().__init__()
         if any(type(value) is not int or value <= 0 for value in (dim, hidden_dim, n_heads)):
             raise ValueError("维度与头数须为正整数")
@@ -139,27 +139,27 @@ class LlamaBlockWithAttention(nn.Module):
         self.norm2_weight = nn.Parameter(torch.ones(dim))
 
     def split_heads(self, projected):
-        """将[B,S,D]投影分成连续的[B,H,S,d]，保持特征到头的对应。"""
+        """Split the [B,S,D] projection into a contiguous [B,H,S,d], preserving the feature-to-head correspondence."""
         if projected.ndim != 3 or projected.shape[-1] != self.n_heads * self.head_dim:
             raise ValueError("投影必须为[B,S,D]且D与头数、头维匹配")
         batch_size, seq_len, _ = projected.shape
-        # TODO 1：分头并交换序列与头维，最后形成连续存储。
-        # heads = ???  # 使用projected、batch_size、seq_len、n_heads、head_dim。
+        # TODO 1: Split the heads, swap the sequence and head dimensions, and finally make the storage contiguous.
+        # heads = ???  # Use projected, batch_size, seq_len, n_heads, and head_dim.
         heads = None
         if heads is None:
             raise NotImplementedError("TODO 1：填写 heads")
         return heads
 
     def apply_attention(self, q, k, v):
-        """连接同一Q/K/V上的因果计算，适配共享内核的连续布局。"""
+        """Connect the causal computation over the same Q/K/V and adapt to the contiguous layout of the shared kernel."""
         if self.attention_backend == "triton":
-            # TODO 2：整理三路布局，保留各路数值、类型、设备和维度含义。
-            # q_ready, k_ready, v_ready = ???  # 三路均需连续，不交换Q/K/V。
+            # TODO 2: Arrange the three layouts, preserving each path's values, types, device, and dimension meaning.
+            # q_ready, k_ready, v_ready = ???  # All three must be contiguous; do not swap Q/K/V.
             q_ready, k_ready, v_ready = None, None, None
             if any(tensor is None for tensor in (q_ready, k_ready, v_ready)):
                 raise NotImplementedError("TODO 2：填写 q_ready、k_ready、v_ready")
-            # TODO 3：调用共享注意力，明确保持当前Block的因果可见关系。
-            # attn_output = ???  # 使用三路ready张量与triton_flash_attention。
+            # TODO 3: Call the shared attention, explicitly preserving the causal visibility relation of the current Block.
+            # attn_output = ???  # Use the three ready tensors and triton_flash_attention.
             attn_output = None
             if attn_output is None:
                 raise NotImplementedError("TODO 3：填写 attn_output")
@@ -167,20 +167,20 @@ class LlamaBlockWithAttention(nn.Module):
         return torch.nn.functional.scaled_dot_product_attention(q, k, v, is_causal=True)
 
     def merge_heads(self, head_output):
-        """将[B,H,S,d]还原为连续[B,S,D]，同位置的头特征依次拼接。"""
+        """Restore [B,H,S,d] to a contiguous [B,S,D], concatenating the head features of the same position in order."""
         if (head_output.ndim != 4 or head_output.shape[1] != self.n_heads
                 or head_output.shape[-1] != self.head_dim):
             raise ValueError("注意力输出必须为[B,H,S,d]且头数、头维匹配")
         batch_size, _, seq_len, _ = head_output.shape
-        # TODO 4：先恢复序列在前的顺序，再拼接每个位置的头特征。
-        # restored = ???  # 使用head_output、batch_size、seq_len及头维信息。
+        # TODO 4: First restore the sequence-first order, then concatenate each position's head features.
+        # restored = ???  # Use head_output, batch_size, seq_len, and the head-dimension information.
         restored = None
         if restored is None:
             raise NotImplementedError("TODO 4：填写 restored")
         return restored
 
     def forward(self, x, cos, sin):
-        """保持归一化、投影、位置变换与残差骨架，只连接待实现的适配步骤。"""
+        """Keep the normalization, projection, position-transform, and residual skeleton, connecting only the adaptation steps to be implemented."""
         h = rmsnorm_reference(x, self.norm1_weight)
         q, k, v = (self.split_heads(layer(h)) for layer in (self.attn_q, self.attn_k, self.attn_v))
         q, k = rope_reference(q, k, cos, sin)
@@ -193,7 +193,7 @@ class LlamaBlockWithAttention(nn.Module):
 
 
 def prepare_block_case(batch, seq, dim, hidden_dim, heads):
-    """独立构造同权重组件、输入与位置编码，供正确性和微基准共用。"""
+    """Independently build the same-weight components, inputs, and position encodings shared by the correctness tests and the microbenchmark."""
     reference = LlamaBlockWithAttention(dim, hidden_dim, heads, "torch_sdpa").cuda().half().eval()
     candidate = LlamaBlockWithAttention(dim, hidden_dim, heads, "triton").cuda().half().eval()
     candidate.load_state_dict(reference.state_dict())
@@ -204,12 +204,12 @@ def prepare_block_case(batch, seq, dim, hidden_dim, heads):
 
 ```
 
-## 正确性测试
+## Correctness Tests
 
 
 ```python
 def test_block_layouts():
-    """用独立切片期望核对拆头、合头，覆盖非连续存储与非法维度。"""
+    """Check head splitting and merging against independent slice expectations, covering non-contiguous storage and illegal dimensions."""
     cases = [(1, 1, 8, 2), (2, 3, 12, 3), (1, 7, 16, 4), (2, 5, 8, 1)]
     for batch, seq, dim, heads in cases:
         block = LlamaBlockWithAttention(dim, dim * 2, heads, "torch_sdpa")
@@ -245,7 +245,7 @@ def test_block_layouts():
 
 
 def test_attention_adapter():
-    """非连续Q/K/V必须按原值连续化，真正转交因果Triton路径。"""
+    """Non-contiguous Q/K/V must be made contiguous with their values preserved and actually handed to the causal Triton path."""
     block = LlamaBlockWithAttention(48, 96, 3, "triton")
     inputs = tuple(torch.randn(2, 7, 3, 16, device="cuda", dtype=torch.float16).transpose(1, 2)
                    for _ in range(3))
@@ -255,7 +255,7 @@ def test_attention_adapter():
     calls = []
 
     def checked_attention(q, k, v, *, is_causal=False):
-        """检查适配后的三路身份和值，再执行真实内核。"""
+        """Check the identity and values of the three adapted tensors, then execute the real kernel."""
         assert is_causal, "缺少因果掩码"
         for tensor, expected in zip((q, k, v), originals):
             assert tensor.is_contiguous() and tensor.dtype == expected.dtype and tensor.device == expected.device
@@ -277,7 +277,7 @@ def test_attention_adapter():
 
 
 def test_attention_block_matches_reference():
-    """逐段核对Q/K/V、注意力、合头与完整Block，并检查因果性和设备入口。"""
+    """Check Q/K/V, attention, head merging, and the full Block stage by stage, and verify causality and the device entry point."""
     test_block_layouts()
     if not torch.cuda.is_available():
         print("SKIPPED: CPU布局已核对；注意力适配与完整Block仍需NVIDIA GPU。")
@@ -297,14 +297,14 @@ def test_attention_block_matches_reference():
         restored_inputs = []
 
         def observed_attention(q, k, v, *, is_causal=False):
-            """保存实际接口输入与真实内核输出，供分段核对。"""
+            """Save the actual interface inputs and the real kernel output for stage-by-stage checking."""
             assert is_causal and all(tensor.is_contiguous() for tensor in (q, k, v))
             output = real_attention(q, k, v, is_causal=is_causal)
             captured.append((q.clone(), k.clone(), v.clone(), output.clone()))
             return output
 
         def observe_restored(module, args):
-            """记录真正送入输出投影的合头张量。"""
+            """Record the merged-head tensor actually fed into the output projection."""
             restored_inputs.append(args[0].clone())
 
         hook = candidate.attn_o.register_forward_pre_hook(observe_restored)
@@ -363,21 +363,21 @@ test_attention_block_matches_reference()
 
 🛑 **STOP HERE** 🛑
 
-先完成题目并运行测试，再查看参考实现。
+Complete the problems and run the tests first, then look at the reference implementation.
 
 ---
 
-## 参考代码与解析
-### 代码
+## Reference Code and Analysis
+### Code
 
 ```python
 def rmsnorm_reference(x, weight, eps=1e-5):
-    """教学 decoder block 使用的 RMSNorm 参考实现。"""
+    """RMSNorm reference implementation used by the teaching decoder block."""
     return x * torch.rsqrt(x.pow(2).mean(dim=-1, keepdim=True) + eps) * weight
 
 
 def rope_reference(q, k, cos, sin):
-    """对 Q、K 应用成对维度的 RoPE 参考实现。"""
+    """RoPE reference implementation that applies paired dimensions to Q and K."""
     cos = cos.to(device=q.device, dtype=q.dtype)[None, None, :, :]
     sin = sin.to(device=q.device, dtype=q.dtype)[None, None, :, :]
 
@@ -389,16 +389,16 @@ def rope_reference(q, k, cos, sin):
 
 
 def swiglu_reference(x, gate_weight, up_weight, down_weight):
-    """计算 block 使用的 SwiGLU 参考投影。"""
+    """Compute the SwiGLU reference projections used by the block."""
     gate = x @ gate_weight.T
     up = x @ up_weight.T
     return (torch.nn.functional.silu(gate) * up) @ down_weight.T
 
 
 class LlamaBlockWithAttention(nn.Module):
-    """同权重前向组件，仅切换因果注意力计算。"""
+    """Same-weight forward component that switches only the causal attention computation."""
     def __init__(self, dim, hidden_dim, n_heads, attention_backend):
-        """创建共享的投影、归一化参数及MLP。"""
+        """Create the shared projections, normalization parameters, and MLP."""
         super().__init__()
         if any(type(value) is not int or value <= 0 for value in (dim, hidden_dim, n_heads)):
             raise ValueError("维度与头数须为正整数")
@@ -420,27 +420,27 @@ class LlamaBlockWithAttention(nn.Module):
         self.norm2_weight = nn.Parameter(torch.ones(dim))
 
     def split_heads(self, projected):
-        """将[B,S,D]投影分成连续的[B,H,S,d]，保持特征到头的对应。"""
+        """Split the [B,S,D] projection into a contiguous [B,H,S,d], preserving the feature-to-head correspondence."""
         if projected.ndim != 3 or projected.shape[-1] != self.n_heads * self.head_dim:
             raise ValueError("投影必须为[B,S,D]且D与头数、头维匹配")
         batch_size, seq_len, _ = projected.shape
-        # TODO 1：分头并交换序列与头维，最后形成连续存储。
-        # heads = ???  # 使用projected、batch_size、seq_len、n_heads、head_dim。
+        # TODO 1: Split the heads, swap the sequence and head dimensions, and finally make the storage contiguous.
+        # heads = ???  # Use projected, batch_size, seq_len, n_heads, and head_dim.
         heads = projected.reshape(batch_size, seq_len, self.n_heads, self.head_dim).transpose(1, 2).contiguous()
         if heads is None:
             raise NotImplementedError("TODO 1：填写 heads")
         return heads
 
     def apply_attention(self, q, k, v):
-        """连接同一Q/K/V上的因果计算，适配共享内核的连续布局。"""
+        """Connect the causal computation over the same Q/K/V and adapt to the contiguous layout of the shared kernel."""
         if self.attention_backend == "triton":
-            # TODO 2：整理三路布局，保留各路数值、类型、设备和维度含义。
-            # q_ready, k_ready, v_ready = ???  # 三路均需连续，不交换Q/K/V。
+            # TODO 2: Arrange the three layouts, preserving each path's values, types, device, and dimension meaning.
+            # q_ready, k_ready, v_ready = ???  # All three must be contiguous; do not swap Q/K/V.
             q_ready, k_ready, v_ready = q.contiguous(), k.contiguous(), v.contiguous()
             if any(tensor is None for tensor in (q_ready, k_ready, v_ready)):
                 raise NotImplementedError("TODO 2：填写 q_ready、k_ready、v_ready")
-            # TODO 3：调用共享注意力，明确保持当前Block的因果可见关系。
-            # attn_output = ???  # 使用三路ready张量与triton_flash_attention。
+            # TODO 3: Call the shared attention, explicitly preserving the causal visibility relation of the current Block.
+            # attn_output = ???  # Use the three ready tensors and triton_flash_attention.
             attn_output = triton_flash_attention(q_ready, k_ready, v_ready, is_causal=True)
             if attn_output is None:
                 raise NotImplementedError("TODO 3：填写 attn_output")
@@ -448,20 +448,20 @@ class LlamaBlockWithAttention(nn.Module):
         return torch.nn.functional.scaled_dot_product_attention(q, k, v, is_causal=True)
 
     def merge_heads(self, head_output):
-        """将[B,H,S,d]还原为连续[B,S,D]，同位置的头特征依次拼接。"""
+        """Restore [B,H,S,d] to a contiguous [B,S,D], concatenating the head features of the same position in order."""
         if (head_output.ndim != 4 or head_output.shape[1] != self.n_heads
                 or head_output.shape[-1] != self.head_dim):
             raise ValueError("注意力输出必须为[B,H,S,d]且头数、头维匹配")
         batch_size, _, seq_len, _ = head_output.shape
-        # TODO 4：先恢复序列在前的顺序，再拼接每个位置的头特征。
-        # restored = ???  # 使用head_output、batch_size、seq_len及头维信息。
+        # TODO 4: First restore the sequence-first order, then concatenate each position's head features.
+        # restored = ???  # Use head_output, batch_size, seq_len, and the head-dimension information.
         restored = head_output.transpose(1, 2).contiguous().view(batch_size, seq_len, -1)
         if restored is None:
             raise NotImplementedError("TODO 4：填写 restored")
         return restored
 
     def forward(self, x, cos, sin):
-        """保持归一化、投影、位置变换与残差骨架，只连接待实现的适配步骤。"""
+        """Keep the normalization, projection, position-transform, and residual skeleton, connecting only the adaptation steps to be implemented."""
         h = rmsnorm_reference(x, self.norm1_weight)
         q, k, v = (self.split_heads(layer(h)) for layer in (self.attn_q, self.attn_k, self.attn_v))
         q, k = rope_reference(q, k, cos, sin)
@@ -474,7 +474,7 @@ class LlamaBlockWithAttention(nn.Module):
 
 
 def prepare_block_case(batch, seq, dim, hidden_dim, heads):
-    """独立构造同权重组件、输入与位置编码，供正确性和微基准共用。"""
+    """Independently build the same-weight components, inputs, and position encodings shared by the correctness tests and the microbenchmark."""
     reference = LlamaBlockWithAttention(dim, hidden_dim, heads, "torch_sdpa").cuda().half().eval()
     candidate = LlamaBlockWithAttention(dim, hidden_dim, heads, "triton").cuda().half().eval()
     candidate.load_state_dict(reference.state_dict())
@@ -485,71 +485,71 @@ def prepare_block_case(batch, seq, dim, hidden_dim, heads):
 
 ```
 
-### 解析
+### Analysis
 
-#### TODO 1：从特征位置确定注意力头
+#### TODO 1: Determine the attention head from the feature position
 
-- 将每个位置的D个特征按相邻d个元素分头，再把头维移到序列维之前；维度交换保留每个位置内部原有的特征分组。
-- 编号张量按逐头切片构造独立期望，连续与非连续输入都逐值核对；直接把存储解释成[B,H,S,d]会在进入注意力前暴露位置与头混排。
+- Split each position's D features into heads by adjacent d elements, then move the head dimension before the sequence dimension; the dimension swap preserves the original feature grouping inside each position.
+- The numbered tensors build independent expectations from per-head slices, and both contiguous and non-contiguous inputs are checked value by value; interpreting the storage directly as [B,H,S,d] would expose interleaved positions and heads before entering attention.
 
-#### TODO 2：保持Q/K/V含义，整理连续布局
+#### TODO 2: Preserve the meaning of Q/K/V and arrange a contiguous layout
 
-- 共享内核要求三路输入连续，分别整理Q、K、V，并保留各自数值和维度含义；原本连续的输入可以复用。
-- 适配测试传入三路非连续视图，观察器在实际内核调用前逐路核对连续性、类型、设备与数值。遗漏一路整理或交换Q/K，会在这一步被发现。
+- The shared kernel requires all three inputs to be contiguous; arrange Q, K, and V separately and preserve each one's values and dimension meaning; inputs that are already contiguous can be reused.
+- The adapter test passes three non-contiguous views, and the observer checks contiguity, type, device, and values for each path before the actual kernel call. Leaving out one path or swapping Q/K is caught at this step.
 
-#### TODO 3：连接相同输入上的因果注意力
+#### TODO 3: Connect the causal attention over the same inputs
 
-- 将同一Q/K/V转交共享实现，并保留当前位置只读自身及历史的因果条件；固定输入上的SDPA提供局部数值参考。
-- 调用观察与CUDA事件核对目标路径，未来输入扰动检查历史前缀不变；Q/K/V、注意力结果、合头及完整输出的逐段比较，再定位差异出现在哪一层。
+- Hand the same Q/K/V to the shared implementation and preserve the causal condition under which the current position reads only itself and history; SDPA on the fixed inputs provides the local numeric reference.
+- Call observation and CUDA events check the target path, a future-input perturbation checks that the historical prefix is unchanged, and stage-by-stage comparisons of Q/K/V, the attention result, the merged heads, and the full output then localize which layer the difference appears in.
 
-#### TODO 4：将每个位置的头特征按原顺序拼回
+#### TODO 4: Concatenate each position's head features back in the original order
 
-- 先恢复[B,S,H,d]的轴顺序，再合并H与d为D，使输出投影的每一列接回对应头特征。
-- 合头用独立头标记、按头拼接构造期望；它与拆头测试分别核对，可暴露两处相反错误相互抵消的情况。投影前钩子还检查实际送入后续计算的张量。
+- First restore the [B,S,H,d] axis order, then merge H and d into D, so that each column of the output projection connects back to the corresponding head features.
+- Head merging builds its expectation from independent head markers concatenated by head; checking it separately from the head-splitting test can expose two opposite errors canceling each other out. A pre-projection hook also checks the tensor actually fed into the subsequent computation.
 
 <a id="gpu-experiment"></a>
 
-## Step 5：注意力替换能否缩短完整Block调用（可选）
+## Step 5: Can attention replacement shorten the full Block call (optional)
 
-题目已核对布局适配与组件输出；本实验进一步比较同权重Block的SDPA自动后端与手写Triton注意力。测量保留完整归一化、投影、RoPE、注意力、残差与MLP，不把局部Attention耗时当成组件收益。
+The problem area has already checked the layout adaptation and the component outputs; this experiment further compares the SDPA automatic backend and the hand-written Triton attention on the same-weight Block. The measurement keeps the complete normalization, projection, RoPE, attention, residual, and MLP, and does not treat the local attention time as a component gain.
 
 <a id="gpu-experiment-setup"></a>
 
-### 5.1 环境与固定工作负载
+### 5.1 Environment and fixed workload
 
-使用[算子优化Quickstart的Triton环境](../topic_discussion/operator_optimization/quickstart.md#triton-environment)，正确性和已有终端范围见[实验资产表](../topic_discussion/operator_optimization/experiment_assets.md)。读取不启动GPU，整页导入仍需PyTorch、Triton与仓库运行时。
+Use the [Triton environment of the operator optimization Quickstart](../topic_discussion/operator_optimization/quickstart.md#triton-environment); for the correctness scope and the existing terminal scope, see the [experiment asset table](../topic_discussion/operator_optimization/experiment_assets.md). Reading does not start the GPU, but importing the whole page still requires PyTorch, Triton, and the repository runtime.
 
-固定批量1、特征256、MLP中间维512、4头、每头64维和FP16。所有长度复用同一组模型权重及最长输入的前缀，只切换注意力实现；绝对与相对容差均为0.01，运行前确定，不根据测量结果调整。
+Fixed batch 1, feature 256, MLP intermediate dimension 512, 4 heads, 64 dimensions per head, and FP16. All lengths reuse the same set of model weights and prefixes of the longest input and switch only the attention implementation; the absolute and relative tolerances are both 0.01, determined before the run and not adjusted according to the measurement results.
 
-| 配置／协议 | 默认值与用途 | 修改规则 |
+| Configuration / protocol | Default values and purpose | Modification rule |
 | --- | --- | --- |
-| 模式、标签与路径 | plan仅显示计划；measure测量；read核对已有记录 | 测量使用唯一标签和新路径，拒绝覆盖 |
-| 长度与种子 | 33／128／257，种子42 | 改变后另存，不与旧矩阵拼成一轮 |
-| 重复策略 | 预热3轮，每窗口10次，6轮AB／BA | 轮数为正偶数；准备与profiler不进入计时 |
+| mode, label, and path | plan only shows the plan; measure measures; read checks an existing record | measurement uses a unique label and a new path and refuses to overwrite |
+| lengths and seed | 33/128/257, seed 42 | save separately after changes; do not combine with an old matrix into one round |
+| repeat strategy | warm up 3 rounds, 10 calls per window, 6 rounds of AB/BA | the round count must be a positive even number; preparation and profiler do not enter timing |
 
 
 ```python
-RUN_MODE = "plan"  # 默认plan只显示方案；measure测量并保存，read读取已有JSON。
-RUN_LABEL = "replace_with_unique_label"  # measure前改为唯一标签，仅用字母、数字、下划线或连字符。
-RESULT_PATH = f"benchmarks/results/block_attention_{RUN_LABEL}.json"  # 仓库根目录相对路径；读取时改为已有文件。
-LENGTHS = (33, 128, 257)  # 默认三档序列长度；同一模型、同一最长输入的前缀，改变后另存记录。
-SEED = 42  # 固定模型和输入随机种子；改变后另存记录。
-WARMUP = 3  # 默认每形状预热3轮，排除在计时之外。
-ITERATIONS = 10  # 默认每窗口调用完整Block 10次；增大会延长测量。
-REPEATS = 6  # 默认6轮；须为正偶数，使两种先后顺序等量出现。
+RUN_MODE = "plan"  # By default plan only shows the scheme; measure measures and saves, and read reads an existing JSON.
+RUN_LABEL = "replace_with_unique_label"  # Change to a unique label before measuring; use only letters, digits, underscores, or hyphens.
+RESULT_PATH = f"benchmarks/results/block_attention_{RUN_LABEL}.json"  # Path relative to the repository root; change to an existing file when reading.
+LENGTHS = (33, 128, 257)  # Three default sequence lengths; the same model and prefixes of the same longest input; save separately after changes.
+SEED = 42  # Fixed random seed for the model and inputs; save separately after changes.
+WARMUP = 3  # Warm up 3 rounds per shape by default, excluded from timing.
+ITERATIONS = 10  # Call the full Block 10 times per window by default; increasing it lengthens the measurement.
+REPEATS = 6  # Default 6 rounds; must be a positive even number so that both orders appear equally often.
 
 ```
 
-### 5.2 执行并保存结果
+### 5.2 Execute and save the results
 
-measure先拒绝已有文件，再按5.1执行。每个长度先核对输出、共享接口调用及真实CUDA入口，随后撤下观察器，使用同一个候选组件做交替配对；核对失败保留异常，不保存成功记录。
+measure first rejects an existing file, then executes as in 5.1. For each length it first checks the output, the shared interface call, and the real CUDA entry point, then removes the observer and uses the same candidate component for alternating pairing; if the check fails, the exception is kept and no success record is saved.
 
-计时使用CUDA事件包围多次完整Block调用，记录设备流上的完成窗口，可能包含设备等待主机提交的空隙，不是纯Attention kernel时长或服务墙钟延迟。输入生成、编译、数值检查、H2D与profiler均在窗口外；本轮不测准备成本。显存记录是两模型与测试输入同时驻留时各路径的增量峰值，不是独立部署模型所需总显存。慢于基线的样本同样保存。
+Timing uses CUDA events around multiple full-Block calls and records the completion window on the device stream, which may include gaps where the device waits for the host to submit; it is not the pure attention kernel duration or the serving wall-clock latency. Input generation, compilation, numeric checks, H2D, and the profiler are all outside the window; this round does not measure the preparation cost. The memory record is the incremental peak of each path while both models and the test input are resident together, not the total memory required to deploy one model independently. Samples slower than the baseline are also saved.
 
 
 ```python
 def benchmark_block_attention_path(lengths, seed, repeats, warmup, iterations):
-    """同一组权重跨长度比较完整Block；核对、profiler与准备均在计时外。"""
+    """Compare the full Block across lengths with one set of weights; the checks, the profiler, and the preparation are all outside timing."""
     if (not lengths or len(set(lengths)) != len(lengths)
             or any(type(v) is not int or v <= 0 for v in lengths)):
         raise ValueError("长度须为互异正整数")
@@ -578,7 +578,7 @@ def benchmark_block_attention_path(lengths, seed, repeats, warmup, iterations):
             real_attention = globals()["triton_flash_attention"]
 
             def observed_attention(q, k, v, *, is_causal=False):
-                """确认本形状的目标接口输入，再转交真实共享实现。"""
+                """Confirm the target interface inputs for this shape, then hand them to the real shared implementation."""
                 assert is_causal and all(t.is_contiguous() for t in (q, k, v))
                 assert all(tuple(t.shape) == (1, 4, seq, 64) for t in (q, k, v))
                 calls.append(tuple(q.shape))
@@ -601,7 +601,7 @@ def benchmark_block_attention_path(lengths, seed, repeats, warmup, iterations):
                 assert any("flash_attn_fwd_kernel" in event for event in events)
             finally:
                 globals()["triton_flash_attention"] = real_attention
-            # 观察器与profiler在配对前撤下，计时消费同一个candidate和共享实现。
+            # The observer and profiler are removed before pairing; timing consumes the same candidate and shared implementation.
             del actual, expected
             for _ in range(warmup):
                 for model in models.values():
@@ -654,7 +654,7 @@ def benchmark_block_attention_path(lengths, seed, repeats, warmup, iterations):
 
 
 def block_result_path(relative):
-    """拒绝绝对路径、父目录跳转和根benchmarks/results以外的保存位置。"""
+    """Reject absolute paths, parent-directory jumps, and save locations outside the root benchmarks/results."""
     path = Path(relative)
     root = resolve_project_root()
     if not (root / "03_Triton_Kernels").is_dir():
@@ -689,14 +689,14 @@ else:
 
 ```
 
-### 5.3 读取与核对结果
+### 5.3 Read and check the results
 
-运行导入单元及5.1配置后，可直接运行本单元，独立读取所选JSON，不要求先执行5.2或重新测量。核对使用记录自身的长度、轮数、次序与摘要，不用当前配置改写历史字段。旧终端输出没有本协议完整JSON，不能作为新格式记录读取。
+After running the import cell and the 5.1 configuration, you can run this cell directly to read the selected JSON independently; it does not require running 5.2 first or measuring again. The check uses the record's own lengths, round counts, order, and digests, and does not rewrite historical fields with the current configuration. Old terminal outputs do not contain the complete JSON of this protocol and cannot be read as records of the new format.
 
 
 ```python
 def read_block_record(relative):
-    """独立读取记录，按记录自身的协议核对矩阵、逐轮顺序及摘要。"""
+    """Read the record independently and check the matrix, the per-round order, and the digests against the record's own protocol."""
     path = Path(relative)
     root = resolve_project_root()
     if (path.is_absolute() or ".." in path.parts
@@ -769,15 +769,15 @@ else:
 
 ```
 
-### 5.4 解释结果与适用条件
+### 5.4 Interpret the results and applicable conditions
 
-当前完成的是新协议的实验前准备，尚无该版本的实测JSON，不登记加速倍数。此前三长度的终端微基准保留在实验资产表；它逐长度重新创建模型，与本节跨长度固定权重的新协议不同。
+What is currently complete is the pre-experiment preparation for the new protocol; there is no measured JSON for this version yet, so no speedup is registered. The previous three-length terminal microbenchmark is kept in the experiment asset table; it recreates the model per length, which differs from the new protocol of this section that fixes the weights across lengths.
 
-读取后先看每轮比值及其中位数：SDPA／Triton大于1表示当前完整Block窗口中候选更快，小于1表示更慢；再结合长度和增量峰值判断适用条件。容差或目标路径不通过时，不进入性能采用判断；局部组件收益仍需在完整模型与实际负载中复测。
+After reading, first look at the ratio of each round and its median: an SDPA/Triton value greater than 1 means the candidate is faster in the current full-Block window, and a value less than 1 means it is slower; then combine the length and the incremental peak to judge the applicable conditions. If the tolerance or the target path does not pass, do not proceed to the performance adoption decision; the local component gain still needs to be re-measured in the full model and the actual workload.
 
-## 相关阅读
+## Related Reading
 
-继续核对框架接口、梯度约定与参考注意力的具体选项。
+Continue by checking the framework interface, the gradient conventions, and the specific options of the reference attention.
 
-- [19 PyTorch算子接入](./19_Triton_PyTorch_Op_Integration.md)：注册、梯度和编译兼容性。
-- [PyTorch 2.11：SDPA接口](https://docs.pytorch.org/docs/2.11/generated/torch.nn.functional.scaled_dot_product_attention.html)：核对因果选项、输入布局与可选实现，避免将接口名称当作固定后端。
+- [19 PyTorch Operator Integration](./19_Triton_PyTorch_Op_Integration.md): registration, gradients, and compilation compatibility.
+- [PyTorch 2.11: SDPA interface](https://docs.pytorch.org/docs/2.11/generated/torch.nn.functional.scaled_dot_product_attention.html): check the causal option, the input layout, and the optional implementations, and avoid treating the interface name as a fixed backend.

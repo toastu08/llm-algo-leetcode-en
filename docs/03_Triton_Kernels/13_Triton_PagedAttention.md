@@ -1,6 +1,6 @@
 # 13. Triton PagedAttention | KV Cache 间接寻址
 
-**难度：** Hard | **环境：** [NVIDIA GPU 必需](#runtime-environment) | **标签：** `Triton`、`PagedAttention`、`KV Cache` | **目标人群：** 理解注意力与张量索引
+**Difficulty:** Hard | **Environment:** [NVIDIA GPU required](#runtime-environment) | **Tags:** `Triton`, `PagedAttention`, `KV Cache` | **Audience:** learners who understand attention and tensor indexing
 
 > 🚀 **云端运行环境**
 >
@@ -10,63 +10,63 @@
 > [![Open In Studio](https://img.shields.io/badge/Open%20In-ModelScope-blueviolet?logo=alibabacloud)](https://modelscope.cn/my/mynotebook) *(国内推荐：魔搭社区免费实例)*
 
 
-## 本节导读
+## Section Guide
 
-一个请求的前两块历史 K/V 放在物理页 5 和页 1，另一个请求又能读同一张页 5。逻辑上连续的上下文不再占据连续地址：怎样找到每个位置，又怎样让页面摆放变化不改变注意力结果？
+The first two history K/V blocks of one request sit in physical page 5 and page 1, and another request can read the same page 5. A logically contiguous context no longer occupies contiguous addresses: how do you find each position, and how do you keep the attention result unchanged when the page placement changes?
 
-页表将逻辑顺序与物理摆放分开：同一查询沿逻辑块号找到K/V页，再把各页贡献合并到同一份注意力状态。本节沿逻辑位置、页内偏移与有效长度解释这一过程，说明页面不连续时结果为何仍能保持一致。
+The page table separates logical order from physical placement: one query follows the logical block number to find the K/V pages, then merges each page's contribution into the same attention state. This section explains that process along logical positions, in-page offsets, and effective length, and shows why results can still stay consistent when pages are not contiguous.
 
 <a id="runtime-environment"></a>
 
-## 运行环境
+## Runtime Environment
 
-- **GPU练习：** 使用[算子环境](../topic_discussion/operator_optimization/quickstart.md#triton-environment)，运行[题目与测试](#mechanism-practice)。需要NVIDIA GPU、CUDA版PyTorch与Triton。
-- **性能测量（可选）：** 沿用上述环境，运行[性能测量](#性能测量-可选)。
+- **GPU exercise:** use the [operator environment](../topic_discussion/operator_optimization/quickstart.md#triton-environment) and run the [problems and tests](#mechanism-practice). Requires an NVIDIA GPU, CUDA PyTorch, and Triton.
+- **Performance measurement (optional):** reuse the above environment and run [performance measurement](#performance-measurement).
 
-## 前置阅读
+## Prerequisite Reading
 
-先分清逻辑块与物理页，再回顾跨块归一化时需要保留的状态。
+First distinguish logical blocks from physical pages, then review the state that must be preserved when normalizing across blocks.
 
-- [Part02·22 PagedAttention](../02_PyTorch_Algorithms/22_vLLM_PagedAttention.md)：页表和缓存池如何解耦逻辑顺序与物理位置。
-- [11 分块注意力前向](./11_Triton_Flash_Attention.md)：最大值变化时，历史分母与加权和一起重标定。
+- [Part02·22 PagedAttention](../02_PyTorch_Algorithms/22_vLLM_PagedAttention.md): how the page table and the cache pool decouple logical order from physical location.
+- [11 Chunked Attention Forward](./11_Triton_Flash_Attention.md): when the maximum changes, the historical denominator and the weighted sum are rescaled together.
 
-## Step 1：逻辑位置怎样找到物理 KV 页
+## Step 1: How a logical position finds its physical KV page
 
-解码查询 Q 的形状为 $(B,H,D)$，每个请求、每个头各有一份 D 维向量。K/V 缓存池的形状为 $(P,C,H,D)$，P 是物理页数，C 是每页的 Token 槽位数；一个槽位保存该位置所有头的键值。页表 T 的一行属于一个请求，列号代表逻辑块，表项才是物理页编号。
+The decoding query Q has shape $(B,H,D)$, with one D-dimensional vector per request and per head. The K/V cache pool has shape $(P,C,H,D)$, where P is the number of physical pages and C is the number of token slots per page; one slot stores the keys and values of all heads at that position. One row of the page table T belongs to one request, the column number represents the logical block, and the table entry is the physical page number.
 
-对于请求 b 的逻辑位置 t，先拆成逻辑块号 $\ell=\lfloor t/C\rfloor$ 与页内偏移 $r=t\bmod C$，再查得物理页 $p=T_{b,\ell}$。当前头 h 读取的键是 $K_{p,r,h,:}$，值使用相同位置。间接寻址指的就是：先读取表项，再用表项计算真正的数据地址，而不是直接按 t 线性访问缓存池。 例如 C=4、请求页表为 [5,1,7]，位置 6 属于逻辑块 1、页内偏移 2，因此读取物理页 1 的槽位 2，不是物理页 6，也不是物理页 1 的槽位 6。只改变物理页摆放并同步更新页表，不应改变逻辑上下文与输出。
+For logical position t of request b, first split it into the logical block number $\ell=\lfloor t/C\rfloor$ and the in-page offset $r=t\bmod C$, then look up the physical page $p=T_{b,\ell}$. The key read by the current head h is $K_{p,r,h,:}$, and the value uses the same position. Indirect addressing means exactly this: read the table entry first, then use the entry to compute the real data address, instead of accessing the cache pool linearly by t. For example, with C=4 and a request page table of [5,1,7], position 6 belongs to logical block 1 with an in-page offset of 2, so it reads slot 2 of physical page 1, not physical page 6, and not slot 6 of physical page 1. Changing only the physical page placement while updating the page table accordingly should not change the logical context or the output.
 
-![逻辑位置六先拆块号与偏移再查表找到物理页](../public/03_Triton_Kernels/13_paged_logical_physical.svg)
+![A logical position is first split into block number and offset, then the table lookup finds the physical page](../public/03_Triton_Kernels/13_paged_logical_physical.svg)
 
-## Step 2：怎样按有效长度遍历页表
+## Step 2: How to walk the page table by effective length
 
-每个 Program 处理一个请求的一个头，保持 Q 不变，按逻辑块号读取页表。L 个有效位置需要 $\lceil L/C\rceil$ 个表项；遍历顺序由逻辑块号决定，而不是对物理页号排序。连续缓存中相邻的两块，在这里可以远隔，也可以被其他请求只读共享。 加载补齐槽位时填零，分数仍要设为负无穷，才能使权重为零。
+Each Program handles one head of one request, keeps Q unchanged, and reads the page table by logical block number. L effective positions need $\lceil L/C\rceil$ entries; the traversal order is decided by the logical block number, not by sorting the physical page numbers. Two blocks that are adjacent in a contiguous cache can be far apart here, and can also be shared read-only by other requests. When loading padded slots, fill them with zero and still set the score to negative infinity so that the weight becomes zero.
 
-C=4、L=6 时，页表 [5,1,7] 只使用前两个表项：页 5 的四个槽位有效，页 1 只有槽位 0、1 有效，页 7 根本不读取。尾页的有效条件使用全局逻辑位置 $t=\ell C+r<L$，而不是只检查 $r<C$；后者永远成立，会把尾页空槽也纳入 Softmax。 页表未使用的列可以放哨兵值 -1，因为不会被内核读取；一旦该列进入有效上下文，就必须先拒绝非法物理页号。有效表项指向真实缓存页是读取安全的前提；若由主机等待设备检查结果，还会产生额外的同步成本。
+With C=4 and L=6, the page table [5,1,7] uses only the first two entries: the four slots of page 5 are valid, only slots 0 and 1 of page 1 are valid, and page 7 is not read at all. The validity condition of the tail page uses the global logical position $t=\ell C+r<L$, instead of only checking $r<C$; the latter always holds and would bring the empty slots of the tail page into the Softmax. Unused columns of the page table may hold the sentinel value -1, because the kernel never reads them; once such a column enters the effective context, illegal physical page numbers must be rejected first. An effective entry pointing to a real cache page is the precondition for safe reads; if the host waits for the check result from the device, it also incurs an extra synchronization cost.
 
-![六个有效位置只使用两个物理页且尾页仅两格参与归一化](../public/03_Triton_Kernels/13_paged_tail_mask.svg)
+![Six effective positions use only two physical pages, and only two cells of the tail page join normalization](../public/03_Triton_Kernels/13_paged_tail_mask.svg)
 
-## Step 3：换页后为什么还要合并同一份 Softmax 状态
+## Step 3: Why the same Softmax state must still be merged after a page switch
 
-每个头的输出仍为 $O=\sum_{t<L}\operatorname{softmax}(q\cdot k_t/\sqrt D)v_t$。页只是读取单位，不是独立的归一化范围；先在每页内做 Softmax 再平均，会给长短页或分数不同的页分配错误权重。内核保留历史最大值 m、指数和 l 与加权和 a，读入新页后求新基准 $m'=\max(m,\max s)$，并用 $\alpha=e^{m-m'}$ 同时修正旧 l 与旧 a，再加上当前页贡献。所有页处理完后，才输出 a/l。
+The output of each head is still $O=\sum_{t<L}\operatorname{softmax}(q\cdot k_t/\sqrt D)v_t$. A page is only a read unit, not an independent normalization range; doing Softmax within each page first and then averaging would assign wrong weights to pages of different length or with different scores. The kernel keeps the historical maximum m, the exponential sum l, and the weighted sum a, computes the new baseline $m'=\max(m,\max s)$ after reading a new page, uses $\alpha=e^{m-m'}$ to correct the old l and the old a at the same time, and then adds the current page's contribution. Only after all pages are processed does it output a/l.
 
-例如旧页最大分数为 0，新页最大分数为 $\ln2$，旧分母和加权和都要乘 1/2；漏掉任何一个修正都会改变历史位置与新位置的相对权重。分页改变寻址，不改变这条归一化规则。这里对有限的 FP16／FP32 输入使用 FP32 点积与状态；输出舍入回查询类型，按容差与重建连续上下文的参考结果比较。 只读共享页允许多个请求引用同一段K/V，但每个请求仍使用自己的查询和Softmax状态。共享不等于这些状态合并；追加、释放或改写共享页时还涉及分配、引用管理与写时复制，这些机制与只读查表计算分属不同职责。
+For example, if the old page's maximum score is 0 and the new page's maximum score is $\ln2$, both the old denominator and the old weighted sum must be multiplied by 1/2; missing either correction would change the relative weight of the historical positions and the new positions. Paging changes addressing, not this normalization rule. Here the computation uses FP32 dot products and state for finite FP16/FP32 inputs; the output is rounded back to the query type and compared within a tolerance against a reference result that rebuilds the contiguous context. A read-only shared page allows multiple requests to reference the same K/V segment, but each request still uses its own query and Softmax state. Sharing does not mean these states are merged; appending, releasing, or rewriting a shared page also involves allocation, reference management, and copy-on-write, and these mechanisms have different responsibilities from the read-only table lookup computation.
 
 <a id="mechanism-practice"></a>
 
-## Step 4：实现查表读取与跨页状态合并
+## Step 4: Implement table lookup reads and cross-page state merging
 
-给定 Q、只读 KV 缓存池、页表、有效长度和页容量。输入检查与启动器已提供，补全五处 kernel 计算；测试重建每个请求的连续上下文作为参考，并改变物理摆放检查输出是否保持一致。
+Given Q, a read-only KV cache pool, a page table, effective lengths, and page capacity. The input checks and the launcher are provided; complete five kernel computations. The tests rebuild the contiguous context of each request as the reference and change the physical placement to check whether the output stays consistent.
 
-Q与K/V缓存使用同设备同类型的连续FP16／FP32张量，头数与特征维度匹配；头维1–128，页容量为1–64的二次幂。页表允许带步长视图，长度先连续化；启动前检查空上下文、自动求导需求及有效物理页号。缓存只读，不实现分配或回收。
+Q and the K/V caches use contiguous FP16/FP32 tensors of the same type on the same device, with matching head count and feature dimension; the head dimension is 1–128, and the page capacity is a power of two from 1 to 64. The page table may be a strided view, and the lengths are made contiguous first; before launch the checks cover the empty context, automatic differentiation requirements, and effective physical page numbers. The cache is read-only, and allocation or reclamation is not implemented.
 
-| TODO / 函数 | 待实现的机制 | 必须满足的约束 | 测试证据 |
+| TODO / Function | Mechanism to implement | Constraints that must hold | Test evidence |
 | --- | --- | --- | --- |
-| TODO 1 · `paged_attention_decoding_kernel` 查页 | 逻辑块号索引当前请求页表 | 表项才是物理页号，考虑页表步长 | 非连续物理页与页表视图 |
-| TODO 2 · `paged_attention_decoding_kernel` 读取 K/V | 组合物理页、页内位置、头与特征偏移 | 使用相同布局，只读有效槽位 | 多头、短头维与物理重新编号 |
-| TODO 3 · `paged_attention_decoding_kernel` 计算分数 | 特征点积与逻辑位置掩码 | 尾页无效位置不进分母 | 部分页、单位置与补齐扰动 |
-| TODO 4 · `paged_attention_decoding_kernel` 更新分母 | 合并最大值与指数和 | 历史分母换到共同基准 | 跨页新最大值 |
-| TODO 5 · `paged_attention_decoding_kernel` 更新加权和 | 修正历史 a 并累加当前加权 V | 与分母使用相同修正系数 | 连续参考与常量 V 不变量 |
+| TODO 1 · `paged_attention_decoding_kernel` page lookup | the logical block number indexes the current request's page table | the table entry is the physical page number; account for the page table stride | non-contiguous physical pages and a strided page table view |
+| TODO 2 · `paged_attention_decoding_kernel` read K/V | combine the physical page, in-page position, head, and feature offsets | use the same layout and read only effective slots | multiple heads, a short head dimension, and physical renumbering |
+| TODO 3 · `paged_attention_decoding_kernel` compute scores | feature dot product and logical-position mask | invalid tail-page positions must not enter the denominator | partial pages, a single position, and padding perturbation |
+| TODO 4 · `paged_attention_decoding_kernel` update the denominator | merge the maximum and the exponential sum | the historical denominator moves to a common baseline | a new maximum across pages |
+| TODO 5 · `paged_attention_decoding_kernel` update the weighted sum | correct the historical a and accumulate the current weighted V | use the same correction factor as the denominator | the contiguous reference and the constant-V invariant |
 
 
 ```python
@@ -79,7 +79,7 @@ import triton.language as tl
 
 
 def reference_paged_attention(q, k_cache, v_cache, table, lengths, block_size):
-    """按页表重建有效连续上下文，用 FP32 直接注意力作参照。"""
+    """Rebuild the effective contiguous context from the page table and use direct FP32 attention as the reference."""
     out = torch.empty_like(q)
     for batch, length in enumerate(lengths.tolist()):
         pages = table[batch, :(length + block_size - 1) // block_size].long()
@@ -113,35 +113,35 @@ def paged_attention_decoding_kernel(
     acc = tl.zeros((BLOCK_D,), dtype=tl.float32)
 
     for logical_block_idx in range(num_logical_blocks):
-        # TODO 1：表列是逻辑块号，表项是物理页号。
-        # bt_offset = ???  # 使用 batch_idx、logical_block_idx 和两个页表步长。
-        # physical_block_idx = ???  # 从 block_tables_ptr 读取表项。
+        # TODO 1: The table column is the logical block number; the table entry is the physical page number.
+        # bt_offset = ???  # Use batch_idx, logical_block_idx, and the two page table strides.
+        # physical_block_idx = ???  # Read the table entry from block_tables_ptr.
         tl.static_assert(False, "TODO 1：补全物理页查表并移除此断言")
         token_offsets = tl.arange(0, BLOCK_SIZE)
         logical_positions = logical_block_idx * BLOCK_SIZE + token_offsets
         valid_tokens = logical_positions < context_len
         load_mask = valid_tokens[:, None] & (dims[None, :] < HEAD_DIM)
 
-        # TODO 2：连续且同形状的 K/V 使用相同的元素偏移。
-        # k_offset = ???  # 合并物理页、页内位置、头和特征的元素偏移。
-        # k = ???  # 按 load_mask 载入并转为 FP32，无效位置补零。
-        # v = ???  # V 使用相同元素偏移与掩码。
+        # TODO 2: Contiguous K/V of the same shape use the same element offsets.
+        # k_offset = ???  # Combine the element offsets of the physical page, in-page position, head, and feature.
+        # k = ???  # Load under load_mask, convert to FP32, and zero invalid positions.
+        # v = ???  # V uses the same element offsets and mask.
         tl.static_assert(False, "TODO 2：补全缓存读取并移除此断言")
 
-        # TODO 3：补齐槽位不能增加 Softmax 分母。
-        # qk = ???  # q 与 k 沿特征轴点积，乘 sm_scale。
-        # qk = ???  # valid_tokens 以外的分数设为负无穷。
+        # TODO 3: Padded slots must not increase the Softmax denominator.
+        # qk = ???  # Dot q with k along the feature axis and multiply by sm_scale.
+        # qk = ???  # Set scores outside valid_tokens to negative infinity.
         tl.static_assert(False, "TODO 3：补全分数掩码并移除此断言")
 
-        # TODO 4：先把历史分母换到新的最大值基准。
-        # m_new = ???  # 历史 m_i 与本页分数最大值。
-        # alpha = ???  # 将历史状态换到 m_new 的修正系数。
-        # p = ???  # 本页未归一化指数权重。
-        # l_new = ???  # 修正后的历史 l_i 加本页指数和。
+        # TODO 4: First move the historical denominator to the new maximum baseline.
+        # m_new = ???  # The maximum of the historical m_i and this page's score maximum.
+        # alpha = ???  # Correction factor that moves the historical state to m_new.
+        # p = ???  # This page's unnormalized exponential weights.
+        # l_new = ???  # The corrected historical l_i plus this page's exponential sum.
         tl.static_assert(False, "TODO 4：补全在线分母并移除此断言")
 
-        # TODO 5：历史加权和使用相同修正系数。
-        # acc = ???  # 修正历史 acc，再沿位置轴累加 p 加权的 v。
+        # TODO 5: The historical weighted sum uses the same correction factor.
+        # acc = ???  # Correct the historical acc, then accumulate p-weighted v along the position axis.
         tl.static_assert(False, "TODO 5：补全加权和并移除此断言")
         m_i = m_new
         l_i = l_new
@@ -150,7 +150,7 @@ def paged_attention_decoding_kernel(
 
 
 def triton_paged_attention_decode(q, k_cache, v_cache, block_tables, context_lens, block_size):
-    """检查只读页表后计算分页解码；检查包含设备到主机的等待。"""
+    """Compute paged decoding after checking the read-only page table; the checks include a device-to-host wait."""
     if not isinstance(block_size, int) or isinstance(block_size, bool) or not 1 <= block_size <= 64 or block_size & (block_size - 1):
         raise ValueError("block_size 必须是 1–64 的二次幂整数")
     if q.ndim != 3 or k_cache.ndim != 4 or v_cache.shape != k_cache.shape:
@@ -194,12 +194,12 @@ def triton_paged_attention_decode(q, k_cache, v_cache, block_tables, context_len
 
 ```
 
-## 正确性测试
+## Correctness Tests
 
 
 ```python
 def _check_paged(q, k, v, table, lengths, block_size):
-    """检查数值、输出属性与只读输入不变性。"""
+    """Check the values, output attributes, and invariance of the read-only inputs."""
     originals = [x.clone() for x in (q, k, v, table, lengths)]
     actual = triton_paged_attention_decode(q, k, v, table, lengths, block_size)
     expected = reference_paged_attention(q, k, v, table, lengths, block_size)
@@ -213,7 +213,7 @@ def _check_paged(q, k, v, table, lengths, block_size):
 
 
 def test_paged_attention():
-    """检查页表、共享页、尾页屏蔽、头维补齐与物理重新编号。"""
+    """Check the page table, shared pages, tail-page masking, head-dimension padding, and physical renumbering."""
     if not torch.cuda.is_available():
         print("SKIPPED: PagedAttention 数值测试需要 NVIDIA GPU。")
         return
@@ -228,14 +228,14 @@ def test_paged_attention():
             lengths = torch.tensor([max(1, block_size - 1), 2 * block_size + 1], device="cuda", dtype=torch.int32)
             table[0, 1:] = -1
             _check_paged(q, k, v, table, lengths, block_size); count += 1
-        # 页表和长度均使用带步长视图，缓存保留连续布局。
+        # Both the page table and the lengths use strided views; the cache keeps a contiguous layout.
         q = torch.randn(2, 3, 7, device="cuda", dtype=dtype)
         k = torch.randn(9, 4, 3, 7, device="cuda", dtype=dtype); v = torch.randn_like(k)
         raw_table = torch.full((2, 6), -1, device="cuda", dtype=torch.int32)
         table = raw_table[:, ::2]; table[:] = torch.tensor([[5, 1, -1], [5, 6, 2]], device="cuda")
         lengths = torch.tensor([6, 0, 9, 0], device="cuda", dtype=torch.int64)[::2]
         original = _check_paged(q, k, v, table, lengths, 4); count += 1
-        # 只污染尾页无效槽位；共享的第一页仍保持原值。
+        # Corrupt only the invalid slots of the tail page; the shared first page keeps its original values.
         k[1, 2:] = float('nan'); v[1, 2:] = float('nan')
         k[2, 1:] = float('nan'); v[2, 1:] = float('nan')
         changed = _check_paged(q, k, v, table, lengths, 4); count += 1
@@ -245,14 +245,14 @@ def test_paged_attention():
         moved_table = torch.where(table >= 0, inverse[table.clamp_min(0).long()], -1)
         moved = _check_paged(q, k[permutation], v[permutation], moved_table, lengths, 4); count += 1
         torch.testing.assert_close(original, moved, atol=0, rtol=0)
-        # 新页分数更高，旧分母与旧加权和必须同步重标定。
+        # The new page scores higher, so the old denominator and the old weighted sum must be rescaled in step.
         q = torch.ones(1, 1, 7, device="cuda", dtype=dtype)
         k = torch.full((3, 4, 1, 7), -1, device="cuda", dtype=dtype); k[1] = 1
         v = torch.full_like(k, 2); v[1] = 4
         table = torch.tensor([[2, 1]], device="cuda", dtype=torch.int32)
         lengths = torch.tensor([6], device="cuda", dtype=torch.int32)
         _check_paged(q, k, v, table, lengths, 4); count += 1
-        # 常量 V 的加权平均仍为该常量，与键分数无关。
+        # The weighted average of a constant V is still that constant, regardless of the key scores.
         v.fill_(3)
         actual = _check_paged(q, k, v, table, lengths, 4); count += 1
         torch.testing.assert_close(actual, torch.full_like(q, 3), atol=2e-3, rtol=2e-3)
@@ -260,7 +260,7 @@ def test_paged_attention():
 
 
 def test_paged_input_contract():
-    """确认无效页表在 GPU 读取缓存之前被拒绝。"""
+    """Confirm that an invalid page table is rejected before the GPU reads the cache."""
     if not torch.cuda.is_available():
         print("SKIPPED: PagedAttention 输入约束测试需要 NVIDIA GPU。")
         return
@@ -306,8 +306,8 @@ test_paged_input_contract()
 
 ```
 
-## 参考代码与解析
-### 代码
+## Reference Code and Analysis
+### Code
 
 ```python
 @triton.jit
@@ -330,7 +330,7 @@ def paged_attention_decoding_kernel(
     acc = tl.zeros((BLOCK_D,), dtype=tl.float32)
 
     for logical_block_idx in range(num_logical_blocks):
-        # TODO 1：表列是逻辑块号，表项是物理页号。
+        # TODO 1: The table column is the logical block number; the table entry is the physical page number.
         bt_offset = batch_idx * stride_bt_batch + logical_block_idx * stride_bt_block
         physical_block_idx = tl.load(block_tables_ptr + bt_offset)
         token_offsets = tl.arange(0, BLOCK_SIZE)
@@ -338,22 +338,22 @@ def paged_attention_decoding_kernel(
         valid_tokens = logical_positions < context_len
         load_mask = valid_tokens[:, None] & (dims[None, :] < HEAD_DIM)
 
-        # TODO 2：连续且同形状的 K/V 使用相同的元素偏移。
+        # TODO 2: Contiguous K/V of the same shape use the same element offsets.
         k_offset = physical_block_idx * stride_k_block + token_offsets[:, None] * stride_k_seq + head_idx * stride_k_head + dims[None, :] * stride_k_dim
         k = tl.load(k_cache_ptr + k_offset, mask=load_mask, other=0).to(tl.float32)
         v = tl.load(v_cache_ptr + k_offset, mask=load_mask, other=0).to(tl.float32)
 
-        # TODO 3：补齐槽位不能增加 Softmax 分母。
+        # TODO 3: Padded slots must not increase the Softmax denominator.
         qk = tl.sum(q[None, :] * k, axis=1) * sm_scale
         qk = tl.where(valid_tokens, qk, -float('inf'))
 
-        # TODO 4：先把历史分母换到新的最大值基准。
+        # TODO 4: First move the historical denominator to the new maximum baseline.
         m_new = tl.maximum(m_i, tl.max(qk, axis=0))
         alpha = tl.exp(m_i - m_new)
         p = tl.exp(qk - m_new)
         l_new = l_i * alpha + tl.sum(p, axis=0)
 
-        # TODO 5：历史加权和使用相同修正系数。
+        # TODO 5: The historical weighted sum uses the same correction factor.
         acc = acc * alpha + tl.sum(p[:, None] * v, axis=0)
         m_i = m_new
         l_i = l_new
@@ -362,7 +362,7 @@ def paged_attention_decoding_kernel(
 
 
 def triton_paged_attention_decode(q, k_cache, v_cache, block_tables, context_lens, block_size):
-    """检查只读页表后计算分页解码；检查包含设备到主机的等待。"""
+    """Compute paged decoding after checking the read-only page table; the checks include a device-to-host wait."""
     if not isinstance(block_size, int) or isinstance(block_size, bool) or not 1 <= block_size <= 64 or block_size & (block_size - 1):
         raise ValueError("block_size 必须是 1–64 的二次幂整数")
     if q.ndim != 3 or k_cache.ndim != 4 or v_cache.shape != k_cache.shape:
@@ -406,41 +406,43 @@ def triton_paged_attention_decode(q, k_cache, v_cache, block_tables, context_len
 
 ```
 
-### 解析
+### Analysis
 
-#### TODO 1：逻辑块号只用于查表
+#### TODO 1: The logical block number is only used for the table lookup
 
-- 页表偏移由请求行步长与逻辑块列步长组成，读取的表项才是缓存池页号。带步长的页表测试避免连续布局偶然掩盖寻址错误。
-- 只读取当前有效长度需要的表项。未使用的 -1 哨兵不代表一个可访问页，有效列中的负数或越界页号必须在启动前拒绝。
+- The page table offset consists of the request-row stride and the logical-block column stride, and the entry read is the cache pool page number. The strided page table test keeps a contiguous layout from accidentally hiding an addressing error.
+- Read only the entries that the current effective length needs. The unused -1 sentinel does not represent an accessible page; a negative or out-of-range page number in an effective column must be rejected before launch.
 
-#### TODO 2：组合物理页内的元素地址
+#### TODO 2: Combine element addresses within the physical page
 
-- 页号定位缓存块，页内位置、头编号和特征编号再分别乘各自步长；Q 的头编号与缓存头一一对应。
-- K/V 连续且形状、类型相同，才能复用同一组元素偏移。位置与特征同时设加载掩码，中间计算转为 FP32。
+- The page number locates the cache block, and the in-page position, head number, and feature number are then each multiplied by their own stride; the Q head number corresponds one-to-one with the cache head.
+- Only when K/V are contiguous and have the same shape and type can the same set of element offsets be reused. The position and feature masks are set together at load time, and the intermediate computation is converted to FP32.
 
-#### TODO 3：尾页不能贡献补齐概率
+#### TODO 3: The tail page must not contribute padded probability
 
-- 对特征维求和得到每个逻辑位置的点积分数，缩放使用真实头维，不使用补齐宽度。
-- 屏蔽条件是逻辑位置小于有效长度，而非页内位置小于页容量。只将缓存补零，仍会给无效位置留下非零指数权重。
+- Summing over the feature dimension gives the dot-product score of each logical position, and the scaling uses the real head dimension, not the padded width.
+- The mask condition is that the logical position is less than the effective length, not that the in-page position is less than the page capacity. Zero-padding only the cache still leaves a nonzero exponential weight for invalid positions.
 
-#### TODO 4：跨页保持共同最大值基准
+#### TODO 4: Keep a common maximum baseline across pages
 
-- 新最大值同时考虑历史与当前页；`alpha` 把历史分母换到这一基准，`p` 为当前页在新基准下的指数权重。
-- 不能独立归一化每页再平均。后续页出现更大分数的测试检查历史和是否得到正确修正。
+- The new maximum considers the history and the current page at the same time; `alpha` moves the historical denominator to this baseline, and `p` is the exponential weight of the current page under the new baseline.
+- Each page cannot be normalized independently and then averaged. The test in which a later page has a larger score checks whether the historical sum is corrected correctly.
 
-#### TODO 5：同样修正历史加权和
+#### TODO 5: Correct the historical weighted sum the same way
 
-- 历史 `acc` 与历史分母乘相同 `alpha`，再叠加当前页的加权 V；循环后统一除以最终分母。
-- 重新摆放物理页并同步更新页表，逻辑数据不变，输出也应不变；只读共享页不能把不同请求的状态合在一起。
+- The historical `acc` and the historical denominator are multiplied by the same `alpha`, and then the current page's weighted V is added; after the loop everything is divided by the final denominator once.
+- Rearranging the physical pages and updating the page table in step leaves the logical data unchanged, so the output should also be unchanged; read-only shared pages must not merge the states of different requests.
 
-## 性能测量（可选）
+<a id="performance-measurement"></a>
 
-测量完整安全接口，包含输入检查、有效页表核对、分配和 kernel 调用；页表检查中的设备到主机等待也计入。输入准备、参考结果与首次编译放在计时外。该短上下文测量没有对照后端，不据此计算加速比或推断服务吞吐。
+## Performance Measurement (optional)
+
+Measure the complete safe interface, including the input checks, the effective page table verification, allocation, and the kernel call; the device-to-host wait in the page table check is also counted. Input preparation, the reference result, and the first compilation are left outside the timing. This short-context measurement has no comparison backend, so it is not used to compute a speedup or to infer serving throughput.
 
 
 ```python
 def benchmark_paged_attention():
-    """以同步窗口测量完整分页接口，保留逐轮样本。"""
+    """Measure the complete paged interface with synchronized windows and keep the per-round samples."""
     if not torch.cuda.is_available():
         print("SKIPPED: PagedAttention benchmark 需要 NVIDIA GPU。")
         return {"status": "skipped"}
@@ -479,9 +481,9 @@ benchmark_paged_attention()
 
 ```
 
-## 相关阅读
+## Related Reading
 
-沿缓存读取继续比较查询头怎样共享键值头，以及缓存精度怎样影响注意力结果。
+Continue from cache reads to compare how query heads share key/value heads, and how cache precision affects attention results.
 
-- [12 变长 GQA](./12_Triton_Variable_Length_GQA.md)：连续缓存中，查询头到共享键值头的映射。
-- [16 KV Cache 量化解码](./16_Triton_KV_Cache_Quantized_Decode.md)：缓存读取后的反量化与数值误差。
+- [12 Variable-Length GQA](./12_Triton_Variable_Length_GQA.md): the mapping from query heads to shared key/value heads in a contiguous cache.
+- [16 KV Cache Quantized Decode](./16_Triton_KV_Cache_Quantized_Decode.md): dequantization and numerical error after the cache read.

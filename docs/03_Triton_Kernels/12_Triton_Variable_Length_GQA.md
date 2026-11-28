@@ -1,6 +1,6 @@
 # 12. Triton Variable Length GQA | Triton 变长解码与分组查询注意力
 
-**难度：** Hard | **环境：** [NVIDIA GPU 必需](#runtime-environment) | **标签：** `Triton`、`变长序列`、`GQA/MQA` | **目标人群：** 理解注意力与张量索引
+**Difficulty:** Hard | **Environment:** [NVIDIA GPU required](#runtime-environment) | **Tags:** `Triton`, `variable-length sequence`, `GQA/MQA` | **Audience:** learners who understand attention and tensor indexing
 
 > 🚀 **云端运行环境**
 >
@@ -10,36 +10,36 @@
 > [![Open In Studio](https://img.shields.io/badge/Open%20In-ModelScope-blueviolet?logo=alibabacloud)](https://modelscope.cn/my/mynotebook) *(国内推荐：魔搭社区免费实例)*
 
 
-## 本节导读
+## Section Guide
 
-同一批请求，有的只积累了 3 个历史位置，有的已有 7 个；模型还可能让多个查询头共用一个键值头。怎样让每个查询头读到正确的 K/V，又不让补齐位置稀释真实上下文的权重？
+In the same batch, some requests have accumulated only 3 historical positions while others already have 7; the model may also let several query heads share one KV head. How can each query head read the correct K/V without letting padded positions dilute the weights of the real context?
 
-本节从每个请求的一份新查询出发，实现连续 KV 布局下的分组查询注意力（GQA）解码。头共享和有效长度是两个独立条件：前者决定读取哪一份 K/V，后者决定哪些位置进入归一化；输出仍为每个查询头保留一份向量。
+Starting from one new query per request, this section implements grouped-query attention (GQA) decoding under a contiguous KV layout. Head sharing and the valid length are two independent conditions: the former decides which K/V copy to read, and the latter decides which positions enter normalization; the output still keeps one vector for each query head.
 
 <a id="runtime-environment"></a>
 
-## 运行环境
+## Runtime Environment
 
-- **GPU练习：** 使用[算子环境](../topic_discussion/operator_optimization/quickstart.md#triton-environment)，运行[题目与测试](#mechanism-practice)。需要NVIDIA GPU、CUDA版PyTorch与Triton。
+- **GPU exercise:** use the [operator environment](../topic_discussion/operator_optimization/quickstart.md#triton-environment) and run the [problems and tests](#mechanism-practice). Requires an NVIDIA GPU, CUDA PyTorch, and Triton.
 
-## 前置阅读
+## Prerequisite Reading
 
-先分清查询头与键值头的数量，再回顾归一化与边界屏蔽。
+First distinguish the numbers of query heads and KV heads, then review normalization and boundary masking.
 
-- [Part02·04 MHA 与 GQA](../02_PyTorch_Algorithms/04_Attention_MHA_GQA.md)：共享键值头不等于合并查询头。
-- [11 分块注意力前向](./11_Triton_Flash_Attention.md)：分数、权重与加权输出的关系。
+- [Part 02 · 04 MHA and GQA](../02_PyTorch_Algorithms/04_Attention_MHA_GQA.md): sharing KV heads is not the same as merging query heads.
+- [11 Blockwise attention forward](./11_Triton_Flash_Attention.md): the relationship between scores, weights, and the weighted output.
 
-## Step 1：共享键值头后为什么仍有多份输出
+## Step 1: Why there are still multiple outputs after sharing KV heads
 
-解码时，每个请求只有一个新查询。Q 的形状为 $(B,H_q,D)$，K/V 为 $(B,H_{kv},T_{max},D)$；B 是请求数，$H_q,H_{kv}$ 分别是查询头数与键值头数，D 是每头特征维度，$T_{max}$ 是缓存张量预留的最大上下文长度。每个请求的真实长度由 L 指定，当前查询对这 L 个已给定位置计算注意力。
+During decoding, each request has only one new query. Q has shape $(B,H_q,D)$, and K/V has shape $(B,H_{kv},T_{max},D)$; B is the number of requests, $H_q,H_{kv}$ are the numbers of query heads and KV heads, D is the feature dimension per head, and $T_{max}$ is the maximum context length reserved by the cache tensor. The real length of each request is given by L, and the current query computes attention over these L given positions.
 
-令每组查询头数 $G=H_q/H_{kv}$，要求 G 为正整数。零起始的查询头 h 对应键值头 $g=\lfloor h/G\rfloor$。例如 $H_q=4,H_{kv}=2$，头 0、1 读取 KV 头 0，头 2、3 读取 KV 头 1；同组查询向量仍可不同，所以权重和输出也可不同。多头注意力 MHA 对应 G=1，单键值头的 MQA 对应 $H_{kv}=1$，GQA 位于两者之间。 共享减少的是存储的 K/V 头数，不是输出头数；这个按查询头分别启动的教学内核也不会自动把同组所有查询合并成一次 K/V 加载。逻辑上共享同一张缓存，与实现是否减少实际数据读取是两回事。
+Let the number of query heads per group be $G=H_q/H_{kv}$, requiring G to be a positive integer. Zero-based query head h corresponds to KV head $g=\lfloor h/G\rfloor$. For example, with $H_q=4,H_{kv}=2$, heads 0 and 1 read KV head 0, and heads 2 and 3 read KV head 1; queries in the same group can still differ, so their weights and outputs can differ too. Multi-head attention (MHA) corresponds to G=1, MQA with a single KV head corresponds to $H_{kv}=1$, and GQA lies between the two. What sharing reduces is the number of stored K/V heads, not the number of output heads; this educational kernel, launched separately per query head, also does not automatically merge all queries of a group into one K/V load. Sharing the same cache logically and reducing actual data reads in the implementation are two different things.
 
-![四个查询头分组读取两个键值头并独立输出](../public/03_Triton_Kernels/12_gqa_head_groups.svg)
+![Four query heads read two KV heads in groups and output independently](../public/03_Triton_Kernels/12_gqa_head_groups.svg)
 
-## Step 2：同一缓存容量怎样容纳不同有效长度
+## Step 2: How the same cache capacity holds different valid lengths
 
-每个 Program 处理一个请求 b 的一个查询头 h：先选择 KV 头 g，再只使用 $0\le t<L_b$ 的位置。对有效位置，分数、权重与输出为
+Each Program handles one query head h of one request b: first select the KV head g, then use only positions $0\le t<L_b$. For valid positions, the score, weight, and output are
 
 $$
 s_t=\frac{\sum_{d=0}^{D-1}Q_{b,h,d}K_{b,g,t,d}}{\sqrt D},\qquad
@@ -47,29 +47,29 @@ w_t=\frac{e^{s_t-m}}{\sum_{u=0}^{L_b-1}e^{s_u-m}},\qquad
 O_{b,h,d}=\sum_{t=0}^{L_b-1}w_tV_{b,g,t,d},
 $$
 
-其中 m 是这一行有效分数的最大值。T_max=7 时，请求 0 的 L=3 只允许位置 0–2 进入分母，请求 1 的 L=7 使用全部位置；两者张量容量相同，归一化范围却不同。加载时给补齐 K 填零还不够：零点积会变成 $e^0$，仍然增加分母。因此在求最大值与指数和之前，将无效分数设为负无穷，使其权重为零。
+where m is the maximum valid score in this row. With T_max=7, request 0 with L=3 only allows positions 0–2 into the denominator, while request 1 with L=7 uses all positions; the two have the same tensor capacity but different normalization ranges. Zero-filling the padded K at load time is not enough: a zero dot product becomes $e^0$ and still increases the denominator. Therefore, before computing the maximum and the exponential sum, set invalid scores to negative infinity so that their weights are zero.
 
-![相同七格缓存中三格与七格有效位置的不同归一化范围](../public/03_Triton_Kernels/12_gqa_valid_lengths.svg)
+![Different normalization ranges for three and seven valid positions in the same seven-slot cache](../public/03_Triton_Kernels/12_gqa_valid_lengths.svg)
 
-## Step 3：头编号与请求长度怎样共同约束归约
+## Step 3: How head numbering and request length jointly constrain the reduction
 
-将 B 个请求的查询头依次展平，Program 编号 p 对应 $b=\lfloor p/H_q\rfloor$、$h=p\bmod H_q$。例如 $H_q=4,H_{kv}=2$ 时，Program 5 对应请求 1、查询头 1、KV 头 0；K 的头起点必须使用请求 1 的缓存区域，不能只用 KV 头编号定位。若把分组整除误写成取余，就会把查询头 1 错配到 KV 头 1，只有一个头时，两种编号可能相同，因而看不到这一差别。
+Flatten the query heads of the B requests in order; Program ID p corresponds to $b=\lfloor p/H_q\rfloor$ and $h=p\bmod H_q$. For example, with $H_q=4,H_{kv}=2$, Program 5 corresponds to request 1, query head 1, and KV head 0; the head start of K must use the cache region of request 1 and cannot be located by the KV head number alone. Writing the group division as a modulo by mistake would map query head 1 to KV head 1; with only one head the two numberings may coincide, so this difference would not be visible.
 
-整段装载的解码把当前上下文交给一个Program，与跨K/V块保留在线状态的方式不同。两个计算轴都可补到二次幂：特征轴补零不改变点积，位置轴则必须同时屏蔽加载和分数。输入使用 FP32，减最大值后再求指数；即使所有有效分数都为负，也不能用补齐位置的零分数代替屏蔽值。 头映射不决定缓存的物理存储方式。连续补齐的K/V按请求和头分别保留一段容量，位置轴只在真实上下文内归一化；若实际输入带步长，寻址也必须跟随该布局，不能只根据形状假设连续。
+Decoding that loads a whole segment hands the current context to a single Program, unlike keeping the online state across K/V blocks. Both computation axes can be padded to a power of two: zero-padding the feature axis does not change the dot product, while the position axis must mask both the load and the scores. The input uses FP32, and the exponent is taken after subtracting the maximum; even if all valid scores are negative, the zero scores of padded positions cannot replace the masked value. Head mapping does not decide the physical storage layout of the cache. Contiguously padded K/V keeps one capacity segment per request and head, and the position axis is normalized only within the real context; if the actual input has a stride, addressing must follow that layout and cannot assume contiguity from the shape alone.
 
 <a id="mechanism-practice"></a>
 
-## Step 4：实现头映射、长度屏蔽与加权输出
+## Step 4: Implement head mapping, length masking, and the weighted output
 
-骨架提供输入检查、连续化和启动配置。补全三个 kernel 机制点，并用逐请求展开 KV 头的 PyTorch SDPA 作为参照；额外检查改变补齐缓存不影响输出、共享头不导致输出头合并。
+The skeleton provides input checks, contiguization, and the launch configuration. Complete three kernel mechanism points and use PyTorch SDPA with the KV heads expanded per request as the reference; additionally check that changing the padded cache does not affect the output and that shared heads do not cause output heads to be merged.
 
-本题使用CUDA FP32，容量1–128、头维1–64；K/V已按上下文顺序给定，不追加新键值或引入分页。非连续输入显式连续化，长度为同设备整数向量；启动前拒绝空维度、越界长度及自动求导输入。
+This exercise uses CUDA FP32, with a capacity of 1–128 and a head dimension of 1–64; K/V is already given in context order, with no new keys/values appended and no paging introduced. Non-contiguous inputs are explicitly made contiguous, and the lengths are an integer vector on the same device; empty dimensions, out-of-range lengths, and autograd inputs are rejected before launch.
 
-| TODO / 函数 | 待实现的机制 | 必须满足的约束 | 测试证据 |
+| TODO / function | Mechanism to implement | Constraint to satisfy | Test evidence |
 | --- | --- | --- | --- |
-| TODO 1 · `variable_gqa_kernel` 头映射 | 查询头分组映射到 KV 头 | 使用整除，不混请求 | MHA／GQA／MQA 与不同 KV 常量 |
-| TODO 2 · `variable_gqa_kernel` 有效权重 | 先屏蔽无效分数，再求稳定指数 | 补齐不进分母，权重和为一 | 变长、全负分数与补齐扰动 |
-| TODO 3 · `variable_gqa_kernel` 加权归约 | 沿位置维合并 V | 为每个查询头独立输出 | SDPA、单位置与非连续输入 |
+| TODO 1 · `variable_gqa_kernel` head mapping | Map query heads in groups to KV heads | Use integer division and do not mix requests | MHA/GQA/MQA and different KV constants |
+| TODO 2 · `variable_gqa_kernel` valid weights | Mask invalid scores first, then take the stable exponent | Padding does not enter the denominator, and weights sum to one | Variable length, all-negative scores, and padding perturbation |
+| TODO 3 · `variable_gqa_kernel` weighted reduction | Merge V along the position dimension | Independent output for each query head | SDPA, single position, and non-contiguous input |
 
 
 ```python
@@ -87,12 +87,12 @@ def variable_gqa_kernel(
     Q, K, V, LENGTHS, O,
     H_Q: tl.constexpr, H_KV: tl.constexpr, MAX_T: tl.constexpr, D: tl.constexpr,
     GROUP_SIZE: tl.constexpr, SM_SCALE: tl.constexpr, BLOCK_T: tl.constexpr, BLOCK_D: tl.constexpr,
-):
+): 
     pid = tl.program_id(0)
     batch = pid // H_Q
     q_head = pid % H_Q
-    # TODO 1：同组查询头读取同一键值头。
-    # kv_head = ???  # 使用 q_head 与 GROUP_SIZE。
+    # TODO 1: Query heads in the same group read the same KV head.
+    # kv_head = ???  # Use q_head and GROUP_SIZE.
     tl.static_assert(False, "TODO 1：补全 kv_head 并移除此断言")
     valid_length = tl.load(LENGTHS + batch)
     positions = tl.arange(0, BLOCK_T)
@@ -102,21 +102,21 @@ def variable_gqa_kernel(
     k_mask = (positions[:, None] < valid_length) & (dims[None, :] < D)
     k = tl.load(K + k_offsets, mask=k_mask, other=0).to(tl.float32)
     scores = tl.sum(k * q[None, :], axis=1) * SM_SCALE
-    # TODO 2：屏蔽先于最大值与指数和归约。
-    # scores = ???  # 使用 positions 与 valid_length 排除补齐位置。
-    # weights = ???  # 使用屏蔽后的 scores，先减行最大值再求指数。
+    # TODO 2: Masking precedes the maximum and exponential-sum reductions.
+    # scores = ???  # Use positions and valid_length to exclude padded positions.
+    # weights = ???  # Use the masked scores; subtract the row maximum before taking the exponent.
     tl.static_assert(False, "TODO 2：补全 scores、weights 并移除此断言")
     weights = weights / tl.sum(weights, axis=0)
     v_offsets = ((batch * H_KV + kv_head) * MAX_T + positions[:, None]) * D + dims[None, :]
     v = tl.load(V + v_offsets, mask=k_mask, other=0).to(tl.float32)
-    # TODO 3：只沿位置轴归约，保留特征轴。
-    # output = ???  # 使用 weights、v，沿位置轴求和。
+    # TODO 3: Reduce only along the position axis and keep the feature axis.
+    # output = ???  # Use weights and v, summing along the position axis.
     tl.static_assert(False, "TODO 3：补全 output 并移除此断言")
     tl.store(O + (batch * H_Q + q_head) * D + dims, output, mask=dims < D)
 
 
 def triton_variable_gqa(q, k, v, context_lens):
-    """计算连续 KV 布局下的变长解码 GQA。"""
+    """Compute variable-length decoding GQA under a contiguous KV layout."""
     if q.ndim != 3 or k.ndim != 4 or v.shape != k.shape:
         raise ValueError('q 必须为 [B,Hq,D]，k/v 必须为形状相同的 [B,Hkv,T,D]')
     if any(size == 0 for tensor in (q, k, v) for size in tensor.shape):
@@ -155,12 +155,12 @@ def triton_variable_gqa(q, k, v, context_lens):
 
 ```
 
-## 正确性测试
+## Correctness Tests
 
 
 ```python
 def reference_variable_gqa(q, k, v, context_lens):
-    """用 PyTorch SDPA 逐请求核对连续 KV 的 GQA 输出。"""
+    """Use PyTorch SDPA to check the GQA output of contiguous KV request by request."""
     batch_size, q_heads, head_dim = q.shape
     kv_heads = k.shape[1]
     group_size = q_heads // kv_heads
@@ -177,7 +177,7 @@ def reference_variable_gqa(q, k, v, context_lens):
 
 
 def _check_gqa(q, k, v, lengths):
-    """比较逐请求参考、输出属性和所有输入的不变性。"""
+    """Compare the per-request reference, output attributes, and invariance of all inputs."""
     originals = [x.clone() for x in (q, k, v, lengths)]
     actual = triton_variable_gqa(q, k, v, lengths)
     expected = reference_variable_gqa(q, k, v, lengths)
@@ -190,7 +190,7 @@ def _check_gqa(q, k, v, lengths):
 
 
 def test_variable_length_gqa():
-    """核对三种头关系、长度尾部、数值稳定及非连续视图。"""
+    """Check the three head relationships, length tails, numerical stability, and non-contiguous views."""
     if not torch.cuda.is_available():
         print("SKIPPED: GQA 数值测试需要 NVIDIA GPU。")
         return
@@ -212,17 +212,17 @@ def test_variable_length_gqa():
         v[batch, :, length:] = -1000
     changed = _check_gqa(q, k, v, lengths); count += 1
     torch.testing.assert_close(original, changed, atol=0, rtol=0)
-    # 均匀分数下，各请求与 KV 头有不同常量，检查组映射。
+    # With uniform scores, each request and KV head has a different constant; check the group mapping.
     q = torch.zeros(2, 4, 7, device="cuda")
     k = torch.zeros(2, 2, 13, 7, device="cuda")
     v = torch.arange(4, device="cuda", dtype=torch.float32).view(2, 2, 1, 1).expand_as(k).contiguous()
     actual = _check_gqa(q, k, v, lengths); count += 1
     expected = torch.arange(4, device="cuda", dtype=q.dtype).view(2, 2, 1).repeat_interleave(2, dim=1).expand_as(q)
     torch.testing.assert_close(actual, expected)
-    # 全负大幅值不能直接指数运算，也不能让补齐零分数进入分母。
+    # Large all-negative magnitudes cannot be exponentiated directly, and padded zero scores must not enter the denominator.
     q = torch.full_like(q, 20); k = torch.full_like(k, -20)
     _check_gqa(q, k, v, lengths); count += 1
-    # 共享 KV 不应强制同组 Query 输出相同。
+    # Shared KV must not force queries in the same group to output the same values.
     q = torch.tensor([[[1.], [-1.]]], device="cuda")
     k = torch.tensor([[[[-2.], [2.]]]], device="cuda")
     v = torch.tensor([[[[0.], [10.]]]], device="cuda")
@@ -232,7 +232,7 @@ def test_variable_length_gqa():
 
 
 def test_gqa_input_contract():
-    """拒绝空输入、无效分组、越界长度、类型与设备不匹配。"""
+    """Reject empty inputs, invalid groups, out-of-range lengths, and type/device mismatches."""
     if not torch.cuda.is_available():
         print("SKIPPED: GQA 输入约束测试需要 NVIDIA GPU。")
         return
@@ -267,9 +267,9 @@ test_gqa_input_contract()
 
 ```
 
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 
 ```python
@@ -278,11 +278,11 @@ def variable_gqa_kernel(
     Q, K, V, LENGTHS, O,
     H_Q: tl.constexpr, H_KV: tl.constexpr, MAX_T: tl.constexpr, D: tl.constexpr,
     GROUP_SIZE: tl.constexpr, SM_SCALE: tl.constexpr, BLOCK_T: tl.constexpr, BLOCK_D: tl.constexpr,
-):
+): 
     pid = tl.program_id(0)
     batch = pid // H_Q
     q_head = pid % H_Q
-    # TODO 1：同组查询头读取同一键值头。
+    # TODO 1: Query heads in the same group read the same KV head.
     kv_head = q_head // GROUP_SIZE
     valid_length = tl.load(LENGTHS + batch)
     positions = tl.arange(0, BLOCK_T)
@@ -292,20 +292,20 @@ def variable_gqa_kernel(
     k_mask = (positions[:, None] < valid_length) & (dims[None, :] < D)
     k = tl.load(K + k_offsets, mask=k_mask, other=0).to(tl.float32)
     scores = tl.sum(k * q[None, :], axis=1) * SM_SCALE
-    # TODO 2：屏蔽先于最大值与指数和归约。
+    # TODO 2: Masking precedes the maximum and exponential-sum reductions.
     scores = tl.where(positions < valid_length, scores, -float('inf'))
     scores = scores - tl.max(scores, axis=0)
     weights = tl.exp(scores)
     weights = weights / tl.sum(weights, axis=0)
     v_offsets = ((batch * H_KV + kv_head) * MAX_T + positions[:, None]) * D + dims[None, :]
     v = tl.load(V + v_offsets, mask=k_mask, other=0).to(tl.float32)
-    # TODO 3：只沿位置轴归约，保留特征轴。
+    # TODO 3: Reduce only along the position axis and keep the feature axis.
     output = tl.sum(weights[:, None] * v, axis=0)
     tl.store(O + (batch * H_Q + q_head) * D + dims, output, mask=dims < D)
 
 
 def triton_variable_gqa(q, k, v, context_lens):
-    """计算连续 KV 布局下的变长解码 GQA。"""
+    """Compute variable-length decoding GQA under a contiguous KV layout."""
     if q.ndim != 3 or k.ndim != 4 or v.shape != k.shape:
         raise ValueError('q 必须为 [B,Hq,D]，k/v 必须为形状相同的 [B,Hkv,T,D]')
     if any(size == 0 for tensor in (q, k, v) for size in tensor.shape):
@@ -344,26 +344,26 @@ def triton_variable_gqa(q, k, v, context_lens):
 
 ```
 
-### 解析
+### Analysis
 
-#### TODO 1：查询头按组整除映射
+#### TODO 1: Map query heads to groups by integer division
 
-- `q_head // GROUP_SIZE` 为连续的 G 个查询头选择同一 KV 头；MHA 的组大小为 1，MQA 的 KV 头编号始终为 0。
-- KV 偏移还包含请求编号与预留长度，不能把不同请求同编号的 KV 头混在一起。常量 KV 测试能独立检查这个映射。
+- `q_head // GROUP_SIZE` selects the same KV head for each consecutive group of G query heads; MHA has a group size of 1, and the KV head number in MQA is always 0.
+- The KV offset also includes the request number and the reserved length, so KV heads with the same number in different requests must not be mixed. The constant-KV test independently checks this mapping.
 
-#### TODO 2：先排除补齐分数，再归一化
+#### TODO 2: Exclude padded scores first, then normalize
 
-- 分数掩码使用当前请求的 `valid_length`，不是批次中的最大长度。无效分数为负无穷，其指数为零，不进入分母。
-- 减去行最大值再求指数，最后除以指数和。全负分数和补齐值扰动用于检查稳定性与屏蔽，而非只测正态随机输入。
+- The score mask uses the current request's `valid_length`, not the maximum length in the batch. Invalid scores are negative infinity, their exponent is zero, and they do not enter the denominator.
+- Subtract the row maximum, take the exponent, and finally divide by the exponential sum. All-negative scores and padded-value perturbations check stability and masking, rather than testing only normal random inputs.
 
-#### TODO 3：位置归约保留查询头与特征
+#### TODO 3: The position reduction keeps query heads and features
 
-- 将每个位置的 V 乘以该查询头的权重，再沿位置轴求和；结果为 D 维向量，每个查询头分别写回。
-- 参考路径展开 KV 头只是为了复核数值，不是候选内核的实现方式。输入视图的连续化成本也不能作为头共享收益。
+- Multiply the V at each position by that query head's weight, then sum along the position axis; the result is a D-dimensional vector written back separately for each query head.
+- Expanding KV heads in the reference path only re-checks the values; it is not how the candidate kernel is implemented. The cost of making an input view contiguous also cannot be counted as a benefit of head sharing.
 
-## 相关阅读
+## Related Reading
 
-头共享与存储布局可以分别理解，再继续追踪缓存地址与精度。
+Head sharing and the storage layout can be understood separately; next, keep tracing cache addresses and precision.
 
-- [13 PagedAttention](./13_Triton_PagedAttention.md)：把连续 KV 改为逻辑块到物理页的查表访问。
-- [16 KV Cache 量化解码](./16_Triton_KV_Cache_Quantized_Decode.md)：读取缓存后，缩放与反量化怎样影响注意力结果。
+- [13 PagedAttention](./13_Triton_PagedAttention.md): change contiguous KV into table lookups from logical blocks to physical pages.
+- [16 KV Cache quantized decode](./16_Triton_KV_Cache_Quantized_Decode.md): after reading the cache, how scaling and dequantization affect the attention result.

@@ -1,6 +1,6 @@
 # 15. Triton Multi LoRA | Triton Token 路由与低秩增量
 
-**难度：** Hard | **环境：** [NVIDIA GPU 必需](#runtime-environment) | **标签：** `Triton`、`LoRA`、`Token 路由` | **目标人群：** 理解低秩矩阵乘法
+**Difficulty:** Hard | **Environment:** [NVIDIA GPU required](#runtime-environment) | **Tags:** `Triton`, `LoRA`, `Token routing` | **Audience:** learners who understand low-rank matrix multiplication
 
 > 🚀 **云端运行环境**
 >
@@ -10,65 +10,65 @@
 > [![Open In Studio](https://img.shields.io/badge/Open%20In-ModelScope-blueviolet?logo=alibabacloud)](https://modelscope.cn/my/mynotebook) *(国内推荐：魔搭社区免费实例)*
 
 
-## 本节导读
+## Section Guide
 
-四行输入分别选择适配器[2,0,1,2]，最后一行和第一行共用权重，却不共用输入。如何让每行读到配套的A、B，完成两次低秩乘法，又不把整个批次错误地路由到同一组权重？
+Four input rows select adapters [2,0,1,2] respectively; the last row and the first row share weights but do not share inputs. How can each row read the matching A, B, complete two low-rank multiplications, and avoid routing the entire batch incorrectly to the same group of weights?
 
-多组适配器可以堆成只读权重池，每行输入按自己的编号选择一对矩阵。路由决定读哪份权重，两次低秩归约决定增量怎样形成；共享权重不会合并各行的输入或输出。
+Multiple adapter groups can be stacked into a read-only weight pool, and each input row selects a pair of matrices by its own index. Routing decides which weights to read, and two low-rank reductions decide how the increment is formed; sharing weights does not merge the inputs or outputs of each row.
 
 <a id="runtime-environment"></a>
 
-## 运行环境
+## Runtime Environment
 
-- **GPU练习：** 使用[算子环境](../topic_discussion/operator_optimization/quickstart.md#triton-environment)，运行[题目与测试](#mechanism-practice)。需要NVIDIA GPU、CUDA版PyTorch与Triton。
+- **GPU exercise:** use the [operator environment](../topic_discussion/operator_optimization/quickstart.md#triton-environment) and run the [problems and tests](#mechanism-practice). Requires an NVIDIA GPU, CUDA PyTorch, and Triton.
 
-## 前置阅读
+## Prerequisite Reading
 
-先明确低秩更新的两次乘法，再回顾多维权重的地址计算。
+First clarify the two multiplications of a low-rank update, then review address computation for multi-dimensional weights.
 
-- [Part02·14 LoRA](../02_PyTorch_Algorithms/14_LoRA_Tutorial.md)：基础权重与低秩增量的关系。
-- [02 布局与矩阵转置](./02_Triton_Layouts_and_Memory_Access.md)：逻辑坐标、步长与非连续视图。
+- [Part02·14 LoRA](../02_PyTorch_Algorithms/14_LoRA_Tutorial.md): the relationship between base weights and the low-rank increment.
+- [02 Layouts and Matrix Transpose](./02_Triton_Layouts_and_Memory_Access.md): logical coordinates, strides, and non-contiguous views.
 
-## Step 1：每行怎样用自己的适配器生成增量
+## Step 1: How each row generates its increment with its own adapter
 
-输入 $X\in\mathbb R^{M\times D_{in}}$ 包含 M 行 Token 特征，路由向量 $r\in\mathbb Z^M$ 为每行指定适配器编号。A 池形状为 $(L,R,D_{in})$，B 池为 $(L,D_{out},R)$；L 是适配器数量，R 是低秩维度，$D_{in},D_{out}$ 是输入、输出宽度。第 i 行依次计算
+The input $X\in\mathbb R^{M\times D_{in}}$ contains M rows of token features, and the routing vector $r\in\mathbb Z^M$ assigns an adapter index to each row. The A pool has shape $(L,R,D_{in})$ and the B pool has shape $(L,D_{out},R)$; L is the number of adapters, R is the low-rank dimension, and $D_{in},D_{out}$ are the input and output widths. Row i computes in order
 
 $$
 h_i=X_iA_{r_i}^{\mathsf T},\qquad \Delta Y_i=h_iB_{r_i}^{\mathsf T}.
 $$
 
-两次乘法必须选择同一个 $r_i$。例如路由 [2,0,1,2]，第0、3行都读取 A₂、B₂，但仍分别用自己的输入形成中间向量 h；如果只按批次第一项选择权重，其他路由就被忽略了。适配器在这里是一对低秩更新矩阵，不是另一份完整基础模型。 输出仅为增量 $\Delta Y$，不包含基础投影 $XW^{\mathsf T}$；若将常见的 $\alpha/R$ 系数预先合入B，后续计算就不应再乘一次；是否已经吸收缩放，是理解增量数值的必要条件。
+Both multiplications must select the same $r_i$. For example, with routing [2,0,1,2], rows 0 and 3 both read A₂ and B₂, but they still use their own inputs to form the intermediate vector h; if weights are selected only by the first item of the batch, the other routes are ignored. An adapter here is a pair of low-rank update matrices, not another complete base model. The output is only the increment $\Delta Y$ and does not include the base projection $XW^{\mathsf T}$; if the common $\alpha/R$ coefficient has been folded into B in advance, the later computation must not multiply by it again; whether the scaling has already been absorbed is a necessary condition for understanding the increment values.
 
-![不同Token选择配套适配器并独立生成增量](../public/03_Triton_Kernels/15_lora_token_routes.svg)
+![Different tokens select matching adapters and generate increments independently](../public/03_Triton_Kernels/15_lora_token_routes.svg)
 
-## Step 2：一个 Program 怎样完成两次低秩归约
+## Step 2: How one Program completes two low-rank reductions
 
-二维 Grid 先选择 Token 行 i，再选择输出列块。每个 Program 读取 $r_i$，分别以 A、B 的池步长定位同一适配器；A 与 B 形状不同，池步长也不同，不能共用一个固定偏移。接着沿输入宽度分块，累计 R 个中间值 h；再把 h 与当前输出列块的 B 沿 R 维归约，得到这一块增量输出。
+The two-dimensional grid first selects the token row i, then selects the output column block. Each Program reads $r_i$ and locates the same adapter with the A and B pool strides respectively; A and B have different shapes, so their pool strides also differ and cannot share one fixed offset. It then blocks along the input width and accumulates R intermediate values h; then it reduces h and the B of the current output column block along the R dimension to obtain the increment output for this block.
 
-例如 $D_{in}=70,R=3,D_{out}=65$，输入按64列分两轮，第二轮只增加最后6项；输出按32列分三块，最后一块只写第64列。R=3在计算中补到4，第四项不属于模型，A、B加载都应屏蔽它。若每轮覆盖而不是累加 h，输入前64列的贡献就会消失。 当前按输出块分别启动的实现，会为同一 Token 的不同输出块重新计算 h。它省去写出完整中间张量，却引入重复的第一段计算；融合减少中间张量写出，却可能增加计算，需结合完整调用再比较耗时。
+For example, with $D_{in}=70,R=3,D_{out}=65$, the input is split into two rounds of 64 columns, and the second round adds only the last 6 items; the output is split into three 32-column blocks, and the last block writes only column 64. R=3 is padded to 4 during computation; the fourth item does not belong to the model, and both A and B loads should mask it out. If each round overwrites rather than accumulates h, the contribution of the first 64 input columns disappears. The current implementation, launched separately per output block, recomputes h for different output blocks of the same token. It avoids writing out the full intermediate tensor but introduces repeated first-stage computation; fusion reduces intermediate tensor writes but may increase computation, so the elapsed time must be compared with a complete call.
 
-![输入维多轮累计得到h再沿低秩维形成输出块](../public/03_Triton_Kernels/15_lora_two_reductions.svg)
+![Multiple input rounds accumulate h, which then forms output blocks along the low-rank dimension](../public/03_Triton_Kernels/15_lora_two_reductions.svg)
 
-## Step 3：路由改变时哪些对应关系必须保持
+## Step 3: Which correspondences must hold when routing changes
 
-路由必须为 $0\le r_i<L$ 的整数，它只选择适配器，不改变输入行身份。输入行与路由共同置换后，输出应随之置换；只置换输入而不移动路由，则会改变输入与权重的配对，通常也会改变输出。 路由计算处理给定的行到权重映射；请求调度还需决定哪些请求进入同一批次及何时执行。
+Routing must be an integer with $0\le r_i<L$; it only selects the adapter and does not change the identity of the input row. If the input rows and routing are permuted together, the output should be permuted accordingly; permuting only the input without moving the routing changes the pairing between inputs and weights, and usually changes the output. Routing computation handles the given row-to-weight mapping; request scheduling must still decide which requests enter the same batch and when they execute.
 
-若同时重新排列A/B池的适配器顺序，并按逆映射更新路由编号，每一行读取的实际矩阵保持不变，增量也应不变。A与B只重排其中一个池则会破坏配对。重复路由允许多行共用同一对矩阵，但不能把它们的中间向量h合并；零A或零B会使对应增量为零。 秩补齐也不增加真实低秩分量，两次加载都要排除补齐位置，避免其进入归约。
+If the adapter order of the A/B pools is also rearranged and the routing indices are updated by the inverse mapping, the actual matrices read by each row remain unchanged, and the increment should also remain unchanged. Rearranging only one of the A and B pools breaks the pairing. Duplicate routing allows multiple rows to share the same pair of matrices, but their intermediate vectors h cannot be merged; a zero A or zero B makes the corresponding increment zero. Rank padding also does not add a real low-rank component; both loads must exclude the padded positions so that they do not enter the reduction.
 
 <a id="mechanism-practice"></a>
 
-## Step 4：实现适配器寻址与两段低秩乘法
+## Step 4: Implement adapter addressing and the two low-rank multiplications
 
-骨架提供输入检查、二维网格和分块循环。补全四处 kernel 机制，保持每个Token、每个输出块的归属；参考实现逐行选取A/B计算增量。变量提示旁的局部断言在补全后移除。
+The skeleton provides input checks, the two-dimensional grid, and the blocking loop. Complete the four kernel mechanisms and preserve the ownership of each token and each output block; the reference implementation selects A/B row by row to compute the increment. Local assertions next to the variable hints are removed after completion.
 
-本题仅支持FP32前向，秩为1–32；输入与权重允许步长视图，路由先连续化。启动前检查非空、同设备、形状匹配与合法路由，并拒绝自动求导输入；缩放已约定合入B，输出不含基础投影。
+This problem supports only FP32 forward computation, with rank 1–32; inputs and weights may be strided views, and the routing is made contiguous first. Before launch, check for non-emptiness, the same device, matching shapes, and valid routing, and reject inputs that require automatic differentiation; scaling is agreed to be folded into B, and the output does not include the base projection.
 
-| TODO / 函数 | 待实现的机制 | 必须满足的约束 | 测试证据 |
+| TODO / function | Mechanism to implement | Constraint to satisfy | Test evidence |
 | --- | --- | --- | --- |
-| TODO 1 · `fused_multi_lora_kernel` 路由 | 读取编号并定位两池基址 | A/B使用同一适配器、各自步长 | 混合路由、适配器重排 |
-| TODO 2 · `fused_multi_lora_kernel` 输入归约 | 沿全部输入块累计h | 输入和秩尾部屏蔽 | 多轮输入、非二次幂秩 |
-| TODO 3 · `fused_multi_lora_kernel` 秩归约 | h乘当前输出块B | 只沿秩求和，保留输出列 | 逐行参考、零A/B |
-| TODO 4 · `fused_multi_lora_kernel` 写回 | 定位当前Token输出块 | 尾部列不越界 | 输出宽度非整块、行置换 |
+| TODO 1 · `fused_multi_lora_kernel` routing | Read the index and locate the base addresses of both pools | A/B use the same adapter, each with its own stride | Mixed routing, adapter reordering |
+| TODO 2 · `fused_multi_lora_kernel` input reduction | Accumulate h along all input blocks | Input and rank tails masked | Multiple input rounds, non-power-of-2 rank |
+| TODO 3 · `fused_multi_lora_kernel` rank reduction | Multiply h by the current output block B | Sum only along the rank, keep the output columns | Row-by-row reference, zero A/B |
+| TODO 4 · `fused_multi_lora_kernel` write-back | Locate the output block of the current token | Tail columns do not go out of bounds | Output width not a whole block, row permutation |
 
 
 ```python
@@ -92,34 +92,34 @@ def fused_multi_lora_kernel(
     pid_m = tl.program_id(0)
     offs_n = tl.program_id(1) * BLOCK_OUT + tl.arange(0, BLOCK_OUT)
     offs_r = tl.arange(0, BLOCK_R)
-    # TODO 1：两组基址使用相同路由编号、不同池步长。
-    # lora_idx = ???  # 从lora_indices_ptr读取当前pid_m的编号。
-    # a_base = ???  # 适配器编号乘A池步长。
-    # b_base = ???  # 同一编号乘B池步长。
+    # TODO 1: Both base addresses use the same routing index but different pool strides.
+    # lora_idx = ???  # Read the index of the current pid_m from lora_indices_ptr.
+    # a_base = ???  # The adapter index times the A pool stride.
+    # b_base = ???  # The same index times the B pool stride.
     tl.static_assert(False, "TODO 1：补全适配器基址并移除此断言")
     h_r = tl.zeros((BLOCK_R,), dtype=tl.float32)
     for block_in in range(tl.cdiv(IN_DIM, BLOCK_IN)):
         offs_in = block_in * BLOCK_IN + tl.arange(0, BLOCK_IN)
         x_val = tl.load(x_ptr + pid_m * stride_x_m + offs_in * stride_x_in,
                         mask=offs_in < IN_DIM, other=0).to(tl.float32)
-        # TODO 2：每个真实秩分量沿全部输入块累计。
-        # a_ptrs = ???  # 使用a_base、秩和输入索引及对应步长。
-        # a_val = ???  # 输入尾部与秩补齐都屏蔽。
-        # h_r = ???  # 沿输入轴求和，再加入已有h_r。
+        # TODO 2: Each real rank component accumulates along all input blocks.
+        # a_ptrs = ???  # Use a_base, the rank and input indices, and the corresponding strides.
+        # a_val = ???  # Mask both the input tail and the rank padding.
+        # h_r = ???  # Sum along the input axis, then add the existing h_r.
         tl.static_assert(False, "TODO 2：补全输入归约并移除此断言")
-    # TODO 3：输出块内各列沿低秩轴独立求和。
-    # b_ptrs = ???  # 使用b_base、输出列与秩索引。
-    # b_val = ???  # 输出尾部与秩补齐都屏蔽。
-    # acc = ???  # h_r加权b_val，沿秩轴求和。
+    # TODO 3: Within an output block, each column is summed independently along the low-rank axis.
+    # b_ptrs = ???  # Use b_base, the output columns, and the rank index.
+    # b_val = ???  # Mask both the output tail and the rank padding.
+    # acc = ???  # Weight b_val by h_r, then sum along the rank axis.
     tl.static_assert(False, "TODO 3：补全秩归约并移除此断言")
-    # TODO 4：当前Token的输出尾部单独屏蔽。
-    # out_ptrs = ???  # 使用当前Token、输出列索引与步长。
-    # tl.store(???, ???, mask=???)  # 只写真实输出列。
+    # TODO 4: The output tail of the current token is masked separately.
+    # out_ptrs = ???  # Use the current token, the output column index, and the strides.
+    # tl.store(???, ???, mask=???)  # Write only the real output columns.
     tl.static_assert(False, "TODO 4：补全输出写回并移除此断言")
 
 
 def triton_multi_lora_forward(x, lora_a_pool, lora_b_pool, lora_indices):
-    """按Token路由计算FP32低秩增量；不包含基础投影和额外缩放。"""
+    """Compute the FP32 low-rank increment with per-token routing; does not include the base projection or extra scaling."""
     if x.ndim != 2 or lora_a_pool.ndim != 3 or lora_b_pool.ndim != 3:
         raise ValueError("X为二维，A/B池为三维")
     tensors = (x, lora_a_pool, lora_b_pool)
@@ -152,18 +152,18 @@ def triton_multi_lora_forward(x, lora_a_pool, lora_b_pool, lora_indices):
 
 ```
 
-## 正确性测试
+## Correctness Tests
 
 
 ```python
 def reference_multi_lora(x, a, b, indices):
-    """用双精度逐Token乘法参考，最后转回FP32增量。"""
+    """Reference with a per-token double-precision multiplication, then convert back to the FP32 increment."""
     return torch.stack([(x[i].double() @ a[int(route)].double().t() @ b[int(route)].double().t()).float()
                         for i, route in enumerate(indices.tolist())])
 
 
 def _check_lora(x, a, b, indices):
-    """核对路由后的数值、输出属性及输入不变性。"""
+    """Check the routed values, output properties, and input invariance."""
     originals = [t.clone() for t in (x, a, b, indices)]
     actual = triton_multi_lora_forward(x, a, b, indices)
     torch.testing.assert_close(actual, reference_multi_lora(x, a, b, indices), atol=1e-3, rtol=2e-4)
@@ -174,7 +174,7 @@ def _check_lora(x, a, b, indices):
 
 
 def test_multi_lora():
-    """检查非整块特征、非二次幂秩、混合路由和两类置换不变量。"""
+    """Check non-whole-block features, a non-power-of-2 rank, mixed routing, and the two kinds of permutation invariants."""
     if not torch.cuda.is_available():
         print("SKIPPED: Multi-LoRA需要NVIDIA GPU。")
         return
@@ -208,7 +208,7 @@ def test_multi_lora():
 
 
 def test_lora_input_contract():
-    """确认非法路由在读取权重池之前拒绝。"""
+    """Confirm that invalid routing is rejected before reading the weight pools."""
     if not torch.cuda.is_available():
         print("SKIPPED: Multi-LoRA输入约束需要NVIDIA GPU。")
         return
@@ -239,8 +239,8 @@ test_lora_input_contract()
 
 ```
 
-## 参考代码与解析
-### 代码
+## Reference Code and Analysis
+### Code
 
 ```python
 @triton.jit
@@ -255,7 +255,7 @@ def fused_multi_lora_kernel(
     pid_m = tl.program_id(0)
     offs_n = tl.program_id(1) * BLOCK_OUT + tl.arange(0, BLOCK_OUT)
     offs_r = tl.arange(0, BLOCK_R)
-    # TODO 1：两组基址使用相同路由编号、不同池步长。
+    # TODO 1: Both base addresses use the same routing index but different pool strides.
     lora_idx = tl.load(lora_indices_ptr + pid_m)
     a_base = lora_a_pool_ptr + lora_idx * stride_a_pool
     b_base = lora_b_pool_ptr + lora_idx * stride_b_pool
@@ -264,21 +264,21 @@ def fused_multi_lora_kernel(
         offs_in = block_in * BLOCK_IN + tl.arange(0, BLOCK_IN)
         x_val = tl.load(x_ptr + pid_m * stride_x_m + offs_in * stride_x_in,
                         mask=offs_in < IN_DIM, other=0).to(tl.float32)
-        # TODO 2：每个真实秩分量沿全部输入块累计。
+        # TODO 2: Each real rank component accumulates along all input blocks.
         a_ptrs = a_base + offs_r[:, None] * stride_a_r + offs_in[None, :] * stride_a_in
         a_val = tl.load(a_ptrs, mask=(offs_r[:, None] < R) & (offs_in[None, :] < IN_DIM), other=0).to(tl.float32)
         h_r += tl.sum(x_val[None, :] * a_val, axis=1)
-    # TODO 3：输出块内各列沿低秩轴独立求和。
+    # TODO 3: Within an output block, each column is summed independently along the low-rank axis.
     b_ptrs = b_base + offs_n[:, None] * stride_b_out + offs_r[None, :] * stride_b_r
     b_val = tl.load(b_ptrs, mask=(offs_n[:, None] < OUT_DIM) & (offs_r[None, :] < R), other=0).to(tl.float32)
     acc = tl.sum(h_r[None, :] * b_val, axis=1)
-    # TODO 4：当前Token的输出尾部单独屏蔽。
+    # TODO 4: The output tail of the current token is masked separately.
     out_ptrs = out_ptr + pid_m * stride_out_m + offs_n * stride_out_dim
     tl.store(out_ptrs, acc, mask=offs_n < OUT_DIM)
 
 
 def triton_multi_lora_forward(x, lora_a_pool, lora_b_pool, lora_indices):
-    """按Token路由计算FP32低秩增量；不包含基础投影和额外缩放。"""
+    """Compute the FP32 low-rank increment with per-token routing; does not include the base projection or extra scaling."""
     if x.ndim != 2 or lora_a_pool.ndim != 3 or lora_b_pool.ndim != 3:
         raise ValueError("X为二维，A/B池为三维")
     tensors = (x, lora_a_pool, lora_b_pool)
@@ -311,31 +311,31 @@ def triton_multi_lora_forward(x, lora_a_pool, lora_b_pool, lora_indices):
 
 ```
 
-### 解析
+### Analysis
 
-#### TODO 1：用同一路由分别定位两个权重池
+#### TODO 1: Locate the two weight pools separately with the same routing
 
-- Token编号索引路由向量；A/B以同一个适配器编号乘各自池步长，不能用一池的元素跨度去定位另一池。
-- 混合路由与适配器重新编号测试检查配对关系；主机安全检查会先拒绝负数或越界编号，不能依赖错误访问来测试路由。
+- The token index indexes the routing vector; A/B use the same adapter index multiplied by their respective pool strides, and the element span of one pool cannot be used to locate the other.
+- The mixed-routing and adapter-renumbering tests check the pairing; the host-side safety checks reject negative or out-of-range indices first, so routing cannot be tested by relying on an invalid access.
 
-#### TODO 2：保留各输入块对中间向量的贡献
+#### TODO 2: Preserve each input block's contribution to the intermediate vector
 
-- A的秩与输入两个索引共同构成地址，沿输入轴求和后加入已有h。补齐的输入与秩分量填零。
-- 输入70维会走两轮，非二次幂秩额外检查秩掩码；带步长A视图避免连续布局掩盖地址错误。
+- The rank and input indices of A together form the address; the sum along the input axis is added to the existing h. Padded input and rank components are filled with zero.
+- A 70-dimensional input takes two rounds, and a non-power-of-2 rank additionally checks the rank mask; a strided A view prevents a contiguous layout from hiding address errors.
 
-#### TODO 3：把低秩中间值投回当前输出块
+#### TODO 3: Project the low-rank intermediate value back into the current output block
 
-- B按输出列与秩寻址，每列与h逐项相乘后沿秩求和，得到该输出列的增量。
-- 零A、零B和逐行双精度参考分别检查两段乘法；当前Program已经融合两段，但不同输出块仍会重复第一段。
+- B is addressed by output column and rank; each column is multiplied with h element by element and then summed along the rank, giving the increment of that output column.
+- Zero A, zero B, and a row-by-row double-precision reference check the two stages of multiplication separately; the current Program already fuses both stages, but different output blocks still repeat the first stage.
 
-#### TODO 4：只写当前Token负责的列
+#### TODO 4: Write only the columns owned by the current token
 
-- 输出地址同时包含Token行与输出列步长；末尾块按真实输出宽度屏蔽。
-- 输入行与路由共同置换时输出应随之置换；输出不是完整基础模型预测，也没有额外再乘一次LoRA缩放。
+- The output address includes both the token row and the output column stride; the final block is masked by the true output width.
+- When input rows and routing are permuted together, the output should be permuted accordingly; the output is not a complete base-model prediction and does not multiply by the LoRA scaling an extra time.
 
-## 相关阅读
+## Related Reading
 
-继续研究内核如何接入框架，以及替换计算后怎样核对完整组件的输出。
+Continue by studying how the kernel is integrated into the framework, and how to check the output of a complete component after replacing the computation.
 
-- [19 PyTorch算子接入](./19_Triton_PyTorch_Op_Integration.md)：前向接口、梯度连接与编译检查的区别。
-- [20 Block集成](./20_Triton_Llama3_Block_Project.md)：同权重、同输入下核对目标内核替换。
+- [19 PyTorch Operator Integration](./19_Triton_PyTorch_Op_Integration.md): the differences between the forward interface, gradient connection, and compilation checks.
+- [20 Block Integration](./20_Triton_Llama3_Block_Project.md): checking a target kernel replacement under the same weights and inputs.

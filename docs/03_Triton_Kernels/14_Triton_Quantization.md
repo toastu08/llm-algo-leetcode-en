@@ -1,6 +1,6 @@
 # 14. Triton Quantization | Triton W8A16 融合反量化矩阵乘法
 
-**难度：** Hard | **环境：** [NVIDIA GPU 必需](#runtime-environment) | **标签：** `Triton`、`W8A16`、`矩阵乘法` | **目标人群：** 理解矩阵乘法与对称量化
+**Difficulty:** Hard | **Environment:** [NVIDIA GPU required](#runtime-environment) | **Tags:** `Triton`, `W8A16`, `matrix multiplication` | **Audience:** learners who understand matrix multiplication and symmetric quantization
 
 > 🚀 **云端运行环境**
 >
@@ -10,65 +10,65 @@
 > [![Open In Studio](https://img.shields.io/badge/Open%20In-ModelScope-blueviolet?logo=alibabacloud)](https://modelscope.cn/my/mynotebook) *(国内推荐：魔搭社区免费实例)*
 
 
-## 本节导读
+## Section Guide
 
-权重已经压成INT8，但输入仍是FP16。若先恢复整张浮点权重再做矩阵乘法，就会产生一份完整中间张量；能否只恢复当前输出块需要的权重，并立即消费它？每列一个缩放值又该跟随哪个计算轴？
+The weights are already compressed to INT8, but the input is still FP16. Restoring the whole floating-point weight first and then doing the matrix multiplication would produce a full intermediate tensor; can you restore only the weights the current output block needs and consume them immediately? And which compute axis should a per-column scale follow?
 
-W8A16使用8位整数权重和16位浮点输入。本节沿列尺度、K维累加与尾块边界解释反量化怎样并入GEMM，并区分权重表示变化与乘法实现变化。
+W8A16 uses 8-bit integer weights and 16-bit floating-point inputs. This section explains how dequantization is folded into the GEMM along the column scale, K-dimension accumulation, and tail-block boundaries, and distinguishes a change in weight representation from a change in the multiplication implementation.
 
 <a id="runtime-environment"></a>
 
-## 运行环境
+## Runtime Environment
 
-- **GPU练习：** 使用[算子环境](../topic_discussion/operator_optimization/quickstart.md#triton-environment)，运行[题目与测试](#mechanism-practice)。需要NVIDIA GPU、CUDA版PyTorch与Triton。
-- **性能测量（可选）：** 沿用上述环境，运行[性能测量](#性能测量-可选)。
+- **GPU exercise:** use the [operator environment](../topic_discussion/operator_optimization/quickstart.md#triton-environment) and run the [problems and tests](#mechanism-practice). Requires an NVIDIA GPU, CUDA PyTorch, and Triton.
+- **Performance measurement (optional):** reuse the above environment and run [performance measurement](#performance-measurement).
 
-## 前置阅读
+## Prerequisite Reading
 
-先理解量化值如何恢复，再回顾输出块沿 K 维累加的过程。
+First understand how quantized values are restored, then review how an output block accumulates along the K dimension.
 
-- [Part02·25 W8A16](../02_PyTorch_Algorithms/25_Quantization_W8A16.md)：整数权重、尺度与重建误差。
-- [05 Triton GEMM](./05_Triton_GEMM_Tutorial.md)：输出分块、K 循环和尾块掩码。
+- [Part02·25 W8A16](../02_PyTorch_Algorithms/25_Quantization_W8A16.md): integer weights, scales, and reconstruction error.
+- [05 Triton GEMM](./05_Triton_GEMM_Tutorial.md): output tiling, the K loop, and tail-block masking.
 
-## Step 1：为什么按需恢复权重而不先写出整张矩阵
+## Step 1: Why restore weights on demand instead of writing out the whole matrix first
 
-输入 $X\in\mathbb R^{M\times K}$，整数权重 $Q\in\mathbb Z^{K\times N}$，正缩放向量 $s\in\mathbb R^N$。M 是输入行数，K 是归约长度，N 是输出通道数。零点固定为零，每列共用一个尺度，重建权重为 $\widehat W_{k,n}=Q_{k,n}s_n$；输出为
+The input is $X\in\mathbb R^{M\times K}$, the integer weights are $Q\in\mathbb Z^{K\times N}$, and the positive scale vector is $s\in\mathbb R^N$. M is the number of input rows, K is the reduction length, and N is the number of output channels. The zero point is fixed at zero and each column shares one scale, so the reconstructed weights are $\widehat W_{k,n}=Q_{k,n}s_n$; the output is
 
 $$
 Y_{m,n}=\sum_{k=0}^{K-1}X_{m,k}\widehat W_{k,n}.
 $$
 
-显式路径先生成完整的 FP16 重建矩阵，再把它交给 GEMM；融合路径读取当前 Q 子块，按列乘尺度、舍入为 FP16，直接参与当前块的乘加，不将完整重建矩阵作为输出。融合的是反量化与矩阵乘法，不是把全部计算改成整数乘法；输入和重建权重仍以 FP16 参与点积，累加器使用 FP32。 INT8 权重元素比 FP16 小，但还需存储尺度并执行反量化。是否更快取决于形状、读取和计算代价，不能仅凭权重字节数判断。图中的中间块表示逻辑数据流，不指定编译器实际使用哪一级片上存储。
+The explicit path first generates the full FP16 reconstruction matrix and then hands it to the GEMM; the fused path reads the current Q sub-block, multiplies by the column scale, rounds to FP16, and takes part directly in the multiply-accumulate of the current block, without producing the full reconstruction matrix as output. What is fused is dequantization and matrix multiplication, not a conversion of the whole computation into integer multiplication; the input and the reconstructed weights still participate in the dot product as FP16, and the accumulator uses FP32. An INT8 weight element is smaller than an FP16 one, but the scales must still be stored and dequantization still executed. Whether it is faster depends on the shape and on the read and compute costs, and cannot be judged from the weight byte count alone. The middle block in the figure represents the logical data flow and does not specify which level of on-chip storage the compiler actually uses.
 
-![显式重建完整权重与按块恢复直接乘加的区别](../public/03_Triton_Kernels/14_w8a16_dequant_flow.svg)
+![The difference between explicitly reconstructing the full weights and restoring blocks for direct multiply-accumulate](../public/03_Triton_Kernels/14_w8a16_dequant_flow.svg)
 
-## Step 2：一个输出块怎样沿 K 维消费量化权重
+## Step 2: How one output block consumes quantized weights along the K dimension
 
-每个 Program 负责输出的一块 M 行、N 列，固定这两组索引后，沿 K 维逐段读取 X 与 Q。尺度仅由输出列决定，因此同一输出块在不同 K 轮次仍使用同一段尺度；不能拿归约位置 k 去索引长度为 N 的向量。
+Each Program is responsible for one block of M rows and N columns of the output; after fixing these two index sets, it reads X and Q segment by segment along the K dimension. The scale is decided only by the output column, so the same output block still uses the same slice of scales in different K rounds; the reduction position k must not be used to index a vector of length N.
 
-例如输出列为 64–127、K=70、K 块宽为64：第一轮处理 k=0–63，第二轮只有 k=64–69 有效，两轮都读取尺度 $s_{64:128}$。第二轮对 X、Q 的 K 尾部补零，保留已有累加器，再加入六个有效位置的贡献。如果每轮重置累加器，就只留下最后六项。 输出块大小与K块宽分别决定每轮负责的行列与归约区间。M 尾部只影响有效输入行，N 尾部影响权重列、尺度加载与输出写回，K 尾部影响两路乘法输入；这些掩码必须分别跟随自己的轴。输入和整数权重允许带步长视图，不能把逻辑列号直接当成连续元素偏移。
+For example, with output columns 64–127, K=70, and a K block width of 64: the first round processes k=0–63, the second round has only k=64–69 valid, and both rounds read the scales $s_{64:128}$. The second round pads the K tails of X and Q with zeros, keeps the existing accumulator, and then adds the contribution of the six effective positions. If the accumulator were reset each round, only the last six terms would remain. The output block size and the K block width separately decide the rows and columns and the reduction interval of each round. The M tail affects only the effective input rows, the N tail affects the weight columns, the scale load, and the output write-back, and the K tail affects both multiplication inputs; these masks must each follow their own axis. The input and the integer weights may be strided views, and a logical column number must not be treated directly as a contiguous element offset.
 
-![两轮 K 子块使用同一输出列尺度并合并到一个累加器](../public/03_Triton_Kernels/14_w8a16_k_column_scale.svg)
+![Two rounds of K sub-blocks use the same output-column scales and merge into one accumulator](../public/03_Triton_Kernels/14_w8a16_k_column_scale.svg)
 
-## Step 3：怎样区分实现误差与权重量化误差
+## Step 3: How to separate implementation error from weight quantization error
 
-先固定已给定的 Q 和 s，比较融合输出与“重建 FP16 权重后 GEMM”的结果，检查索引、尺度广播和累加。两条路径使用相同的重建舍入：先以 FP32 计算 $Qs$，再转为 FP16。FP32 累加不能消除权重已经发生的量化误差，也不能把 FP16 重建舍入恢复回来。
+First fix the given Q and s, compare the fused output with the result of "GEMM after reconstructing the FP16 weights", and check the indexing, scale broadcasting, and accumulation. Both paths use the same reconstruction rounding: compute $Qs$ in FP32 first, then convert to FP16. FP32 accumulation cannot remove the quantization error the weights already carry, nor can it restore the FP16 reconstruction rounding.
 
-若额外给出原始权重W，$XW$ 与 $X\widehat W$ 的差异反映量化表示本身的影响；只有Q和s时，这部分信息不能从重建矩阵中完全恢复。按列的一尺度表示不同于沿K分组的多尺度表示，两者的索引与恢复条件不能互换。
+If the original weights W are also given, the difference between $XW$ and $X\widehat W$ reflects the effect of the quantized representation itself; with only Q and s, that information cannot be fully recovered from the reconstruction matrix. A per-column single-scale representation differs from a multi-scale representation grouped along K, and the indexing and restoration conditions of the two cannot be interchanged.
 
 <a id="mechanism-practice"></a>
 
-## Step 4：实现列反量化、分块累加与尾块写回
+## Step 4: Implement column dequantization, blocked accumulation, and tail-block write-back
 
-骨架给出形状检查、带步长地址与启动器。补全三个 kernel 机制点；测试以同一 Q／s 重建的 FP16 GEMM 为参考，覆盖非方阵、三个方向尾块、不同列尺度及非连续视图。补完变量提示后移除相应局部断言。
+The skeleton provides the shape checks, the strided addressing, and the launcher. Complete three kernel mechanism points; the tests use an FP16 GEMM reconstructed from the same Q/s as the reference, and cover non-square matrices, tail blocks in all three directions, different column scales, and non-contiguous views. After completing the variable hints, remove the corresponding local assertions.
 
-本题使用16×64输出块、64宽K块；X为FP16，权重为INT8，正尺度可为FP16或FP32。矩阵允许步长视图，尺度先连续化；启动前检查形状、尺度有限性与自动求导需求。不给原始W，不评估量化参数搜索或模型质量。
+This problem uses a 16×64 output block and a 64-wide K block; X is FP16, the weights are INT8, and the positive scales may be FP16 or FP32. The matrices may be strided views, and the scales are made contiguous first; before launch the checks cover the shapes, scale finiteness, and automatic differentiation requirements. The original W is not given, and neither quantization parameter search nor model quality is evaluated.
 
-| TODO / 函数 | 待实现的机制 | 必须满足的约束 | 测试证据 |
+| TODO / Function | Mechanism to implement | Constraints that must hold | Test evidence |
 | --- | --- | --- | --- |
-| TODO 1 · `w8a16_gemm_kernel` 反量化 | 按输出列乘尺度并转为 FP16 | 列对应正确，先FP32乘法再舍入 | 非均匀尺度、非连续尺度 |
-| TODO 2 · `w8a16_gemm_kernel` 累加 | 沿全部 K 子块保留点积和 | 两路 K 尾部补零，不重置历史和 | 多轮K、K非整块与零权重 |
-| TODO 3 · `w8a16_gemm_kernel` 写回 | 计算输出地址并屏蔽尾部 | M、N分别约束 | 小矩阵、MN尾部和输出属性 |
+| TODO 1 · `w8a16_gemm_kernel` dequantization | multiply by the output-column scale and convert to FP16 | the column correspondence is correct; multiply in FP32 first, then round | non-uniform scales, non-contiguous scales |
+| TODO 2 · `w8a16_gemm_kernel` accumulation | keep the dot-product sum along all K sub-blocks | zero-pad the K tails of both inputs and do not reset the historical sum | multiple K rounds, a non-multiple K, and zero weights |
+| TODO 3 · `w8a16_gemm_kernel` write-back | compute the output addresses and mask the tails | M and N are constrained separately | small matrices, MN tails, and output attributes |
 
 
 ```python
@@ -80,7 +80,7 @@ import triton.language as tl
 
 
 def dequantized_weight(weights, scales):
-    """按列以FP32反量化，再舍入为本题的FP16计算权重。"""
+    """Dequantize by column in FP32, then round to the FP16 compute weights used in this problem."""
     return (weights.float() * scales.float()[None, :]).half()
 
 ```
@@ -103,20 +103,20 @@ def w8a16_gemm_kernel(
         w_ptrs = w_int8_ptr + offs_k[:, None] * stride_wk + offs_n[None, :] * stride_wn
         x = tl.load(x_ptrs, mask=(offs_m[:, None] < M) & (offs_k[None, :] < K), other=0)
         w_int8 = tl.load(w_ptrs, mask=(offs_k[:, None] < K) & (offs_n[None, :] < N), other=0)
-        # TODO 1：列尺度在所有K轮次中保持不变。
-        # w_fp16 = ???  # 使用 w_int8、scales，按列广播并显式控制舍入。
+        # TODO 1: The column scales stay unchanged across all K rounds.
+        # w_fp16 = ???  # Use w_int8 and scales, broadcast by column, and control the rounding explicitly.
         tl.static_assert(False, "TODO 1：补全 w_fp16 并移除此断言")
-        # TODO 2：保留前面K子块的贡献。
-        # acc = ???  # 加入当前 x、w_fp16 的点积，保留历史 acc。
+        # TODO 2: Keep the contribution of the previous K sub-blocks.
+        # acc = ???  # Add the dot product of the current x and w_fp16 while keeping the historical acc.
         tl.static_assert(False, "TODO 2：补全 acc 并移除此断言")
-    # TODO 3：只写回真实输出行列。
-    # y_ptrs = ???  # 使用输出行列索引与输出步长。
-    # tl.store(???, ???, mask=???)  # 同时屏蔽M与N尾部。
+    # TODO 3: Write back only the real output rows and columns.
+    # y_ptrs = ???  # Use the output row and column indices and the output strides.
+    # tl.store(???, ???, mask=???)  # Mask the M and N tails at the same time.
     tl.static_assert(False, "TODO 3：补全输出写回并移除此断言")
 
 
 def triton_w8a16_gemm(x, w_int8, scales):
-    """计算带步长FP16输入与INT8列量化权重的前向乘法。"""
+    """Compute the forward multiplication of a strided FP16 input with INT8 column-quantized weights."""
     if x.ndim != 2 or w_int8.ndim != 2 or scales.ndim != 1:
         raise ValueError("X/Q须为二维，scales须为一维")
     m, k = x.shape
@@ -143,12 +143,12 @@ def triton_w8a16_gemm(x, w_int8, scales):
 
 ```
 
-## 正确性测试
+## Correctness Tests
 
 
 ```python
 def _check_w8(x, weights, scales):
-    """核对同一重建权重的GEMM、输出属性和输入不变。"""
+    """Check the GEMM with the same reconstructed weights, the output attributes, and input invariance."""
     originals = [t.clone() for t in (x, weights, scales)]
     actual = triton_w8a16_gemm(x, weights, scales)
     expected = x @ dequantized_weight(weights, scales)
@@ -161,7 +161,7 @@ def _check_w8(x, weights, scales):
 
 
 def test_w8a16_gemm():
-    """检查三轴尾块、K累加、列尺度、极值整数与带步长输入。"""
+    """Check the three-axis tail blocks, K accumulation, column scales, extreme integers, and strided inputs."""
     if not torch.cuda.is_available():
         print("SKIPPED: W8A16测试需要NVIDIA GPU。")
         return
@@ -179,7 +179,7 @@ def test_w8a16_gemm():
     _check_w8(x, w, scales); count += 1
     w.zero_();actual = _check_w8(x, w, scales); count += 1
     torch.testing.assert_close(actual, torch.zeros_like(actual), atol=0, rtol=0)
-    # 全一输入和整数权重的输出由各列尺度决定，避免随机误差掩盖错轴。
+    # With all-one input and integer weights, the output is decided by the column scales, so random error cannot hide a wrong axis.
     x = torch.ones(2, 70, device="cuda", dtype=torch.float16)
     w = torch.ones(70, 65, device="cuda", dtype=torch.int8)
     scales = torch.linspace(0.01, 0.2, 65, device="cuda")
@@ -189,7 +189,7 @@ def test_w8a16_gemm():
 
 
 def test_w8_input_contract():
-    """在启动前拒绝形状、类型、尺度与自动求导的不合法输入。"""
+    """Reject illegal shapes, types, scales, and automatic differentiation inputs before launch."""
     if not torch.cuda.is_available():
         print("SKIPPED: W8A16输入约束需要NVIDIA GPU。")
         return
@@ -216,8 +216,8 @@ test_w8_input_contract()
 
 ```
 
-## 参考代码与解析
-### 代码
+## Reference Code and Analysis
+### Code
 
 ```python
 @triton.jit
@@ -236,17 +236,17 @@ def w8a16_gemm_kernel(
         w_ptrs = w_int8_ptr + offs_k[:, None] * stride_wk + offs_n[None, :] * stride_wn
         x = tl.load(x_ptrs, mask=(offs_m[:, None] < M) & (offs_k[None, :] < K), other=0)
         w_int8 = tl.load(w_ptrs, mask=(offs_k[:, None] < K) & (offs_n[None, :] < N), other=0)
-        # TODO 1：列尺度在所有K轮次中保持不变。
+        # TODO 1: The column scales stay unchanged across all K rounds.
         w_fp16 = (w_int8.to(tl.float32) * scales[None, :]).to(tl.float16)
-        # TODO 2：保留前面K子块的贡献。
+        # TODO 2: Keep the contribution of the previous K sub-blocks.
         acc += tl.dot(x, w_fp16)
-    # TODO 3：只写回真实输出行列。
+    # TODO 3: Write back only the real output rows and columns.
     y_ptrs = y_ptr + offs_m[:, None] * stride_ym + offs_n[None, :] * stride_yn
     tl.store(y_ptrs, acc.to(tl.float16), mask=(offs_m[:, None] < M) & (offs_n[None, :] < N))
 
 
 def triton_w8a16_gemm(x, w_int8, scales):
-    """计算带步长FP16输入与INT8列量化权重的前向乘法。"""
+    """Compute the forward multiplication of a strided FP16 input with INT8 column-quantized weights."""
     if x.ndim != 2 or w_int8.ndim != 2 or scales.ndim != 1:
         raise ValueError("X/Q须为二维，scales须为一维")
     m, k = x.shape
@@ -273,31 +273,33 @@ def triton_w8a16_gemm(x, w_int8, scales):
 
 ```
 
-### 解析
+### Analysis
 
-#### TODO 1：尺度跟随权重输出列
+#### TODO 1: The scale follows the weight output column
 
-- `scales[None, :]` 沿K方向广播，每一列使用自己的尺度。INT8先转FP32再乘尺度、舍入到FP16，与参考重建顺序一致。
-- 三个方向尾块的加载掩码已给出，尺度的N尾部也必须屏蔽；非均匀尺度及带步长视图验证不能把尺度轴或地址写死。
+- `scales[None, :]` broadcasts along the K direction, and each column uses its own scale. INT8 is converted to FP32 first and then multiplied by the scale and rounded to FP16, matching the reference reconstruction order.
+- The load masks for the tail blocks in the three directions are already given, and the N tail of the scales must also be masked; non-uniform scales and strided views verify that the scale axis and the addresses are not hard-coded.
 
-#### TODO 2：完整累加全部 K 子块
+#### TODO 2: Fully accumulate all K sub-blocks
 
-- 每轮点积加入已有FP32累加器，不能覆盖它。K尾部的X与Q都填零，保证补齐项不贡献乘积。
-- 多轮与非整块K用例检查状态保留；本题验证与同一量化权重的浮点乘法一致，不验证权重压缩前后的模型质量。
+- Each round's dot product is added to the existing FP32 accumulator and must not overwrite it. The K tails of both X and Q are zero-filled, which guarantees that the padded terms contribute nothing to the product.
+- The multi-round and non-multiple-K cases check that the state is preserved; this problem verifies agreement with a floating-point multiplication using the same quantized weights, not the model quality before and after weight compression.
 
-#### TODO 3：按真实输出范围写回
+#### TODO 3: Write back within the real output range
 
-- 输出地址由M、N索引和各自步长组成，将累加结果舍入到FP16，分别屏蔽越界行列。
-- 小于一个输出块与三个方向同时有尾部的测试会覆盖默认整块形状看不到的边界，输出属性也需符合接口。
+- The output address consists of the M and N indices and their respective strides; the accumulated result is rounded to FP16, and out-of-range rows and columns are masked separately.
+- The tests with less than one output block and with tails in all three directions cover boundaries that the default full-block shape does not show, and the output attributes must also match the interface.
 
-## 性能测量（可选）
+<a id="performance-measurement"></a>
 
-分别测量预先重建权重后的FP16 GEMM、每次显式反量化再GEMM，以及本节完整融合接口。融合接口含尺度安全检查与输出分配，检查中的主机等待计入；不是裸kernel计时。首次编译与输入准备放在计时外，三条路径各保留五轮样本，不把前两种参考混成一个基线。
+## Performance Measurement (optional)
+
+Measure separately the FP16 GEMM with pre-reconstructed weights, the explicit dequantization followed by GEMM on every call, and the complete fused interface of this section. The fused interface includes the scale safety check and the output allocation, and the host wait inside the check is counted; it is not a bare kernel timing. The first compilation and input preparation are left outside the timing, and five rounds of samples are kept for each of the three paths without merging the first two references into one baseline.
 
 
 ```python
 def benchmark_w8a16_gemm():
-    """比较不同准备范围的完整调用，不据单一形状宣称通用加速。"""
+    """Compare complete calls with different preparation scopes, and do not claim a general speedup from a single shape."""
     if not torch.cuda.is_available():
         print("SKIPPED: W8A16 benchmark需要NVIDIA GPU。")
         return {"status": "skipped"}
@@ -336,9 +338,9 @@ benchmark_w8a16_gemm()
 
 ```
 
-## 相关阅读
+## Related Reading
 
-继续区分权重存储精度与运行时计算精度。
+Continue by distinguishing weight storage precision from runtime compute precision.
 
-- [16 KV量化解码](./16_Triton_KV_Cache_Quantized_Decode.md)：被量化对象改为缓存时，怎样分开核对重建与注意力误差。
-- [Part02·41 FP8运行路径](../02_PyTorch_Algorithms/41_FP8_Runtime_Low_Precision_Paths.md)：低精度存储与实际乘法路径的区别。
+- [16 KV Cache Quantized Decode](./16_Triton_KV_Cache_Quantized_Decode.md): when the quantized object becomes the cache, how reconstruction and attention error are checked separately.
+- [Part02·41 FP8 Runtime Path](../02_PyTorch_Algorithms/41_FP8_Runtime_Low_Precision_Paths.md): the difference between low-precision storage and the actual multiplication path.
