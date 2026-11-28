@@ -1,18 +1,18 @@
-# 智能体任务判断手册
+# Agent Task Judgment Handbook
 
-使用本表前先固定任务集合、成功条件、最大步数、模型版本、工具版本、沙盒规则和评测协议。每条记录至少包含任务 ID、轨迹 ID、步骤、动作、工具参数、环境观察、状态变化、耗时和终止原因。
+Before using this table, fix the task set, success conditions, maximum number of steps, model version, tool version, sandbox rules, and evaluation protocol. Each record must contain at least the task ID, trajectory ID, step, action, tool parameters, environment observation, state change, elapsed time, and termination reason.
 
-从可观察现象开始，先采集“最小证据”，再进入相应机制；不要用最终回答文本猜测工具是否真实执行。
+Start from observable phenomena: first collect the "minimum evidence", then move on to the corresponding mechanism; do not use the final answer text to guess whether a tool actually executed.
 
-| 现象或目标 | 先检查什么 | 最小证据 | 机制入口 | 验证或转交入口 |
+| Symptom or goal | What to check first | Minimum evidence | Mechanism entry point | Verification or handoff entry point |
 |:---|:---|:---|:---|:---|
-| 最终回答合理，但外部状态没有变化 | 工具是否执行、返回状态和副作用 | 工具调用、退出状态、执行日志与状态差异 | [00 工作负载与执行链](./00_agent_workload_and_trace.md) | [02 沙盒与执行环境](./02_agent_sandbox_environment.md) |
-| 工具名称正确但参数反复无效 | 工具契约、参数类型和观察反馈 | 工具 schema、实际参数、校验错误与重试动作 | [02 沙盒与执行环境](./02_agent_sandbox_environment.md) | [01 轨迹数据与验证](./01_agent_trajectory_data.md) |
-| 任务陷入重复调用或无效循环 | 状态更新、终止条件和上下文内容 | 连续步骤、观察摘要、重复动作与步数上限 | [00 工作负载与执行链](./00_agent_workload_and_trace.md) | [推理优化](../inference_optimization/intro.md) |
-| 相同任务复测结果不同 | 模型采样、工具版本、环境状态和重置策略 | 随机种子、模型与工具版本、环境快照和初始状态 | [02 沙盒与执行环境](./02_agent_sandbox_environment.md) | [部署与异构](../deployment_heterogeneous/intro.md) |
-| 成功轨迹很多，但训练后任务能力没有提升 | 轨迹覆盖、失败样本和训练/评测隔离 | 数据来源、去重结果、失败类型与冻结评测 | [01 轨迹数据与验证](./01_agent_trajectory_data.md) | [数据工程](../data_engineering/intro.md) |
-| 完成率提高但延迟或成本失控 | 模型、工具、沙盒和重试的暴露时间 | 同一任务的阶段时间、词元、工具次数与资源用量 | [00 工作负载与执行链](./00_agent_workload_and_trace.md) | [性能优化](../performance_optimization/intro.md) |
-| 调度吞吐提高但单任务超时增多 | 就绪条件、公平性和长工具等待 | 队列事件、任务年龄、工具等待与超时分布 | [推理优化](../inference_optimization/intro.md) | [Part 02 · 70 服务调度](../../02_PyTorch_Algorithms/70_Serving_Scheduler_Benchmark.ipynb) |
-| 奖励上升但任务成功率没有提高 | 奖励分量与环境终态是否一致 | 奖励分解、终态验证、失败切片和独立评测 | [后训练优化](../post_training_optimization/intro.md) | [Part 02 · PT-REWARD-SIGNAL](../../02_PyTorch_Algorithms/PT-REWARD-SIGNAL_Reward_Model_Value_and_Advantage.ipynb) |
-| 旧策略轨迹进入当前更新后结果不稳定 | 策略版本、轨迹新鲜度和消费状态 | 策略哈希、生成版本、奖励版本与消费记录 | [后训练优化 · 轨迹生命周期](../post_training_optimization/08_trajectory_lifecycle_and_environment_interaction.md) | [Part 02 · PT-ROLLOUT-LIFECYCLE](../../02_PyTorch_Algorithms/PT-ROLLOUT-LIFECYCLE_Rollout_and_Policy_Freshness.ipynb) |
-| 需要比较 MCP、函数调用或业务 API | 能力、参数约束、失败状态和运行成本 | 同一任务上的工具契约、成功率、延迟与错误分布 | [00 工作负载与执行链](./00_agent_workload_and_trace.md) | [Part 05 综合项目](../../05_Integrated_Projects_and_Decisions/intro.md) |
+| The final answer looks reasonable, but the external state has not changed | Whether the tool executed, the return status, and the side effect | Tool call, exit status, execution log, and state difference | [00 Workload and Execution Chain](./00_agent_workload_and_trace.md) | [02 Sandbox and Execution Environment](./02_agent_sandbox_environment.md) |
+| The tool name is correct, but the parameters are repeatedly invalid | Tool contract, parameter types, and observation feedback | Tool schema, actual parameters, validation errors, and retry actions | [02 Sandbox and Execution Environment](./02_agent_sandbox_environment.md) | [01 Trajectory Data and Validation](./01_agent_trajectory_data.md) |
+| The task falls into repeated calls or an invalid loop | State updates, termination conditions, and context content | Consecutive steps, observation summaries, repeated actions, and step limit | [00 Workload and Execution Chain](./00_agent_workload_and_trace.md) | [Inference Optimization](../inference_optimization/intro.md) |
+| The same task produces different results when re-tested | Model sampling, tool version, environment state, and reset policy | Random seed, model and tool versions, environment snapshot, and initial state | [02 Sandbox and Execution Environment](./02_agent_sandbox_environment.md) | [Deployment and Heterogeneous](../deployment_heterogeneous/intro.md) |
+| There are many successful trajectories, but task capability does not improve after training | Trajectory coverage, failure samples, and training/evaluation isolation | Data source, deduplication results, failure types, and frozen evaluation | [01 Trajectory Data and Validation](./01_agent_trajectory_data.md) | [Data Engineering](../data_engineering/intro.md) |
+| The completion rate improves, but latency or cost spirals | Exposure time of the model, tools, sandbox, and retries | Stage times, tokens, tool counts, and resource usage for the same task | [00 Workload and Execution Chain](./00_agent_workload_and_trace.md) | [Performance Optimization](../performance_optimization/intro.md) |
+| Scheduling throughput improves, but more single tasks time out | Readiness conditions, fairness, and long tool waits | Queue events, task age, tool waits, and timeout distribution | [Inference Optimization](../inference_optimization/intro.md) | [Part 02 · 70 Inference Serving Scheduler](../../02_PyTorch_Algorithms/70_Serving_Scheduler_Benchmark.ipynb) |
+| The reward rises, but the task success rate does not improve | Whether the reward components are consistent with the environment's terminal state | Reward decomposition, terminal-state validation, failure slices, and independent evaluation | [Post-Training Optimization](../post_training_optimization/intro.md) | [Part 02 · PT-REWARD-SIGNAL](../../02_PyTorch_Algorithms/PT-REWARD-SIGNAL_Reward_Model_Value_and_Advantage.ipynb) |
+| Results become unstable after old-policy trajectories enter the current update | Policy version, trajectory freshness, and consumption state | Policy hash, generation version, reward version, and consumption records | [Post-Training Optimization · Trajectory Lifecycle](../post_training_optimization/08_trajectory_lifecycle_and_environment_interaction.md) | [Part 02 · PT-ROLLOUT-LIFECYCLE](../../02_PyTorch_Algorithms/PT-ROLLOUT-LIFECYCLE_Rollout_and_Policy_Freshness.ipynb) |
+| MCP, function calling, or a business API must be compared | Capabilities, parameter constraints, failure states, and runtime cost | Tool contracts, success rates, latency, and error distributions on the same task | [00 Workload and Execution Chain](./00_agent_workload_and_trace.md) | [Part 05 Integrated Projects](../../05_Integrated_Projects_and_Decisions/intro.md) |

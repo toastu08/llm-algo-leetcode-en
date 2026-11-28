@@ -1,8 +1,8 @@
 # PROGRESS.md — English Translation Progress
 
 > **Last updated:** 2026-11-28  
-> **Overall:** 268 / 472 source files translated (56.8%)  
-> **Current focus:** M7 — Topic discussions — `07-0` is complete (1/1). Next: `07-01` (topic: agent, 8 files)
+> **Overall:** 276 / 472 source files translated (58.5%)  
+> **Current focus:** M7 — Topic discussions — `07-0` and `07-01` are complete (9/9). Next: `07-02` (topic: backpropagation_training_mechanism, 13 files)
 
 This file is the single source of truth for translation status. Update it
 after every file and every batch. Do not delete completed rows.
@@ -29,12 +29,12 @@ after every file and every batch. Do not delete completed rows.
 | M4 | Part 03 — Triton Kernels | 26 | 26 | 0 | 0 | 0 | 100% |
 | M5 | Part 04 — CUDA and System Optimization | 25 | 25 | 0 | 0 | 0 | 100% |
 | M6 | Part 05 — Integrated Projects and Decisions | 13 | 13 | 0 | 0 | 0 | 100% |
-| M7 | Topic discussions | 180 | 1 | 0 | 0 | 179 | 1% |
+| M7 | Topic discussions | 180 | 9 | 0 | 0 | 171 | 5% |
 | M8 | Team study | 6 | 0 | 0 | 0 | 6 | 0% |
 | M9 | Docs-only pages | 14 | 0 | 0 | 0 | 14 | 0% |
 | M10 | Ancillary development and environment docs (optional) | 5 | 0 | 0 | 0 | 5 | 0% |
 | M11 | Regeneration and final QA | 0 | 0 | 0 | 0 | 0 | — |
-| **Total** | | **472** | **268** | **0** | **0** | **204** | **56.8%** |
+| **Total** | | **472** | **276** | **0** | **0** | **196** | **58.5%** |
 
 Update the counts as you go. A file counts as “Translated” only when it
 meets the definition of done in `AGENTS.md` §13. “Reviewed” means a second
@@ -42,11 +42,11 @@ agent checked it and confirmed the same criteria.
 
 ## Current focus
 
-**M4 — Part 03 — is complete (26/26).** **M5 — Part 04 — is complete (25/25).** **M6 — Part 05 — is complete (13/13).** **M7 — Topic discussions — has started; `07-0` is complete (1/1).**
+**M4 — Part 03 — is complete (26/26).** **M5 — Part 04 — is complete (25/25).** **M6 — Part 05 — is complete (13/13).** **M7 — Topic discussions — `07-0` and `07-01` are complete (9/9).**
 
 Next focus:
 
-- Translate **M7 `07-01`** (topic: agent, 8 files), then continue through `07-02`…`07-15`.
+- Translate **M7 `07-02`** (topic: backpropagation_training_mechanism, 13 files), then continue through `07-03`…`07-15`.
 - Part 05 sub-page `index.md` and notebook mirrors remain deferred to final QA (`SPEC.md` §6.2); only `intro.md` and the two summary pages are synced this phase.
 
 ### M0 dry-run notes
@@ -432,14 +432,14 @@ notes. Append `· reviewed`, `· blocked: reason`, or a short note as needed.
 
 #### 07-01 — Topic: agent (8 files, 6,611 CJK)
 
-- [ ] `topic_discussion/agent/00_agent_workload_and_trace.md`
-- [ ] `topic_discussion/agent/01_agent_trajectory_data.md`
-- [ ] `topic_discussion/agent/02_agent_sandbox_environment.md`
-- [ ] `topic_discussion/agent/casebook.md`
-- [ ] `topic_discussion/agent/experiment_assets.md`
-- [ ] `topic_discussion/agent/glossary.md`
-- [ ] `topic_discussion/agent/intro.md`
-- [ ] `topic_discussion/agent/walkthrough.md`
+- [x] `topic_discussion/agent/00_agent_workload_and_trace.md`
+- [x] `topic_discussion/agent/01_agent_trajectory_data.md`
+- [x] `topic_discussion/agent/02_agent_sandbox_environment.md`
+- [x] `topic_discussion/agent/casebook.md`
+- [x] `topic_discussion/agent/experiment_assets.md`
+- [x] `topic_discussion/agent/glossary.md`
+- [x] `topic_discussion/agent/intro.md`
+- [x] `topic_discussion/agent/walkthrough.md`
 
 #### 07-02 — Topic: backpropagation_training_mechanism (13 files, 15,386 CJK)
 
@@ -728,6 +728,7 @@ notes. Append `· reviewed`, `· blocked: reason`, or a short note as needed.
 | 2026-11-28 | OpenCode | M5 `04-2` (CUDA notebooks 11–19, 9 notebooks) + M5 close-out | 9 | Structure/AST (docstrings normalized) per cell, non-docstring literal multiset, heading level + Step/TODO/5.x token alignment, table row/column shapes, link/image target and `<a id>` sets, fence/`---`/line/trailing-newline state, cell ids/metadata/tags/execution_count/output equality, `json.tool` + `nbformat.validate` on all 9, in-page anchor and local-link resolution, mirror CJK scan, mirror check, chapter links, full Part 04 mirror rebuild + navigation sync | 0 CJK in markdown prose beyond the numbered H1 subtitles and 0 in code comments/docstrings; all 9 H1s byte-identical; heading levels, table shapes, link/image targets, anchors, fences, and line counts match the baseline; normalized `Part01·NN`/`Part02·NN` link labels to `Part 01 · NN`/`Part 02 · NN` in 14/16/17/19 and translated `\text{每百万合格请求}` inside notebook 19's formula; fixed one ungrammatical sentence in 13 cell 0 (`This section has … exchange` → `In this section, … exchange`); remaining code CJK is `raise`/`print`/`assert`/`NotImplementedError`/`AssertionError` literals plus Chinese printed table headers in 12/17, left unchanged; no stored outputs; display metadata translated with `Difficulty`/`Environment`/`Tags`/`Audience`; full `convert_notebook.py --dir` rebuilt all 19 notebook mirrors and `sync_docs_navigation.py --part` synced the 6 Part 04 pages with no out-of-scope rewrites; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by four parallel subagents and independently re-validated. **M5 closed at 25/25.** |
 | 2026-11-28 | OpenCode | M6 `05-1` (Part 05 intro, four project pages, four notebooks, open-practice template) + M6 close-out | 13 | Structure/AST (docstrings normalized) per cell, non-docstring literal multiset, heading level + numbered-step token alignment, table row/column shapes, link/image target and `<a id>` sets, fence/`---`/line/blank-line/trailing-newline state, cell ids/metadata/tags/execution_count/output equality, `json.tool` + `nbformat.validate` on all 4 notebooks, local-link resolution, residual-CJK scan in sources and the 3 synced mirrors, mirror check, chapter links | 0 CJK in all 13 sources except the preserved compatibility anchor `#小模型-agentic-rl-扩展` in `02_Post_Training_Delivery_Project.md` (three inbound links from `topic_discussion/agent/*` still resolve); 0 CJK in code comments/docstrings; all four Part 05 H1s translated with no numeric prefix (`02` kept its English half); intro H1 is `# Part 05: Integrated Projects and Architecture Decisions`; project `index.md` H1s keep the `01 ·`–`04 ·` prefixes; display metadata translated; Part 05 sub-page `index.md`/notebook mirrors deliberately NOT regenerated (deferred to final QA per `SPEC.md` §6.2), only the three tooling-synced navigation mirrors (`intro.md`, two summary pages) were rebuilt and contain 0 CJK; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by three parallel subagents and independently re-validated. **M6 closed at 13/13.** |
 | 2026-11-28 | OpenCode | M7 `07-0` (topic roadmap overview, 1 prose page) | 1 | Structure diff vs HEAD (heading count/levels, table shapes, link/image targets, fence/blank-line counts, line counts), residual-CJK scan in source and mirror, local-link resolution, anchor verification, mirror check, chapter links | 0 CJK in the source and mirror; added two compatibility anchors (`#横向工程专题`, `#领域专题`) before the translated Cross-Cutting and Domain headings because `README.md` and `docs/index.md` link to those Chinese anchors; the third nav anchor `#基础与诊断入口` was already broken before translation and has no matching section, so none was invented (recorded below); all 12 tables, link/image targets, heading levels, and fences match the baseline; line count grew by 4 (two anchors plus their blank lines); only `docs/topic_discussion/intro.md` was mirrored — `sync_docs_navigation.py --part topic_discussion` was run for the overview, then its out-of-scope changes to the other 179 topic mirror files (about 50 modified and 26 newly created) were reverted/removed; `check_source_docs_mirror.py` and `check_chapter_links.py` pass |
+| 2026-11-28 | OpenCode | M7 `07-01` (topic: agent, 8 prose pages) | 8 | Structure diff vs HEAD (heading levels, table shapes, link/image targets, `<a id>` sets, fences, `---`, line/blank counts, trailing newline), residual-CJK scan in sources and mirrors, cross-file anchor resolution, mirror check, chapter links, topic sync with `--topic agent --prune` | 0 CJK in `casebook`, `experiment_assets` (outside the preserved link fragment), and all five explanatory pages; `glossary.md` intentionally keeps the Chinese primary-term column (36 chars) and the `#小模型-agentic-rl-扩展` link fragment as a bilingual terminology mapping, analogous to `docs/terminology.md`; added four compatibility anchors in `walkthrough.md` (`#多步任务怎样调度和恢复`, `#怎样同时评估质量可靠性和成本`, `#什么时候需要改变协议或编排框架`, `#什么时候才进入-agentic-rl`) because `intro.md` links to those Chinese headings, and all four targets now resolve; heading levels, table shapes, link targets, and line counts otherwise match the baseline; all 8 mirrors regenerated with `sync_docs_navigation.py --topic agent --prune` (4 new mirror files added, 0 stale pruned); `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by three parallel subagents and independently re-validated |
 
 ## Roadblocks and quirks
 
@@ -996,6 +997,16 @@ Add new terms discovered during translation. Later, merge them into
 | 领域专题 | domain topic | `topic_discussion/intro.md` | Application-domain path such as Agents or multimodality |
 | 模型角色 | model role | `topic_discussion/intro.md` | Baseline, compatibility, performance, or production role assigned to a model |
 | 执行栈 | execution stack | `topic_discussion/intro.md` | Model runtime/tool stack such as Transformers, vLLM, SGLang, llama.cpp, or TensorRT-LLM |
+| 智能体任务问题链 | agent task question chain | `topic_discussion/agent/walkthrough.md` | End-to-end chain from task goal through actions and feedback to an adoption judgment |
+| 就绪队列 | ready queue | `topic_discussion/agent` | Tasks whose dependencies are complete and can be scheduled |
+| 验证分流 | validation triage | `topic_discussion/agent` | Routing candidate trajectories into accepted, repairable-failure, or rejected sets |
+| 可修复失败 | repairable failure | `topic_discussion/agent` | Failure that can be retried or compensated without invalidating the trajectory |
+| 受控环境 | controlled environment | `topic_discussion/agent` | Execution environment with fixed permissions, dependencies, resources, and reset rules |
+| 幂等 | idempotency | `topic_discussion/agent` | Property that repeating an action does not duplicate its side effects |
+| 提交点 | commit point | `topic_discussion/agent` | State boundary after which a retry can safely resume |
+| 重规划 | replanning | `topic_discussion/agent` | Revising the remaining actions after a failure or new observation |
+| 终态验证 | terminal-state validation | `topic_discussion/agent` | Checking the final state against the task's success conditions |
+| 工作负载卡 | workload card | `topic_discussion/agent/experiment_assets.md` | Fixed task, tool, and success-condition record used as a comparison control |
 
 ## Content issues
 
@@ -1155,6 +1166,9 @@ Translate it faithfully anyway; do not fix it.
 | `05_Integrated_Projects_and_Decisions/04_Quantization_Delivery/index.md` | Cites `benchmarks/workloads/part05_quantization_delivery.jsonl`, which does not exist in the repository | Path preserved; missing asset recorded |
 | `05_Integrated_Projects_and_Decisions/02_Post_Training_Delivery_Project.md` | Summary-page title “Post-Training Delivery Integrated Project” differs from the child index title “MiniMind Post-Training Project” | Both translated as written; distinction preserved |
 | `topic_discussion/intro.md` | `README.md` and `docs/index.md` link to `#基础与诊断入口` (Foundations and Diagnosis), but no such heading exists in the current overview; the link was already broken before translation | No matching section to anchor; compatibility anchors were added only for the two live anchors (`#横向工程专题`, `#领域专题`) |
+| `topic_discussion/agent/glossary.md` | The closing paragraph says ordinary narrative uses the Chinese primary term, a Chinese-edition convention that reads oddly on an English page; the table's Chinese term column is retained as a bilingual mapping | Translated literally; term column preserved intentionally |
+| `topic_discussion/agent/00_agent_workload_and_trace.md`, `02_agent_sandbox_environment.md` | Notebook labels mix short forms: “Serving 调度” for notebook 70 and “配置与 I/O” for notebook 04, while other pages use “Configuration and Run Files” | Translated literally; no cross-page normalization |
+| `topic_discussion/agent/intro.md` | The topic-type blockquote keeps an ideographic space (U+3000) between “domain topic” and “Primary goal” | Preserved byte-for-byte with the source structure |
 
 ## How to update this file
 

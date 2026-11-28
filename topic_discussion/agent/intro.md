@@ -1,46 +1,46 @@
-# 智能体基础设施（Agent Infrastructure）
+# Agent Infrastructure
 
-> 专题类型：领域专题　主服务目标：让模型从单次生成走向可观测、可评估、可复现的多步任务执行。
+> Topic type: domain topic　Primary goal: move the model from single-shot generation to observable, evaluable, and reproducible multi-step task execution.
 
-推理优化关注一次模型调用怎样更快、更省；智能体基础设施关注多步任务怎样可靠完成。一次智能体任务需要模型调用、工具调用、上下文管理、执行环境、轨迹日志与最终评估协同工作，其工作负载是可能失败、回退和分支的动态调用图。
+Inference optimization focuses on how a single model call can be faster and cheaper; agent infrastructure focuses on how multi-step tasks are completed reliably. An agent task requires model calls, tool calls, context management, an execution environment, trajectory logs, and final evaluation to work together, and its workload is a dynamic call graph that may fail, fall back, and branch.
 
-本专题复用推理优化的服务指标、后训练优化的数据与奖励、性能优化的执行轨迹证据，重点解释工具使用、沙盒执行、轨迹调度与任务级评测之间的关系。
+This topic reuses the serving metrics of inference optimization, the data and rewards of post-training optimization, and the execution-trajectory evidence of performance optimization, and focuses on explaining the relationship between tool use, sandbox execution, trajectory scheduling, and task-level evaluation.
 
-## 学习路线
+## Learning Path
 
-先固定任务工作负载、轨迹数据和安全执行环境，再研究轨迹调度与可观测性；只有任务、工具、沙盒和评测协议能够复现时，框架选型与 Agentic RL 的结果才可比较。
+First fix the task workload, trajectory data, and safe execution environment, then study trajectory scheduling and observability; only when the task, tools, sandbox, and evaluation protocol can be reproduced are the results of framework selection and Agentic RL comparable.
 
-| Task / 主题 | 本阶段要回答的问题 | 学习入口与验证出口 | 学习顺序 | 主要正文入口 |
+| Task / Topic | Question to answer at this stage | Learning entry and verification exit | Learning order | Main text entry |
 |:---|:---|:---|:---|:---|
-| Task0 · 智能体全景与核心链路 | 单次推理怎样演化为多步任务执行？ | 核心：[推理优化](../inference_optimization/intro.md)、[后训练优化](../post_training_optimization/intro.md) | 模型调用 → 工具调用 → 环境反馈 → 任务评估 | [00 智能体工作负载与执行链](./00_agent_workload_and_trace.md) |
-| Task1 · 轨迹数据生产与验证 | 包含工具调用和环境反馈的轨迹怎样通过验证后进入数据版本？ | 核心：[数据工程](../data_engineering/intro.md)、[后训练优化](../post_training_optimization/intro.md) | 任务蓝图 → 候选轨迹 → 环境反馈 → 验证分流 | [01 智能体轨迹数据与验证](./01_agent_trajectory_data.md) |
-| Task2 · 沙盒与执行环境 | 工具执行怎样隔离资源并产生可复现反馈？ | 核心：[部署与异构](../deployment_heterogeneous/intro.md) | 工具契约 → 权限与资源 → 执行日志 → 环境快照 | [02 智能体沙盒与执行环境](./02_agent_sandbox_environment.md) |
-| Task3 · 轨迹感知调度与上下文管理 | 多阶段、可失败任务怎样调度和复用状态？ | 核心：[推理优化](../inference_optimization/intro.md)；项目：[Part 02 · 70 服务调度](../../02_PyTorch_Algorithms/70_Serving_Scheduler_Benchmark.ipynb) | 依赖状态 → 就绪队列 → 调度 → 重试与上下文复用 | [多步任务怎样调度和恢复](./walkthrough.md#多步任务怎样调度和恢复) |
-| Task4 · 任务评估与可观测性 | 完成率、工具正确性、轨迹质量、延迟与成本怎样对应同一次任务？ | 核心：[性能优化](../performance_optimization/intro.md)；扩展：[Part 02 · 50 偏好数据与评测](../../02_PyTorch_Algorithms/50_Preference_Data_and_Evaluation.ipynb) | 任务身份 → 轨迹事件 → 错误分类 → 质量与成本报告 | [怎样同时评估质量、可靠性和成本](./walkthrough.md#怎样同时评估质量可靠性和成本) |
-| Task5 · 框架与工具协议 | 工具能力、协作方式和运行约束怎样决定编排方案？ | 核心：[00 智能体工作负载与执行链](./00_agent_workload_and_trace.md)；项目：[Part 05 综合项目](../../05_Integrated_Projects_and_Decisions/intro.md) | 能力需求 → 工具契约 → 编排候选 → 失败与成本对照 | [什么时候需要改变协议或编排框架](./walkthrough.md#什么时候需要改变协议或编排框架) |
-| Task6 · Agentic RL 与综合交付 | 数据、沙盒、轨迹采样、奖励和评估怎样形成可恢复的训练闭环？ | 核心：[后训练优化](../post_training_optimization/intro.md)；项目：[Part 05 · 后训练交付综合项目](../../05_Integrated_Projects_and_Decisions/02_Post_Training_Delivery_Project.md#小模型-agentic-rl-扩展) | 固定任务 → 轨迹采样 → 奖励与更新 → 独立评测 → 采用决策 | [什么时候才进入 Agentic RL](./walkthrough.md#什么时候才进入-agentic-rl) |
+| Task0 · Agent panorama and core chain | How does single-turn inference evolve into multi-step task execution? | Core: [Inference Optimization](../inference_optimization/intro.md), [Post-Training Optimization](../post_training_optimization/intro.md) | Model call → tool call → environment feedback → task evaluation | [00 Agent Workload and Execution Chain](./00_agent_workload_and_trace.md) |
+| Task1 · Trajectory data production and validation | How do trajectories that contain tool calls and environment feedback pass validation before entering a data version? | Core: [Data Engineering](../data_engineering/intro.md), [Post-Training Optimization](../post_training_optimization/intro.md) | Task blueprint → candidate trajectory → environment feedback → validation triage | [01 Agent Trajectory Data and Validation](./01_agent_trajectory_data.md) |
+| Task2 · Sandbox and execution environment | How does tool execution isolate resources and produce reproducible feedback? | Core: [Deployment and Heterogeneous Systems](../deployment_heterogeneous/intro.md) | Tool contract → permissions and resources → execution logs → environment snapshot | [02 Agent Sandbox and Execution Environment](./02_agent_sandbox_environment.md) |
+| Task3 · Trajectory-aware scheduling and context management | How are multi-stage, failure-prone tasks scheduled and how is state reused? | Core: [Inference Optimization](../inference_optimization/intro.md); Project: [Part 02 · 70 Serving Scheduling](../../02_PyTorch_Algorithms/70_Serving_Scheduler_Benchmark.ipynb) | Dependency state → ready queue → scheduling → retry and context reuse | [How multi-step tasks are scheduled and recovered](./walkthrough.md#多步任务怎样调度和恢复) |
+| Task4 · Task evaluation and observability | How do completion rate, tool correctness, trajectory quality, latency, and cost map to the same task? | Core: [Performance Optimization](../performance_optimization/intro.md); Extension: [Part 02 · 50 Preference Data and Evaluation](../../02_PyTorch_Algorithms/50_Preference_Data_and_Evaluation.ipynb) | Task identity → trajectory events → error classification → quality and cost report | [How to evaluate quality, reliability, and cost at the same time](./walkthrough.md#怎样同时评估质量可靠性和成本) |
+| Task5 · Frameworks and tool protocols | How do tool capabilities, collaboration modes, and runtime constraints determine the orchestration choice? | Core: [00 Agent Workload and Execution Chain](./00_agent_workload_and_trace.md); Project: [Part 05 Integrated Projects](../../05_Integrated_Projects_and_Decisions/intro.md) | Capability requirements → tool contract → orchestration candidates → failure and cost comparison | [When a protocol or orchestration framework needs to change](./walkthrough.md#什么时候需要改变协议或编排框架) |
+| Task6 · Agentic RL and integrated delivery | How do data, sandbox, trajectory sampling, reward, and evaluation form a recoverable training loop? | Core: [Post-Training Optimization](../post_training_optimization/intro.md); Project: [Part 05 · Post-Training Delivery Integrated Project](../../05_Integrated_Projects_and_Decisions/02_Post_Training_Delivery_Project.md#小模型-agentic-rl-扩展) | Fixed task → trajectory sampling → reward and update → independent evaluation → adoption decision | [When to enter Agentic RL](./walkthrough.md#什么时候才进入-agentic-rl) |
 
-![智能体基础设施学习路线：从任务轨迹到训练与交付](../../docs/public/topic_discussion/agent/agent_infrastructure_roadmap.svg)
+![Agent infrastructure learning path: from task trajectories to training and delivery](../../docs/public/topic_discussion/agent/agent_infrastructure_roadmap.svg)
 
-![智能体基础设施知识地图：工具、状态、环境与证据](../../docs/public/topic_discussion/agent/agent_infrastructure_knowledge_map.svg)
+![Agent infrastructure knowledge map: tools, state, environment, and evidence](../../docs/public/topic_discussion/agent/agent_infrastructure_knowledge_map.svg)
 
-## 扩展与跨专题入口
+## Extension and Cross-Topic Entries
 
-| 专题 | 本专题复用的能力 | 本专题增加的对象 |
+| Topic | Capability reused by this topic | Object added by this topic |
 |:---|:---|:---|
-| 推理优化 | 请求指标、调度、KV 状态与推理后端 | 动态轨迹、工具依赖、任务失败与重试 |
-| 后训练优化 | SFT、偏好数据、RL / RLVR、奖励与评测 | 工具轨迹、环境反馈与 Agentic RL 任务 |
-| 数据工程 | 采集、清洗、去重、合成与血缘 | 任务蓝图、轨迹验证与执行反馈数据 |
-| 性能优化 | 执行轨迹、成本、资源与基准测试方法 | 任务级 SLO、工具等待、沙盒资源与端到端成功率 |
+| Inference Optimization | Request metrics, scheduling, KV state, and inference backends | Dynamic trajectories, tool dependencies, task failures, and retries |
+| Post-Training Optimization | SFT, preference data, RL / RLVR, rewards, and evaluation | Tool trajectories, environment feedback, and Agentic RL tasks |
+| Data Engineering | Collection, cleaning, deduplication, synthesis, and lineage | Task blueprints, trajectory validation, and execution-feedback data |
+| Performance Optimization | Execution traces, cost, resources, and benchmarking methods | Task-level SLO, tool waiting, sandbox resources, and end-to-end success rate |
 
-MCP、函数调用和业务 API 都可以作为工具接入方式。本专题首先检查工具能力、参数约束、返回结果和失败状态是否满足任务需要，再比较具体协议或框架；框架名称不能替代任务成功率、轨迹正确性和资源成本证据。
+MCP, function calling, and business APIs can all serve as tool access methods. This topic first checks whether tool capabilities, parameter constraints, returned results, and failure states meet the task's needs, and then compares specific protocols or frameworks; framework names cannot replace evidence about task success rate, trajectory correctness, and resource cost.
 
-连续理解一次任务怎样从输入走到采用决策，阅读[智能体任务问题链](./walkthrough.md)；按失败现象定位检查对象，使用[智能体判断手册](./casebook.md)；概念辨析见[专题术语表](./glossary.md)。
+To understand continuously how a task moves from input to an adoption decision, read the [agent task question chain](./walkthrough.md); to locate the object to check based on a failure symptom, use the [agent judgment manual](./casebook.md); for conceptual distinctions, see the [topic glossary](./glossary.md).
 
-## 实验与项目出口
+## Experiments and Project Exit Points
 
-任务、工具接口、沙盒限制和轨迹字段固定后，调度、框架和训练候选才具有可比性。Agentic RL 还需要策略版本、奖励分量、任务质量、采样成本和回滚状态共同支持采用决策。当前可运行资产、复用环境与证据缺口见[实验资产表](./experiment_assets.md)。
+Once the task, tool interfaces, sandbox constraints, and trajectory fields are fixed, scheduling, framework, and training candidates become comparable. Agentic RL also needs the policy version, reward components, task quality, sampling cost, and rollback state to jointly support the adoption decision. See the [experiment asset table](./experiment_assets.md) for the currently runnable assets, reusable environments, and evidence gaps.
 
-- 局部调度与服务行为由 Part 02 项目验证；
-- 跨数据、训练、沙盒和评测的组合由 Part 05 综合项目承接；
-- 场景或框架依赖发生变化时，在 Part 05 中建立新的任务身份和对照，不沿用其他任务的训练或发布结论。
+- Local scheduling and serving behavior are verified by the Part 02 projects;
+- The combination of data, training, sandbox, and evaluation is carried by the Part 05 integrated projects;
+- When scenario or framework dependencies change, establish a new task identity and comparison in Part 05, and do not carry over training or release conclusions from other tasks.

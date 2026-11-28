@@ -1,34 +1,34 @@
-# 智能体基础设施实验资产表
+# Agent Infrastructure Experiment Asset Registry
 
-本表登记智能体任务复用的环境、输入契约、证据层和当前缺口。专题目前没有独立 Agent GPU Profile；模型推理由推理专题环境验证，轨迹训练由后训练环境验证，沙盒与工具环境由具体综合项目固定。缺少统一环境时，不用模拟工具或单次生成冒充端到端证据。
+This table registers the environments, input contracts, evidence layers, and current gaps reused by agent tasks. The topic currently has no independent Agent GPU Profile; model inference is validated by the inference topic environment, trajectory training by the post-training environment, and the sandbox and tool environment are fixed by specific integrated projects. When a unified environment is missing, do not use simulated tools or a single generation as a stand-in for end-to-end evidence.
 
-## 环境与证据分工
+## Environment and evidence division of labor
 
-| 环境或证据层 | 直接入口 | 可以回答的问题 | 不能替代 |
+| Environment or evidence layer | Direct entry point | Questions it can answer | Cannot replace |
 |:---|:---|:---|:---|
-| CPU 轨迹与契约练习 | [00 工作负载](./00_agent_workload_and_trace.md)、[01 轨迹数据](./01_agent_trajectory_data.md)、[02 沙盒环境](./02_agent_sandbox_environment.md) | 字段、状态、验证分流、权限和资源规则 | 真实模型行为、工具副作用和训练收益 |
-| 推理环境 | [推理优化 Quickstart](../inference_optimization/quickstart.md) | 模型调用、请求队列、上下文与生成成本 | 工具执行正确性和 Agentic RL 更新 |
-| 后训练环境 | [后训练优化 Quickstart](../post_training_optimization/quickstart.md) | 工具轨迹 SFT、奖励、策略版本与在线更新 | 沙盒权限、外部状态和生产服务结论 |
-| 项目沙盒 | [Part 05 · 后训练交付综合项目](../../05_Integrated_Projects_and_Decisions/02_Post_Training_Delivery_Project.md#小模型-agentic-rl-扩展) | 工具真实执行、环境反馈、任务完成与回放 | 其他任务、工具或安全边界的普遍结论 |
+| CPU trajectory and contract exercises | [00 Workload](./00_agent_workload_and_trace.md), [01 Trajectory Data](./01_agent_trajectory_data.md), [02 Sandbox Environment](./02_agent_sandbox_environment.md) | Fields, state, validation triage, permissions, and resource rules | Real model behavior, tool side effects, and training gains |
+| Inference environment | [Inference Optimization Quickstart](../inference_optimization/quickstart.md) | Model calls, request queues, context, and generation cost | Tool execution correctness and Agentic RL updates |
+| Post-training environment | [Post-Training Optimization Quickstart](../post_training_optimization/quickstart.md) | Tool trajectory SFT, rewards, policy versions, and online updates | Sandbox permissions, external state, and production serving conclusions |
+| Project sandbox | [Part 05 · Post-Training Delivery Integrated Project](../../05_Integrated_Projects_and_Decisions/02_Post_Training_Delivery_Project.md#小模型-agentic-rl-扩展) | Real tool execution, environment feedback, task completion, and replay | General conclusions about other tasks, tools, or safety boundaries |
 
-## 验证顺序
+## Validation order
 
-| 顺序 | 验证对象 | 必须固定或保存 | 进入下一步的条件 |
+| Order | Validation target | Must be fixed or saved | Condition for proceeding to the next step |
 |:---|:---|:---|:---|
-| 0 | 任务与评分 | 任务集合、初始状态、成功条件、最大步数和评测版本 | 任务可执行，评分能区分成功与失败 |
-| 1 | 工具与沙盒 | 工具契约、权限、资源、超时、重置和副作用 | 相同动作能够回放并得到可解释状态 |
-| 2 | 原始模型基线 | 模型版本、采样配置、完整轨迹和失败切片 | 已知主要失败来自模型行为而非环境故障 |
-| 3 | 工具轨迹 SFT | 数据版本、验证结果、训练产物和冻结评测 | 工具选择、参数或观察使用得到稳定改善 |
-| 4 | Agentic RL 候选 | 策略版本、采样轨迹、奖励分量、更新与恢复状态 | 在线探索带来超出 SFT 的独立任务增益 |
-| 5 | 综合采用判断 | 成功率、安全、重规划、延迟、成本和回滚证据 | 形成 `accept / tune / reject` 结论 |
+| 0 | Task and scoring | Task set, initial state, success conditions, maximum number of steps, and evaluation version | The task is executable, and the scoring can distinguish success from failure |
+| 1 | Tools and sandbox | Tool contract, permissions, resources, timeouts, reset, and side effects | The same action can be replayed and produce an explainable state |
+| 2 | Raw model baseline | Model version, sampling configuration, complete trajectories, and failure slices | The known main failures come from model behavior rather than environment faults |
+| 3 | Tool trajectory SFT | Data version, validation results, training artifacts, and frozen evaluation | Tool selection, parameters, or observation use improves stably |
+| 4 | Agentic RL candidate | Policy version, sampled trajectories, reward components, update and recovery state | Online exploration brings independent task gains beyond SFT |
+| 5 | Comprehensive adoption decision | Success rate, safety, replanning, latency, cost, and rollback evidence | An `accept / tune / reject` conclusion is formed |
 
-## 当前资产注册表
+## Current asset registry
 
-| 资产或实验 | 固定对照 | 结果资产 | 当前状态 |
+| Asset or experiment | Fixed control | Result asset | Current status |
 |:---|:---|:---|:---|
-| 智能体工作负载卡 | 同一任务、工具和成功条件 | 待统一登记 | 字段与执行链已定义；缺少统一可执行样例 |
-| 轨迹数据验证 | 候选轨迹 → 环境反馈与验证分流 | 待统一登记 | 数据契约已定义；真实工具轨迹集尚未登记 |
-| 沙盒执行 | 同一动作在固定环境中执行与回放 | 待统一登记 | 权限、资源和日志要求已定义；项目沙盒尚未固定 |
-| Agentic RL 对照 | 原始基线 → 工具轨迹 SFT → SFT + Agentic RL | 待统一登记 | Part 05 已定义实验分组；尚未形成独立可运行项目和真实结果 |
+| Agent workload card | The same tasks, tools, and success conditions | Pending unified registration | Fields and the execution chain are defined; a unified executable example is missing |
+| Trajectory data validation | Candidate trajectory → environment feedback and validation triage | Pending unified registration | The data contract is defined; a real tool trajectory set has not been registered |
+| Sandbox execution | The same action executed and replayed in a fixed environment | Pending unified registration | Permission, resource, and log requirements are defined; the project sandbox has not been fixed |
+| Agentic RL control | Raw baseline → tool trajectory SFT → SFT + Agentic RL | Pending unified registration | Part 05 has defined the experiment groups; an independent runnable project and real results have not yet been formed |
 
-当前专题能够支持设计和审计实验，但不能声称已有 Agentic RL GPU 收益。独立项目建立后，应登记任务数据版本、工具与沙盒版本、模型产物、运行标签、结果路径和失败记录。
+The topic can currently support designing and auditing experiments, but it cannot claim to have Agentic RL GPU gains. After an independent project is established, the task data version, tool and sandbox versions, model artifacts, run tags, result paths, and failure records should be registered.
