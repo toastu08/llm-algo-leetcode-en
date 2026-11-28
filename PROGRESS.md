@@ -1,8 +1,8 @@
 # PROGRESS.md — English Translation Progress
 
 > **Last updated:** 2026-11-28  
-> **Overall:** 364 / 472 source files translated (77.1%)  
-> **Current focus:** M7 — Topic discussions — `07-0`…`07-09` are complete (97/97). Next: `07-10` (topic: multimodal, 12 files)
+> **Overall:** 376 / 472 source files translated (79.7%)  
+> **Current focus:** M7 — Topic discussions — `07-0`…`07-10` are complete (109/109). Next: `07-11` (topic: operator_optimization, 14 files)
 
 This file is the single source of truth for translation status. Update it
 after every file and every batch. Do not delete completed rows.
@@ -29,12 +29,12 @@ after every file and every batch. Do not delete completed rows.
 | M4 | Part 03 — Triton Kernels | 26 | 26 | 0 | 0 | 0 | 100% |
 | M5 | Part 04 — CUDA and System Optimization | 25 | 25 | 0 | 0 | 0 | 100% |
 | M6 | Part 05 — Integrated Projects and Decisions | 13 | 13 | 0 | 0 | 0 | 100% |
-| M7 | Topic discussions | 180 | 97 | 0 | 0 | 83 | 54% |
+| M7 | Topic discussions | 180 | 109 | 0 | 0 | 71 | 61% |
 | M8 | Team study | 6 | 0 | 0 | 0 | 6 | 0% |
 | M9 | Docs-only pages | 14 | 0 | 0 | 0 | 14 | 0% |
 | M10 | Ancillary development and environment docs (optional) | 5 | 0 | 0 | 0 | 5 | 0% |
 | M11 | Regeneration and final QA | 0 | 0 | 0 | 0 | 0 | — |
-| **Total** | | **472** | **364** | **0** | **0** | **108** | **77.1%** |
+| **Total** | | **472** | **376** | **0** | **0** | **96** | **79.7%** |
 
 Update the counts as you go. A file counts as “Translated” only when it
 meets the definition of done in `AGENTS.md` §13. “Reviewed” means a second
@@ -42,11 +42,11 @@ agent checked it and confirmed the same criteria.
 
 ## Current focus
 
-**M4 — Part 03 — is complete (26/26).** **M5 — Part 04 — is complete (25/25).** **M6 — Part 05 — is complete (13/13).** **M7 — Topic discussions — `07-0`…`07-09` are complete (97/97).**
+**M4 — Part 03 — is complete (26/26).** **M5 — Part 04 — is complete (25/25).** **M6 — Part 05 — is complete (13/13).** **M7 — Topic discussions — `07-0`…`07-10` are complete (109/109).**
 
 Next focus:
 
-- Translate **M7 `07-10`** (topic: multimodal, 12 files), then continue through `07-11`…`07-15`.
+- Translate **M7 `07-11`** (topic: operator_optimization, 14 files), then continue through `07-12`…`07-15`.
 - Part 05 sub-page `index.md` and notebook mirrors remain deferred to final QA (`SPEC.md` §6.2); only `intro.md` and the two summary pages are synced this phase.
 
 ### M0 dry-run notes
@@ -555,18 +555,18 @@ notes. Append `· reviewed`, `· blocked: reason`, or a short note as needed.
 
 #### 07-10 — Topic: multimodal (12 files, 7,279 CJK)
 
-- [ ] `topic_discussion/multimodal/00_visual_representation_cnn_to_vit.md`
-- [ ] `topic_discussion/multimodal/01_detection_yolo_to_detr.md`
-- [ ] `topic_discussion/multimodal/02_realtime_detr_evolution.md`
-- [ ] `topic_discussion/multimodal/03_vlm_architecture_and_input_contract.md`
-- [ ] `topic_discussion/multimodal/04_vlm_workload_and_cache.md`
-- [ ] `topic_discussion/multimodal/05_multimodal_profiling_and_deployment.md`
-- [ ] `topic_discussion/multimodal/06_multimodal_delivery_decision.md`
-- [ ] `topic_discussion/multimodal/casebook.md`
-- [ ] `topic_discussion/multimodal/experiment_assets.md`
-- [ ] `topic_discussion/multimodal/glossary.md`
-- [ ] `topic_discussion/multimodal/intro.md`
-- [ ] `topic_discussion/multimodal/walkthrough.md`
+- [x] `topic_discussion/multimodal/00_visual_representation_cnn_to_vit.md`
+- [x] `topic_discussion/multimodal/01_detection_yolo_to_detr.md`
+- [x] `topic_discussion/multimodal/02_realtime_detr_evolution.md`
+- [x] `topic_discussion/multimodal/03_vlm_architecture_and_input_contract.md`
+- [x] `topic_discussion/multimodal/04_vlm_workload_and_cache.md`
+- [x] `topic_discussion/multimodal/05_multimodal_profiling_and_deployment.md`
+- [x] `topic_discussion/multimodal/06_multimodal_delivery_decision.md`
+- [x] `topic_discussion/multimodal/casebook.md`
+- [x] `topic_discussion/multimodal/experiment_assets.md`
+- [x] `topic_discussion/multimodal/glossary.md`
+- [x] `topic_discussion/multimodal/intro.md`
+- [x] `topic_discussion/multimodal/walkthrough.md`
 
 #### 07-11 — Topic: operator_optimization (14 files, 33,945 CJK)
 
@@ -737,6 +737,7 @@ notes. Append `· reviewed`, `· blocked: reason`, or a short note as needed.
 | 2026-11-28 | OpenCode | M7 `07-07` (topic: llm_architecture_evolution, 16 prose pages) | 16 | Structure diff vs HEAD (heading levels, table shapes, link/image targets, `<a id>` sets, fences, line/blank counts, trailing newline), residual-CJK scan in sources and mirrors, math-token comparison, fence-body diff, link resolution, mirror check, chapter links, topic sync with `--prune` | 0 CJK in prose and mirrors except the topic glossary's Chinese primary-term column (155 chars); the only `<a id>` (`arch-cuda-mechanism-quickstart`) is byte-identical and its inbound link resolves; translated the `text` fence (installer stage plan) and the two Chinese comments in bash fences in `quickstart.md` while every command/flag/path stayed byte-identical, and all other fence bodies are unchanged; normalized `Part02·NN`/`Part01·NN`/`Part00·NN` labels to `Part 02 · NN`/`Part 01 · NN`/`Part 00 · NN`; aligned `10`'s shared H2 headings (`Learning Questions`, `Core Mechanism`, `Selection Conditions and Verification Evidence`, `Related Reading`) with chapters `01`–`09`; heading levels, table shapes, link/image targets, fences, and line counts match the baseline exactly; all 16 mirrors regenerated with `sync_docs_navigation.py --topic llm_architecture_evolution --prune`; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by six parallel subagents and independently re-validated; pre-existing link-label drift and absent result JSON paths recorded, not fixed |
 | 2026-11-28 | OpenCode | M7 `07-08` (topic: memory_performance_tuning, 1 migration page) | 1 | Structure diff vs HEAD (H1, table shape, link targets, blank lines, trailing newline), residual-CJK scan in source and mirror, link resolution, mirror check, chapter links, topic sync with `--prune` | 0 CJK in the source and mirror; kept the English half of the bilingual H1 (`Legacy Memory Optimization Route`) and translated the migration notice and five-row routing table; all 7 link targets and the table shape match the baseline; mirror regenerated with `sync_docs_navigation.py --topic memory_performance_tuning --prune`; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated directly by the coordinator (single short prose file, no subagents); committed separately from `07-07` |
 | 2026-11-28 | OpenCode | M7 `07-09` (topic: model_architecture_and_training, 2 prose pages) | 2 | Structure diff vs HEAD (heading levels, table shapes, link/image targets, blank lines, trailing newline), residual-CJK scan in sources and mirrors, math-token comparison, link resolution, mirror check, chapter links, topic sync with `--prune` | 0 CJK in both pages and both mirrors; H1s reduced to their English halves; all three tables in `intro.md` kept their row/column shapes (7/6/3 data rows) and all 67 link/image targets are unchanged; the walkthrough's eight `$...$`/display-math spans and the inline-code arrow chain are intact; mirrors regenerated with `sync_docs_navigation.py --topic model_architecture_and_training --prune`; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by two parallel subagents and independently re-validated; both pages are cross-topic routes, so no `<a id>` or compatibility anchors were needed |
+| 2026-11-28 | OpenCode | M7 `07-10` (topic: multimodal, 12 prose pages) | 12 | Structure diff vs HEAD (heading levels, table shapes, link/image targets, blank lines, trailing newline), residual-CJK scan in sources and mirrors, link resolution, mirror check, chapter links, topic sync with `--prune` | 0 CJK in all 12 sources and mirrors; this topic's glossary is monolingual (`术语 | 含义 | 易混`) with no English mapping column, so the term column itself was translated to canonical English; restored the `05` and `06` H1 numeric prefixes that two subagents had dropped; normalized the H2 headings in `06`, `experiment_assets`, and `walkthrough` to the title case used by `00`–`05`; all heading levels, table shapes, link/image targets, and line counts match the baseline exactly; all 12 mirrors regenerated with `sync_docs_navigation.py --topic multimodal --prune`; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by four parallel subagents and independently re-validated; no `<a id>` or compatibility anchors were needed (the topic has none) |
 
 ## Roadblocks and quirks
 
@@ -1097,6 +1098,24 @@ Add new terms discovered during translation. Later, merge them into
 | 有效目标 | valid target | `topic_discussion/model_architecture_and_training/walkthrough` | Prediction position that carries a real supervision target |
 | 训练标量 | training scalar | `topic_discussion/model_architecture_and_training/walkthrough` | Single loss value reduced from per-position losses for backward |
 | 状态策略复测 | state-strategy re-measurement | `topic_discussion/model_architecture_and_training/walkthrough` | Re-measuring peak and time after a checkpoint/offload strategy change |
+| 视觉表示 | visual representation | `topic_discussion/multimodal/00`, `glossary` | Feature map or visual tokens produced by the vision backbone |
+| 图块词元 | patch token | `topic_discussion/multimodal/00`, `glossary` | Sequence element formed after ViT splits the image grid |
+| 密集预测 | dense prediction | `topic_discussion/multimodal/01`, `glossary` | Producing class and location candidates at many spatial positions |
+| 集合预测 | set prediction | `topic_discussion/multimodal/01` | Predicting an unordered set of objects without duplicate post-filtering |
+| 对象查询 | object query | `topic_discussion/multimodal/01`, `glossary` | Learnable DETR query used for set prediction |
+| 连接器 | connector | `topic_discussion/multimodal/03`, `glossary` | Module projecting or resampling visual features into the language-model space |
+| 视觉词元 | visual token | `topic_discussion/multimodal/03`, `glossary` | Visual representation unit entering the language-model context |
+| 视觉塔 | vision tower | `topic_discussion/multimodal/03` | Visual encoder stack feeding a VLM connector |
+| 图像输入契约 | image input contract | `topic_discussion/multimodal/00`, `03` | Fixed image, preprocessing, representation, and task fields |
+| 多模态工作负载 | multimodal workload | `topic_discussion/multimodal/glossary` | Fixed images, text, output limits, concurrency, and quality protocol |
+| 视觉特征缓存 | visual feature cache | `topic_discussion/multimodal/04`, `glossary` | Reusing vision-encoder results, distinct from KV Cache reuse |
+| 媒体读取 | media read | `topic_discussion/multimodal/04` | Reading and decoding media before preprocessing |
+| 端到端检测延迟 | end-to-end detection latency | `topic_discussion/multimodal/glossary` | Media read, preprocessing, forward pass, and postprocessing combined |
+| 表示账本 | representation ledger | `topic_discussion/multimodal/00` | Record of pixel scale, visual representation, and downstream input |
+| 候选卡 | candidate card | `topic_discussion/multimodal/02`, `06` | Fixed description of a detection or VLM delivery candidate |
+| 输入卡 | input card | `topic_discussion/multimodal/02`, `06` | Fixed record of image, text, template, and quality protocol |
+| 固定尺寸桶 | fixed-size bucket | `topic_discussion/multimodal/05` | Predefined input-size bucket used to limit shape variation |
+| 视觉基础模型 | visual foundation model | `topic_discussion/multimodal/02` | Pretrained vision backbone reused across detection or VLM tasks |
 
 ## Content issues
 
@@ -1288,6 +1307,14 @@ Translate it faithfully anyway; do not fix it.
 | `topic_discussion/llm_architecture_evolution/10_linear_attention_ssm_and_hybrid.md` | Two comparison tables sit back to back with no lead-in prose before the second | Structure preserved |
 | `topic_discussion/llm_architecture_evolution/*.md` | Embedded SVGs (`overview_map`, `block_overview`, `attention_representation_map`, `deepseek_attention`, `moe_sparsity`, `representative_models_matrix`, etc.) keep Chinese diagram labels | Alt text translated; diagram text out of scope for this phase |
 | `topic_discussion/memory_performance_tuning/intro.md` | The only page in the topic is a Chinese-first bilingual migration notice with no mechanism body; its H1 is `旧显存路线迁移说明 \| Legacy Memory Optimization Route` and the old `01–07`, `walkthrough`, and `casebook` content has been removed upstream | Kept the English H1 half and translated the notice/routing table; historical links are not redirected here |
+| `topic_discussion/multimodal/glossary.md` | Unlike `07-01`…`07-09`, this topic's glossary is monolingual (`术语 \| 本专题中的含义 \| 容易混淆的对象`) with no Chinese–English mapping column | Translated the term column itself to canonical English, so the page and its mirror contain no residual CJK |
+| `topic_discussion/multimodal/casebook.md` | Link label “01 Detection Paradigms” does not match the target page title “Object Detection: From YOLO to DETR” | Label translated as written; target unchanged |
+| `topic_discussion/multimodal/03_vlm_architecture_and_input_contract.md` | The source mixes `视觉 token` and `视觉词元` for the same concept, and capitalizes `Prefill`/`Decode` inconsistently | Both rendered “visual token”; lowercase in prose, title case only as table stage labels |
+| `topic_discussion/multimodal/05_multimodal_profiling_and_deployment.md` | Titled “Visual and Multimodal Critical Path” while covering both the detection and VLM branches; one cell says “VLM first token is slow” rather than TTFT | Title and cell translated literally; numeric H1 prefix restored |
+| `topic_discussion/multimodal/01_detection_yolo_to_detr.md` | Heading “What objects a detection workload must fix” uses 对象 for workload items, not detected objects | Translated literally; ambiguity preserved |
+| `topic_discussion/multimodal/02_realtime_detr_evolution.md` | Describes third-party RT-DETRv2/RT-DETRv3 repositories as “official” implementations per the source | Links and wording preserved; not independently verified |
+| `topic_discussion/multimodal/experiment_assets.md` | States that no fixed dedicated GPU environment exists yet, then specifies 12 GB / 24 GB single-GPU targets; the gap is acknowledged but not resolved | Translated as written |
+| `topic_discussion/multimodal/*.md` | Embedded SVGs (`multimodal_overview`, `multimodal_knowledge_map`, `cnn_vit_visual_representation`, `yolo_detr_detection_paradigms`, `rtdetr_evolution_deployment`, `vlm_architecture_input`, `vlm_workload_baseline`, and the walkthrough diagrams) keep Chinese labels | Alt text translated; diagram text out of scope for this phase |
 
 ## How to update this file
 

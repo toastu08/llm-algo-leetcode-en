@@ -1,39 +1,39 @@
-# 多模态问题链：一张图怎样变成可交付结果
+# Multimodal Question Chain: How an Image Becomes a Deliverable Result
 
-从同一张图像开始，先固定来源、尺寸和预处理，再观察它如何进入检测分支或 VLM 分支。最终目标不是得到一个输出，而是让质量、延迟、显存和失败证据都能回查到同一输入与候选身份。
+Start from the same image: first fix the source, size, and preprocessing, then observe how it enters the detection branch or the VLM branch. The final goal is not to obtain one output, but to let quality, latency, memory, and failure evidence all trace back to the same input and candidate identity.
 
-## 图像怎样变成视觉表示
+## How an Image Becomes a Visual Representation
 
-![从图像网格到 CNN 特征图或 ViT 视觉词元](../../docs/public/topic_discussion/multimodal/cnn_vit_visual_representation.svg)
+![From image grid to CNN feature map or ViT visual token](../../docs/public/topic_discussion/multimodal/cnn_vit_visual_representation.svg)
 
-CNN 以局部特征图逐层聚合信息，ViT 以图块词元建立全局关系。分辨率、图块大小和预处理规则共同决定视觉计算量，必须写入输入身份。
+CNN aggregates information layer by layer with local feature maps, while ViT establishes global relationships with patch tokens. Resolution, patch size, and preprocessing rules together determine the visual computation volume, and must be written into the input identity.
 
-## 检测分支怎样形成对象集合
+## How the Detection Branch Forms an Object Set
 
-![YOLO 密集候选与 DETR 对象查询的检测范式对照](../../docs/public/topic_discussion/multimodal/yolo_detr_detection_paradigms.svg)
+![Comparison of detection paradigms: YOLO dense candidates and DETR object queries](../../docs/public/topic_discussion/multimodal/yolo_detr_detection_paradigms.svg)
 
-密集预测与集合预测使用不同的候选、匹配和后处理路径。进入实时检测比较前，先固定标注版本、输入尺寸和 AP/AR 协议。
+Dense prediction and set prediction use different candidate, matching, and postprocessing paths. Before entering a real-time detection comparison, first fix the annotation version, input size, and AP/AR protocol.
 
-![实时 DETR 系列在训练、表示与部署路径上的演进](../../docs/public/topic_discussion/multimodal/rtdetr_evolution_deployment.svg)
+![Evolution of the real-time DETR series in training, representation, and deployment paths](../../docs/public/topic_discussion/multimodal/rtdetr_evolution_deployment.svg)
 
-## VLM 分支怎样进入语言模型上下文
+## How the VLM Branch Enters the Language Model Context
 
-![VLM 从像素到视觉词元，再到文本输出](../../docs/public/topic_discussion/multimodal/vlm_architecture_input.svg)
+![VLM from pixels to visual tokens, then to text output](../../docs/public/topic_discussion/multimodal/vlm_architecture_input.svg)
 
-视觉塔、连接器和语言模型分别改变表示长度、融合方式和生成状态。处理器与对话模板属于候选身份，不能只记录语言模型名称。
+The vision tower, connector, and language model each change the representation length, fusion method, and generation state. The processor and chat template belong to candidate identity; you cannot record only the language model name.
 
-![纯文本与图像请求的阶段对照](../../docs/public/topic_discussion/multimodal/vlm_workload_baseline.svg)
+![Stage comparison of text-only and image requests](../../docs/public/topic_discussion/multimodal/vlm_workload_baseline.svg)
 
-## 两条分支怎样定位关键路径
+## How the Two Branches Locate the Critical Path
 
-![检测与 VLM 请求从共享输入阶段分流](../../docs/public/topic_discussion/multimodal/multimodal_critical_paths.svg)
+![Detection and VLM requests split from shared input stages](../../docs/public/topic_discussion/multimodal/multimodal_critical_paths.svg)
 
-共享阶段包括媒体读取、预处理和视觉编码；检测随后进入预测头和后处理，VLM 进入连接器、预填充和解码。阶段计时只有在任务和输入固定时才可比较。
+The shared stages include media reading, preprocessing, and visual encoding; detection then enters the prediction head and postprocessing, while the VLM enters the connector, prefill, and decode. Stage timing is comparable only when the task and inputs are fixed.
 
-![可观察现象怎样转成阶段证据和候选动作](../../docs/public/topic_discussion/multimodal/multimodal_bottleneck_evidence.svg)
+![How observable phenomena turn into stage evidence and candidate actions](../../docs/public/topic_discussion/multimodal/multimodal_bottleneck_evidence.svg)
 
-## 分支内证据怎样形成交付判断
+## How In-Branch Evidence Forms a Delivery Judgment
 
-![两条视觉分支分别通过质量、性能和兼容门槛](../../docs/public/topic_discussion/multimodal/multimodal_delivery_gates.svg)
+![The two visual branches pass through quality, performance, and compatibility gates respectively](../../docs/public/topic_discussion/multimodal/multimodal_delivery_gates.svg)
 
-检测和 VLM 分别与各自基线配对。质量门槛、端到端收益、运行时兼容和回滚条件全部满足后，候选才可采用；否则保留调整或拒绝证据。
+Detection and the VLM are paired with their respective baselines. A candidate can be adopted only after the quality gate, end-to-end gain, runtime compatibility, and rollback conditions are all satisfied; otherwise, keep the evidence for tune or reject.

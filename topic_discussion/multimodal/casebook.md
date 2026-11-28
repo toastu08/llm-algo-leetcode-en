@@ -1,14 +1,14 @@
-# 多模态与视觉推理判断手册
+# Multimodal and Vision Inference Judgment Handbook
 
-先确认问题属于检测还是 VLM，并固定图像版本、预处理、模型或视觉塔、处理器和质量协议。表中的“最小证据”缺失时，不比较跨模型性能。
+First confirm whether the problem belongs to detection or VLM, and fix the image version, preprocessing, model or vision tower, processor, and quality protocol. When the "minimum evidence" in the table is missing, do not compare cross-model performance.
 
-| 现象或目标 | 先检查什么 | 最小证据 | 机制入口 | 验证或转交入口 |
+| Symptom or goal | What to check first | Minimum evidence | Mechanism entry point | Verification or handoff entry point |
 |:---|:---|:---|:---|:---|
-| 分辨率变化后质量和显存同时改变 | 图像尺寸、图块大小与视觉表示长度 | 输入卡、视觉特征/词元数、峰值显存 | [00 视觉表示](./00_visual_representation_cnn_to_vit.md) | 固定质量集后做分辨率配对复测 |
-| 检测输出框数量或类别异常 | 标注映射、候选筛选与匹配 | 数据版本、原始候选、后处理配置 | [01 检测范式](./01_detection_yolo_to_detr.md) | [数据工程](../data_engineering/intro.md)检查标注身份 |
-| 实时检测 FPS 高但端到端延迟不达标 | 预处理、前向和后处理阶段 | 分阶段时间、P95、AP/AR 与失败图像 | [02 实时 DETR](./02_realtime_detr_evolution.md) | [05 关键路径](./05_multimodal_profiling_and_deployment.md) |
-| VLM 更换处理器后回答退化 | 图像预处理、视觉词元和模板 | 模型/视觉塔/处理器版本、输入序列、失败回答 | [03 VLM 输入契约](./03_vlm_architecture_and_input_contract.md) | 回滚输入契约并重跑独立质量集 |
-| 图像请求首词元明显变慢 | 媒体读取、视觉编码与预填充 | 图片规格、视觉词元、阶段时间、TTFT | [04 多模态请求状态](./04_vlm_workload_and_cache.md) | [推理优化](../inference_optimization/intro.md)检查预填充与调度 |
-| 缓存命中但端到端收益很小 | 命中的对象与关键路径占比 | 缓存对象、命中率、节省时间和全链路延迟 | [04 多模态请求状态](./04_vlm_workload_and_cache.md) | [性能分析](../performance_analysis/intro.md)确认瓶颈是否转移 |
-| 候选能加载但执行路径发生回退 | 运行时支持与实际计算内核 | 产物身份、后端版本、日志、执行轨迹 | [05 关键路径](./05_multimodal_profiling_and_deployment.md) | [部署与异构](../deployment_heterogeneous/intro.md)检查兼容门槛 |
-| 需要决定候选是否上线 | 分支内基线、质量、资源和恢复路径 | 配对结果、失败切片、产物清单、回滚版本 | [06 交付决策](./06_multimodal_delivery_decision.md) | [Part 05 综合项目](../../05_Integrated_Projects_and_Decisions/intro.md) |
+| Quality and memory change at the same time after the resolution changes | Image size, tile size, and visual representation length | Input card, visual feature/token count, peak memory | [00 Visual Representation](./00_visual_representation_cnn_to_vit.md) | Fix the quality set, then run paired re-measurement at the different resolutions |
+| Abnormal number or category of detection output boxes | Annotation mapping, candidate filtering, and matching | Data version, raw candidates, post-processing configuration | [01 Detection Paradigms](./01_detection_yolo_to_detr.md) | [Data Engineering](../data_engineering/intro.md) checks annotation identity |
+| Real-time detection FPS is high, but end-to-end latency misses the target | Preprocessing, forward pass, and post-processing stages | Per-stage time, P95, AP/AR, and failed images | [02 Real-Time DETR](./02_realtime_detr_evolution.md) | [05 Critical Path](./05_multimodal_profiling_and_deployment.md) |
+| VLM responses degrade after replacing the processor | Image preprocessing, visual tokens, and template | Model/vision tower/processor versions, input sequence, failed responses | [03 VLM Input Contract](./03_vlm_architecture_and_input_contract.md) | Roll back the input contract and rerun the independent quality set |
+| The first token of an image request becomes noticeably slower | Media reading, vision encoding, and prefill | Image specification, visual tokens, stage time, TTFT | [04 Multimodal Request State](./04_vlm_workload_and_cache.md) | [Inference Optimization](../inference_optimization/intro.md) checks prefill and scheduling |
+| The cache hits, but the end-to-end gain is small | What is hit and its share of the critical path | Cache object, hit rate, saved time, and full-path latency | [04 Multimodal Request State](./04_vlm_workload_and_cache.md) | [Performance Analysis](../performance_analysis/intro.md) confirms whether the bottleneck has moved |
+| The candidate loads, but the execution path falls back | Runtime support and the actual compute kernel | Artifact identity, backend version, logs, execution trace | [05 Critical Path](./05_multimodal_profiling_and_deployment.md) | [Deployment and Heterogeneous](../deployment_heterogeneous/intro.md) checks the compatibility gate |
+| You need to decide whether a candidate goes live | In-branch baseline, quality, resources, and recovery path | Paired results, failure slices, artifact manifest, rollback version | [06 Delivery Decision](./06_multimodal_delivery_decision.md) | [Part 05 Integrated Projects](../../05_Integrated_Projects_and_Decisions/intro.md) |

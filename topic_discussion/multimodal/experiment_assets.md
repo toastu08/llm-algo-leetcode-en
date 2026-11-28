@@ -1,37 +1,37 @@
-# 多模态与视觉推理实验资产
+# Multimodal and Vision Inference Experiment Assets
 
-本专题尚未固定独立 GPU 环境。当前先固定数据、工作负载和结果结构；真实检测与 VLM 实验分别使用隔离环境，不能为了共用环境把检测、Transformers 和服务后端依赖混装。
+This topic does not yet have a fixed dedicated GPU environment. For now, fix the data, workloads, and result structure first; real detection and VLM experiments use isolated environments respectively, and the detection, Transformers, and serving backend dependencies must not be installed together just to share an environment.
 
-## 数据与工作负载角色
+## Data and Workload Roles
 
-| 角色 | 必须固定 | 主要用途 |
+| Role | Must be fixed | Main use |
 |:---|:---|:---|
-| 检测样本 | 图像与标注版本、类别映射、输入尺寸 | AP/AR、漏检/误检和阶段延迟 |
-| VLM 样本 | 图片、问题、参考答案、模板和输出上限 | 任务质量、视觉词元、TTFT/TPOT |
-| 失败切片 | 损坏媒体、极端宽高比、小目标、OCR 或长回答 | 验证降级和回滚条件 |
+| Detection sample | Image and annotation versions, category mapping, input size | AP/AR, missed/false detections, and stage latency |
+| VLM sample | Image, question, reference answer, template, and output cap | Task quality, visual tokens, TTFT/TPOT |
+| Failure slice | Corrupted media, extreme aspect ratios, small objects, OCR, or long responses | Validate degradation and rollback conditions |
 
-## 环境职责
+## Environment Responsibilities
 
-| 环境 | 任务 | 不应承担 |
+| Environment | Task | Should not be responsible for |
 |:---|:---|:---|
-| CPU 输入契约环境 | 图像尺寸、标注、模板和结果字段测试 | GPU 性能结论 |
-| 单卡检测环境 | 固定检测器的质量、阶段延迟和峰值显存 | VLM 生成服务结论 |
-| 单卡 VLM 环境 | 视觉编码、预填充、解码和容量对照 | 检测 AP/AR |
-| 服务后端环境 | 并发、缓存、运行时兼容和尾延迟 | 模型训练收益 |
+| CPU input-contract environment | Image size, annotation, template, and result field tests | GPU performance conclusions |
+| Single-GPU detection environment | Quality, stage latency, and peak memory of the fixed detector | VLM generation serving conclusions |
+| Single-GPU VLM environment | Vision encoding, prefill, decode, and capacity comparison | Detection AP/AR |
+| Serving backend environment | Concurrency, caching, runtime compatibility, and tail latency | Model training gains |
 
-## 推荐验证顺序
+## Recommended Validation Order
 
-1. 先运行 CPU 输入与结果契约测试。
-2. 分别建立检测基线和 VLM 基线，不做跨分支排名。
-3. 采集阶段时间、峰值显存、质量和失败样本。
-4. 只改变一个主要变量，运行配对复测。
-5. 在目标运行时检查处理器、视觉算子、产物和回退路径。
-6. 满足质量、性能、容量和恢复门槛后，再进入 Part 05 开放实践。
+1. Run the CPU input and result contract tests first.
+2. Establish the detection baseline and the VLM baseline separately; do not rank across branches.
+3. Collect stage time, peak memory, quality, and failure samples.
+4. Change only one main variable and run paired re-measurement.
+5. Check the processor, vision operators, artifacts, and fallback path on the target runtime.
+6. After meeting the quality, performance, capacity, and recovery gates, enter Part 05 open practice.
 
-## 仍缺少的真实证据
+## Real Evidence Still Missing
 
-- 实时检测：固定公开数据切片的单卡质量—延迟基线与导出运行时对照。
-- VLM：适配 12 GB 与 24 GB 单卡的模型角色、视觉词元预算和真实请求基线。
-- 服务：多模态后端的并发、缓存和失败恢复结果。
+- Real-time detection: a single-GPU quality–latency baseline on a fixed public data slice and a comparison against the exported runtime.
+- VLM: model roles, visual token budgets, and real request baselines suited to 12 GB and 24 GB single GPUs.
+- Serving: concurrency, caching, and failure-recovery results for the multimodal backend.
 
-这些缺口应按顺序补齐；没有真实后端结果时，不用 CPU 探针或理论账本代替部署结论。
+These gaps should be filled in order; without real backend results, do not substitute a CPU probe or theoretical ledger for a deployment conclusion.

@@ -1,33 +1,33 @@
-# 05 视觉与多模态关键路径
+# 05 Visual and Multimodal Critical Path
 
-性能归因必须从固定任务开始。检测请求和 VLM 请求都包含媒体读取与视觉计算，但后半段不同：检测进入预测头与后处理，VLM 进入连接器、预填充和自回归解码。
+Performance attribution must start from a fixed task. Detection requests and VLM requests both include media read and visual computation, but the second half differs: detection proceeds to the prediction head and postprocessing, while VLM proceeds to the connector, prefill, and autoregressive decoding.
 
-![检测与 VLM 请求从共享输入阶段分流](../../docs/public/topic_discussion/multimodal/multimodal_critical_paths.svg)
+![Detection and VLM requests split from the shared input stages](../../docs/public/topic_discussion/multimodal/multimodal_critical_paths.svg)
 
-## 阶段边界怎样保持可比较
+## How Stage Boundaries Stay Comparable
 
-| 分支 | 固定输入 | 需要拆开的阶段 | 质量检查 |
+| Branch | Fixed input | Stages to separate | Quality check |
 |:---|:---|:---|:---|
-| 检测 | 图像版本、尺寸、批大小 | 读取、预处理、视觉主干、预测头、后处理 | AP/AR、类别和漏检切片 |
-| VLM | 图片数、分辨率、问题、输出上限 | 读取、预处理、视觉编码、连接器、预填充、解码 | 任务得分、格式和失败回答 |
+| Detection | image version, size, batch size | read, preprocessing, vision backbone, prediction head, postprocessing | AP/AR, class and missed-detection slices |
+| VLM | number of images, resolution, question, output limit | read, preprocessing, visual encoding, connector, prefill, decoding | task score, format, and failed responses |
 
-每个阶段记录主机时间、设备时间、峰值显存和失败状态。异步设备执行必须用事件或执行轨迹确认，不能用 Python 调用耗时替代计算内核时间。
+Each stage records host time, device time, peak memory, and failure status. Asynchronous device execution must be confirmed with events or an execution trace; the elapsed time of a Python call cannot replace computation kernel time.
 
-## 瓶颈怎样从现象落到执行路径
+## How a Bottleneck Moves from Phenomenon to Execution Path
 
-![可观察现象怎样转成阶段证据和候选动作](../../docs/public/topic_discussion/multimodal/multimodal_bottleneck_evidence.svg)
+![How observable phenomena turn into stage evidence and candidate actions](../../docs/public/topic_discussion/multimodal/multimodal_bottleneck_evidence.svg)
 
-| 现象 | 先检查 | 可能的候选动作 | 必须复测 |
+| Phenomenon | Check first | Possible candidate action | Must re-test |
 |:---|:---|:---|:---|
-| 输入阶段占比高 | 解码、缩放、数据加载与搬运 | 缓存预处理结果、并行准备或固定尺寸桶 | 端到端延迟与数据质量 |
-| 视觉编码占比高 | 分辨率、视觉词元、数据类型与计算内核 | 降低视觉预算、低精度或复用视觉特征 | 任务质量与峰值显存 |
-| 检测后处理占比高 | 候选数量、筛选和 NMS/匹配 | 收窄候选或更换导出路径 | AP/AR 与尾延迟 |
-| VLM 首词元慢 | 视觉词元、预填充和排队 | 压缩视觉词元、缓存视觉特征或调度分流 | TTFT、质量和缓存命中 |
+| High share in the input stage | decoding, scaling, data loading, and transfer | cache preprocessing results, prepare in parallel, or fix size buckets | end-to-end latency and data quality |
+| High share in visual encoding | resolution, visual tokens, data type, and computation kernels | lower the visual budget, use low precision, or reuse visual features | task quality and peak memory |
+| High share in detection postprocessing | number of candidates, filtering, and NMS/matching | narrow the candidates or change the export path | AP/AR and tail latency |
+| Slow first token in VLM | visual tokens, prefill, and queueing | compress visual tokens, cache visual features, or split the schedule | TTFT, quality, and cache hits |
 
-## 归因结果怎样进入部署验证
+## How Attribution Results Enter Deployment Validation
 
-局部阶段变快不等于服务收益。候选还要在相同质量协议、运行时和请求分布下重测端到端延迟、吞吐、峰值资源和失败率。运行时不支持处理器、视觉塔或导出算子时，记录兼容性失败，不填充性能结果。
+A local stage becoming faster does not equal a serving benefit. The candidate must also re-test end-to-end latency, throughput, peak resources, and failure rate under the same quality protocol, runtime, and request distribution. When the runtime does not support the processor, vision tower, or export operators, record the compatibility failure and do not fill in performance results.
 
-## 从关键路径进入候选决策
+## From the Critical Path to the Candidate Decision
 
-继续阅读 [06 视觉与多模态交付决策](./06_multimodal_delivery_decision.md)。通用执行轨迹方法由[性能分析](../performance_analysis/intro.md)负责，产物和运行时兼容由[部署与异构](../deployment_heterogeneous/intro.md)负责。
+Continue reading [06 Visual and Multimodal Delivery Decision](./06_multimodal_delivery_decision.md). The general execution trace method is covered by [Performance Analysis](../performance_analysis/intro.md); artifacts and runtime compatibility are covered by [Deployment and Heterogeneous](../deployment_heterogeneous/intro.md).
