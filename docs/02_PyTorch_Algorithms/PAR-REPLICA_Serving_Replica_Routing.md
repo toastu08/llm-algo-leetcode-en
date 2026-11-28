@@ -1,6 +1,6 @@
 # PAR-REPLICA. Serving Replica Routing | Serving 副本与请求路由
 
-**难度：** Hard | **环境：** CPU-first | **标签：** `通信与并行`, `Serving Replica`, `请求路由` | **目标人群：** 推理与并行系统学习者
+**Difficulty:** Hard | **Environment:** CPU-first | **Tags:** `parallel communication`, `serving replica`, `request routing` | **Audience:** learners of inference and parallel systems
 
 > 🚀 **云端运行环境**
 >
@@ -12,74 +12,74 @@
 
 ---
 
-## 本节导读
+## Section Guide
 
-训练 Data Parallelism 让多个副本处理不同数据，并在更新时同步梯度；Serving 副本同样复制模型，但主要任务是把彼此独立的请求分给合适实例。它通常不需要每轮梯度同步，却要处理队列偏斜、缓存局部性、会话连续性和尾延迟。
+Training Data Parallelism lets multiple replicas process different data and synchronize gradients at update time; Serving replicas also copy the model, but their main job is to distribute mutually independent requests to suitable instances. They usually do not need gradient synchronization every round, but they do have to deal with queue skew, cache locality, session continuity, and tail latency.
 
-本节比较 Round-Robin、Queue-Aware 与 Prefix / Session-Aware 路由。学习重点是路由目标之间的冲突：选择空闲副本可以缩短等待，选择已有缓存的副本可以减少重复 Prefill，但为了缓存命中等待过久同样会伤害 P95 / P99。
+This section compares Round-Robin, Queue-Aware, and Prefix / Session-Aware routing. The learning focus is the conflict between routing goals: choosing an idle replica can shorten the wait, and choosing a replica that already has the cache can avoid repeated Prefill, but waiting too long for a cache hit also hurts P95 / P99.
 
-**关键词：** `replica routing`, `queue wait`, `cache locality`, `sticky session`, `tail latency`
-
----
-
-## 前置阅读
-
-**导语：** 先理解请求级调度、Prefix Cache 和队列等待，再把这些信号提升到多副本路由层。
-
-- [24. Prefix Cache Matching and Reuse | Prefix Cache 匹配与复用](./24_Prefix_Cache_Matching_and_Reuse.md)
-- [36. Decode Scheduling | Decode 调度](./36_Decode_Scheduling.md)
-- [70. Serving Scheduler Benchmark | Serving 调度基准](./70_Serving_Scheduler_Benchmark.md)
+**Keywords:** `replica routing`, `queue wait`, `cache locality`, `sticky session`, `tail latency`
 
 ---
-### Step 1：区分训练数据并行与 Serving 副本
 
-两者都复制模型，但协同对象不同。训练副本需要共同完成一次参数更新；Serving 副本通常独立执行请求，由路由层决定请求进入哪个队列。
+## Prerequisite Reading
 
-| 对比维度 | 训练 Data Parallel | Serving Replica |
+**Introduction:** First understand request-level scheduling, Prefix Cache, and queue waiting, then raise these signals to the multi-replica routing layer.
+
+- [24. Prefix Cache Matching and Reuse](./24_Prefix_Cache_Matching_and_Reuse.md)
+- [36. Decode Scheduling](./36_Decode_Scheduling.md)
+- [70. Serving Scheduler Benchmark](./70_Serving_Scheduler_Benchmark.md)
+
+---
+### Step 1: Distinguish training data parallelism from Serving replicas
+
+Both copy the model, but the objects they coordinate differ. Training replicas must jointly complete one parameter update; Serving replicas usually execute requests independently, and the routing layer decides which queue a request enters.
+
+| Comparison dimension | Training Data Parallel | Serving Replica |
 |---|---|---|
-| 工作单元 | batch / micro-batch | 独立请求或会话 |
-| 跨副本协同 | 梯度归约、参数一致性 | 请求分发、状态与缓存定位 |
-| 主要均衡目标 | 每 rank 计算量接近 | 队列等待、吞吐与尾延迟 |
-| 状态局部性 | 优化器与训练状态 | Prefix Cache、会话与 adapter |
-| 主要失败模式 | straggler、同步等待 | 热点副本、缓存抖动、会话迁移 |
+| Unit of work | batch / micro-batch | independent request or session |
+| Cross-replica coordination | gradient reduction, parameter consistency | request distribution, state and cache location |
+| Main balancing goal | similar computation per rank | queue wait, throughput, and tail latency |
+| State locality | optimizer and training state | Prefix Cache, session, and adapter |
+| Main failure mode | straggler, synchronization wait | hot replica, cache thrashing, session migration |
 
-![Serving Replica：从请求入口到多副本执行](../public/02_PyTorch_Algorithms/par_replica_overview.svg)
+![Serving Replica: from the request entrance to multi-replica execution](../public/02_PyTorch_Algorithms/par_replica_overview.svg)
 
-### Step 2：比较三种路由信号
+### Step 2: Compare three routing signals
 
-Round-Robin 不读取运行状态，适合作为低成本 baseline；Queue-Aware 选择预计最早可用的副本；Locality-Aware 优先复用会话或 Prefix Cache，但必须设置等待容忍度。若缓存副本的预计开始时间比最空闲副本晚得过多，应放弃局部性并回到队列优先。
+Round-Robin does not read runtime state and is suitable as a low-cost baseline; Queue-Aware selects the replica expected to become available earliest; Locality-Aware prefers to reuse a session or Prefix Cache but must set a wait tolerance. If the cached replica's expected start time is much later than that of the idlest replica, locality should be abandoned and the decision should return to queue priority.
 
-| 策略 | 使用的信号 | 主要收益 | 容易误判的场景 |
+| Strategy | Signal used | Main benefit | Scenario prone to misjudgment |
 |---|---|---|---|
-| Round-Robin | 请求序号 | 实现简单、无状态 | 请求成本不均时形成热点 |
-| Queue-Aware | `available_at`、arrival | 降低排队和负载偏斜 | 忽略 Prefix Cache 与会话迁移 |
-| Prefix / Session-Aware | 队列、prefix、session、slack | 复用状态并减少重复 Prefill | 为命中等待过久，反而增加尾延迟 |
+| Round-Robin | request sequence number | simple, stateless implementation | hot spots when request costs are uneven |
+| Queue-Aware | `available_at`, arrival | reduces queuing and load skew | ignores Prefix Cache and session migration |
+| Prefix / Session-Aware | queue, prefix, session, slack | reuses state and reduces repeated Prefill | waits too long for a hit, increasing tail latency instead |
 
-![Serving Replica：队列与缓存局部性的路由决策](../public/02_PyTorch_Algorithms/par_replica_routing.svg)
+![Serving Replica: routing decisions driven by queues and cache locality](../public/02_PyTorch_Algorithms/par_replica_routing.svg)
 
-### Step 3：用负载、局部性与尾延迟共同判断
+### Step 3: Judge jointly by load, locality, and tail latency
 
-副本数增加不保证吞吐线性增长。路由结果至少要同时记录 Queue Wait、P95 / P99、吞吐、Cache Hit Rate 和副本负载偏斜；若只看平均延迟，少量被错误粘住的长等待请求会被掩盖。
+More replicas do not guarantee linear throughput growth. The routing result should record at least Queue Wait, P95 / P99, throughput, Cache Hit Rate, and replica load skew at the same time; looking only at mean latency hides a small number of long-waiting requests that were wrongly pinned.
 
-| 证据 | 回答的问题 | 典型风险 |
+| Evidence | Question answered | Typical risk |
 |---|---|---|
-| Queue Wait 与 P95 / P99 | 请求是否在入口长期等待 | 热点副本或 sticky session 过强 |
-| Cache Hit Rate | 路由是否保留状态局部性 | 命中高但队列更长 |
-| 每副本请求数与忙碌时间 | 负载是否均衡 | 仅按请求数均衡却忽略请求成本 |
-| Throughput | 固定 workload 内完成请求的速度 | 牺牲尾延迟换取总量 |
-| 路由原因 | 决策来自队列、prefix 还是 session | 无法解释策略为何退化 |
+| Queue Wait and P95 / P99 | Do requests wait at the entrance for a long time? | hot replica or an overly strong sticky session |
+| Cache Hit Rate | Does routing preserve state locality? | high hit rate but longer queues |
+| Requests per replica and busy time | Is the load balanced? | balancing only by request count while ignoring request cost |
+| Throughput | Speed at which requests complete within a fixed workload | sacrificing tail latency for total volume |
+| Routing reason | Whether the decision came from queue, prefix, or session | unable to explain why the policy degrades |
 
-### Step 4：CPU 实现——多副本路由与离散事件模拟
+### Step 4: CPU implementation — multi-replica routing and discrete-event simulation
 
-本题用带到达时间、服务时间、Prefix 与 Session 的请求流模拟多个副本。骨架已提供副本状态和事件字段；你将补全路由选择、队列时间推进、指标汇总和策略比较。
+This exercise simulates multiple replicas with a request stream that carries arrival times, service times, Prefix, and Session. The skeleton already provides replica state and event fields; you will complete the route selection, the queue timeline advance, the metric summary, and the strategy comparison.
 
-测试区覆盖 Round-Robin 顺序、Queue-Aware 的最早可用选择、局部性 slack、时间线不变量和三种策略的统一 workload 对照。
+The test section covers Round-Robin order, the earliest-available choice of Queue-Aware, the locality slack, timeline invariants, and a unified workload comparison of the three strategies.
 
-| TODO / 函数 | 学习者完成的机制 | 必须满足的约束 | 测试证据 |
+| TODO / function | Mechanism the learner completes | Constraint that must hold | Test evidence |
 |---|---|---|---|
-| TODO 1 · `select_replica` | 应用局部性等待门槛 | 只保留等待不超过 `shortest + slack` 的候选 | 三类策略与 fallback |
-| TODO 2 · `simulate_replica_routing` | 推进请求与副本时间线 | 计算开始、命中、有效服务时间并更新状态 | 时间线、命中与状态更新 |
-| TODO 3 · `summarize_replica_service` | 计算服务指标 | 统一观测窗口并保留空输入口径 | P95、吞吐与负载偏斜 |
+| TODO 1 · `select_replica` | Apply the locality wait threshold | Keep only candidates whose wait does not exceed `shortest + slack` | Three strategy classes and fallback |
+| TODO 2 · `simulate_replica_routing` | Advance the request and replica timeline | Compute the start, cache hit, and effective service time, then update state | Timeline, hit, and state updates |
+| TODO 3 · `summarize_replica_service` | Compute service metrics | Use a unified observation window and preserve the empty-input convention | P95, throughput, and load skew |
 
 
 ```python
@@ -98,7 +98,7 @@ def select_replica(
     session_owner: Dict[str, int],
     locality_slack_ms: float,
 ) -> Tuple[int, str]:
-    """选择副本，并返回可解释的路由原因。"""
+    """Select a replica and return an explainable routing reason."""
     if strategy not in {'round_robin', 'queue_aware', 'locality_aware'}:
         raise ValueError(f'未知路由策略: {strategy}')
     if not replicas:
@@ -123,7 +123,7 @@ def select_replica(
          if prefix_key is not None and prefix_key in replica['cached_prefixes']),
         key=lambda item: (waits[item[0]], item[0]),
     ))
-    # TODO 1（局部性门槛）：保留等待不超过最短队列 + slack 的候选，并按 session、prefix 顺序选择。
+    # TODO 1 (locality threshold): keep candidates whose wait does not exceed the shortest queue + slack, and select in session, prefix order.
     # eligible_candidates = ???
     # selected_replica, route_reason = ???
     raise NotImplementedError
@@ -136,7 +136,7 @@ def simulate_replica_routing(
     locality_slack_ms: float = 5.0,
     cache_hit_speedup: float = 0.30,
 ) -> List[Dict[str, Any]]:
-    """按到达顺序模拟副本队列、缓存命中和会话归属。"""
+    """Simulate replica queues, cache hits, and session ownership in arrival order."""
     if num_replicas <= 0:
         raise ValueError('num_replicas 必须为正整数')
     replicas = [
@@ -153,7 +153,7 @@ def simulate_replica_routing(
         )
         replica = replicas[replica_id]
         arrival_ms = float(request['arrival_ms'])
-        # TODO 2（时间线推进）：计算开始时间、缓存命中和有效服务时间。
+        # TODO 2 (timeline advance): compute the start time, the cache hit, and the effective service time.
         # start_ms = ???
         # cache_hit = ???
         # effective_service_ms = ???
@@ -173,7 +173,7 @@ def simulate_replica_routing(
 
 
 def summarize_replica_service(records: List[Dict[str, Any]], num_replicas: int) -> Dict[str, Any]:
-    """汇总队列、尾延迟、吞吐、命中率与副本负载偏斜。"""
+    """Summarize queue, tail latency, throughput, hit rate, and replica load skew."""
     if not records:
         return {'request_count': 0, 'mean_queue_wait_ms': 0.0, 'p95_queue_wait_ms': 0.0,
                 'p99_queue_wait_ms': 0.0, 'throughput_requests_per_s': 0.0,
@@ -190,7 +190,7 @@ def summarize_replica_service(records: List[Dict[str, Any]], num_replicas: int) 
         index = max(0, math.ceil(quantile * len(waits)) - 1)
         return waits[index]
 
-    # TODO 3（服务指标）：计算 P95、吞吐与副本负载偏斜。
+    # TODO 3 (service metrics): compute P95, throughput, and replica load skew.
     # p95_queue_wait_ms = ???
     # throughput_requests_per_s = ???
     # load_skew_ratio = ???
@@ -206,7 +206,7 @@ def summarize_replica_service(records: List[Dict[str, Any]], num_replicas: int) 
 
 
 def compare_replica_strategies(requests: List[Dict[str, Any]], num_replicas: int, locality_slack_ms: float = 5.0) -> List[Dict[str, Any]]:
-    """在同一请求流上比较三种路由策略，并按 P95 后按吞吐排序。"""
+    """Compare the three routing strategies on the same request stream, sorted by P95 and then by throughput."""
     comparisons = []
     for strategy in ('round_robin', 'queue_aware', 'locality_aware'):
         records = simulate_replica_routing(
@@ -234,7 +234,7 @@ def _routing_requests():
 
 
 def test_replica_selection_contract():
-    """三类策略应读取各自需要的信号，并遵守 locality slack。"""
+    """The three strategy classes should read the signals they need and respect the locality slack."""
     replicas = [
         {'replica_id': 0, 'available_at_ms': 20.0, 'cached_prefixes': {'a'}, 'request_count': 1},
         {'replica_id': 1, 'available_at_ms': 5.0, 'cached_prefixes': set(), 'request_count': 1},
@@ -247,7 +247,7 @@ def test_replica_selection_contract():
 
 
 def test_routing_timeline_contract():
-    """同一副本上的请求不得重叠，缓存命中与会话归属必须可追踪。"""
+    """Requests on the same replica must not overlap, and cache hits and session ownership must be traceable."""
     records = simulate_replica_routing(_routing_requests(), 2, 'locality_aware', locality_slack_ms=10.0)
     assert len(records) == 4
     for record in records:
@@ -263,7 +263,7 @@ def test_routing_timeline_contract():
 
 
 def test_service_metrics_and_strategy_comparison():
-    """所有策略必须使用同一 workload，并输出可比较的尾延迟与吞吐字段。"""
+    """All strategies must use the same workload and emit comparable tail-latency and throughput fields."""
     original = deepcopy(_routing_requests())
     comparisons = compare_replica_strategies(original, 2, locality_slack_ms=10.0)
     assert original == _routing_requests()
@@ -288,18 +288,18 @@ print('✅ Serving 副本选择、时间线与策略对照验证通过。')
 
 🛑 **STOP HERE** 🛑
 <br><br><br><br><br><br><br><br><br><br>
-> 请先尝试自己完成代码并跑通测试。<br>
-> 如果你正在 Colab 中运行，并且遇到困难没有思路，可以向下滚动查看参考答案。
+> Please try to complete the code yourself and get the tests passing first.<br>
+> If you are running in Colab and encounter difficulties, you can scroll down to view the reference answer.
 <br><br><br><br><br><br><br><br><br><br>
 
 ---
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 ```python
 def select_replica(request, replicas, strategy, round_robin_index, session_owner, locality_slack_ms):
-    """选择副本，并返回可解释的路由原因。"""
+    """Select a replica and return an explainable routing reason."""
     if strategy not in {'round_robin', 'queue_aware', 'locality_aware'}:
         raise ValueError(f'未知路由策略: {strategy}')
     if not replicas:
@@ -331,7 +331,7 @@ def select_replica(request, replicas, strategy, round_robin_index, session_owner
 
 
 def simulate_replica_routing(requests, num_replicas, strategy, locality_slack_ms=5.0, cache_hit_speedup=0.30):
-    """按到达顺序模拟副本队列、缓存命中和会话归属。"""
+    """Simulate replica queues, cache hits, and session ownership in arrival order."""
     if num_replicas <= 0:
         raise ValueError('num_replicas 必须为正整数')
     replicas = [
@@ -367,7 +367,7 @@ def simulate_replica_routing(requests, num_replicas, strategy, locality_slack_ms
 
 
 def summarize_replica_service(records, num_replicas):
-    """汇总队列、尾延迟、吞吐、命中率与副本负载偏斜。"""
+    """Summarize queue, tail latency, throughput, hit rate, and replica load skew."""
     if not records:
         return {'request_count': 0, 'mean_queue_wait_ms': 0.0, 'p95_queue_wait_ms': 0.0,
                 'p99_queue_wait_ms': 0.0, 'throughput_requests_per_s': 0.0,
@@ -393,7 +393,7 @@ def summarize_replica_service(records, num_replicas):
 
 
 def compare_replica_strategies(requests, num_replicas, locality_slack_ms=5.0):
-    """在同一请求流上比较三种路由策略。"""
+    """Compare the three routing strategies on the same request stream."""
     comparisons = []
     for strategy in ('round_robin', 'queue_aware', 'locality_aware'):
         records = simulate_replica_routing(
@@ -409,59 +409,59 @@ def compare_replica_strategies(requests, num_replicas, locality_slack_ms=5.0):
     )
 ```
 
-### 解析
+### Analysis
 
-**TODO 1：副本选择**
+**TODO 1: Replica selection**
 
-- Queue-Aware 比较的是预计等待，而不是简单请求数；Locality-Aware 还要检查缓存或会话归属。
-- `locality_slack_ms` 给局部性设置上限，避免为了命中把请求粘在长期拥塞的副本上。
+- Queue-Aware compares the expected wait, not a simple request count; Locality-Aware also checks cache or session ownership.
+- `locality_slack_ms` sets an upper bound on locality, preventing a request from being pinned to a persistently congested replica just to get a cache hit.
 
-**TODO 2：时间线推进**
+**TODO 2: Timeline advance**
 
-- `start_ms` 同时受请求到达时间和副本可用时间约束，同一副本上的请求不能重叠。
-- 缓存命中只影响当前请求的有效服务时间；缓存和 Session 归属在请求完成路径中更新。
+- `start_ms` is constrained by both the request arrival time and the replica availability time; requests on the same replica must not overlap.
+- A cache hit affects only the effective service time of the current request; the cache and the Session ownership are updated on the request completion path.
 
-**TODO 3：指标汇总**
+**TODO 3: Metric summary**
 
-- P95 / P99 揭示少量长等待请求，Cache Hit Rate 与负载偏斜解释这些等待可能来自哪里。
-- 吞吐必须使用统一观测窗口，不能把不同请求流的结果直接比较。
+- P95 / P99 reveal a small number of long-waiting requests, and Cache Hit Rate plus load skew explain where those waits may come from.
+- Throughput must use a unified observation window; results from different request streams cannot be compared directly.
 
-**策略对照骨架**
+**Strategy comparison skeleton**
 
-- 三种策略必须复用相同请求流和副本数；排序先看尾延迟，再用吞吐打破并列。
-- CPU 模拟只验证路由和时间线机制；真实副本的模型执行、KV 占用和网络代价由分布式推理项目验证。
+- The three strategies must reuse the same request stream and replica count; sort by tail latency first, then use throughput to break ties.
+- The CPU simulation verifies only the routing and timeline mechanisms; model execution, KV occupancy, and network cost of real replicas are verified by the distributed inference project.
 
-### Step 5：可选多 GPU 复测——副本负载分配
+### Step 5: Optional multi-GPU re-measurement — replica load distribution
 
-CPU 模拟能够解释队列和局部性；本实验把同一组不均匀请求成本分配给两个真实 GPU rank，比较 round-robin 与 least-loaded 的最大 rank 完成时间。它是副本负载机制实验，不是 vLLM 或 SGLang Serving benchmark。
+The CPU simulation can explain queues and locality; this experiment assigns the same set of uneven request costs to two real GPU ranks and compares the maximum rank completion time of round-robin and least-loaded. It is a replica load mechanism experiment, not a vLLM or SGLang Serving benchmark.
 
-| CPU 机制价值 | GPU 实验价值 | 仍不能推出 |
+| Value of the CPU mechanism | Value of the GPU experiment | What still cannot be concluded |
 | --- | --- | --- |
-| 验证到达、排队、缓存与路由规则 | 验证不均匀 GPU workload 下的负载分配和 makespan | 模型 KV 命中、网络入口、真实 backend 调度和在线尾延迟 |
+| Verify arrival, queueing, caching, and routing rules | Verify load distribution and makespan under uneven GPU workloads | Model KV hits, network entrance, real backend scheduling, and online tail latency |
 
-#### 5.1 环境与固定 workload
+#### 5.1 Environment and fixed workload
 
-安装与双卡预检见[通信与并行实验 Quickstart](../topic_discussion/communication_parallelism/quickstart.md)。本单元固定请求成本序列和每个成本单位的计算量，只比较副本分配策略。
+Installation and the dual-GPU preflight are described in the [communication and parallelism experiment Quickstart](../topic_discussion/communication_parallelism/quickstart.md). This unit fixes the request cost sequence and the amount of computation per cost unit, and compares only the replica allocation strategies.
 
 ```python
 from tools.project_runtime import resolve_project_root
 
 PROJECT_ROOT = resolve_project_root()
-RUN_MODE = 'dry_run'  # 默认 dry_run；双卡 Profile 预检通过后改为 real_gpu。
-RUN_LABEL = 'default'  # 默认 default；正式复测改为唯一标签并保留历史 JSON。
-ENVIRONMENT_PROFILE = 'PAR-CUDA-MECHANISM'  # 独立 GPU 副本的机制环境。
-WORKLOAD_ID = 'par-replica-load-routing'  # 固定不均匀请求成本的副本分配实验。
-WORLD_SIZE = 2  # 副本数量；当前固定成本序列针对两卡对照。
-COMPUTE_DIM = 768  # 每个成本单位执行一次方阵乘法。
-DTYPE = 'bfloat16'  # 每个成本单位所用矩阵计算的数据类型。
-WARMUP = 2  # 预热轮数，不进入统计。
-REPEATS = 5  # 正式重复轮数。
-RESULT_PATH = str(PROJECT_ROOT / f'benchmarks/results/par_replica_routing_{RUN_LABEL}.json')  # 标签隔离历史结果。
+RUN_MODE = 'dry_run'  # Defaults to dry_run; change to real_gpu after the dual-GPU Profile preflight passes.
+RUN_LABEL = 'default'  # Defaults to default; for a formal re-measurement use a unique label and keep the historical JSON.
+ENVIRONMENT_PROFILE = 'PAR-CUDA-MECHANISM'  # Mechanism environment for independent GPU replicas.
+WORKLOAD_ID = 'par-replica-load-routing'  # Replica allocation experiment with a fixed uneven request-cost sequence.
+WORLD_SIZE = 2  # Number of replicas; the current fixed cost sequence targets a dual-GPU comparison.
+COMPUTE_DIM = 768  # Each cost unit performs one square matrix multiplication.
+DTYPE = 'bfloat16'  # Data type of the matrix computation used by each cost unit.
+WARMUP = 2  # Warmup rounds, excluded from statistics.
+REPEATS = 5  # Number of formal repetition rounds.
+RESULT_PATH = str(PROJECT_ROOT / f'benchmarks/results/par_replica_routing_{RUN_LABEL}.json')  # Label isolates historical results.
 print({'run_mode': RUN_MODE, 'profile': ENVIRONMENT_PROFILE, 'replicas': WORLD_SIZE, 'compute_dim': COMPUTE_DIM, 'result': RESULT_PATH})
 
 ```
 
-#### 5.2 执行两种副本分配策略
+#### 5.2 Execute the two replica allocation strategies
 
 
 ```python
@@ -480,18 +480,18 @@ else:
 
 ```
 
-#### 5.3 读取结果
+#### 5.3 Read the results
 
-#### 5.4 解释证据并形成决策
+#### 5.4 Interpret the evidence and make a decision
 
-round-robin 与 least-loaded 使用同一请求成本序列和 GPU 计算。比较最大 rank 完成时间、每 rank 工作量和吞吐代理，可以验证负载分配机制；真实模型的 KV 命中、网络入口和在线 P99 仍需在 vLLM / SGLang 项目中复测。
+round-robin and least-loaded use the same request cost sequence and GPU computation. Comparing the maximum rank completion time, the work per rank, and the throughput proxy verifies the load-distribution mechanism; the KV hits, network entrance, and online P99 of a real model still need to be re-measured in a vLLM / SGLang project.
 
-| 观察项 | 读取字段 | 当前结果 | 解释与动作 |
+| Observation | Field to read | Current result | Interpretation and action |
 | --- | --- | --- | --- |
-| 运行状态 | `failure`、`environment_profile` | 运行后填写 | 失败时不比较路由策略 |
-| 负载分布 | `request_cost_units_per_rank`、`rank_elapsed_ms` | 运行后填写 | 判断路由是否降低最慢副本压力 |
-| 完成时间与容量 | `max_rank_makespan_ms`、`throughput_requests_per_s_proxy` | 运行后填写 | 判断均衡收益是否稳定 |
-| 证据出口 | `evidence_level`、`decision` | 运行后填写 | 机制通过后进入真实 Serving 项目 |
+| Run status | `failure`, `environment_profile` | Fill in after running | Do not compare routing strategies on failure |
+| Load distribution | `request_cost_units_per_rank`, `rank_elapsed_ms` | Fill in after running | Judge whether routing reduces the pressure on the slowest replica |
+| Completion time and capacity | `max_rank_makespan_ms`, `throughput_requests_per_s_proxy` | Fill in after running | Judge whether the balancing benefit is stable |
+| Evidence exit | `evidence_level`, `decision` | Fill in after running | Proceed to a real Serving project after the mechanism passes |
 
 ```python
 import json
@@ -509,9 +509,9 @@ else:
 
 ```
 
-## 相关阅读
+## Related Reading
 
-- [SGLang：HiCache 与缓存感知调度](https://docs.sglang.ai/advanced_features/hicache_best_practices.html)
-- [vLLM：Production Metrics](https://docs.vllm.ai/en/latest/design/metrics.html)
-- [49. Parallelism Strategy Selection | 并行策略选型](./49_Parallelism_Strategy_Selection.md)
-- [81. Distributed Inference Project | 分布式推理项目](./81_Distributed_Inference_Project.md)
+- [SGLang: HiCache and cache-aware scheduling](https://docs.sglang.ai/advanced_features/hicache_best_practices.html)
+- [vLLM: Production Metrics](https://docs.vllm.ai/en/latest/design/metrics.html)
+- [49. Parallelism Strategy Selection](./49_Parallelism_Strategy_Selection.md)
+- [81. Distributed Inference Project](./81_Distributed_Inference_Project.md)

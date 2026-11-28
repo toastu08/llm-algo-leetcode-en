@@ -1,8 +1,8 @@
 # PROGRESS.md — English Translation Progress
 
 > **Last updated:** 2026-11-28  
-> **Overall:** 179 / 472 source files translated (37.9%)  
-> **Current focus:** M3 Part 02 batch `02-8` (reserved tail + ARCH/DISTILL/INF-A…P) is complete; next is batch `02-9` (INF-R…S + PAR + PERF-C…R + QUANT-QAT + TRAIN-MIXED)
+> **Overall:** 193 / 472 source files translated (40.9%)  
+> **Current focus:** M3 Part 02 batch `02-9` (INF-R…S + PAR + PERF-C…R + QUANT-QAT + TRAIN-MIXED) is complete; next is the final Part 02 batch `02-10` (PERF-TRACE + PT-* + QUANT-MIXED-BIT)
 
 This file is the single source of truth for translation status. Update it
 after every file and every batch. Do not delete completed rows.
@@ -25,7 +25,7 @@ after every file and every batch. Do not delete completed rows.
 | M0 | Bootstrap and dry run | 0 | 0 | 0 | 0 | 0 | ✅ |
 | M1 | Part 00 — Prerequisites | 26 | 26 | 0 | 0 | 0 | 100% |
 | M2 | Part 01 — Hardware, Math, and Systems | 41 | 41 | 0 | 0 | 0 | 100% |
-| M3 | Part 02 — PyTorch Algorithms | 136 | 112 | 0 | 0 | 24 | 82.4% |
+| M3 | Part 02 — PyTorch Algorithms | 136 | 126 | 0 | 0 | 10 | 92.6% |
 | M4 | Part 03 — Triton Kernels | 26 | 0 | 0 | 0 | 26 | 0% |
 | M5 | Part 04 — CUDA and System Optimization | 25 | 0 | 0 | 0 | 25 | 0% |
 | M6 | Part 05 — Integrated Projects and Decisions | 13 | 0 | 0 | 0 | 13 | 0% |
@@ -34,7 +34,7 @@ after every file and every batch. Do not delete completed rows.
 | M9 | Docs-only pages | 14 | 0 | 0 | 0 | 14 | 0% |
 | M10 | Ancillary development and environment docs (optional) | 5 | 0 | 0 | 0 | 5 | 0% |
 | M11 | Regeneration and final QA | 0 | 0 | 0 | 0 | 0 | — |
-| **Total** | | **472** | **179** | **0** | **0** | **293** | **37.9%** |
+| **Total** | | **472** | **193** | **0** | **0** | **279** | **40.9%** |
 
 Update the counts as you go. A file counts as “Translated” only when it
 meets the definition of done in `AGENTS.md` §13. “Reviewed” means a second
@@ -42,11 +42,11 @@ agent checked it and confirmed the same criteria.
 
 ## Current focus
 
-**M3 Part 02 batch `02-8` is complete.** The reserved tail, `ARCH-*`, `DISTILL-*`, and the `INF-A…P` pages are translated, mirrored, and checked.
+**M3 Part 02 batch `02-9` is complete.** The `INF-R…S`, `PAR-*`, `PERF-C…R`, `QUANT-QAT`, and `TRAIN-MIXED-PRECISION-BACKWARD` pages are translated, mirrored, and checked.
 
 Next focus:
 
-- Proceed to batch `02-9` (INF-R…S + PAR + PERF-C…R + QUANT-QAT + TRAIN-MIXED, 14 files).
+- Proceed to the final Part 02 batch `02-10` (PERF-TRACE + PT-* + QUANT-MIXED-BIT, 10 files), then close M3.
 - The group pages already point at those notebooks, so each notebook batch also completes the reading paths described by `2_1.md`–`2_10.md`.
 
 ### M0 dry-run notes
@@ -305,20 +305,20 @@ notes. Append `· reviewed`, `· blocked: reason`, or a short note as needed.
 
 #### 02-9 — INF-R…S + PAR + PERF-C…R + QUANT-QAT + TRAIN-MIXED (14 files, 44,997 CJK)
 
-- [ ] `02_PyTorch_Algorithms/INF-REQUEST-LIFECYCLE_Inference_Request_Lifecycle.ipynb`
-- [ ] `02_PyTorch_Algorithms/INF-SERVING-OVERLAP_Serving_Overlap_and_State_Handoff.ipynb`
-- [ ] `02_PyTorch_Algorithms/PAR-CONTEXT_Context_and_Sequence_Parallelism.ipynb`
-- [ ] `02_PyTorch_Algorithms/PAR-MODEL-INTERNAL_Model_Internal_Parallel_Benchmark.ipynb`
-- [ ] `02_PyTorch_Algorithms/PAR-REPLICA_Serving_Replica_Routing.ipynb`
-- [ ] `02_PyTorch_Algorithms/PERF-CANDIDATE_Constraint_to_Candidate_and_Cost_Transfer.ipynb`
-- [ ] `02_PyTorch_Algorithms/PERF-COMPOSITION_Strategy_Interaction_and_Bottleneck_Shift.ipynb`
-- [ ] `02_PyTorch_Algorithms/PERF-INPUT_Training_Input_Pipeline_Performance.ipynb`
-- [ ] `02_PyTorch_Algorithms/PERF-IO_Artifact_State_and_Output_IO_Critical_Path.ipynb`
-- [ ] `02_PyTorch_Algorithms/PERF-MEMORY-TIMELINE_Memory_Residency_and_Peak_Overlap.ipynb`
-- [ ] `02_PyTorch_Algorithms/PERF-REGRESSION_Paired_Benchmark_and_Regression_Thresholds.ipynb`
-- [ ] `02_PyTorch_Algorithms/PERF-ROOFLINE_Arithmetic_Intensity_and_Resource_Ceiling.ipynb`
-- [ ] `02_PyTorch_Algorithms/QUANT-QAT_Quantization_Aware_Training.ipynb`
-- [ ] `02_PyTorch_Algorithms/TRAIN-MIXED-PRECISION-BACKWARD_Mixed_Precision_Backward.ipynb`
+- [x] `02_PyTorch_Algorithms/INF-REQUEST-LIFECYCLE_Inference_Request_Lifecycle.ipynb`
+- [x] `02_PyTorch_Algorithms/INF-SERVING-OVERLAP_Serving_Overlap_and_State_Handoff.ipynb`
+- [x] `02_PyTorch_Algorithms/PAR-CONTEXT_Context_and_Sequence_Parallelism.ipynb`
+- [x] `02_PyTorch_Algorithms/PAR-MODEL-INTERNAL_Model_Internal_Parallel_Benchmark.ipynb`
+- [x] `02_PyTorch_Algorithms/PAR-REPLICA_Serving_Replica_Routing.ipynb`
+- [x] `02_PyTorch_Algorithms/PERF-CANDIDATE_Constraint_to_Candidate_and_Cost_Transfer.ipynb`
+- [x] `02_PyTorch_Algorithms/PERF-COMPOSITION_Strategy_Interaction_and_Bottleneck_Shift.ipynb`
+- [x] `02_PyTorch_Algorithms/PERF-INPUT_Training_Input_Pipeline_Performance.ipynb`
+- [x] `02_PyTorch_Algorithms/PERF-IO_Artifact_State_and_Output_IO_Critical_Path.ipynb`
+- [x] `02_PyTorch_Algorithms/PERF-MEMORY-TIMELINE_Memory_Residency_and_Peak_Overlap.ipynb`
+- [x] `02_PyTorch_Algorithms/PERF-REGRESSION_Paired_Benchmark_and_Regression_Thresholds.ipynb`
+- [x] `02_PyTorch_Algorithms/PERF-ROOFLINE_Arithmetic_Intensity_and_Resource_Ceiling.ipynb`
+- [x] `02_PyTorch_Algorithms/QUANT-QAT_Quantization_Aware_Training.ipynb`
+- [x] `02_PyTorch_Algorithms/TRAIN-MIXED-PRECISION-BACKWARD_Mixed_Precision_Backward.ipynb`
 
 #### 02-10 — PERF-TRACE + PT-* + QUANT-MIXED-BIT (10 files, 39,041 CJK)
 
@@ -718,6 +718,7 @@ notes. Append `· reviewed`, `· blocked: reason`, or a short note as needed.
 | 2026-11-24 | OpenCode | M3 `02-6` (notebooks 63–72, 10 notebooks) | 10 | Structure/AST (docstrings normalized) per cell, heading-level and table-shape alignment, line/separator/fence/blank-line counts, cell ids/metadata/tags/execution_count/outputs integrity, comment/docstring CJK scan, `json.tool` + `nbformat.validate` on all 10, mirror CJK scan, mirror check, chapter links | 0 CJK in code comments/docstrings; markdown CJK is limited to the numbered H1 subtitles (no inbound Chinese anchors target 63–72, so no compatibility anchors were added); heading sequences, table shapes, link/image targets, anchors, fences, and blank lines match the baseline; the only extra line-count delta is 70 (`+3` lines from re-wrapped docstrings in cells 8/13, AST-clean); three Chinese curly-quote pairs in 65 cells 2/9/22 were normalized to ASCII quotes for consistency with earlier batches; remaining code CJK is `raise`/`print`/`assert`/`reason` string literals, left unchanged; no notebook outputs changed; mirrors regenerated for the 10 notebooks only with no out-of-scope rewrites; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by five parallel subagents and independently re-validated |
 | 2026-11-28 | OpenCode | M3 `02-7` (notebooks 73–86, 14 notebooks) | 14 | Structure/AST (docstrings normalized) per cell, heading-level and table-shape alignment, separator-row and trailing-newline comparison, line/blank counts, cell ids/metadata/tags/execution_count/outputs integrity, comment/docstring CJK scan, `json.tool` + `nbformat.validate` on all 14, mirror CJK scan, mirror check, chapter links | 0 CJK in code comments/docstrings; markdown CJK is limited to the numbered H1 subtitles plus the preserved link anchor `#项目验证顺序` in 82 (no inbound Chinese anchors target 73–86); heading sequences, table shapes, link/image targets, anchors, fences, and blank lines match the baseline; fixed three whitespace/structure drifts (76 cell 12 and 78 cell 9 trailing newline, 80 cell 3 separator spacing and trailing newline) and normalized eight capitalized `**Audience:**` values to the lowercase style used in earlier batches; only remaining line-count deltas are docstring re-wraps in 73 cells 6/10, AST-clean; stored Chinese outputs in 73/74/76 preserved byte-identically; remaining code CJK is `raise`/`print`/`assert`/`reason` string literals, left unchanged; mirrors regenerated for the 14 notebooks only with no out-of-scope rewrites; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by five parallel subagents and independently re-validated |
 | 2026-11-28 | OpenCode | M3 `02-8` (reserved tail + ARCH/DISTILL/INF-A…P, 14 notebooks) | 14 | Structure/AST (docstrings normalized) per cell, non-docstring literal multiset, heading level + Step/TODO token alignment, table row/column shapes, link/image target and `<a id>` sets, fence count, blank-line and trailing-newline state, cell ids/metadata/tags/execution_count/output byte equality, `json.tool` + `nbformat.validate` on all 14, mirror CJK scan, mirror check, chapter links | 0 CJK in markdown prose beyond the preserved H1 subtitles and 0 in code comments/docstrings; all 14 H1s are byte-identical to the baseline except `INF-PARALLEL-DRAFTING`, whose source H1 uses a fullwidth `｜` with no ` \| ` separator and was translated so the generator title stays valid; restored two subagent-translated H1s in 88/INF-MOE and normalized the DISTILL-OPD `**Audience:**` capitalization; standardized the shared headings `### 测试` → `Tests`, `5.2 Execute and save JSON`, and `5.4 Interpret the results and make a decision`; fixed two trailing-newline drifts (INF-ITERATION-BUDGET cell 13, INF-PROPOSAL cell 21); remaining code CJK is `raise`/`print`/`assert`/`reason`/prompt literals, left unchanged; stored Chinese outputs in 88/INF-EAGLE/INF-ITERATION-BUDGET preserved byte-identically; mirrors regenerated for the 14 notebooks only with no out-of-scope rewrites; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by five parallel subagents and independently re-validated, including a repo-wide anchor and broken-link audit |
+| 2026-11-28 | OpenCode | M3 `02-9` (INF-R…S + PAR + PERF-C…R + QUANT-QAT + TRAIN-MIXED, 14 notebooks) | 14 | Structure/AST (docstrings normalized) per cell, non-docstring literal multiset, heading level + Step/TODO token alignment, table row/column shapes, link/image target and `<a id>` sets, fence count, blank-line and trailing-newline state, cell ids/metadata/tags/execution_count/output equality, `json.tool` + `nbformat.validate` on all 14, in-page anchor and local-link resolution, mirror CJK scan, mirror check, chapter links | 0 CJK in markdown prose beyond the preserved H1 subtitles and 0 in code comments/docstrings; all 14 H1s byte-identical (every page has a standard ` \| ` separator); remaining code CJK is `raise`/`print`/`assert`/`reason`/`TODO` literals, left unchanged; stored Chinese outputs in QUANT-QAT and TRAIN-MIXED-PRECISION-BACKWARD preserved byte-identically; every in-page anchor and relative link resolves; mirrors regenerated for the 14 notebooks only with no out-of-scope rewrites; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by six parallel subagents and independently re-validated |
 
 ## Roadblocks and quirks
 
@@ -884,6 +885,30 @@ Add new terms discovered during translation. Later, merge them into
 | 蒸馏学生交付 | distilled student delivery | `02_PyTorch_Algorithms/88_Distilled_Student_Delivery_Project` | Handing a distilled student artifact to the next stage |
 | 配对净胜数 | paired net win count | `02_PyTorch_Algorithms/88_Distilled_Student_Delivery_Project` | Win/loss difference over paired evaluation items |
 | 质量保留 | quality retention | `02_PyTorch_Algorithms/88_Distilled_Student_Delivery_Project` | Share of the teacher's quality kept by the student |
+| 请求生命周期 | request lifecycle | `02_PyTorch_Algorithms/INF-REQUEST-LIFECYCLE` | States and events from request arrival to termination |
+| 状态交接 | state handoff | `02_PyTorch_Algorithms/INF-SERVING-OVERLAP` | Passing KV state, ownership, and metadata between serving roles |
+| 传输—计算重叠 | transfer–compute overlap | `02_PyTorch_Algorithms/INF-SERVING-OVERLAP` | Hiding transfer time behind computation |
+| 上下文并行 | context parallelism / CP | `02_PyTorch_Algorithms/PAR-CONTEXT` | Splitting the sequence across ranks that exchange K/V |
+| 序列并行 | sequence parallelism | `02_PyTorch_Algorithms/PAR-CONTEXT` | Distributing sequence-wise work such as normalization and MLP activations |
+| Device Mesh | device mesh | `02_PyTorch_Algorithms/PAR-MODEL-INTERNAL` | Multi-dimensional rank layout over the parallel axes |
+| 副本路由 | replica routing | `02_PyTorch_Algorithms/PAR-REPLICA` | Choosing a serving replica for each request |
+| 代价转移 | cost transfer | `02_PyTorch_Algorithms/PERF-CANDIDATE` | New cost introduced when one resource bottleneck is relieved |
+| 候选筛选 | candidate screening | `02_PyTorch_Algorithms/PERF-CANDIDATE` | Admitting a change by target, quality, and budget |
+| 组合边际 | composition margin | `02_PyTorch_Algorithms/PERF-COMPOSITION` | Added benefit of a combination over the best single item |
+| 合格回退 | eligible fallback | `02_PyTorch_Algorithms/PERF-COMPOSITION` | Single item that still satisfies all gates after a rollback |
+| 再归因 | re-attribution | `02_PyTorch_Algorithms/PERF-COMPOSITION` | Reassigning the bottleneck after a strategy combination |
+| 装箱 | packing | `02_PyTorch_Algorithms/PERF-INPUT` | Placing multiple samples into one fixed-capacity sequence container |
+| 填充率 | padding ratio | `02_PyTorch_Algorithms/PERF-INPUT` | Share of container positions that carry no real input |
+| 供给不足 | supply shortfall | `02_PyTorch_Algorithms/PERF-INPUT` | Input pipeline cannot keep the compute stage fed |
+| 有限队列反压 | finite-queue backpressure | `02_PyTorch_Algorithms/PERF-IO` | Waiting produced when a bounded queue is full |
+| 配对重测 | paired re-measurement | `02_PyTorch_Algorithms/PERF-REGRESSION` | Repeating baseline and candidate runs as matched pairs |
+| 算术强度 | arithmetic intensity | `02_PyTorch_Algorithms/PERF-ROOFLINE` | FLOPs per byte moved, deciding the roofline regime |
+| 资源上界 | resource ceiling | `02_PyTorch_Algorithms/PERF-ROOFLINE` | Compute or bandwidth limit of the current machine |
+| 伪量化 | fake quantization | `02_PyTorch_Algorithms/QUANT-QAT` | Simulating low-bit rounding in the forward pass |
+| 直通估计器 | straight-through estimator / STE | `02_PyTorch_Algorithms/QUANT-QAT` | Passing the upstream gradient through a non-differentiable quantizer |
+| 统计观察器 | statistical observer | `02_PyTorch_Algorithms/QUANT-QAT` | Running min/max statistics used to fix QAT ranges |
+| 梯度反缩放 | gradient unscale | `02_PyTorch_Algorithms/TRAIN-MIXED-PRECISION-BACKWARD` | Dividing scaled gradients by the loss scale before the update |
+| 主权重 | master weights | `02_PyTorch_Algorithms/TRAIN-MIXED-PRECISION-BACKWARD` | FP32 parameter copy kept by mixed-precision training |
 
 ## Content issues
 
@@ -980,6 +1005,18 @@ Translate it faithfully anyway; do not fix it.
 | `02_PyTorch_Algorithms/88_Distilled_Student_Delivery_Project.ipynb` | The registration table describes the `hybrid_terminal_v9` run while the stored cell-19 output reports `stage: trace_check` | Output preserved byte-identically |
 | `02_PyTorch_Algorithms/INF-AFD_Attention_FFN_Disaggregation.ipynb` | No registered real multi-GPU snapshot; the page keeps a “to be verified” conclusion | Translated as written |
 | `02_PyTorch_Algorithms/87–89`, `ARCH-*`, `DISTILL-OPD`, `INF-AFD`, `INF-EAGLE`, `INF-EXECUTION-DISPATCH`, `INF-ITERATION-BUDGET`, `INF-PARALLEL-DRAFTING`, `INF-PROPOSAL` | `docs/.vitepress/config.mts` has no sidebar entry for these pages | Out of scope (site configuration); pre-existing navigation gap recorded |
+| `02_PyTorch_Algorithms/INF-SERVING-OVERLAP_Serving_Overlap_and_State_Handoff.ipynb` | §5.4 says all three payload tiers pass the benefit gate with latency ratios 0.788/0.934/0.965, while the stored `rtx5070ti_overlap_v1` output shows 1.0438/0.9336/0.9611 (the 16 MiB tier exceeds 1) | Prose and output preserve the disagreement |
+| `02_PyTorch_Algorithms/INF-REQUEST-LIFECYCLE_Inference_Request_Lifecycle.ipynb` | The page states that `decode_time` includes the ending tail as an acknowledged compatibility naming quirk | Translated literally; naming left unchanged |
+| `02_PyTorch_Algorithms/PAR-MODEL-INTERNAL_Model_Internal_Parallel_Benchmark.ipynb` | Step 5 says GPU validation will be completed in the final environment stage while the shipped experiment config is disabled | Translated as written |
+| `02_PyTorch_Algorithms/TRAIN-MIXED-PRECISION-BACKWARD_Mixed_Precision_Backward.ipynb` | Duplicate `## 测试` headings (cells 9/10) and duplicate `## 参考代码与解析` headings (cells 12/13); trailing-newline states differ between cells | Duplicates and formatting preserved |
+| `02_PyTorch_Algorithms/PERF-CANDIDATE_Constraint_to_Candidate_and_Cost_Transfer.ipynb` | The 5.2 heading calls the matrix a “single-candidate matrix” although it also runs the baseline | Translated as written |
+| `02_PyTorch_Algorithms/PERF-COMPOSITION_Strategy_Interaction_and_Bottleneck_Shift.ipynb` | §5.1 says result schema v2 registers the eligible-fallback check while §5.4 describes the registered historical record as schema v1 | Both statements preserved |
+| `02_PyTorch_Algorithms/PERF-INPUT_Training_Input_Pipeline_Performance.ipynb` | Code emits `accept_prefetch_for_throughput_and_tail_latency` while §5.4 and the stored output say `accept_prefetch_candidate`; the stored output also uses an older `wait=` print format | Identifiers and output preserved |
+| `02_PyTorch_Algorithms/PERF-IO_Artifact_State_and_Output_IO_Critical_Path.ipynb` | `WORKLOAD_VERSION = "v3"` while the registered result and stored output are workload/schema v2; stored output contains an absolute `/data/...` path | Written as-is; output preserved |
+| `02_PyTorch_Algorithms/PERF-MEMORY-TIMELINE_Memory_Residency_and_Peak_Overlap.ipynb` | Step 1 says “counted toward the model while at least one reference is live” (odd phrasing); §5.4 anchors its decision to the `..._memory_v1.json` registration while the protocol is v2 | Translated literally; identifiers preserved |
+| `02_PyTorch_Algorithms/PERF-REGRESSION_Paired_Benchmark_and_Regression_Thresholds.ipynb` | §5.4 registers `rtx5070ti_regression_v3` while stating workload version v4; a table row says all three first-output tiers are `allclose=true` for a load matrix with 30 pairs per tier | Translated as written |
+| `02_PyTorch_Algorithms/PERF-ROOFLINE_Arithmetic_Intensity_and_Resource_Ceiling.ipynb` | §5.4 compares a 2048 candidate with a 4096 reference and notes that shape and sampling contributions are not separately verified | Preserved |
+| `02_PyTorch_Algorithms/QUANT-QAT_Quantization_Aware_Training.ipynb` | Step 5 heading is `###` while 5.1–5.4 are `####`; display metadata uses ideographic spaces; stored outputs contain Chinese print labels | Levels, spacing, and outputs preserved |
 
 ## How to update this file
 

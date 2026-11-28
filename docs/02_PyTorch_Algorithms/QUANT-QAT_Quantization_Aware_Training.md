@@ -1,6 +1,6 @@
 # QUANT-QAT. Quantization Aware Training | 量化感知训练
 
-**难度：** Hard　**环境：** CPU-first，GPU 可选　**标签：** `量化`, `QAT`, `STE`
+**Difficulty:** Hard　**Environment:** CPU-first, GPU optional　**Tags:** `quantization`, `QAT`, `STE`
 
 > 🚀 **云端运行环境**
 >
@@ -10,60 +10,60 @@
 > [![Open In Studio](https://img.shields.io/badge/Open%20In-ModelScope-blueviolet?logo=alibabacloud)](https://modelscope.cn/my/mynotebook) *(国内推荐：魔搭社区免费实例)*
 
 
-## 本节导读
+## Section Guide
 
-当训练后量化（PTQ）在既定质量门槛下无法继续压缩时，可以让训练过程提前感知量化误差。量化感知训练（QAT）保留可优化的浮点主权重，在前向中模拟量化误差，并用近似梯度完成反向更新。
+When post-training quantization (PTQ) can no longer compress further under a given quality gate, the training process can be made aware of the quantization error in advance. Quantization-aware training (QAT) keeps optimizable floating-point master weights, simulates the quantization error in the forward pass, and completes the backward update with approximate gradients.
 
-本节沿训练状态、梯度近似和产物转换观察同一套量化约束，帮助你判断训练中恢复的质量能否延续到部署表示。
-## 前置阅读
+This section compares the training-time statistical observer, the straight-through estimator, and the converted representation to judge whether the quality recovered by QAT can be preserved in the quantized weights.
+## Prerequisite Reading
 
-先建立量化参数、校准集与独立评测集的口径，再进入训练期误差适配。
+First establish the conventions for quantization parameters, the calibration set, and the independent evaluation set, then move on to training-time error adaptation.
 
-- [52 量化校准与误差控制](./52_Quantization_Calibration_and_Error.md)
-- [25 W8A16 量化表示](./25_Quantization_W8A16.md)
-- [11 梯度累积与训练控制](./11_Gradient_Accumulation.md)
-### Step 1：QAT 如何把量化误差放进训练闭环
+- [52 Quantization Calibration and Error Control](./52_Quantization_Calibration_and_Error.md)
+- [25 W8A16 Quantized Representation](./25_Quantization_W8A16.md)
+- [11 Gradient Accumulation and Training Control](./11_Gradient_Accumulation.md)
+### Step 1: How QAT puts the quantization error into the training loop
 
-QAT 的优化器仍更新浮点主权重；伪量化只在前向中模拟裁剪、舍入和恢复，使损失函数能够看到部署时可能出现的离散误差。训练结束后还要冻结量化参数并导出部署产物，不能直接把训练图当作量化计算内核。
+The QAT optimizer still updates the floating-point master weights; fake quantization only simulates clipping, rounding, and restoration in the forward pass so that the loss function can see the discrete error that may appear at deployment. After training, the quantization parameters must also be frozen and the deployment artifact exported; the training graph cannot be used directly as the quantized compute kernel.
 
-| 状态 | 训练时作用 | 部署时去向 |
+| State | Role during training | Destination at deployment |
 |---|---|---|
-| 浮点主权重 | 接收优化器更新 | 转换为量化权重或保留回退路径 |
-| 统计观测器统计 | 估计激活/权重范围 | 固化为缩放因子、零点等量化参数 |
-| 伪量化节点 | 模拟离散误差 | 由实际量化算子或计算内核取代 |
-| 任务损失 | 驱动模型适应量化噪声 | 由独立评测集验证质量 |
+| Floating-point master weights | Receive optimizer updates | Converted to quantized weights or kept as a fallback path |
+| Statistical observer statistics | Estimate the activation/weight range | Frozen into quantization parameters such as scale factors and zero points |
+| Fake-quantization node | Simulate the discrete error | Replaced by the actual quantized operator or compute kernel |
+| Task loss | Drive the model to adapt to quantization noise | Quality verified by the independent evaluation set |
 
-![QAT 训练到部署流程](../public/02_PyTorch_Algorithms/quant_qat_flow.svg)
-### Step 2：伪量化与 STE 分别解决什么问题
+![QAT training-to-deployment flow](../public/02_PyTorch_Algorithms/quant_qat_flow.svg)
+### Step 2: What fake quantization and STE each solve
 
-舍入（`round`）的真实梯度几乎处处为零，直接反向传播会让训练停止。直通估计器（Straight-Through Estimator，STE）让前向使用离散近似值，反向在可表示区间沿裁剪后的浮点路径传递梯度；落入饱和区的值则由裁剪（`clamp`）抑制继续放大。
+The true gradient of rounding (`round`) is zero almost everywhere, so direct backpropagation would stop training. The straight-through estimator (STE) makes the forward pass use the discrete approximate value and passes the gradient backward along the clipped floating-point path within the representable range; values that fall into the saturation region are prevented from growing further by clipping (`clamp`).
 
-| 环节 | 前向行为 | 反向行为 |
+| Stage | Forward behavior | Backward behavior |
 |---|---|---|
-| 统计观测器 | 更新范围统计 | 不参与梯度优化 |
-| 裁剪（`clamp`） | 限制到可表示区间 | 区间内传递、饱和区截断 |
-| 舍入与反量化（`round / dequant`） | 模拟整数码点与恢复值 | 用 STE 绕过离散梯度 |
+| Statistical observer | Update the range statistics | Does not participate in gradient optimization |
+| Clipping (`clamp`) | Restrict to the representable range | Pass within the range, cut off in the saturation region |
+| Rounding and dequantization (`round / dequant`) | Simulate the integer code point and the restored value | Use STE to bypass the discrete gradient |
 
-![伪量化与 STE](../public/02_PyTorch_Algorithms/quant_qat_ste.svg)
-### Step 3：训练状态必须与部署契约对齐
+![Fake quantization and STE](../public/02_PyTorch_Algorithms/quant_qat_ste.svg)
+### Step 3: The training state must align with the deployment contract
 
-QAT 的收益依赖训练图和部署图的一致性。统计观测器冻结时机、权重/激活粒度、目标数据类型、累加精度和执行后端支持都应进入产物清单；否则训练恢复的质量可能在导出后丢失。
+The benefit of QAT depends on the consistency between the training graph and the deployment graph. The observer freeze timing, weight/activation granularity, target data type, accumulation precision, and execution backend support should all enter the artifact manifest; otherwise the quality recovered during training may be lost after export.
 
-| 决策 | 训练期证据 | 部署期证据 |
+| Decision | Training-time evidence | Deployment-time evidence |
 |---|---|---|
-| 统计观测器冻结 | 范围是否趋于稳定 | 量化参数是否完整加载 |
-| 伪量化配置 | 位宽、粒度和饱和率 | 量化算子配置是否一致 |
-| 质量恢复 | 独立验证集曲线 | 导出产物的任务质量 |
-| 性能收益 | 训练单步耗时与峰值显存 | 计算内核、延迟、吞吐和显存 |
-### Step 4：实现统计观测器、STE 与 QAT 线性层
+| Observer freeze | Whether the range is stabilizing | Whether the quantization parameters load completely |
+| Fake-quantization configuration | Bit width, granularity, and saturation rate | Whether the quantized operator configuration is consistent |
+| Quality recovery | Independent validation-set curve | Task quality of the exported artifact |
+| Performance benefit | Training step time and peak memory | Compute kernel, latency, throughput, and memory |
+### Step 4: Implement the statistical observer, STE, and QAT linear layer
 
-题目区把 QAT 拆成三个可验证机制：维护训练期范围、构造带 STE 的伪量化、在线性层中分别处理激活和权重。测试同时检查训练/评估状态切换和浮点主权重更新。
+The problem area splits QAT into three verifiable mechanisms: maintaining the training-time range, constructing fake quantization with STE, and handling activations and weights separately in the linear layer. The tests also check the training/evaluation state switch and the floating-point master weight update.
 
-| TODO | 机制责任 | 关键测试 |
-|---|---|---|
-| TODO 1 | 用指数移动平均维护统计观测器范围 | 首次赋值、后续更新、评估冻结 |
-| TODO 2 | 前向离散、反向沿 clamp 路径传播 | 区间内梯度与饱和梯度 |
-| TODO 3 | 组合激活/权重伪量化与线性层 | 形状、统计观测器状态、权重更新 |
+| TODO / function | Mechanism the learner completes | Constraint that must hold | Test evidence |
+|---|---|---|---|
+| TODO 1: Update the statistical observer range<br>`FakeQuantizer.update_observer` | Maintain the training-time absolute maximum with an exponential moving average | The first observation is assigned directly, later updates are smoothed; the range is no longer rewritten during evaluation | First assignment, consecutive updates, and evaluation freeze |
+| TODO 2: Construct the straight-through estimator<br>`FakeQuantizer.fake_quant` | The forward pass uses the discrete restored value, and the backward pass propagates the approximate gradient along the clipped value | The representable region keeps the gradient, and saturation values are cut off by the clipping operation | Forward discrete value, in-range gradient, and saturation gradient |
+| TODO 3: Perform activation and weight fake quantization<br>`QATLinearSim.forward` | Fake-quantize the activations and weights separately, then perform the linear operation | Update the range during training and reuse it during evaluation; the optimizer still updates the floating-point master weights | Output shape, statistical state, and master weight update |
 
 ```python
 import json
@@ -78,9 +78,9 @@ import torch.nn.functional as F
 
 
 ```python
-# 题目区：补全统计观测器、STE 伪量化和双路径线性层三个 QAT 机制。
+# Problem area: complete the three QAT mechanisms — the statistical observer, STE fake quantization, and the dual-path linear layer.
 class FakeQuantizer:
-    """维护训练期范围，并用伪量化在浮点张量中模拟 INT8 离散误差。"""
+    """Maintain the training-time range and use fake quantization to simulate INT8 discrete error in floating-point tensors."""
 
     def __init__(self, qmax: int = 127, momentum: float = 0.9, eps: float = 1e-8):
         if not 0.0 <= momentum < 1.0:
@@ -91,14 +91,14 @@ class FakeQuantizer:
         self.observed_absmax = None
 
     def update_observer(self, tensor: torch.Tensor):
-        """使用当前 absmax 更新指数移动平均范围。"""
+        """Update the exponential moving average range with the current absmax."""
         current = tensor.detach().float().abs().max().clamp_min(self.eps)
-        # TODO 1（训练范围）：首次观察直接赋值；后续使用 momentum 更新历史范围。
+        # TODO 1 (training range): the first observation is assigned directly; later observations update the historical range with momentum.
         # self.observed_absmax = ???
         return self.observed_absmax
 
     def fake_quant(self, tensor: torch.Tensor, *, update_observer: bool):
-        """前向模拟裁剪与舍入，反向在未饱和区使用 STE。"""
+        """Simulate clipping and rounding in the forward pass and use STE in the unsaturated region in the backward pass."""
         if update_observer:
             self.update_observer(tensor)
         if self.observed_absmax is None:
@@ -109,13 +109,13 @@ class FakeQuantizer:
         clipped = torch.clamp(tensor, -absmax, absmax)
         dequantized = torch.round(clipped * scale) / scale
 
-        # TODO 2（STE）：前向取 dequantized，反向沿 clipped 传递近似梯度。
+        # TODO 2 (STE): the forward pass takes dequantized, and the backward pass propagates the approximate gradient along clipped.
         # fake_quantized = ???
         return fake_quantized
 
 
 class QATLinearSim(nn.Module):
-    """保留浮点主权重，并在训练前向中模拟激活与权重量化。"""
+    """Keep the floating-point master weights and simulate activation and weight quantization in the training forward pass."""
 
     def __init__(self, in_features: int, out_features: int):
         super().__init__()
@@ -125,22 +125,22 @@ class QATLinearSim(nn.Module):
         self.weight_quantizer = FakeQuantizer()
 
     def forward(self, inputs: torch.Tensor):
-        """训练时更新统计观测器；评估时冻结范围并复用既有量化参数。"""
-        # TODO 3（QAT 前向）：分别伪量化激活和权重，再执行线性层。
+        """Update the statistical observer during training; freeze the range during evaluation and reuse the existing quantization parameters."""
+        # TODO 3 (QAT forward): fake-quantize the activations and weights separately, then perform the linear layer.
         # quantized_inputs = ???
         # quantized_weight = ???
         # outputs = ???
         return outputs
 ```
 
-### 测试
+### Tests
 
-测试按统计观测器生命周期、STE 梯度、训练/评估前向和优化器更新四层展开。
+The tests unfold in four layers: the statistical observer lifecycle, the STE gradient, the training/evaluation forward pass, and the optimizer update.
 
 ```python
-# 机制测试：统计观测器生命周期、STE 梯度、QAT 前向与训练更新。
+# Mechanism tests: statistical observer lifecycle, STE gradient, QAT forward pass, and training update.
 def test_observer_updates_then_freezes():
-    """训练观察应更新范围，冻结路径不应被新异常值改写。"""
+    """Training observations should update the range, and the frozen path should not be rewritten by new outliers."""
     quantizer = FakeQuantizer(momentum=0.5)
     quantizer.fake_quant(torch.tensor([-1.0, 2.0]), update_observer=True)
     trained_range = quantizer.observed_absmax.clone()
@@ -149,7 +149,7 @@ def test_observer_updates_then_freezes():
 
 
 def test_ste_passes_in_range_gradient_and_clips_saturation():
-    """STE 在可表示区传递梯度，超出统计观测器范围的值由 clamp 截断。"""
+    """STE passes the gradient in the representable region, and values beyond the statistical observer range are cut off by clamp."""
     quantizer = FakeQuantizer()
     quantizer.update_observer(torch.tensor([-1.0, 1.0]))
     inputs = torch.tensor([-2.0, 0.5], requires_grad=True)
@@ -159,7 +159,7 @@ def test_ste_passes_in_range_gradient_and_clips_saturation():
 
 
 def test_qat_linear_training_and_eval_contract():
-    """训练前向建立范围，评估前向复用范围并保持输出形状。"""
+    """The training forward pass establishes the range, and the evaluation forward pass reuses the range and keeps the output shape."""
     torch.manual_seed(0)
     layer = QATLinearSim(4, 3)
     inputs = torch.randn(5, 4)
@@ -172,7 +172,7 @@ def test_qat_linear_training_and_eval_contract():
 
 
 def test_qat_step_updates_float_master_weight():
-    """伪量化前向后，优化器仍应更新浮点主权重。"""
+    """After the fake-quantization forward pass, the optimizer should still update the floating-point master weights."""
     torch.manual_seed(1)
     layer = QATLinearSim(3, 2)
     optimizer = torch.optim.SGD(layer.parameters(), lr=0.1)
@@ -187,7 +187,7 @@ def test_qat_step_updates_float_master_weight():
 
 
 def run_qat_tests():
-    """汇总 QAT 的四项机制测试。"""
+    """Aggregate the four QAT mechanism tests."""
     for test in (
         test_observer_updates_then_freezes,
         test_ste_passes_in_range_gradient_and_clips_saturation,
@@ -201,14 +201,14 @@ def run_qat_tests():
 run_qat_tests()
 ```
 
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 ```python
-# 题目区：补全统计观测器、STE 伪量化和双路径线性层三个 QAT 机制。
+# Problem area: complete the three QAT mechanisms — the statistical observer, STE fake quantization, and the dual-path linear layer.
 class FakeQuantizer:
-    """维护训练期范围，并用伪量化在浮点张量中模拟 INT8 离散误差。"""
+    """Maintain the training-time range and use fake quantization to simulate INT8 discrete error in floating-point tensors."""
 
     def __init__(self, qmax: int = 127, momentum: float = 0.9, eps: float = 1e-8):
         if not 0.0 <= momentum < 1.0:
@@ -219,9 +219,9 @@ class FakeQuantizer:
         self.observed_absmax = None
 
     def update_observer(self, tensor: torch.Tensor):
-        """使用当前 absmax 更新指数移动平均范围。"""
+        """Update the exponential moving average range with the current absmax."""
         current = tensor.detach().float().abs().max().clamp_min(self.eps)
-        # TODO 1（训练范围）：首次观察直接赋值；后续使用 momentum 更新历史范围。
+        # TODO 1 (training range): the first observation is assigned directly; later observations update the historical range with momentum.
         self.observed_absmax = (
             current if self.observed_absmax is None
             else self.momentum * self.observed_absmax + (1.0 - self.momentum) * current
@@ -229,7 +229,7 @@ class FakeQuantizer:
         return self.observed_absmax
 
     def fake_quant(self, tensor: torch.Tensor, *, update_observer: bool):
-        """前向模拟裁剪与舍入，反向在未饱和区使用 STE。"""
+        """Simulate clipping and rounding in the forward pass and use STE in the unsaturated region in the backward pass."""
         if update_observer:
             self.update_observer(tensor)
         if self.observed_absmax is None:
@@ -240,13 +240,13 @@ class FakeQuantizer:
         clipped = torch.clamp(tensor, -absmax, absmax)
         dequantized = torch.round(clipped * scale) / scale
 
-        # TODO 2（STE）：前向取 dequantized，反向沿 clipped 传递近似梯度。
+        # TODO 2 (STE): the forward pass takes dequantized, and the backward pass propagates the approximate gradient along clipped.
         fake_quantized = clipped + (dequantized - clipped).detach()
         return fake_quantized
 
 
 class QATLinearSim(nn.Module):
-    """保留浮点主权重，并在训练前向中模拟激活与权重量化。"""
+    """Keep the floating-point master weights and simulate activation and weight quantization in the training forward pass."""
 
     def __init__(self, in_features: int, out_features: int):
         super().__init__()
@@ -256,8 +256,8 @@ class QATLinearSim(nn.Module):
         self.weight_quantizer = FakeQuantizer()
 
     def forward(self, inputs: torch.Tensor):
-        """训练时更新统计观测器；评估时冻结范围并复用既有量化参数。"""
-        # TODO 3（QAT 前向）：分别伪量化激活和权重，再执行线性层。
+        """Update the statistical observer during training; freeze the range during evaluation and reuse the existing quantization parameters."""
+        # TODO 3 (QAT forward): fake-quantize the activations and weights separately, then perform the linear layer.
         quantized_inputs = self.activation_quantizer.fake_quant(
             inputs, update_observer=self.training
         )
@@ -268,90 +268,99 @@ class QATLinearSim(nn.Module):
         return outputs
 ```
 
-### 解析
+### Analysis
 
-**TODO 1：统计观测器生命周期。** 首次观察直接建立范围，后续使用指数移动平均减小批次波动；进入评估路径后复用已冻结范围，避免输入变化改写部署量化参数。
+#### TODO 1: Update the statistical observer range
 
-**TODO 2：STE。** `clipped + (dequantized - clipped).detach()` 的前向值等于离散恢复值，反向梯度来自 `clipped`。因此未饱和值获得近似梯度，饱和值由 clamp 截断。
+- The first observation establishes the range directly, and subsequent observations use an exponential moving average to reduce batch fluctuation; the evaluation path reuses the frozen range.
+- The answer distinguishes the first assignment from consecutive updates; the first-observation, consecutive-update, and evaluation-freeze tests prove that the range lifecycle is correct.
 
-**TODO 3：双量化前向。** 激活和权重各自维护统计观测器，训练时更新统计，评估时只复用统计。优化器看到的参数仍是浮点主权重，而非整数副本。
-### Step 5：可选 GPU 实验——比较 PTQ 与不同 QAT 预算
+#### TODO 2: Construct the straight-through estimator
 
-CPU 题目已经验证统计观测器、伪量化与直通估计器；GPU 实验进一步在真实 Transformer Block 上比较直接 PTQ 与三个 QAT 训练预算。实验必须在 `convert` 后使用独立测试集，判断训练成本是否真正回收量化质量，而不是只证明 QAT API 可以运行。
+- The forward value must equal the discrete restored value, and the backward gradient comes from the clipped floating-point path; saturation values do not keep amplifying the gradient.
+- The answer combines the clipped value with the quantization residual whose gradient is stopped; the forward discrete value, in-range gradient, and saturation gradient tests prove that both paths hold.
 
-| 学习问题 | CPU 已确认 | GPU 要确认 |
+#### TODO 3: Perform activation and weight fake quantization
+
+- Activations and weights maintain their ranges separately; statistics are updated during training and reused during evaluation, and the optimizer always updates the floating-point master weights.
+- The answer feeds the two fake-quantized results into the linear operation; the output-shape, statistical-state, and parameter-update tests prove that the forward pass and the training state are consistent.
+### Step 5: Optional GPU experiment — compare PTQ with different QAT budgets
+
+The CPU problems have already verified the statistical observer, fake quantization, and the straight-through estimator; the GPU experiment further compares direct PTQ with three QAT training budgets on a real Transformer Block. The experiment must use an independent test set after `convert` to judge whether the training cost truly recovers the quantization quality, rather than merely proving that the QAT API runs.
+
+| Learning question | Confirmed on CPU | To confirm on GPU |
 |---|---|---|
-| QAT 训练预算能否回收 PTQ 质量损失 | 统计观测器生命周期、伪量化前向和近似梯度 | 真实 Block 的 `prepare / train / convert` 路径、质量恢复率、训练时间和峰值显存 |
+| Whether a QAT training budget can recover the PTQ quality loss | The statistical observer lifecycle, the fake-quantization forward pass, and the approximate gradient | The `prepare / train / convert` path of a real Block, the quality recovery rate, the training time, and the peak memory |
 
-#### 5.1 固定环境、数据划分与训练预算
+#### 5.1 Fixed environment, data splits, and training budget
 
-本实验使用 `Q-CUDA-MECHANISM`。首次运行先完成[量化机制 GPU 环境 Quickstart](../topic_discussion/quantization_compression/quickstart.md#q-cuda-mechanism-quickstart)，已有环境执行 Profile 预检后再启动 JupyterLab。训练集更新目标 Block，验证集选择预算，测试集只形成最终质量证据；验证与测试不更新参数。
+This experiment uses `Q-CUDA-MECHANISM`. For the first run, first complete the [quantization mechanism GPU environment Quickstart](../topic_discussion/quantization_compression/quickstart.md#q-cuda-mechanism-quickstart); for an existing environment, run the Profile preflight before starting JupyterLab. The training set updates the target Block, the validation set selects the budget, and the test set only forms the final quality evidence; validation and test do not update parameters.
 
-| 配置层 | 本节固定口径 | 修改规则 |
+| Configuration layer | Fixed convention in this section | Modification rule |
 |---|---|---|
-| 环境 | `Q-CUDA-MECHANISM`；Transformers + Datasets + torchao；单张 NVIDIA GPU | 使用参考 INT4 表示验证 QAT 质量闭环，不声称生产 Kernel 可用 |
-| 模型与数据 | Qwen2.5-0.5B 的中间 Block；固定 WikiText-2 train/validation/test | 模型或数据改变后新建运行记录 |
-| 工作负载 | 最大长度 128 Token；QAT 预算 5 / 20 / 50 个优化器步 | 目标 Block、长度或预算改变后递增工作负载版本 |
-| 配对变量 | BF16 → INT4 PTQ → 三档 QAT 预算转换结果 | PTQ 与 QAT 共享 group size 和目标 Block |
-| 测量指标 | 转换后 NLL、质量回收率、训练时间、单步耗时与峰值显存 | 验证集选预算，测试集只评一次；参考表示不作为压缩字节或 Kernel 证据 |
-| 结果资产 | JSON 与所选 QAT Block 状态文件 | 正式复测使用唯一 `RUN_LABEL` |
+| Environment | `Q-CUDA-MECHANISM`; Transformers + Datasets + torchao; a single NVIDIA GPU | The reference INT4 representation verifies post-conversion quality; native INT4 kernels need target-backend evidence |
+| Model and data | The middle Block of Qwen2.5-0.5B; fixed WikiText-2 train/validation/test | Create a new run record after the model or data changes |
+| Workload | Maximum length 128 tokens; QAT budgets of 5 / 20 / 50 optimizer steps | Increment the workload version after the target Block, length, or budget changes |
+| Paired variable | BF16 → INT4 PTQ → converted results of the three QAT budgets | PTQ and QAT share the group size and the target Block |
+| Measurement metrics | Post-conversion NLL, quality recovery rate, training time, step time, and peak memory | Select the budget on the validation set and evaluate the test set only once; the reference representation is not evidence of compressed bytes or kernel performance |
+| Result asset | JSON and the state file of the selected QAT Block | Formal re-measurement uses a unique `RUN_LABEL` |
 
 ```python
-# 5.1 只声明模型、数据划分、QAT 预算和结果路径；默认不下载模型或数据。
+# 5.1 only declares the model, data splits, QAT budgets, and result paths; by default it downloads no model or data.
 import os
 from pathlib import Path
 
-# 学习者入口：普通复测通常只修改这两项。
-RUN_MODE = "dry_run"  # 默认值 dry_run：只登记计划；改为 real_gpu 才执行准备、训练和转换矩阵。
-RUN_LABEL = "default2"  # 默认值 default2；正式复测改为唯一标签，避免覆盖旧结果。
+# Learner entry point: an ordinary re-measurement usually changes only these two items.
+RUN_MODE = "dry_run"  # Default dry_run: only registers the plan; switch to real_gpu to run the prepare, train, and convert matrix.
+RUN_LABEL = "default2"  # Default default2; formal re-measurement uses a unique label to avoid overwriting old results.
 
-# 模型来源：main 会在 5.2 自动解析为本次运行使用的不可变 commit。
-MODEL_ID = "Qwen/Qwen2.5-0.5B-Instruct"  # 单卡机制基线；更换模型后不得合并旧结果。
-MODEL_REVISION = "main"  # 可填写分支、标签或 commit hash。
-DATA_SOURCE = "huggingface"  # huggingface 下载固定快照；local_jsonl 读取离线副本。
-DATASET_ID = "Salesforce/wikitext"  # 用于因果语言模型训练与质量比较的数据集。
-DATASET_CONFIG = "wikitext-2-raw-v1"  # 保留原始文本的 WikiText-2 配置。
-DATASET_REVISION = "f776294184f13b8ff2337b3841cf9269a6216d1e"  # 固定数据 commit。
-TRAIN_SPLIT = "train"  # 更新 QAT Block 参数。
-VALIDATION_SPLIT = "validation"  # 选择训练预算，不用于最终质量结论。
-TEST_SPLIT = "test"  # 只在候选选择后形成最终质量证据。
-TRAIN_SAMPLES = 128  # QAT 训练文本数；增大会延长每个候选训练时间。
-VALIDATION_SAMPLES = 64  # 预算选择样本数；不得参与参数更新。
-TEST_SAMPLES = 64  # 独立测试样本数；不得参与候选选择。
-DATA_SEED = 42  # 固定抽样与训练 DataLoader generator。
-MAX_LENGTH = 128  # token 截断上限；增大会提高训练显存与时间。
-TRAIN_BATCH_SIZE = 1  # 每步 micro-batch；所有 QAT 预算必须一致。
-EVAL_BATCH_SIZE = 1  # 验证与测试 batch；PTQ/QAT 必须一致。
+# Model source: main is automatically resolved in 5.2 to the immutable commit used by this run.
+MODEL_ID = "Qwen/Qwen2.5-0.5B-Instruct"  # Single-GPU mechanism baseline; do not merge old results after changing the model.
+MODEL_REVISION = "main"  # A branch, tag, or commit hash may be supplied.
+DATA_SOURCE = "huggingface"  # huggingface downloads a fixed snapshot; local_jsonl reads an offline copy.
+DATASET_ID = "Salesforce/wikitext"  # Dataset used for causal language model training and quality comparison.
+DATASET_CONFIG = "wikitext-2-raw-v1"  # WikiText-2 configuration that keeps the raw text.
+DATASET_REVISION = "f776294184f13b8ff2337b3841cf9269a6216d1e"  # Fixed data commit.
+TRAIN_SPLIT = "train"  # Update the QAT Block parameters.
+VALIDATION_SPLIT = "validation"  # Select the training budget; not used for the final quality conclusion.
+TEST_SPLIT = "test"  # Forms the final quality evidence only after candidate selection.
+TRAIN_SAMPLES = 128  # Number of QAT training texts; increasing it lengthens the training time of each candidate.
+VALIDATION_SAMPLES = 64  # Number of budget-selection samples; must not participate in parameter updates.
+TEST_SAMPLES = 64  # Number of independent test samples; must not participate in candidate selection.
+DATA_SEED = 42  # Fixes the sampling and the training DataLoader generator.
+MAX_LENGTH = 128  # Token truncation limit; increasing it raises training device memory and time.
+TRAIN_BATCH_SIZE = 1  # Micro-batch per step; all QAT budgets must use the same value.
+EVAL_BATCH_SIZE = 1  # Validation and test batch; PTQ/QAT must use the same value.
 
-# 固定实验身份：协议改变时递增版本，不把版本编码进稳定 ID。
-ENVIRONMENT_PROFILE = "Q-CUDA-MECHANISM"  # 运行前必须通过同名 Profile 预检。
-WORKLOAD_ID = "quant-qat-closed-loop"  # BF16、PTQ 与多预算 QAT 的闭环矩阵。
-WORKLOAD_VERSION = "v3"  # v3 使用 unpacked INT4 参考路径，隔离 QAT 质量闭环与生产 Kernel 兼容性。
+# Fixed experiment identity: increment the version when the protocol changes; do not encode the version into the stable ID.
+ENVIRONMENT_PROFILE = "Q-CUDA-MECHANISM"  # The Profile preflight of the same name must pass before running.
+WORKLOAD_ID = "quant-qat-closed-loop"  # Closed-loop matrix of BF16, PTQ, and multi-budget QAT.
+WORKLOAD_VERSION = "v3"  # v3 uses the unpacked INT4 reference path, isolating the QAT quality loop from production kernel compatibility.
 
-# QAT 候选矩阵：改变下列内容时递增 WORKLOAD_VERSION。
-TARGET_BLOCK_INDEX = 12  # 训练中间 Block，兼顾代表性和单卡成本。
-GROUP_SIZE = 64  # INT4 仅权重量化分组大小；PTQ 与 QAT 必须一致。
-REFERENCE_WEIGHT_DTYPE = "int4"  # 参考量化位宽；当前实验固定为 INT4。
-REFERENCE_PACKING_FORMAT = "unpacked_to_int8"  # 参考执行表示；用于质量闭环，不代表生产压缩 Kernel。
-QAT_STEP_BUDGETS = (5, 20, 50)  # 不少于三个训练预算，用于绘制质量恢复—成本曲线。
-LEARNING_RATE = 1e-5  # 目标 Block 学习率；所有预算保持一致。
-MAX_TEST_NLL_RATIO = 1.10  # convert 后测试 NLL 相对 BF16 的最大允许比例。
-ARTIFACT_RELATIVE_PATH = f"02_PyTorch_Algorithms/benchmarks/artifacts/quant_qat/{RUN_LABEL}"  # 仓库相对产物目录；保存所选转换后 Block。
-HF_HUB_CACHE = os.getenv("HF_HUB_CACHE")  # 可选模型缓存环境变量；未设置时使用默认目录。
-MODEL_CACHE_DIR = Path(HF_HUB_CACHE) if HF_HUB_CACHE else None  # 模型缓存目录。
-HF_DATASETS_CACHE = os.getenv("HF_DATASETS_CACHE")  # 可选数据缓存环境变量；未设置时使用默认目录。
-DATA_CACHE_DIR = Path(HF_DATASETS_CACHE) if HF_DATASETS_CACHE else None  # 数据缓存目录。
-LOCAL_DATA_FILES = None  # local_jsonl 模式传入 train/validation/test JSONL 路径。
-LOCAL_FILES_ONLY = False  # 模型已按相同 revision 预下载时可设为 True。
-OUTPUT_RELATIVE_PATH = f"02_PyTorch_Algorithms/benchmarks/results/quant_qat_closed_loop_{RUN_LABEL}.json"  # 仓库相对结果路径；由 5.2 锚定。
+# QAT candidate matrix: increment WORKLOAD_VERSION when the following content changes.
+TARGET_BLOCK_INDEX = 12  # Train a middle Block, balancing representativeness and single-GPU cost.
+GROUP_SIZE = 64  # INT4 weight-only quantization group size; PTQ and QAT must use the same value.
+REFERENCE_WEIGHT_DTYPE = "int4"  # Reference quantization bit width; the current experiment fixes it to INT4.
+REFERENCE_PACKING_FORMAT = "unpacked_to_int8"  # Reference execution representation; used for the quality loop and does not represent a production compression kernel.
+QAT_STEP_BUDGETS = (5, 20, 50)  # At least three training budgets, used to plot the quality recovery–cost curve.
+LEARNING_RATE = 1e-5  # Learning rate of the target Block; all budgets keep it consistent.
+MAX_TEST_NLL_RATIO = 1.10  # Maximum allowed ratio of the post-convert test NLL to BF16.
+ARTIFACT_RELATIVE_PATH = f"02_PyTorch_Algorithms/benchmarks/artifacts/quant_qat/{RUN_LABEL}"  # Repository-relative artifact directory; stores the selected converted Block.
+HF_HUB_CACHE = os.getenv("HF_HUB_CACHE")  # Optional model cache environment variable; the default directory is used when it is not set.
+MODEL_CACHE_DIR = Path(HF_HUB_CACHE) if HF_HUB_CACHE else None  # Model cache directory.
+HF_DATASETS_CACHE = os.getenv("HF_DATASETS_CACHE")  # Optional data cache environment variable; the default directory is used when it is not set.
+DATA_CACHE_DIR = Path(HF_DATASETS_CACHE) if HF_DATASETS_CACHE else None  # Data cache directory.
+LOCAL_DATA_FILES = None  # In local_jsonl mode, pass the train/validation/test JSONL paths.
+LOCAL_FILES_ONLY = False  # Can be set to True when the model has been pre-downloaded at the same revision.
+OUTPUT_RELATIVE_PATH = f"02_PyTorch_Algorithms/benchmarks/results/quant_qat_closed_loop_{RUN_LABEL}.json"  # Repository-relative result path; anchored by 5.2.
 ```
 
-#### 5.2 执行并保存 JSON
+#### 5.2 Execute and save JSON
 
-执行单元让每个候选从同一模型检查点独立开始。PTQ 直接转换目标 Block；QAT 候选先 prepare，再按固定步数训练，最后 convert。验证集用于选择预算，测试集不参与训练和选择；所有阶段记录模块路径、NLL、训练时间、峰值显存与失败原因。
+The execution cell makes each candidate start independently from the same model checkpoint. PTQ converts the target Block directly; QAT candidates first prepare, then train for a fixed number of steps, and finally convert. The validation set selects the budget, and the test set does not participate in training or selection; all stages record the module path, NLL, training time, peak memory, and failure reason.
 
 ```python
-# 5.2 执行 BF16 / PTQ / 多预算 QAT 闭环并保存 JSON。
+# 5.2 runs the BF16 / PTQ / multi-budget QAT closed loop and saves JSON.
 from tools.notebook_runtime import hash_ids, package_version, resolve_model_commit, stable_sample
 from tools.project_runtime import resolve_project_root
 
@@ -447,7 +456,7 @@ if RUN_MODE == "real_gpu":
         from transformers import AutoModelForCausalLM, AutoTokenizer
 
         def make_reference_int4_config():
-            """构造可训练、可转换但不声称生产 Kernel 的参考 INT4 配置。"""
+            """Build a reference INT4 configuration that is trainable and convertible but does not claim to be a production kernel."""
             if REFERENCE_WEIGHT_DTYPE != "int4" or REFERENCE_PACKING_FORMAT != "unpacked_to_int8":
                 raise ValueError("当前 QAT 教学协议只支持 int4 + unpacked_to_int8 参考路径")
             return IntxWeightOnlyConfig(
@@ -518,7 +527,7 @@ if RUN_MODE == "real_gpu":
         })
 
         class TokenizedTextDataset(Dataset):
-            """把固定文本转换为因果语言模型输入。"""
+            """Convert fixed text into causal language model inputs."""
 
             def __init__(self, texts):
                 self.texts = list(texts)
@@ -535,7 +544,7 @@ if RUN_MODE == "real_gpu":
                 )["input_ids"]
 
         def collate_token_ids(batch):
-            """右侧填充并构造标签；padding token 不参与损失。"""
+            """Pad on the right and construct labels; padding tokens do not participate in the loss."""
             width = max(len(ids) for ids in batch)
             input_ids = torch.full((len(batch), width), tokenizer.pad_token_id, dtype=torch.long)
             attention_mask = torch.zeros((len(batch), width), dtype=torch.long)
@@ -547,7 +556,7 @@ if RUN_MODE == "real_gpu":
             return {"input_ids": input_ids, "attention_mask": attention_mask, "labels": labels}
 
         def make_train_loader():
-            """为每个候选重建相同随机种子的训练顺序。"""
+            """Rebuild the same seeded training order for each candidate."""
             train_generator = torch.Generator().manual_seed(DATA_SEED)
             return DataLoader(
                 TokenizedTextDataset(train_rows["text"]),
@@ -584,7 +593,7 @@ if RUN_MODE == "real_gpu":
             return model
 
         def evaluate(model, loader):
-            """在冻结状态下计算 token 加权 NLL 和峰值显存。"""
+            """Compute the token-weighted NLL and peak device memory in the frozen state."""
             model.eval()
             torch.cuda.empty_cache()
             torch.cuda.reset_peak_memory_stats()
@@ -704,7 +713,7 @@ if RUN_MODE == "real_gpu":
         selected_budget = selected["optimizer_steps"]
 
         current_stage = "selected_candidate_test"
-        # 只重建验证集选中的预算并在独立测试数据划分上形成最终证据。
+        # Rebuild only the budget selected on the validation set and form the final evidence on the independent test split.
         torch.manual_seed(DATA_SEED)
         selected_model = load_model()
         for parameter in selected_model.parameters():
@@ -790,12 +799,12 @@ print({
 })
 ```
 
-#### 5.3 读取结果
+#### 5.3 Read the results
 
-读取单元只展示数据清单、PTQ 基线、QAT 预算曲线和独立测试结果，不重新下载数据或训练模型。
+The reading cell only displays the data manifest, the PTQ baseline, the QAT budget curve, and the independent test results, without re-downloading data or training a model.
 
 ```python
-# 5.3 只读取 5.2 保存的 JSON，并按运行身份、预算曲线、最终候选分层展示。
+# 5.3 only reads the JSON saved in 5.2 and presents it in layers by run identity, budget curve, and final candidate.
 import json
 
 if OUTPUT_PATH.exists():
@@ -830,21 +839,21 @@ else:
     print(f"等待 QAT 闭环结果：{OUTPUT_PATH}")
 ```
 
-#### 5.4 解释质量恢复与训练成本
+#### 5.4 Interpret quality recovery and training cost
 
-先检查训练 / 验证 / 测试的样本 ID 哈希和 `prepare_and_convert` 路径，再用验证集选择预算，最后只解释所选候选的独立测试结果。训练损失下降不能替代转换后的质量证据。
+First check the sample ID hashes for training / validation / test and the `prepare_and_convert` path, then select the budget with the validation set, and finally interpret only the independent test result of the selected candidate. A drop in training loss cannot replace post-conversion quality evidence.
 
-本节尚未登记真实 GPU 运行结果。完成复测后，应补入设备、模型 commit、三档预算曲线、所选预算的独立测试 NLL、质量回收率和 Block 状态文件。该状态文件只是教程局部 Block 产物，不是可直接部署的完整模型。
+`default2` completed the three budgets of 5, 20, and 50 steps on an RTX 5070 Ti Laptop GPU and Block 12 of Qwen2.5-0.5B. The validation set selected the 50-step candidate; its test NLL is 3.378714, lower than the direct PTQ value of 3.387613 and close to the BF16 value of 3.379010, for a quality recovery rate of about 103.4%. The saved state file of about 14.9 MiB contains only the reference Block; `storage_compression_evidence=false` and `kernel_evidence=false`, so the current result proves that QAT can recover the local PTQ error, not that the full model is compressed or that native INT4 execution works.
 
-| 观察项 | 读取字段 | 本地应形成的结论 | 不能外推到 |
-|---|---|---|---|
-| 运行身份 | `resolved_model_commit`、三个样本 ID 哈希、`failure` | 是否固定模型并隔离训练、验证和测试 | 其他模型、数据或训练配方 |
-| 路径确认 | `prepare_and_convert`、`reference_weight_type`、`kernel_evidence` | 伪量化训练后是否转换为参考 INT4 表示 | 打包存储收益和目标后端 Kernel 命中 |
-| 预算曲线 | `optimizer_steps`、`validation.mean_nll`、`training_seconds`、`training_peak_allocated_bytes` | 质量恢复随训练预算如何变化 | 长周期全模型训练成本 |
-| 最终质量 | `selected_test`、`recovery_ratio_vs_ptq` | QAT 是否在独立测试集回收 PTQ 质量损失 | 业务任务和生成质量 |
-| 产物与决策 | `artifact_manifest`、`selected_candidate`、`decision` | 接受局部 QAT 质量候选或继续调参 | 可部署压缩产物与 Serving 可用性 |
-## 相关阅读
+| Observation | Field read | Conclusion to form locally | Cannot be extrapolated to |
+| --- | --- | --- | --- |
+| Run identity | `resolved_model_commit`, the three sample ID hashes, `failure` | Whether the model is fixed and training, validation, and test are isolated | Other models, data, or training recipes |
+| Path confirmation | `prepare_and_convert`, `reference_weight_type`, `kernel_evidence` | Whether fake-quantization training is converted to the reference INT4 representation | Packed-storage benefit and target-backend kernel hits |
+| Budget curve | `optimizer_steps`, `validation.mean_nll`, `training_seconds`, `training_peak_allocated_bytes` | How quality recovery changes with the training budget | Long-cycle full-model training cost |
+| Final quality | `selected_test`, `recovery_ratio_vs_ptq` | Whether QAT recovers the PTQ quality loss on the independent test set | Business tasks and generation quality |
+| Artifact and decision | `artifact_manifest`, `selected_candidate`, `decision` | Accept the local QAT quality candidate or keep tuning | Deployable compressed artifacts and serving availability |
+## Related Reading
 
-- [torchao：Quantization-Aware Training 工作流](https://docs.pytorch.org/ao/stable/workflows/qat.html)
-- [torchao：QATConfig API](https://docs.pytorch.org/ao/stable/api_reference/generated/torchao.quantization.qat.QATConfig.html)
+- [torchao: Quantization-Aware Training workflow](https://docs.pytorch.org/ao/stable/workflows/qat.html)
+- [torchao: QATConfig API](https://docs.pytorch.org/ao/stable/api_reference/generated/torchao.quantization.qat.QATConfig.html)
 - [Quantization and Training of Neural Networks for Efficient Integer-Arithmetic-Only Inference](https://arxiv.org/abs/1712.05877)

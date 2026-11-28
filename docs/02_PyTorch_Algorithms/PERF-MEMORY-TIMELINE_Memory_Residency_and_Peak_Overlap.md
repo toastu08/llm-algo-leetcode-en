@@ -1,6 +1,6 @@
 # PERF-MEMORY-TIMELINE. Memory Residency and Peak Overlap | 显存驻留与峰值重叠
 
-**难度：** Medium | **环境：** [CPU 主线，GPU 可选](#runtime-environment) | **标签：** `性能分析` `显存时间线` `对象驻留` | **目标人群：** 需要定位显存峰值来源的学习者
+**Difficulty:** Medium | **Environment:** [CPU mainline, GPU optional](#runtime-environment) | **Tags:** `performance analysis` `memory timeline` `object residency` | **Audience:** learners who need to locate the sources of memory peaks
 
 > 🚀 **云端运行环境**
 >
@@ -10,92 +10,92 @@
 > [![Open In Studio](https://img.shields.io/badge/Open%20In-ModelScope-blueviolet?logo=alibabacloud)](https://modelscope.cn/my/mynotebook) *(国内推荐：魔搭社区免费实例)*
 
 
-## 本节导读
+## Section Guide
 
-一次训练步骤中，输入、激活和临时工作区可能同时占用显存。即使删掉某个张量变量，共享视图仍可能引用同一块底层存储。
+In one training step, the input, activations, and temporary workspace may occupy device memory at the same time. Even if a tensor variable is deleted, a shared view may still reference the same block of underlying storage.
 
-沿创建、共享和释放事件找出峰值时仍存活的存储，再判断释放或重算能否降低实际峰值。
+Find the storages that are still live at the peak along creation, sharing, and release events, then judge whether release or recomputation can lower the actual peak.
 
-**关键词：** 生命周期、共享存储、活动字节、峰值驻留、分配器保留量
+**Keywords:** lifecycle, shared storage, active bytes, peak residency, allocator reservation
 
 <a id="runtime-environment"></a>
 
-## 运行环境
+## Runtime Environment
 
-- **基础练习：** 使用 [BASE-CPU](../guide.md#base-cpu)，运行 [Step 4 的题目与测试](#mechanism-practice)。
-- **框架核对：** 同样使用 [BASE-CPU](../guide.md#base-cpu)，完成 Step 4 后运行[框架一致性核对](#framework-check)。
-- **GPU 实测：** 阅读 [Step 5](#gpu-experiment)；环境和固定工作负载见其中 5.1。
-## 前置阅读
+- **Basic exercises:** use [BASE-CPU](../guide.md#base-cpu), and run the [problems and tests in Step 4](#mechanism-practice).
+- **Framework check:** also use [BASE-CPU](../guide.md#base-cpu), and after finishing Step 4 run the [framework conformance check](#framework-check).
+- **GPU measurement:** read [Step 5](#gpu-experiment); the environment and fixed workload are described in 5.1 there.
+## Prerequisite Reading
 
-先掌握显存分配器的已分配与保留量，再学习参数、梯度和优化器状态的账本。
+First understand the allocated and reserved amounts of the memory allocator, then study the ledger of parameters, gradients, and optimizer state.
 
-- [Part 00 · 18 显存分析](../00_Prerequisites/18_Memory_Profiling_and_Optimization.md)
-- [Part 02 · 43 训练内存账本](./43_Unified_Training_Memory_Ledger.md)
-## Step 1：对象引用如何进入和离开驻留集合
+- [Part 00 · 18 Memory Analysis](../00_Prerequisites/18_Memory_Profiling_and_Optimization.md)
+- [Part 02 · 43 Training Memory Ledger](./43_Unified_Training_Memory_Ledger.md)
+## Step 1: How object references enter and leave the residency set
 
-一次张量创建可能申请新存储，也可能只建立已有存储的视图。释放对象引用后，只有相关存储不再被其他对象或异步使用持有，才可能回到分配器的可复用集合；分配器仍可保留这些块，不必立即归还设备驱动。
+A tensor creation may request new storage, or it may only establish a view of existing storage. After an object reference is released, the relevant storage can return to the allocator's reusable set only when it is no longer held by other objects or by asynchronous use; the allocator may still keep these blocks and does not have to return them to the device driver immediately.
 
-观测窗口开始前已经存在的存储也要登记为初始状态。窗口结束时仍存活的模型参数是正常状态，不能仅凭缺少释放事件判断泄漏。
+Storage that already exists before the observation window starts must also be registered as initial state. Model parameters that are still live when the window ends are a normal state; a leak cannot be judged merely from the absence of a release event.
 
-| 对象或事件 | 需要记录的关系 | 如何影响容量 |
+| Object or event | Relationship that must be recorded | How it affects capacity |
 | --- | --- | --- |
-| 对象引用 | 指向哪份底层存储，何时创建与释放 | 多个引用可能共享相同字节 |
-| 独立存储 | 容量、所属类别与当前引用 | 至少一个引用存活时计入模型；共享存储只计一次 |
-| 事件顺序 | 时间戳与同一时刻的真实先后 | 先释放再申请与先申请再释放可产生不同瞬时峰值 |
-| 分配器状态 | 活动分配、等待异步完成的块及保留缓存 | 与引用模型不同，需由运行时统计核对 |
+| Object reference | Which underlying storage it points to, and when it is created and released | Multiple references may share the same bytes |
+| Independent storage | Capacity, category, and current references | Counted toward the model while at least one reference is live; shared storage is counted only once |
+| Event order | Timestamps and the true order within the same instant | Releasing then requesting and requesting then releasing can produce different instantaneous peaks |
+| Allocator state | Active allocations, blocks waiting for asynchronous completion, and the reserved cache | Different from the reference model and must be checked against runtime statistics |
 
-![从引用变化到独立存储峰值](../public/02_PyTorch_Algorithms/perf_memory_timeline_overview.svg)
-## Step 2：共享存储怎样计入活动字节
+![From reference changes to the independent-storage peak](../public/02_PyTorch_Algorithms/perf_memory_timeline_overview.svg)
+## Step 2: How shared storage counts toward active bytes
 
-先找出仍有引用的独立存储，再累加它们的容量。设 $t$ 为观测时刻，$O(t)$ 为当时存活的对象集合；$g(o)$ 表示对象 $o$ 指向的底层存储，$S(t)$ 为这些对象共同引用的独立存储集合。存储 $s$ 的容量为 $b_s$，单位为字节，活动存储量 $M(t)$ 为：
+First find the independent storages that still have references, then sum their capacities. Let $t$ be the observation instant, $O(t)$ the set of objects live at that time; $g(o)$ denotes the underlying storage that object $o$ points to, and $S(t)$ is the set of independent storages jointly referenced by these objects. The capacity of storage $s$ is $b_s$, in bytes, and the active storage amount $M(t)$ is:
 
 $$
 S(t)=\{g(o):o\in O(t)\},\qquad
 M(t)=\sum_{s\in S(t)} b_s.
 $$
 
-一个视图的元素字节不等于底层存储容量；多个别名共享同一存储时不能重复相加。类别统计按存储分配一次，不能把同一存储同时计入不同类别。教学模型在最后一个引用释放后移除存储，真实 CUDA 使用还需考虑流上的未完成工作。
+The element bytes of a view do not equal the capacity of the underlying storage; when multiple aliases share the same storage, it must not be added repeatedly. Category statistics are charged once per storage allocation, and the same storage must not be counted in different categories at the same time. The teaching model removes storage after the last reference is released, while real CUDA usage must also account for unfinished work on streams.
 
-| 变化 | 对象集合的变化 | 独立存储量的变化 |
+| Change | Change in the object set | Change in the independent storage amount |
 | --- | --- | --- |
-| 创建独立张量 | 新增对象与存储 | 增加对应存储字节 |
-| 创建共享视图 | 新增对象，引用已有存储 | 不重复增加 |
-| 释放一个别名 | 移除一个对象引用 | 其他引用仍存活时不减少 |
-| 释放最后一个引用 | 移除最后的逻辑持有者 | 教学模型减去存储字节；真实可复用时点由运行时确认 |
-## Step 3：哪些驻留重叠形成峰值
+| Create an independent tensor | Adds an object and storage | Adds the corresponding storage bytes |
+| Create a shared view | Adds an object that references existing storage | Does not add again |
+| Release one alias | Removes one object reference | Does not decrease while other references are still live |
+| Release the last reference | Removes the last logical holder | The teaching model subtracts the storage bytes; the real reuse instant is confirmed by the runtime |
+## Step 3: Which residency overlaps form the peak
 
-峰值是同一状态中独立存储字节的最大值。设 $\mathcal{T}$ 为观测窗口内按先后顺序排列的事件后状态，状态 $k$ 的活动字节为 $M_k$；峰值 $M_{\mathrm{peak}}$ 与首次达到峰值的状态序号 $k^*$ 为：
+The peak is the maximum of independent storage bytes within the same state. Let $\mathcal{T}$ be the post-event states arranged in chronological order within the observation window, and let the active bytes of state $k$ be $M_k$; the peak $M_{\mathrm{peak}}$ and the index $k^*$ of the first state to reach it are:
 
 $$
 M_{\mathrm{peak}}=\max_{k\in\mathcal{T}} M_k,\qquad
 k^*=\min\{k\in\mathcal{T}:M_k=M_{\mathrm{peak}}\}.
 $$
 
-非空事件流下，峰值时间、对象、存储与类别都从同一个状态 $k^*$ 读取。若多个事件时间戳相同，仍保留它们的实际顺序；不能按对象名字或动作类型重新排序。最高值持续一段时间时称为峰值驻留区间，报告中的首次峰值时间是该区间的起点或一次瞬时状态。
+For a non-empty event stream, the peak time, objects, storages, and categories are all read from the same state $k^*$. If several events share a timestamp, their actual order is still preserved; they must not be re-sorted by object name or action type. When the maximum persists for a period, it is called the peak residency interval, and the first peak time in the report is the start of that interval or a single instantaneous state.
 
-下图使用独立存储的构造数据，活动字节按每类标注容量相加。缩短一个跨峰值对象的生命周期后，仍需检查其他时刻是否形成相同或更高的新峰值。
+The figure below uses constructed data for independent storage, and the active bytes are the sum of the capacity annotated for each category. After shortening the lifecycle of an object that crosses the peak, you still need to check whether another instant forms an equal or higher new peak.
 
-| 观察 | 可以支持的判断 | 继续核对什么 |
+| Observation | Judgment it can support | What to keep checking |
 | --- | --- | --- |
-| 提前释放后活动峰值下降 | 原重叠被减少，且没有更高的新峰值 | 实际设备峰值、输出和时间代价 |
-| 删除引用但活动容量不变 | 可能仍有别名持有同一存储 | 底层存储标识、其他引用和异步使用 |
-| 已分配量下降而保留量不变 | 块仍可能留在分配器缓存 | 不能据此判断碎片改善或内存已归还驱动 |
-| 不同阶段各有最大类别 | 各类别有自己的峰值时刻 | 不能把它们的最大值相加为整体峰值 |
+| The active peak drops after an earlier release | The original overlap was reduced and no higher new peak exists | The actual device peak, outputs, and time cost |
+| Deleting a reference leaves the active capacity unchanged | An alias may still hold the same storage | The underlying storage identity, other references, and asynchronous use |
+| Allocated memory drops while reserved memory stays unchanged | The blocks may still remain in the allocator cache | Fragmentation improvement or memory already returned to the driver cannot be judged from this |
+| Different phases each have their largest category | Each category has its own peak instant | Their maxima must not be added together as the overall peak |
 
-![独立存储驻留区间与活动字节峰值](../public/02_PyTorch_Algorithms/perf_memory_peak_overlap.svg)
+![Independent-storage residency intervals and the active-byte peak](../public/02_PyTorch_Algorithms/perf_memory_peak_overlap.svg)
 <a id="mechanism-practice"></a>
 
-## Step 4：实现引用变化、存储去重与峰值归因
+## Step 4: Implement reference changes, storage deduplication, and peak attribution
 
-输入事件包含毫秒时间、对象标识、动作、存储字节和类别；可选 `storage_id` 表示共享存储，未提供时默认每个对象独占存储。这里的 `allocate/free` 表示对象引用创建与释放；共享存储的字节与类别必须一致，不能用局部视图大小冒充整块存储。相同时间戳按输入先后处理，采集时丢失顺序则无法恢复真实瞬时峰值。
+Input events contain a millisecond timestamp, object identity, action, storage bytes, and category; the optional `storage_id` denotes shared storage, and when it is not provided each object is assumed to own its storage exclusively. Here `allocate/free` mean creation and release of an object reference; the bytes and category of shared storage must agree, and a partial view size must not be passed off as the whole storage block. Events with the same timestamp are processed in input order; if the order is lost during collection, the true instantaneous peak cannot be recovered.
 
-骨架负责字段校验、排序与快照装配，你将补全非法状态判断、独立存储汇总及峰值选择。测试覆盖同刻事件顺序、最后一个引用释放、重复峰值、未释放状态和非法输入。
+The skeleton handles field validation, sorting, and snapshot assembly; you will complete the illegal-state check, the independent-storage summary, and the peak selection. The tests cover same-instant event order, release of the last reference, duplicate peaks, unreleased state, and invalid input.
 
-| TODO / 函数 | 学习者完成的机制 | 必须满足的约束 | 测试证据 |
+| TODO / function | Mechanism the learner implements | Constraint that must be satisfied | Test evidence |
 | --- | --- | --- | --- |
-| TODO 1：检查引用状态转移<br>`normalize_memory_events` | 识别重复创建和未知释放 | 时间有限、字节为正整数；同刻按输入先后；释放元数据与创建一致 | 非法字段、重复引用、未知释放、元数据冲突与同刻顺序 |
-| TODO 2：按独立存储计算驻留量<br>`build_residency_timeline` | 按存储去重后计算活动字节 | 多个别名只计一次；类别与对象集合属于同一事件后状态 | 两个别名、释放一个和最后一个引用、存储重新分配 |
-| TODO 3：选择同一峰值状态<br>`peak_overlap_report` | 找出最大字节和首次达到峰值的状态 | 不相加各类别独立最大值；空时间线无峰值 | 180 字节峰值、相同峰值取首次、类别求和与空图拒绝 |
+| TODO 1: Check reference state transitions<br>`normalize_memory_events` | Identify duplicate allocation and unknown release | Time is finite and bytes are positive integers; same-instant events follow input order; release metadata matches allocation | Illegal fields, duplicate references, unknown release, metadata conflict, and same-instant order |
+| TODO 2: Compute residency by independent storage<br>`build_residency_timeline` | Deduplicate by storage, then compute active bytes | Multiple aliases count only once; the category and the object set belong to the same post-event state | Two aliases, releasing one and the last reference, storage reallocation |
+| TODO 3: Select the same peak state<br>`peak_overlap_report` | Find the maximum bytes and the first state to reach the peak | Do not add the independent maxima of each category; an empty timeline has no peak | The 180-byte peak, first of equal peaks, category sum, and empty-chart rejection |
 
 ```python
 from collections import defaultdict
@@ -106,7 +106,7 @@ from typing import Dict, List, Sequence
 
 ```python
 def normalize_memory_events(events: Sequence[Dict[str, object]]) -> List[Dict[str, object]]:
-    """按时间和同刻原始顺序校验对象引用与底层存储的生命周期。"""
+    """Validate the lifecycle of object references and underlying storage by time and by the original order within the same instant."""
     normalized = []
     for order, event in enumerate(events):
         action = event.get("action")
@@ -132,10 +132,10 @@ def normalize_memory_events(events: Sequence[Dict[str, object]]) -> List[Dict[st
     for event in normalized:
         object_id = event["object_id"]
         # ==========================================
-        # TODO 1：检查引用状态转移
+        # TODO 1: Check reference state transitions
         # ==========================================
-        # duplicate_allocation = ???  # 对已存活对象重复创建引用。
-        # unknown_free = ???  # 释放未存活的对象引用。
+        # duplicate_allocation = ???  # Create a duplicate reference for an object that is already live.
+        # unknown_free = ???  # Release an object reference that is not live.
         raise NotImplementedError("TODO 1：请检查引用状态转移")
         if duplicate_allocation or unknown_free:
             raise ValueError("invalid object lifecycle transition")
@@ -154,7 +154,7 @@ def normalize_memory_events(events: Sequence[Dict[str, object]]) -> List[Dict[st
 
 
 def build_residency_timeline(events: Sequence[Dict[str, object]]) -> List[Dict[str, object]]:
-    """在每次引用变化后按独立存储计量，保留对象和存储集合。"""
+    """Measure by independent storage after each reference change, keeping the object and storage sets."""
     events = normalize_memory_events(events)
     live = {}
     timeline = []
@@ -164,10 +164,10 @@ def build_residency_timeline(events: Sequence[Dict[str, object]]) -> List[Dict[s
         else:
             del live[event["object_id"]]
         # ==========================================
-        # TODO 2：按独立存储计算驻留量
+        # TODO 2: Compute residency by independent storage
         # ==========================================
-        # unique_storages = ???  # 按 storage_id 去重；别名共享同一底层存储。
-        # active_bytes = ???  # 独立存储总字节，不能把每个别名重复相加。
+        # unique_storages = ???  # Deduplicate by storage_id; aliases share the same underlying storage.
+        # active_bytes = ???  # Total bytes of independent storage; do not add each alias repeatedly.
         raise NotImplementedError("TODO 2：请按独立存储计算驻留量")
         category_bytes = defaultdict(int)
         for item in unique_storages.values():
@@ -182,14 +182,14 @@ def build_residency_timeline(events: Sequence[Dict[str, object]]) -> List[Dict[s
 
 
 def peak_overlap_report(timeline: Sequence[Dict[str, object]]) -> Dict[str, object]:
-    """报告第一次达到最大存储字节时的同一份事件后状态。"""
+    """Report the same post-event state at the first time the maximum storage bytes is reached."""
     if not timeline:
         raise ValueError("timeline must not be empty")
     # ==========================================
-    # TODO 3：选择同一峰值状态
+    # TODO 3: Select the same peak state
     # ==========================================
-    # peak_bytes = ???  # 全时间线上的最大活动存储字节数。
-    # peak = ???  # 首次达到峰值的完整事件后状态。
+    # peak_bytes = ???  # Maximum active storage bytes across the whole timeline.
+    # peak = ???  # The complete post-event state that first reaches the peak.
     raise NotImplementedError("TODO 3：请选择同一峰值状态")
     return {
         "peak_time_ms": peak["time_ms"], "peak_event_order": peak["event_order"],
@@ -199,11 +199,11 @@ def peak_overlap_report(timeline: Sequence[Dict[str, object]]) -> Dict[str, obje
     }
 ```
 
-## 测试
+## Tests
 
 ```python
 def _memory_events():
-    """构造权重跨窗口驻留、输入与激活共同形成峰值的事件。"""
+    """Construct events where weights stay resident across the window and the input and activation jointly form the peak."""
     return [
         {"time_ms": 0.0, "object_id": "weights", "action": "allocate", "bytes": 100, "category": "model"},
         {"time_ms": 1.0, "object_id": "input", "action": "allocate", "bytes": 20, "category": "batch"},
@@ -214,7 +214,7 @@ def _memory_events():
 
 
 def _assert_memory_error(function, events):
-    """要求非法生命周期明确触发 ValueError。"""
+    """Require illegal lifecycles to raise ValueError explicitly."""
     try:
         function(events)
     except ValueError:
@@ -223,7 +223,7 @@ def _assert_memory_error(function, events):
 
 
 def test_normalize_memory_events():
-    """不同时间按时间排序，窗口结束仍可保留活跃对象。"""
+    """Events at different times are sorted by time, and live objects may still remain at the end of the window."""
     events = normalize_memory_events(list(reversed(_memory_events())))
     assert events[0]["object_id"] == "weights"
     assert events[-1]["action"] == "free"
@@ -231,7 +231,7 @@ def test_normalize_memory_events():
 
 
 def test_invalid_memory_events():
-    """覆盖非法字段、非有限时间、重复引用、未知释放与元数据冲突。"""
+    """Cover illegal fields, non-finite times, duplicate references, unknown releases, and metadata conflicts."""
     allocation = _memory_events()[0]
     for change in [
         {"action": "resize"}, {"object_id": ""}, {"category": ""},
@@ -251,7 +251,7 @@ def test_invalid_memory_events():
 
 
 def test_residency_and_peak():
-    """校验逐次字节、峰值组成与同一状态中的类别求和。"""
+    """Check the per-step bytes, the peak composition, and the category sum within the same state."""
     timeline = build_residency_timeline(_memory_events())
     assert [point["active_bytes"] for point in timeline] == [100, 120, 180, 160, 100]
     peak = peak_overlap_report(timeline)
@@ -262,7 +262,7 @@ def test_residency_and_peak():
 
 
 def test_same_time_event_order():
-    """同刻先释放再分配与先分配再释放，具有不同的真实瞬时峰值。"""
+    """Releasing then allocating and allocating then releasing at the same instant have different true instantaneous peaks."""
     first = {"time_ms": 0, "object_id": "z", "action": "allocate", "bytes": 100, "category": "workspace"}
     free = {**first, "time_ms": 1, "action": "free"}
     second = {**first, "time_ms": 1, "object_id": "a"}
@@ -275,7 +275,7 @@ def test_same_time_event_order():
 
 
 def test_shared_storage_release():
-    """两个对象共享存储只计一次，最后一个引用释放后才减去字节。"""
+    """Two objects sharing storage count only once, and bytes are subtracted only after the last reference is released."""
     owner = {"time_ms": 0, "object_id": "owner", "storage_id": "s", "action": "allocate", "bytes": 100, "category": "model"}
     view = {**owner, "time_ms": 1, "object_id": "view"}
     timeline = build_residency_timeline([
@@ -290,7 +290,7 @@ def test_shared_storage_release():
 
 
 def test_reallocation_after_release():
-    """引用和存储全部释放后，可以重新使用标识且改变分配大小。"""
+    """After all references and storage are released, identifiers can be reused and the allocation size can change."""
     first = _memory_events()[0]
     timeline = build_residency_timeline([
         first, {**first, "time_ms": 1, "action": "free"},
@@ -300,7 +300,7 @@ def test_reallocation_after_release():
 
 
 def test_peak_ties_and_category_maxima():
-    """相同峰值选首次状态，各类别独立最大值不得拼成一个峰值。"""
+    """Equal peaks take the first state, and the independent maxima of categories must not be stitched into one peak."""
     events = _memory_events() + [
         {"time_ms": 5, "object_id": "workspace", "action": "allocate", "bytes": 80, "category": "workspace"},
     ]
@@ -313,14 +313,14 @@ def test_peak_ties_and_category_maxima():
 
 
 def test_empty_memory_timeline():
-    """空事件流可规范化和重建，但没有可归因的峰值状态。"""
+    """An empty event stream can be normalized and rebuilt, but has no attributable peak state."""
     assert normalize_memory_events([]) == []
     assert build_residency_timeline([]) == []
     _assert_memory_error(peak_overlap_report, [])
 
 
 def run_memory_timeline_tests():
-    """核对事件次序、共享存储、峰值一致性和非法边界。"""
+    """Check event order, shared storage, peak consistency, and illegal boundaries."""
     test_normalize_memory_events()
     test_invalid_memory_events()
     test_residency_and_peak()
@@ -339,14 +339,14 @@ run_memory_timeline_tests()
 
 🛑 **STOP HERE** 🛑
 <br><br><br><br><br><br><br><br><br><br>
-> 请先尝试自己完成代码并跑通测试。<br>
-> 如果遇到困难，再向下查看参考代码与解析。
+> Please try to complete the code and get the tests passing on your own first.<br>
+> If you get stuck, scroll down to the reference code and analysis.
 <br><br><br><br><br><br><br><br><br><br>
 
 ---
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 ```python
 from collections import defaultdict
@@ -355,7 +355,7 @@ from typing import Dict, List, Sequence
 
 
 def normalize_memory_events(events: Sequence[Dict[str, object]]) -> List[Dict[str, object]]:
-    """按时间和同刻原始顺序校验对象引用与底层存储的生命周期。"""
+    """Validate the lifecycle of object references and underlying storage by time and by the original order within the same instant."""
     normalized = []
     for order, event in enumerate(events):
         action = event.get("action")
@@ -380,7 +380,7 @@ def normalize_memory_events(events: Sequence[Dict[str, object]]) -> List[Dict[st
     live = {}
     for event in normalized:
         object_id = event["object_id"]
-        # TODO 1：检查引用状态转移
+        # TODO 1: Check reference state transitions
         duplicate_allocation = event["action"] == "allocate" and object_id in live
         unknown_free = event["action"] == "free" and object_id not in live
         if duplicate_allocation or unknown_free:
@@ -400,7 +400,7 @@ def normalize_memory_events(events: Sequence[Dict[str, object]]) -> List[Dict[st
 
 
 def build_residency_timeline(events: Sequence[Dict[str, object]]) -> List[Dict[str, object]]:
-    """在每次引用变化后按独立存储计量，保留对象和存储集合。"""
+    """Measure by independent storage after each reference change, keeping the object and storage sets."""
     events = normalize_memory_events(events)
     live = {}
     timeline = []
@@ -409,7 +409,7 @@ def build_residency_timeline(events: Sequence[Dict[str, object]]) -> List[Dict[s
             live[event["object_id"]] = event
         else:
             del live[event["object_id"]]
-        # TODO 2：按独立存储计算驻留量
+        # TODO 2: Compute residency by independent storage
         unique_storages = {item["storage_id"]: item for item in live.values()}
         active_bytes = sum(item["bytes"] for item in unique_storages.values())
         category_bytes = defaultdict(int)
@@ -425,10 +425,10 @@ def build_residency_timeline(events: Sequence[Dict[str, object]]) -> List[Dict[s
 
 
 def peak_overlap_report(timeline: Sequence[Dict[str, object]]) -> Dict[str, object]:
-    """报告第一次达到最大存储字节时的同一份事件后状态。"""
+    """Report the same post-event state at the first time the maximum storage bytes is reached."""
     if not timeline:
         raise ValueError("timeline must not be empty")
-    # TODO 3：选择同一峰值状态
+    # TODO 3: Select the same peak state
     peak_bytes = max(point["active_bytes"] for point in timeline)
     peak = next(point for point in timeline if point["active_bytes"] == peak_bytes)
     return {
@@ -439,34 +439,34 @@ def peak_overlap_report(timeline: Sequence[Dict[str, object]]) -> Dict[str, obje
     }
 ```
 
-### 解析
+### Analysis
 
-#### TODO 1：检查引用状态转移
+#### TODO 1: Check reference state transitions
 
-- 存活对象不能重复创建，未创建或已经释放的对象不能再次释放；时间戳相同也不意味着动作可以交换。
-- 答案分别判断重复创建和未知释放，骨架继续核对元数据；非法事件与同刻先后用例防止错误输入和重排制造假峰值。
+- A live object cannot be created again, and an object that was never created or has already been released cannot be released again; identical timestamps also do not mean the actions can be swapped.
+- The answer judges duplicate allocation and unknown release separately, and the skeleton continues to verify the metadata; the illegal-event and same-instant order cases prevent bad input and reordering from manufacturing a fake peak.
 
-#### TODO 2：按独立存储计算驻留量
+#### TODO 2: Compute residency by independent storage
 
-- 容量属于底层存储而不是对象名字，释放一个别名不会消除其他对象仍持有的字节。
-- 答案按存储标识去重后相加，快照分别保留对象和存储；共享引用用例要求活动字节保持到最后一次释放，重新分配用例检查释放后的标识复用。
+- Capacity belongs to the underlying storage rather than the object name; releasing one alias does not remove bytes still held by other objects.
+- The answer deduplicates by storage identity before summing, and the snapshot keeps objects and storages separately; the shared-reference case requires the active bytes to last until the final release, and the reallocation case checks identifier reuse after release.
 
-#### TODO 3：选择同一峰值状态
+#### TODO 3: Select the same peak state
 
-- 峰值字节及其类别、对象必须来自同一事件后状态，多次达到峰值时取第一次。
-- 答案先找最大值，再选择首次匹配状态；并列峰值用例同时制造各类别最大值不共存的情况，防止拼接峰值，空输入测试要求明确报错。
+- The peak bytes together with their categories and objects must come from the same post-event state, and when the peak is reached several times the first one is taken.
+- The answer first finds the maximum, then selects the first matching state; the tied-peak case simultaneously creates a situation where the category maxima do not coexist, preventing a stitched peak, and the empty-input test requires an explicit error.
 <a id="framework-check"></a>
 
-## 框架一致性核对（可选）
+## Framework conformance check (optional)
 
-使用真实 PyTorch CPU 张量、切片视图与克隆，读取公开存储接口，并将显式引用变化记录为 Step 4 事件流。共同输入为 12 个 FP32 元素及其中 4 元素的偏移视图；只核对引用表对应的存储计量，不测量 Python 对象回收、进程内存或 CUDA 分配器的实际释放。
+Use real PyTorch CPU tensors, slice views, and clones, read the public storage interface, and record explicit reference changes as a Step 4 event stream. The shared input is 12 FP32 elements and an offset view of 4 of them; only the storage accounting corresponding to the reference table is checked, without measuring Python object collection, process memory, or the actual release of the CUDA allocator.
 
-| 核对对象 | Step 4 教学实现 | 成熟框架 CPU 路径 | 共同输入与通过条件 |
+| Check item | Step 4 teaching implementation | Mature-framework CPU path | Shared input and pass condition |
 | --- | --- | --- | --- |
-| 偏移视图共享存储 | `storage_id` 相同的引用只计一次 | 切片与 `Tensor.untyped_storage().data_ptr()` | 视图的数据起始地址偏移，但底层存储标识与原张量相同 |
-| 视图元素量与存储容量 | 事件 `bytes` 使用整块存储容量 | `numel()`、`element_size()`、`untyped_storage().nbytes()` | 视图元素占 16 Byte，底层存储仍为 48 Byte |
-| 移除原引用与创建克隆 | `build_residency_timeline` 保留别名，克隆使用新存储 | 引用表移除原张量，`clone()` 创建独立存储 | 视图仍能读取；事件后字节依次为 48、48、48、64、16、0 |
-| 峰值对象与容量 | `peak_overlap_report` 从同一状态读取对象与字节 | 引用表同时持有视图与克隆的存储观测 | 峰值为 64 Byte，共存对象为视图与克隆 |
+| Offset view shares storage | References with the same `storage_id` count only once | Slicing and `Tensor.untyped_storage().data_ptr()` | The data start address of the view is offset, but the underlying storage identity is the same as the original tensor |
+| View element amount and storage capacity | The event `bytes` uses the whole storage capacity | `numel()`, `element_size()`, `untyped_storage().nbytes()` | The view elements occupy 16 Byte, while the underlying storage remains 48 Byte |
+| Removing the original reference and creating a clone | `build_residency_timeline` keeps the alias, and the clone uses new storage | The reference table removes the original tensor, and `clone()` creates independent storage | The view can still be read; the post-event bytes are 48, 48, 48, 64, 16, 0 in order |
+| Peak objects and capacity | `peak_overlap_report` reads objects and bytes from the same state | The reference table holds the storage observations of both the view and the clone | The peak is 64 Byte, and the coexisting objects are the view and the clone |
 
 ```python
 from importlib.metadata import version
@@ -482,12 +482,12 @@ except ModuleNotFoundError as error:
     }
 else:
     def check_shared_storage_framework_conformance():
-        """用真实 CPU 张量的存储标识和容量核对教学驻留计量。"""
+        """Check the teaching residency accounting with the storage identity and capacity of real CPU tensors."""
         live, events, observed_bytes = {}, [], []
         bytes_per_value = torch.empty((), dtype=torch.float32, device="cpu").element_size()
 
         def snapshot():
-            # 观测显式引用表仍持有的存储；不是进程内存或分配器释放测量。
+            # Observe the storage still held by the explicit reference table; not a measurement of process memory or allocator release.
             storages = {tensor.untyped_storage().data_ptr(): tensor.untyped_storage().nbytes()
                         for tensor in live.values()}
             observed_bytes.append(sum(storages.values()))
@@ -554,46 +554,46 @@ framework_check
 
 <a id="gpu-experiment"></a>
 
-## Step 5：GPU 机制实验——比较驻留重叠与重算代价
+## Step 5: GPU mechanism experiment — compare residency overlap and recomputation cost
 
-真实设备上的分配器缓存、临时张量和计算时间会改变容量取舍。本实验让激活与工作区重叠，或在工作区创建前释放激活，比较峰值和重算开销。
+Allocator caching, temporary tensors, and computation time on a real device change the capacity trade-off. This experiment either lets the activation overlap with the workspace, or releases the activation before the workspace is created, and compares the peak and the recomputation overhead.
 
-| 学习问题 | CPU 已确认 | GPU 要确认与后续使用 |
+| Learning question | Confirmed on CPU | To confirm on GPU and how it is used later |
 | --- | --- | --- |
-| 缩短驻留重叠能否减少真实分配峰值 | 事件顺序、共享存储去重与峰值选择；真实 CPU 张量存储关系 | 当前对照测量分配／保留峰值、最后一轮校验和与时间，作为容量候选依据；不覆盖别名释放或完整分配时间线 |
+| Whether shortening the residency overlap can reduce the real allocation peak | Event order, shared-storage deduplication, and peak selection; real CPU tensor storage relationships | The current comparison measures the allocated/reserved peak, the last-round checksum, and time as the basis for a capacity candidate; it does not cover alias release or the complete allocation timeline |
 
 <a id="gpu-experiment-setup"></a>
 
-### 5.1 环境与固定工作负载
+### 5.1 Environment and fixed workload
 
-本实验使用 `PERF-CUDA-MECHANISM`，首次运行按[专题 Quickstart](../topic_discussion/performance_analysis/quickstart.md#perf-cuda-mechanism-quickstart)创建和预检环境。固定输入与当前登记见[实验资产表](../topic_discussion/performance_analysis/experiment_assets.md)。
+This experiment uses `PERF-CUDA-MECHANISM`; for the first run, create and preflight the environment according to the [topic Quickstart](../topic_discussion/performance_analysis/quickstart.md#perf-cuda-mechanism-quickstart). The fixed input and current registration are in the [experiment asset table](../topic_discussion/performance_analysis/experiment_assets.md).
 
-| 配置层 | 必须说明的内容 | 修改规则 |
+| Configuration layer | Content that must be stated | Modification rule |
 | --- | --- | --- |
-| 运行环境 | 单张 CUDA GPU；`PERF-CUDA-MECHANISM`；参考显存 8 GiB | Profile 预检未通过时停止 |
-| 模型 / 数据来源 | 随机构造的 FP32 常驻张量，两条路径共享本次输入，无外部数据下载 | 当前协议未固定随机种子，复测不保证输入逐元素相同 |
-| 工作负载 | 8192 × 2048 张量，每个主要张量约 64 MiB | 改变形状或数据类型后使用新标签 |
-| 配对变量 | 保留激活并创建平方输出 → 释放激活后克隆常驻张量、原位重算 | 输入与计算目标相同，检查活动峰值与时间的取舍 |
-| 测量方法 | 预热 5 次、每条路径测量 20 次；CUDA 事件时间，分配／保留峰值，最后一轮校验和 | 同步后重置峰值；分组采样不是逐轮交替配对，校验和不等于逐元素 `allclose` |
-| 结果资产 | `benchmarks/results/perf_memory_timeline/<workload_id>_<run_label>.json` | 新运行不覆盖旧结果，5.3 可独立读取 |
+| Runtime environment | A single CUDA GPU; `PERF-CUDA-MECHANISM`; reference memory 8 GiB | Stop when the profile preflight does not pass |
+| Model / data source | A randomly constructed FP32 resident tensor; both paths share this input, with no external data download | The current protocol does not fix the random seed, so a re-measurement does not guarantee an element-wise identical input |
+| Workload | An 8192 × 2048 tensor, about 64 MiB per major tensor | Use a new label after changing the shape or data type |
+| Paired variable | Keep the activation and create the squared output → release the activation, clone the resident tensor, and recompute in place | The input and the computation target are the same; check the trade-off between the active peak and time |
+| Measurement method | 5 warmup runs and 20 measured runs per path; CUDA event time, allocated/reserved peak, last-round checksum | Reset the peak after synchronization; group sampling is not per-round alternating pairing, and the checksum is not equal to an element-wise `allclose` |
+| Result asset | `benchmarks/results/perf_memory_timeline/<workload_id>_<run_label>.json` | A new run does not overwrite old results, and 5.3 can read it independently |
 
 ```python
-RUN_MODE = "dry_run"  # 默认值 dry_run；改为 real_gpu 后执行真实显存峰值对照。
-RUN_LABEL = "default"  # 默认值 default；正式复测使用唯一标签并保留历史结果。
-ENVIRONMENT_PROFILE = "PERF-CUDA-MECHANISM"  # 运行前必须通过的环境配置 ID。
-SEMANTIC_ID = "PERF-MEMORY-TIMELINE"  # 机制页稳定标识。
-WORKLOAD_ID = "perf-memory-peak-overlap"  # 生命周期与峰值重叠实验的稳定标识。
-WORKLOAD_VERSION = "v2"  # 默认 v2 测量协议；重叠与重算路径分别保留峰值和时间样本。
-ROWS = 8192  # 默认 8192 行，正整数；增大提高存储与重算开销，改变后用新标签。
-HIDDEN_SIZE = 2048  # 默认 2048 列，正整数；改变后不与旧形状合并解释。
-WARMUP_STEPS = 5  # 默认预热 5 次，正整数；不计入正式样本。
-REPEAT_STEPS = 20  # 默认每条路径测量 20 次，正整数；影响统计规模。
-RESULT_RELATIVE_DIR = "benchmarks/results/perf_memory_timeline"  # 结果 JSON 的仓库相对目录。
+RUN_MODE = "dry_run"  # Default is dry_run; change to real_gpu to run the real memory-peak comparison.
+RUN_LABEL = "default"  # Default is default; a formal re-measurement uses a unique label and keeps historical results.
+ENVIRONMENT_PROFILE = "PERF-CUDA-MECHANISM"  # Environment configuration ID that must pass before running.
+SEMANTIC_ID = "PERF-MEMORY-TIMELINE"  # Stable identifier of the mechanism page.
+WORKLOAD_ID = "perf-memory-peak-overlap"  # Stable identifier of the lifecycle and peak-overlap experiment.
+WORKLOAD_VERSION = "v2"  # Default v2 measurement protocol; the overlap and recompute paths keep peak and time samples separately.
+ROWS = 8192  # Default 8192 rows, a positive integer; increasing it raises storage and recomputation overhead, so use a new label after changing it.
+HIDDEN_SIZE = 2048  # Default 2048 columns, a positive integer; after a change it is not interpreted together with the old shape.
+WARMUP_STEPS = 5  # Default 5 warmup runs, a positive integer; not counted in the formal samples.
+REPEAT_STEPS = 20  # Default 20 measured runs per path, a positive integer; affects the statistical scale.
+RESULT_RELATIVE_DIR = "benchmarks/results/perf_memory_timeline"  # Repository-relative directory for the result JSON.
 ```
 
-### 5.2 执行并保存 JSON
+### 5.2 Execute and save JSON
 
-预检通过后执行两条驻留路径，分别保存每次测量的分配峰值、保留峰值、延迟与校验和。已有同标签结果时停止，不覆盖历史数据；本单元不从 CUDA 分配器快照自动重建对象生命周期。
+After the preflight passes, execute the two residency paths and save the allocated peak, the reserved peak, the latency, and the checksum of each measurement separately. Stop when a result with the same label already exists, without overwriting historical data; this unit does not automatically rebuild the object lifecycle from a CUDA allocator snapshot.
 
 ```python
 from pathlib import Path
@@ -697,9 +697,9 @@ else:
     print("⏭️ RUN_MODE=dry_run；未执行 GPU 显存时间线实验。")
 ```
 
-### 5.3 读取结果
+### 5.3 Read the results
 
-设置已有标签后可直接读取，不运行 GPU。先核对工作负载、运行版本、失败与原始决策，再显示两条路径的全部样本；峰值字节与延迟分别解释，不把汇总行当作完整时间线。
+After setting an existing label, the result can be read directly without running a GPU. First check the workload, the run version, failure, and the original decision, then display all samples of the two paths; peak bytes and latency are interpreted separately, and the summary rows are not treated as a complete timeline.
 
 ```python
 from pathlib import Path
@@ -731,21 +731,21 @@ else:
                   sample.get("peak_reserved_bytes"), sample.get("checksum"))
 ```
 
-### 5.4 解释证据与决策
+### 5.4 Interpret the evidence and make a decision
 
-当前登记为 [rtx5070ti_memory_v1](../../benchmarks/results/perf_memory_timeline/perf-memory-peak-overlap_rtx5070ti_memory_v1.json)，工作负载版本为 v2。原始结果无失败，最后一轮校验和接近，释放激活后重算降低了活动分配峰值，同时明显增加计算时间。
+The current registration is [rtx5070ti_memory_v1](../../benchmarks/results/perf_memory_timeline/perf-memory-peak-overlap_rtx5070ti_memory_v1.json), with workload version v2. The raw result has no failures, the last-round checksums are close, and recomputation after releasing the activation lowers the active allocation peak while clearly increasing the computation time.
 
-该结果用于说明容量与重算的取舍；未记录逐元素误差、共享别名行为或完整分配时间线。分配器保留峰值不变，不能据此判断碎片已经改善。
+This result illustrates the trade-off between capacity and recomputation; it does not record element-wise error, shared-alias behavior, or the complete allocation timeline. The allocator reserved peak is unchanged, so this cannot be used to judge that fragmentation has already improved.
 
-| 观察项 | 读取字段 | 当前结果 | 解释与动作 |
+| Observation | Field read | Current result | Interpretation and action |
 | --- | --- | --- | --- |
-| 数值检查 | `quality.checksum_close` 与 `failure` | 最后一轮校验和检查通过，无失败 | 输出总和接近不等于逐元素一致；采用前补充数值对照 |
-| 活动分配峰值 | `peak_allocated_bytes` | 201.33 → 134.22 MB，下降约 33.3% | 限定于本次构造张量；需要真实训练收益时使用目标模型工作负载 |
-| 时间代价 | 延迟中位数与 `latency_ratio` | 0.80 → 1.49 ms，变为基线约 1.86 倍 | 原始决策仅针对峰值下降；是否采用还取决于吞吐预算 |
-| 分配器保留 | `peak_reserved_bytes` | 两条路径均约 203.42 MB | 保留量未下降，不宣称已向驱动归还显存或改善碎片 |
-## 相关阅读
+| Numerical check | `quality.checksum_close` and `failure` | The last-round checksum check passes, with no failures | Close output sums do not mean element-wise agreement; add a numerical comparison before adoption |
+| Active allocation peak | `peak_allocated_bytes` | 201.33 → 134.22 MB, a drop of about 33.3% | Limited to this constructed tensor; use the target-model workload when real training gains are needed |
+| Time cost | Median latency and `latency_ratio` | 0.80 → 1.49 ms, becoming about 1.86 times the baseline | The original decision targets only the peak drop; adoption also depends on the throughput budget |
+| Allocator reservation | `peak_reserved_bytes` | Both paths are about 203.42 MB | The reserved amount did not drop, so do not claim that memory has been returned to the driver or that fragmentation has improved |
+## Related Reading
 
-把存储生命周期用于激活检查点和卸载时，可继续看训练中的重算与搬运代价。
+When applying the storage lifecycle to activation checkpointing and offload, continue with the recomputation and transfer costs in training.
 
-- [Part 02 · 19 激活检查点](./19_Activation_Checkpointing.md)：把生命周期取舍应用到反向传播。
-- [反向传播与训练机制 · 检查点和卸载](../topic_discussion/backpropagation_training_mechanism/05_checkpointing_and_offload.md)：比较真实训练状态和重算开销。
+- [Part 02 · 19 Activation Checkpointing](./19_Activation_Checkpointing.md): Apply the lifecycle trade-off to the backward pass.
+- [Backpropagation and Training Mechanism · Checkpointing and Offload](../topic_discussion/backpropagation_training_mechanism/05_checkpointing_and_offload.md): Compare real training state and recomputation overhead.

@@ -1,6 +1,6 @@
 # PERF-INPUT. Training Input Pipeline Performance | 数据加载、装箱与输入搬运性能
 
-**难度：** Hard | **环境：** [CPU 主线，GPU 可选](#runtime-environment) | **标签：** `数据加载器` `样本装箱` `输入流水线` | **目标人群：** 训练性能学习者
+**Difficulty:** Hard | **Environment:** [CPU mainline, GPU optional](#runtime-environment) | **Tags:** `data loader` `sample packing` `input pipeline` | **Audience:** training performance learners
 
 > 🚀 **云端运行环境**
 >
@@ -10,62 +10,62 @@
 > [![Open In Studio](https://img.shields.io/badge/Open%20In-ModelScope-blueviolet?logo=alibabacloud)](https://modelscope.cn/my/mynotebook) *(国内推荐：魔搭社区免费实例)*
 
 
-## 本节导读
+## Section Guide
 
-一个训练批次要经过读取、预处理、组批和 H2D 才能被 GPU 使用。提前准备下一批可以减少 CPU 等待；复制与计算重叠还需要额外的异步条件。
+A training batch must go through reading, preprocessing, batching, and H2D before the GPU can use it. Preparing the next batch in advance can reduce CPU waiting; overlapping copy with computation also requires additional asynchronous conditions.
 
-沿一个批次检查填充、取批等待和 H2D 时间，分清预取与复制重叠分别解决什么。
+Examine padding, batch-fetch waiting, and H2D time along one batch, and distinguish what prefetching and copy overlap each solve.
 
-**关键词：** 输入供给、顺序装箱、填充比例、预取、暴露等待
+**Keywords:** input supply, sequential packing, padding ratio, prefetch, exposed wait
 
 <a id="runtime-environment"></a>
 
-## 运行环境
+## Runtime Environment
 
-- **基础练习：** 使用 [BASE-CPU](../guide.md#base-cpu)，运行 [Step 4 的题目与测试](#mechanism-practice)。
-- **框架核对：** 同样使用 [BASE-CPU](../guide.md#base-cpu)，完成 Step 4 后运行[框架一致性核对](#framework-check)。
-- **GPU 实测：** 阅读 [Step 5](#gpu-experiment)；环境和固定工作负载见其中 5.1。
-## 前置阅读
+- **Basic exercise:** use [BASE-CPU](../guide.md#base-cpu) to run the [Step 4 problems and tests](#mechanism-practice).
+- **Framework check:** also use [BASE-CPU](../guide.md#base-cpu), and after finishing Step 4 run the [framework conformance check](#framework-check).
+- **GPU measurement:** read [Step 5](#gpu-experiment); the environment and fixed workload are described in its 5.1.
+## Prerequisite Reading
 
-先熟悉 Dataset、DataLoader 和训练步骤，再观察批次如何到达 GPU。
+First become familiar with Dataset, DataLoader, and the training step, then observe how a batch reaches the GPU.
 
-- [Part 00 · 12 数据接口与训练生命周期](../00_Prerequisites/12_PyTorch_Minimal_Training_Interface.md)：理解 Dataset、DataLoader 与训练步骤的连接。
-- [Part 00 · 17 PyTorch Profiling 基础](../00_Prerequisites/17_PyTorch_Profiling_Basics.md)：区分 CPU 活动、CUDA 活动与等待。
-- [Part 01 · 07 CPU/GPU 异构调度](../01_Hardware_Math_and_Systems/07_CPU_GPU_Heterogeneous_Scheduling.md)：理解主机准备、设备执行与数据搬运。
-## Step 1：输入对象如何到达 GPU
+- [Part 00 · 12 Data Interface and Training Lifecycle](../00_Prerequisites/12_PyTorch_Minimal_Training_Interface.md): understand the connection between Dataset, DataLoader, and the training step.
+- [Part 00 · 17 PyTorch Profiling Basics](../00_Prerequisites/17_PyTorch_Profiling_Basics.md): distinguish CPU activity, CUDA activity, and waiting.
+- [Part 01 · 07 CPU/GPU Heterogeneous Scheduling](../01_Hardware_Math_and_Systems/07_CPU_GPU_Heterogeneous_Scheduling.md): understand host preparation, device execution, and data movement.
+## Step 1: How input objects reach the GPU
 
-一个训练批次通常经历样本读取、解码或分词、批次整理、主机缓冲、主机到设备搬运，最后才被模型消费。在各阶段有独立资源、缓冲足够且依赖允许并行时，稳态供给受最慢阶段限制；串行执行还会累加各阶段耗时。队列只能吸收短时抖动，不能消除长期供给不足。
+A training batch usually goes through sample reading, decoding or tokenization, batch collation, host buffering, host-to-device movement, and finally model consumption. When each stage has independent resources, buffers are sufficient, and dependencies allow parallelism, steady-state supply is limited by the slowest stage; serial execution also adds up the time of each stage. A queue can absorb only short-term jitter and cannot eliminate a persistent supply shortfall.
 
-| 阶段 | 主要对象 | 典型资源 | 可观察证据 |
+| Stage | Main object | Typical resource | Observable evidence |
 | --- | --- | --- | --- |
-| 读取与预处理 | 原始样本、Token 序列 | 存储、CPU、内存 | 取批等待、工作进程忙闲与队列深度 |
-| 批次整理 | 填充或装箱后的张量 | CPU、主机内存 | 有效 Token 比例与形状分布 |
-| 主机缓冲与搬运 | 锁页或普通内存张量 | 内存带宽、PCIe | 搬运时间、并行区间与同步点 |
-| GPU 消费 | 设备张量 | GPU 计算与显存 | 计算内核区间、设备空闲与吞吐 |
+| Read and preprocess | Raw samples, token sequences | Storage, CPU, memory | Batch-fetch wait, worker busy/idle, and queue depth |
+| Batch collation | Padded or packed tensors | CPU, host memory | Useful-token ratio and shape distribution |
+| Host buffering and movement | Pageable or pinned-memory tensors | Memory bandwidth, PCIe | Movement time, parallel interval, and synchronization point |
+| GPU consumption | Device tensors | GPU compute and memory | Kernel interval, device idle, and throughput |
 
-![训练输入流水线与背压传播](../public/02_PyTorch_Algorithms/perf_input_pipeline_map.svg)
-## Step 2：装箱怎样改变有效位置与填充比例
+![Training input pipeline and backpressure propagation](../public/02_PyTorch_Algorithms/perf_input_pipeline_map.svg)
+## Step 2: How packing changes useful positions and the padding ratio
 
-填充把不同长度的样本补到容器长度；顺序装箱则把相邻短样本放进同一固定容量容器，不拆分样本。设共有 $J$ 个非空容器，每个容量为 $C$ 个词元，第 $i$ 条样本长度为 $\ell_i$，则有效输入位置 $U$、容器位置总数 $A$、填充位置 $Z$ 与利用率 $\eta$ 为：
+Padding extends samples of different lengths to the container length; sequential packing instead places adjacent short samples into the same fixed-capacity container without splitting samples. Let there be $J$ non-empty containers, each with capacity $C$ tokens, and let the length of the $i$-th sample be $\ell_i$. Then the useful input positions $U$, total container positions $A$, padding positions $Z$, and utilization $\eta$ are:
 
 $$
 U=\sum_i\ell_i,\qquad A=JC,\qquad Z=A-U,\qquad
 \eta=\frac{U}{A}\quad(A>0).
 $$
 
-长度表示实际输入词元数，不等于参与损失的监督词元数。空输入时约定利用率为 1，避免除零，该约定不表示产生了训练吞吐。顺序装箱保持样本顺序，但不保证使用最少容器；超长样本需要另行截断或切分，不能偷偷改变原始长度。
+Length denotes the actual number of input tokens, not the number of supervised tokens that participate in the loss. With empty input, the utilization is defined as 1 to avoid division by zero; this convention does not mean training throughput was produced. Sequential packing preserves sample order but does not guarantee the minimum number of containers; overly long samples require separate truncation or splitting and must not secretly change the original length.
 
-| 量或约束 | 如何判断 | 对真实执行的影响 |
+| Quantity or constraint | How to judge | Effect on real execution |
 | --- | --- | --- |
-| 容量守恒 | 有效位置＋填充位置＝容器位置 | 固定形状执行时可比较无效位置占比 |
-| 样本完整与顺序 | 每条样本恰好出现一次，顺序不变 | 防止吞吐变化来自丢样本或重排 |
-| 样本边界 | 记录容器中各样本范围 | 还需正确构造标签和注意力边界，长度计划本身不能保证隔离 |
-| 实际计算量 | 结合填充、注意力和计算内核实现判断 | 利用率提高不等于时间按相同比例下降 |
-## Step 3：预取与复制—计算重叠怎样分别减少等待
+| Capacity conservation | Useful positions + padding positions = container positions | When executing with fixed shapes, the share of invalid positions can be compared |
+| Sample integrity and order | Each sample appears exactly once, in unchanged order | Prevents a throughput change from coming from dropped samples or reordering |
+| Sample boundaries | Record the range of each sample in the container | Labels and attention boundaries must also be constructed correctly; the length plan alone cannot guarantee isolation |
+| Actual computation amount | Judge together with padding, attention, and the compute-kernel implementation | Higher utilization does not mean time falls by the same ratio |
+## Step 3: How prefetching and copy–compute overlap each reduce waiting
 
-CPU 可以在当前批计算时准备下一批，不要求复制同时异步。复制与计算并发还需要可异步使用的主机缓冲、允许非阻塞提交、独立执行资源，以及消费前的数据依赖；锁页内存或一个开关本身不能证明重叠已经发生。
+The CPU can prepare the next batch while the current batch computes, without requiring the copy to be asynchronous at the same time. Concurrent copy and compute also require an asynchronously usable host buffer, permission for non-blocking submission, independent execution resources, and a data dependency before consumption; pinned memory or a single switch alone cannot prove that overlap has occurred.
 
-设第 $i$ 批的准备、复制和计算耗时分别为 $p_i,h_i,c_i$，结束时刻为 $P_i,H_i,C_i$，初始状态 $P_0=H_0=C_0=0$。理想三阶段流水线中，各资源串行服务、资源之间允许重叠，开始时刻 $S_i^p,S_i^h,S_i^c$ 与暴露等待 $W_i$ 满足：
+Let the preparation, copy, and compute times of batch $i$ be $p_i,h_i,c_i$, with end times $P_i,H_i,C_i$ and initial state $P_0=H_0=C_0=0$. In an ideal three-stage pipeline, each resource serves serially and overlap between resources is allowed; the start times $S_i^p,S_i^h,S_i^c$ and exposed wait $W_i$ satisfy:
 
 $$
 S_i^p=P_{i-1},\quad P_i=S_i^p+p_i,\qquad
@@ -76,27 +76,27 @@ S_i^c=\max(H_i,C_{i-1}),\quad C_i=S_i^c+c_i,\qquad
 W_i=\max(0,S_i^c-C_{i-1}).
 $$
 
-不预取时，准备还要等上一批计算结束；复制不允许与计算重叠时，复制也要等上一批计算结束。首批等待包含流水线填充，后续空隙才反映持续供给不足。该确定性模型假设缓冲足够、耗时不随争用改变；真实有限队列和资源竞争需要测量。
+Without prefetching, preparation must also wait for the previous batch's computation to end; when the copy is not allowed to overlap with computation, the copy must also wait for the previous batch's computation to end. The first-batch wait includes pipeline fill, and only later gaps reflect a persistent supply shortfall. This deterministic model assumes sufficient buffers and durations that do not change with contention; real finite queues and resource competition require measurement.
 
-| 条件 | 控制的阶段 | 缺少时如何调度 |
+| Condition | Stage it controls | How scheduling proceeds without it |
 | --- | --- | --- |
-| 提前准备下一批 | CPU 准备与前批 GPU 计算 | 准备等待前批计算结束 |
-| 异步主机缓冲与非阻塞提交 | 主机提交与设备复制 | 当前保守模型将复制与计算串行化 |
-| 独立复制资源 | 复制与计算并发 | 复制等待前批计算结束，CPU 仍可预取 |
-| 消费依赖 | 本批复制完成后才计算 | 任何路径均须保留，不能为了重叠读取未就绪数据 |
+| Prepare the next batch early | CPU preparation and the previous batch's GPU computation | Preparation waits for the previous batch's computation to end |
+| Asynchronous host buffer and non-blocking submission | Host submission and device copy | The current conservative model serializes copy and computation |
+| Independent copy resource | Concurrent copy and computation | The copy waits for the previous batch's computation to end, while the CPU can still prefetch |
+| Consumption dependency | Compute only after this batch's copy completes | Must be preserved on every path; data that is not ready must not be read for the sake of overlap |
 
-![串行输入路径与流水重叠路径](../public/02_PyTorch_Algorithms/perf_input_overlap_timeline.svg)
+![Serial input path and pipeline overlap path](../public/02_PyTorch_Algorithms/perf_input_overlap_timeline.svg)
 <a id="mechanism-practice"></a>
 
-## Step 4：实现顺序装箱、容量守恒与分阶段调度
+## Step 4: Implement sequential packing, capacity conservation, and staged scheduling
 
-输入样本长度和三阶段耗时，先生成不拆分的顺序装箱计划，再统计容量利用率，最后分别控制 CPU 预取和复制—计算重叠。骨架负责输入合法性与时间线输出，题目补全状态累计、容量计算和三个阶段的开始时刻。
+Given the input sample lengths and three-stage times, first generate a sequential packing plan that does not split samples, then compute capacity utilization, and finally control CPU prefetching and copy–compute overlap separately. The skeleton handles input validity and timeline output; the problems complete state accumulation, capacity accounting, and the start times of the three stages.
 
-| TODO / 函数 | 学习者完成的机制 | 必须满足的约束 | 测试证据 |
+| TODO / function | Mechanism the learner implements | Constraint that must be satisfied | Test evidence |
 | --- | --- | --- | --- |
-| TODO 1：更新装箱状态<br>`build_greedy_packs` | 记录样本并累计长度 | 不拆分、不丢样本、保持顺序；容量为正整数 | 尾包、恰好装满、超长与非法长度 |
-| TODO 2：统计输入位置<br>`packing_accounting` | 计算有效、容器、填充位置与利用率 | 容量守恒；非空容器合法；空输入按约定处理 | 非零填充、空输入、非法容器 |
-| TODO 3：递推阶段时间<br>`schedule_input_pipeline` | 分别控制准备与复制的等待依赖 | CPU 预取不依赖复制开关；计算等待本批复制与前批计算 | 完全串行、仅预取、完整重叠、供给不足与非有限耗时 |
+| TODO 1: Update the packing state<br>`build_greedy_packs` | Record samples and accumulate lengths | No splitting, no dropped samples, order preserved; capacity is a positive integer | Tail pack, exactly full, overlong, and invalid lengths |
+| TODO 2: Account for input positions<br>`packing_accounting` | Compute useful, container, and padding positions plus utilization | Capacity conservation; non-empty containers are valid; empty input handled by convention | Non-zero padding, empty input, invalid containers |
+| TODO 3: Advance the stage times by recurrence<br>`schedule_input_pipeline` | Control the wait dependencies of preparation and copy separately | CPU prefetching does not depend on the copy switch; computation waits for this batch's copy and the previous batch's computation | Fully serial, prefetch only, full overlap, supply shortfall, and non-finite durations |
 
 ```python
 import math
@@ -106,7 +106,7 @@ import math
 
 ```python
 def build_greedy_packs(lengths: list[int], capacity: int) -> list[list[int]]:
-    """按输入顺序生成 pack 长度计划，不拆分样本。"""
+    """Generate a pack length plan in input order without splitting samples."""
     if not isinstance(capacity, int) or isinstance(capacity, bool) or capacity <= 0:
         raise ValueError("capacity 必须为正数")
     if any((not isinstance(length, int)) or isinstance(length, bool) or length <= 0 for length in lengths):
@@ -118,7 +118,7 @@ def build_greedy_packs(lengths: list[int], capacity: int) -> list[list[int]]:
         if current and current_tokens + length > capacity:
             packs.append(current)
             current, current_tokens = [], 0
-        # TODO 1：更新 pack 状态。
+        # TODO 1: Update the pack state.
         # current = ???
         # current_tokens = ???
         raise NotImplementedError("TODO 1：请更新装箱状态")
@@ -128,13 +128,13 @@ def build_greedy_packs(lengths: list[int], capacity: int) -> list[list[int]]:
 
 
 def packing_accounting(packs: list[list[int]], capacity: int) -> dict[str, float]:
-    """计算 packing 的 Token 守恒账本。"""
+    """Compute the token conservation ledger of packing."""
     if not isinstance(capacity, int) or isinstance(capacity, bool) or capacity <= 0:
         raise ValueError("容量必须为正整数")
     if any(not pack or any(not isinstance(x, int) or isinstance(x, bool) or x <= 0 for x in pack)
            or sum(pack) > capacity for pack in packs):
         raise ValueError("容量非法或 pack 超过容量")
-    # TODO 2：建立 Token 守恒账本。
+    # TODO 2: Build the token conservation ledger.
     # useful_tokens = ???
     # container_tokens = ???
     # padding_tokens = ???
@@ -148,7 +148,7 @@ def schedule_input_pipeline(
     prepare_times_ms: list[float], h2d_times_ms: list[float], compute_times_ms: list[float], *,
     prefetch: bool, pinned: bool, non_blocking: bool, separate_copy_stream: bool,
 ) -> list[dict[str, float]]:
-    """递推连续批次的准备、H2D 与计算时间线。"""
+    """Advance the prepare, H2D, and compute timeline of consecutive batches by recurrence."""
     if not prepare_times_ms or not (len(prepare_times_ms) == len(h2d_times_ms) == len(compute_times_ms)):
         raise ValueError("三个阶段必须提供等长的非空时间序列")
     if any(isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0
@@ -161,7 +161,7 @@ def schedule_input_pipeline(
     timeline = []
     for prepare_ms, h2d_ms, compute_ms in zip(prepare_times_ms, h2d_times_ms, compute_times_ms):
         previous_compute_end = compute_end
-        # TODO 3：推进输入流水线。
+        # TODO 3: Advance the input pipeline.
         # prepare_start = ???
         # copy_start = ???
         # compute_start = ???
@@ -178,13 +178,13 @@ def schedule_input_pipeline(
     return timeline
 ```
 
-## 测试
+## Tests
 
-核对装箱顺序、容量守恒及三阶段依赖，分别改变预取与复制开关。
+Check packing order, capacity conservation, and the three-stage dependencies, changing the prefetch and copy switches separately.
 
 ```python
 def test_greedy_packs_and_invalid_lengths():
-    """装箱结果必须保持顺序、保留尾包并拒绝非法样本长度。"""
+    """Packing results must preserve order, keep the tail pack, and reject invalid sample lengths."""
     lengths = [6, 3, 7, 2, 1]
     packs = build_greedy_packs(lengths, 10)
     assert packs == [[6, 3], [7, 2, 1]]
@@ -199,7 +199,7 @@ def test_greedy_packs_and_invalid_lengths():
 
 
 def test_accounting_and_padding():
-    """有效、填充与容器 Token 必须守恒，并覆盖非零填充。"""
+    """Useful, padding, and container Tokens must be conserved, and non-zero padding must be covered."""
     record = packing_accounting([[6, 3], [7]], 10)
     assert record == {"useful_tokens": 16, "container_tokens": 20,
                       "padding_tokens": 4, "efficiency": 0.8}
@@ -208,7 +208,7 @@ def test_accounting_and_padding():
 
 
 def test_serial_and_overlapped_pipeline():
-    """串行路径保留输入等待，完整异步条件可隐藏第二批输入。"""
+    """The serial path keeps input waiting, and full asynchronous conditions can hide the second batch's input."""
     serial = schedule_input_pipeline([4, 4], [2, 2], [10, 10],
         prefetch=False, pinned=True, non_blocking=True, separate_copy_stream=True)
     overlap = schedule_input_pipeline([4, 4], [2, 2], [10, 10],
@@ -220,7 +220,7 @@ def test_serial_and_overlapped_pipeline():
 
 
 def test_input_starvation_and_missing_stream():
-    """准备过慢仍会暴露等待，缺少独立复制流时不得声明重叠。"""
+    """Preparation that is too slow still exposes waiting, and overlap must not be claimed when the independent copy stream is missing."""
     starved = schedule_input_pipeline([12, 12], [5, 5], [10, 10],
         prefetch=True, pinned=True, non_blocking=True, separate_copy_stream=True)
     serialized = schedule_input_pipeline([4, 4], [2, 2], [10, 10],
@@ -300,20 +300,20 @@ print("✅ 装箱守恒、独立预取与阶段依赖测试通过")
 
 🛑 **STOP HERE** 🛑
 <br><br><br><br><br><br><br><br><br><br>
-> 请先尝试自己完成代码并跑通测试。<br>
-> 如果遇到困难没有思路，可以向下滚动查看参考答案。
+> Try to complete the code and pass the tests yourself first.<br>
+> If you get stuck and have no idea, you can scroll down to view the reference answer.
 <br><br><br><br><br><br><br><br><br><br>
 
 ---
 
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 
 ```python
 def build_greedy_packs(lengths: list[int], capacity: int) -> list[list[int]]:
-    """按输入顺序生成 pack 长度计划，不拆分样本。"""
+    """Generate a pack length plan in input order without splitting samples."""
     if not isinstance(capacity, int) or isinstance(capacity, bool) or capacity <= 0:
         raise ValueError("capacity 必须为正数")
     if any((not isinstance(length, int)) or isinstance(length, bool) or length <= 0 for length in lengths):
@@ -325,7 +325,7 @@ def build_greedy_packs(lengths: list[int], capacity: int) -> list[list[int]]:
         if current and current_tokens + length > capacity:
             packs.append(current)
             current, current_tokens = [], 0
-        # TODO 1：更新 pack 状态。
+        # TODO 1: Update the pack state.
         current.append(length)
         current_tokens += length
     if current:
@@ -334,13 +334,13 @@ def build_greedy_packs(lengths: list[int], capacity: int) -> list[list[int]]:
 
 
 def packing_accounting(packs: list[list[int]], capacity: int) -> dict[str, float]:
-    """计算 packing 的 Token 守恒账本。"""
+    """Compute the token conservation ledger of packing."""
     if not isinstance(capacity, int) or isinstance(capacity, bool) or capacity <= 0:
         raise ValueError("容量必须为正整数")
     if any(not pack or any(not isinstance(x, int) or isinstance(x, bool) or x <= 0 for x in pack)
            or sum(pack) > capacity for pack in packs):
         raise ValueError("容量非法或 pack 超过容量")
-    # TODO 2：建立 Token 守恒账本。
+    # TODO 2: Build the token conservation ledger.
     useful_tokens = sum(sum(pack) for pack in packs)
     container_tokens = len(packs) * capacity
     padding_tokens = container_tokens - useful_tokens
@@ -353,7 +353,7 @@ def schedule_input_pipeline(
     prepare_times_ms: list[float], h2d_times_ms: list[float], compute_times_ms: list[float], *,
     prefetch: bool, pinned: bool, non_blocking: bool, separate_copy_stream: bool,
 ) -> list[dict[str, float]]:
-    """递推连续批次的准备、H2D 与计算时间线。"""
+    """Advance the prepare, H2D, and compute timeline of consecutive batches by recurrence."""
     if not prepare_times_ms or not (len(prepare_times_ms) == len(h2d_times_ms) == len(compute_times_ms)):
         raise ValueError("三个阶段必须提供等长的非空时间序列")
     if any(isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0
@@ -366,7 +366,7 @@ def schedule_input_pipeline(
     timeline = []
     for prepare_ms, h2d_ms, compute_ms in zip(prepare_times_ms, h2d_times_ms, compute_times_ms):
         previous_compute_end = compute_end
-        # TODO 3：推进输入流水线。
+        # TODO 3: Advance the input pipeline.
         prepare_start = prepare_end if prefetch else max(prepare_end, compute_end)
         copy_start = max(prepare_start + prepare_ms, copy_end) if copy_overlap else max(prepare_start + prepare_ms, copy_end, compute_end)
         compute_start = max(copy_start + h2d_ms, compute_end)
@@ -382,33 +382,33 @@ def schedule_input_pipeline(
     return timeline
 ```
 
-### 解析
+### Analysis
 
-#### TODO 1：更新装箱状态
+#### TODO 1: Update the packing state
 
-- 当前容器放不下新样本时，先保存已装样本，再从新容器继续；保持顺序不代表最优装箱。
-- 答案同步更新列表与累计长度；测试检查尾包、完整覆盖、恰好装满及非法长度。
+- When the current container cannot fit a new sample, first save the loaded samples and then continue from a new container; preserving order does not mean optimal packing.
+- The answer updates the list and the accumulated length together; the tests check the tail pack, complete coverage, exactly full, and invalid lengths.
 
-#### TODO 2：统计输入位置
+#### TODO 2: Account for input positions
 
-- 有效位置来自原样本长度，容器位置来自容器数乘容量；填充量为两者之差。
-- 答案计算三项数量及利用率；非零填充测试验证守恒，空输入采用约定值，非法容器测试防止负数或空包制造虚假效率。
+- Useful positions come from the original sample lengths, container positions come from the container count times capacity, and padding is the difference between the two.
+- The answer computes the three counts and the utilization; the non-zero padding test verifies conservation, empty input uses the conventional value, and the invalid-container test prevents negative numbers or empty packs from manufacturing a fake efficiency.
 
-#### TODO 3：递推阶段时间
+#### TODO 3: Advance the stage times by recurrence
 
-- 预取决定准备是否等待前批计算；异步复制条件决定复制是否等待前批计算，两者分别判断。
-- 答案始终保留各资源前后顺序和消费依赖；仅预取用例要求 CPU 提前准备但复制仍串行，完整重叠与供给不足用例验证等待是否真实隐藏。
+- Prefetching determines whether preparation waits for the previous batch's computation; the asynchronous copy condition determines whether the copy waits for the previous batch's computation; the two are judged separately.
+- The answer always preserves the order of each resource and the consumption dependency; the prefetch-only case requires the CPU to prepare ahead while the copy remains serial, and the full-overlap and supply-shortfall cases verify whether waiting is really hidden.
 <a id="framework-check"></a>
 
-## 框架一致性核对（可选）
+## Framework conformance check (optional)
 
-使用 PyTorch 的 `TensorDataset` 与 `DataLoader`，把 Step 4 的装箱计划交给真实批次采样接口，检查相同样本编号和长度是否完整、有序地到达消费端；另用固定批量核对尾批行为。核对只在 CPU 单进程执行，不重新证明装箱算法，也不验证锁页、预取速度或复制重叠。
+Use PyTorch's `TensorDataset` and `DataLoader` to hand the Step 4 packing plan to the real batch sampling interface, and check whether the same sample indices and lengths reach the consumer completely and in order; also use fixed batching to check tail-batch behavior. The check runs only on a single CPU process; it does not re-prove the packing algorithm and does not verify pinned memory, prefetch speed, or copy overlap.
 
-| 核对对象 | Step 4 教学实现 | 成熟框架 CPU 路径 | 共同输入与通过条件 |
+| Check target | Step 4 teaching implementation | Mature framework CPU path | Shared input and pass condition |
 | --- | --- | --- | --- |
-| 装箱计划的下游保持 | `build_greedy_packs` 保持样本顺序，输出长度计划 | `TensorDataset`、`DataLoader(batch_sampler=...)` | 长度 [4,1,1,3,2]、容量 6；实际批次长度为 [[4,1,1],[3,2]]，编号完整且不重复 |
-| 有效输入位置总量 | `packing_accounting` 累加实际样本长度 | DataLoader 输出长度张量的求和 | 相同五条样本，总量均为 11；不把输入词元数等同监督词元数 |
-| 保留与丢弃尾批 | 单位长度样本的顺序装箱保留尾包 | `DataLoader(batch_size=2, drop_last=False/True)` | 五条样本；保留时批量 [2,2,1]，丢弃时仅含编号 [0,1,2,3] |
+| Downstream preservation of the packing plan | `build_greedy_packs` preserves sample order and outputs a length plan | `TensorDataset`, `DataLoader(batch_sampler=...)` | Lengths [4,1,1,3,2], capacity 6; the actual batch lengths are [[4,1,1],[3,2]], indices complete and non-duplicated |
+| Total useful input positions | `packing_accounting` accumulates the actual sample lengths | Sum of the length tensor output by DataLoader | The same five samples, total 11 in both; the input token count is not equated with the supervised token count |
+| Keep and drop the tail batch | Sequential packing of unit-length samples keeps the tail pack | `DataLoader(batch_size=2, drop_last=False/True)` | Five samples; when kept, batches are [2,2,1]; when dropped, only indices [0,1,2,3] remain |
 
 ```python
 from importlib.metadata import version
@@ -425,11 +425,11 @@ except ModuleNotFoundError as error:
     }
 else:
     def check_input_data_interface():
-        """核对装箱计划交给 DataLoader 后的样本顺序、覆盖与尾批行为。"""
+        """Check the sample order, coverage, and tail-batch behavior after the packing plan is handed to DataLoader."""
         lengths = [4, 1, 1, 3, 2]
         capacity = 6
         packs = build_greedy_packs(lengths, capacity)
-        # 计划按原样本顺序给出长度；为 DataLoader 转成对应的连续样本编号。
+        # The plan gives lengths in original sample order; convert them to the corresponding contiguous sample indices for DataLoader.
         cursor, batch_indices = 0, []
         for pack in packs:
             batch_indices.append(list(range(cursor, cursor + len(pack))))
@@ -442,7 +442,7 @@ else:
         observed_lengths = [sizes for _, sizes in observed]
         accounting = packing_accounting(packs, capacity)
 
-        # 标准定长组批另用五条样本，独立检查框架的保留尾批与丢弃尾批行为。
+        # Standard fixed-length batching uses another five samples to independently check the framework's keep-tail and drop-tail behavior.
         keep = DataLoader(dataset, batch_size=2, shuffle=False, drop_last=False, num_workers=0)
         drop = DataLoader(dataset, batch_size=2, shuffle=False, drop_last=True, num_workers=0)
         kept_ids = [ids.tolist() for ids, _ in keep]
@@ -473,51 +473,51 @@ framework_check
 
 <a id="gpu-experiment"></a>
 
-## Step 5：GPU 机制实验——比较输入供给配置
+## Step 5: GPU mechanism experiment — comparing input supply configurations
 
-CPU 题目验证装箱守恒、准备与复制的依赖；GPU 实验固定已生成的主机张量与前向矩阵计算，比较普通内存、锁页内存和多进程预取配置。当前没有装箱、反向传播或独立复制流，不能据此证明装箱收益、完整训练加速或复制—计算重叠。
+The CPU problems verify packing conservation and the dependencies between preparation and copy; the GPU experiment fixes the already-generated host tensors and the forward matrix computation, and compares pageable memory, pinned memory, and multi-process prefetch configurations. There is currently no packing, backward pass, or independent copy stream, so this cannot prove packing benefit, full training speedup, or copy–compute overlap.
 
-| 学习问题 | CPU 已确认 | GPU 要确认与后续使用 |
+| Learning question | Already confirmed on CPU | To confirm on GPU and use later |
 | --- | --- | --- |
-| 配置变化是否减少供给等待并改善完成时间 | 顺序装箱与填充比例、DataLoader 样本与尾批保持、理想阶段调度 | 取批等待、默认流 H2D、同步步骤时间与吞吐；作为真实训练输入候选的局部依据 |
+| Whether a configuration change reduces supply waiting and improves completion time | Sequential packing and padding ratio, DataLoader sample and tail-batch preservation, ideal stage scheduling | Batch-fetch wait, default-stream H2D, synchronized step time and throughput; local evidence for a real training input candidate |
 
 <a id="gpu-experiment-setup"></a>
 
-### 5.1 环境与固定工作负载
+### 5.1 Environment and fixed workload
 
-本实验使用 `PERF-CUDA-MECHANISM`。首次运行按[专题 Quickstart](../topic_discussion/performance_analysis/quickstart.md#perf-cuda-mechanism-quickstart)创建并预检环境，输入与结果登记见[实验资产表](../topic_discussion/performance_optimization/experiment_assets.md)。
+This experiment uses `PERF-CUDA-MECHANISM`. On the first run, create and pre-check the environment according to the [topic Quickstart](../topic_discussion/performance_analysis/quickstart.md#perf-cuda-mechanism-quickstart); see the [experiment asset table](../topic_discussion/performance_optimization/experiment_assets.md) for the input and result registration.
 
-| 配置层 | 本节固定设置 | 修改规则 |
+| Configuration layer | Fixed setting in this section | Modification rule |
 | --- | --- | --- |
-| 数据与计算 | 固定种子 42，本机合成主机张量；批量 8、序列 128、特征 512，矩阵前向计算 | 无外部下载、磁盘读取或分词；完整数据常驻主机内存 |
-| 对照矩阵 | 普通内存单进程；锁页＋非阻塞单进程；2 工作进程＋锁页＋非阻塞＋预取 | 第一与第三项包含多项配置差异；用中间项辅助区分，不把整体差异归因于单一开关 |
-| 测量 | 预热 10 步，正式 80 步；逐步同步；取批墙钟、H2D 事件时间与完整步骤墙钟 | 默认流未构造复制—计算并发；步骤包含校验值回传，迭代器创建不计入步骤 |
-| 统计 | 中位数、P95、总样本数／步骤总时间与分配峰值 | 当前只保存汇总，不含逐步样本；不能重建尾部与测量波动 |
-| 数值检查 | 比较基线与预取配置的累计均值校验值 | 未逐元素对照，也未把中间配置纳入最终自动判断 |
-| 结果资产 | `benchmarks/results/perf_input_pipeline/perf-input_<run_label>.json` | 唯一标签，防止覆盖；5.3 可独立读取 |
+| Data and computation | Fixed seed 42, local synthetic host tensors; batch 8, sequence 128, features 512, matrix forward computation | No external download, disk read, or tokenization; the full data stays resident in host memory |
+| Comparison matrix | Pageable memory single process; pinned + non-blocking single process; 2 workers + pinned + non-blocking + prefetch | The first and third items differ in several configurations; use the middle item to help separate them, and do not attribute the whole difference to a single switch |
+| Measurement | 10 warmup steps, 80 formal steps; per-step synchronization; batch-fetch wall clock, H2D event time, and full-step wall clock | The default stream does not construct copy–compute concurrency; the step includes the checksum transfer back, and iterator creation is not counted in the step |
+| Statistics | Median, P95, total samples / total step time, and allocation peak | Only summaries are currently stored, without per-step samples; the tail and measurement fluctuation cannot be reconstructed |
+| Numerical check | Compare the cumulative mean checksum of the baseline and prefetch configurations | No element-wise comparison, and the intermediate configuration is not included in the final automatic decision |
+| Result asset | `benchmarks/results/perf_input_pipeline/perf-input_<run_label>.json` | Unique label to prevent overwriting; 5.3 can read it independently |
 
 ```python
-RUN_MODE = "dry_run"  # 默认值 dry_run；改为 real_gpu 执行真实矩阵。
-RUN_LABEL = "default"  # 默认值 default；正式复测改为唯一标签。
-PROFILE_ID = "PERF-CUDA-MECHANISM"  # 默认性能机制环境。
-SEMANTIC_ID = "PERF-INPUT"  # 稳定机制 ID。
+RUN_MODE = "dry_run"  # Default dry_run; change to real_gpu to execute the real matrix.
+RUN_LABEL = "default"  # Default default; change to a unique label for a formal re-measurement.
+PROFILE_ID = "PERF-CUDA-MECHANISM"  # Default performance mechanism environment.
+SEMANTIC_ID = "PERF-INPUT"  # Stable mechanism ID.
 GPU_CONFIG = {
-    "batch_size": 8,        # 默认值 8；三条路径保持相同。
-    "seq_len": 128,         # 默认值 128；代表 Token 维。
-    "feature_dim": 512,     # 默认值 512；控制搬运量与矩阵计算量。
-    "warmup_steps": 10,     # 默认值 10；不计入统计。
-    "repeat_steps": 80,     # 默认值 80；统计 median 与 P95。
-    "candidate_workers": 2, # 默认值 2；多 worker 候选进程数。
-    "prefetch_factor": 2,   # 默认值 2；每个 worker 预取批次数。
-    "seed": 42,             # 默认值 42；固定样本与权重。
+    "batch_size": 8,        # Default 8; the three paths keep the same value.
+    "seq_len": 128,         # Default 128; represents the Token dimension.
+    "feature_dim": 512,     # Default 512; controls movement volume and matrix computation amount.
+    "warmup_steps": 10,     # Default 10; not counted in statistics.
+    "repeat_steps": 80,     # Default 80; statistics for median and P95.
+    "candidate_workers": 2, # Default 2; number of worker processes for the multi-worker candidate.
+    "prefetch_factor": 2,   # Default 2; number of batches prefetched per worker.
+    "seed": 42,             # Default 42; fixes samples and weights.
 }
 RESULTS_RELATIVE_DIR = "benchmarks/results/perf_input_pipeline"
 
 ```
 
-### 5.2 执行并保存 JSON
+### 5.2 Execute and save JSON
 
-先预检环境，再运行三种 DataLoader 配置；`dry_run` 不导入 CUDA 框架。数据已在内存中，结果反映取批、锁页与前向消费的组合，不包含真实存储或分词成本。
+Pre-check the environment first, then run the three DataLoader configurations; `dry_run` does not import a CUDA framework. The data is already in memory, so the results reflect the combination of batch fetch, pinned memory, and forward consumption, and do not include real storage or tokenization cost.
 
 ```python
 from pathlib import Path
@@ -552,7 +552,7 @@ if RUN_MODE == "real_gpu":
                     "--profile", PROFILE_ID], check=True)
 
     class FixedTensorDataset(Dataset):
-        """使用可复现 CPU 张量模拟已完成解码或分词的样本。"""
+        """Use reproducible CPU tensors to simulate samples that have already been decoded or tokenized."""
         def __init__(self, count, seq_len, feature_dim, seed):
             generator = torch.Generator().manual_seed(seed)
             self.samples = torch.randn(count, seq_len, feature_dim, generator=generator)
@@ -560,11 +560,11 @@ if RUN_MODE == "real_gpu":
             return self.samples.shape[0]
         def __getitem__(self, index):
             return self.samples[index]
-
+    
     def _p95(values):
         ordered = sorted(values)
         return ordered[int(0.95 * (len(ordered) - 1))]
-
+    
     def _run_path(dataset, weight, spec):
         kwargs = dict(batch_size=GPU_CONFIG["batch_size"], shuffle=False,
                       num_workers=spec["workers"], pin_memory=spec["pin_memory"], drop_last=True)
@@ -631,9 +631,9 @@ else:
     print({"run_mode": RUN_MODE, "profile_id": PROFILE_ID, "semantic_id": SEMANTIC_ID, "config": GPU_CONFIG})
 ```
 
-### 5.3 读取结果
+### 5.3 Read the results
 
-使用已有 `RUN_LABEL` 独立读取，不必执行 5.2 或切到 `real_gpu`。先核对条件、失败与校验值，再比较三个配置的等待、中位数、尾延迟和吞吐。
+Read independently using an existing `RUN_LABEL`; there is no need to execute 5.2 or switch to `real_gpu`. First check the conditions, failure, and checksum, then compare the waiting, median, tail latency, and throughput of the three configurations.
 
 ```python
 from pathlib import Path
@@ -659,24 +659,24 @@ else:
               metrics["samples_per_second"], metrics["peak_allocated_mb"])
 ```
 
-### 5.4 解释证据与决策
+### 5.4 Interpret the results and make a decision
 
-当前登记为 [rtx5070ti_input_v1](../../benchmarks/results/perf_input_pipeline/perf-input_rtx5070ti_input_v1.json)。三条配置的累计校验值相同，锁页单进程的步骤中位数最低，多进程预取的等待、P95 和吞吐更好。原始决策为 `accept_prefetch_candidate`，适用于本次供给配置，不是所有指标最优。
+The current registration is [rtx5070ti_input_v1](../../benchmarks/results/perf_input_pipeline/perf-input_rtx5070ti_input_v1.json). The three configurations have the same cumulative checksum; the pinned single process has the lowest step median, and multi-process prefetch has better waiting, P95, and throughput. The original decision was `accept_prefetch_candidate`, which applies to this supply configuration and is not optimal on every metric.
 
-该结果仅含汇总与一次配置顺序，无法重算逐步波动或证明稳定收益。校验值相同也不等于逐元素一致，实际训练采用前还需补充数值对照与重复测量。
+This result contains only summaries and one configuration order, so per-step fluctuation cannot be recomputed and a stable benefit cannot be proven. The same checksum also does not mean element-wise agreement; before adoption in real training, numerical comparison and repeated measurement must be added.
 
-| 观察项 | 读取字段 | 当前结果 | 解释与动作 |
+| Observation item | Field read | Current result | Interpretation and action |
 | --- | --- | --- | --- |
-| 执行与校验值 | `failure`、`checksum` 与 `correctness` | 无失败；三条累计值相同；基线与预取相对差异 0 | 支持本次累计值检查，不扩展为完整训练质量 |
-| 取批等待 | `batch_wait_median_ms` | 普通 0.141、锁页 0.139、预取 0.038 ms | 预取比普通内存低约 73.1%，还需结合总时间 |
-| 搬运与步骤中位数 | `h2d_median_ms`、`step_median_ms` | 锁页分别约 0.152、0.379 ms，三者最低 | 若关注典型步骤延迟，先复测锁页单进程 |
-| 尾延迟与吞吐 | `step_p95_ms`、`samples_per_second` | 预取约 0.488 ms、20,303 样本/s，三者最好 | 若关注持续吞吐与尾部，复测预取配置 |
-| 重叠范围 | 计时方法与流配置 | 默认流 H2D，每步同步 | 未提供复制—计算并发时间线，不宣称已隐藏 H2D |
-## 相关阅读
+| Execution and checksum | `failure`, `checksum`, and `correctness` | No failure; the three cumulative values are equal; relative difference between baseline and prefetch is 0 | Supports this cumulative-value check, not extended to full training quality |
+| Batch-fetch wait | `batch_wait_median_ms` | Pageable 0.141, pinned 0.139, prefetch 0.038 ms | Prefetch is about 73.1% lower than pageable memory, and must still be combined with total time |
+| Movement and step median | `h2d_median_ms`, `step_median_ms` | Pinned is about 0.152 and 0.379 ms respectively, the lowest of the three | If typical step latency matters, re-measure the pinned single process first |
+| Tail latency and throughput | `step_p95_ms`, `samples_per_second` | Prefetch is about 0.488 ms and 20,303 samples/s, the best of the three | If sustained throughput and the tail matter, re-measure the prefetch configuration |
+| Overlap scope | Timing method and stream configuration | Default-stream H2D, synchronized every step | No copy–compute concurrency timeline is provided, so do not claim H2D has been hidden |
+## Related Reading
 
-查阅 DataLoader 与 CUDA 的异步、锁页内存行为，再对照输入流水线测量。
+Consult the asynchronous and pinned-memory behavior of DataLoader and CUDA, then compare them with the input pipeline measurement.
 
-- [PyTorch DataLoader 官方文档](https://pytorch.org/docs/stable/data.html#torch.utils.data.DataLoader)
-- [PyTorch CUDA 语义：异步执行与 pinned memory](https://pytorch.org/docs/stable/notes/cuda.html)
-- [性能优化 · 05 计算、通信与 I/O](../topic_discussion/performance_optimization/05_compute_communication_and_io.md)：分析输入准备、H2D 与计算之间的等待。
-- [PERF-IO：模型产物、状态传输与输出回写的 I/O 关键路径](./PERF-IO_Artifact_State_and_Output_IO_Critical_Path.md)
+- [PyTorch DataLoader official documentation](https://pytorch.org/docs/stable/data.html#torch.utils.data.DataLoader)
+- [PyTorch CUDA semantics: asynchronous execution and pinned memory](https://pytorch.org/docs/stable/notes/cuda.html)
+- [Performance Optimization · 05 Computation, Communication, and I/O](../topic_discussion/performance_optimization/05_compute_communication_and_io.md): analyze the waiting among input preparation, H2D, and computation.
+- [PERF-IO: Artifact, State Transfer, and Output I/O Critical Path](./PERF-IO_Artifact_State_and_Output_IO_Critical_Path.md)

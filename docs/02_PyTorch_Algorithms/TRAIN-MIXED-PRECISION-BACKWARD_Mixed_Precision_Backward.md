@@ -1,6 +1,6 @@
 # TRAIN-MIXED-PRECISION-BACKWARD. Mixed Precision Backward | 混合精度反向传播与梯度安全
 
-**难度：** Hard | **环境：** [CPU 主线，GPU 可选](#runtime-environment) | **标签：** `混合精度`, `反向传播`, `梯度安全` | **目标人群：** 训练机制学习者
+**Difficulty:** Hard | **Environment:** [CPU mainline, GPU optional](#runtime-environment) | **Tags:** `mixed precision`, `backpropagation`, `gradient safety` | **Audience:** learners of training mechanisms
 
 > 🚀 **云端运行环境**
 >
@@ -12,86 +12,86 @@
 
 ---
 
-## 本节导读
+## Section Guide
 
-低精度前向只有在梯度能够安全还原并进入一次有效更新时，才构成完整的混合精度训练路径。本节沿着 loss scale、反向传播、unscale、有限值检查、梯度裁剪和 optimizer step，解释 FP16 溢出时为什么必须跳过更新，以及 BF16 与 FP16 的更新职责为何不同。
+A low-precision forward pass forms a complete mixed-precision training path only when the gradients can be safely restored and enter one effective update. Following loss scale, backward propagation, unscale, finite-value checks, gradient clipping, and the optimizer step, this section explains why an update must be skipped when FP16 overflows, and why BF16 and FP16 have different update responsibilities.
 
-学习重点是分清低精度计算、梯度缩放、有限值检查和有效更新之间的先后关系，并用数值安全、容量和时间证据判断候选路径。
+The learning focus is to distinguish the order of low-precision computation, gradient scaling, finite-value checks, and effective updates, and to judge candidate paths with evidence on numerical safety, capacity, and time.
 <a id="runtime-environment"></a>
 
-## 运行环境
+## Runtime Environment
 
-- **基础练习：** 默认使用 [`BASE-CPU`](../guide.md#base-cpu)，运行 [Step 4 的题目与测试](#mechanism-practice)。
-- **框架核对：** 使用 [`TRAIN-CPU`](../topic_discussion/backpropagation_training_mechanism/quickstart.md#train-cpu-quickstart)，完成 Step 4 后运行 [框架一致性核对](#framework-check)。
-- **GPU 实测：** 使用 `TRAIN-CUDA-MECHANISM`，按 [Step 5](#gpu-experiment) 的说明配置并运行。
+- **Basic exercises:** Uses [`BASE-CPU`](../guide.md#base-cpu) by default and runs [the Step 4 problems and tests](#mechanism-practice).
+- **Framework check:** Uses [`TRAIN-CPU`](../topic_discussion/backpropagation_training_mechanism/quickstart.md#train-cpu-quickstart); after completing Step 4, run the [framework conformance check](#framework-check).
+- **GPU measurement:** Uses `TRAIN-CUDA-MECHANISM`; configure and run it as described in [Step 5](#gpu-experiment).
 
 ---
-## 前置阅读
+## Prerequisite Reading
 
-- [Part 01 · 01：数据格式与混合精度](../01_Hardware_Math_and_Systems/01_Data_Types_and_Precision.md)：理解 FP16、BF16 与 FP32 的动态范围。
-- [Part 02 · 11 梯度累积](./11_Gradient_Accumulation.md)：理解微批次与有效更新边界。
-- [Part 02 · 09 激活与损失反向](./09_Activation_and_Loss_Backward.md)：理解 loss 如何形成参数梯度。
-## Step 1：低精度前向如何安全地进入参数更新
+- [Part 01 · 01: Data Formats and Mixed Precision](../01_Hardware_Math_and_Systems/01_Data_Types_and_Precision.md): Understand the dynamic range of FP16, BF16, and FP32.
+- [Part 02 · 11 Gradient Accumulation](./11_Gradient_Accumulation.md): Understand micro-batches and the effective-update boundary.
+- [Part 02 · 09 Activation and Loss Backward](./09_Activation_and_Loss_Backward.md): Understand how the loss forms parameter gradients.
+## Step 1: How a low-precision forward pass safely reaches a parameter update
 
-`autocast` 根据算子特征选择低精度或 FP32 路径；损失缩放则放大反向信号，降低 FP16 小梯度下溢的概率。设原损失为 $L$、缩放因子为 $s>0$、参数为 $\theta$，则缩放反向先得到
+`autocast` chooses a low-precision or FP32 path according to operator characteristics; loss scaling amplifies the backward signal and reduces the probability that small FP16 gradients underflow. Let the original loss be $L$, the scaling factor be $s>0$, and the parameters be $\theta$; then the scaled backward first yields
 
 $$
 L'=sL,\qquad g'=\nabla_\theta L'=s\nabla_\theta L,
 \qquad g=\frac{g'}{s}.
 $$
 
-其中 $g'$ 是参数缓冲区中的缩放梯度，$g$ 才是用于有限值检查、裁剪和更新的真实尺度梯度。缩放后的梯度不能直接用于裁剪或参数更新。
+Here $g'$ is the scaled gradient in the parameter buffer, and only $g$ is the true-scale gradient used for the finite-value check, clipping, and update. A scaled gradient cannot be used directly for clipping or parameter updates.
 
-| 阶段 | 主要对象 | 必须保持的约束 |
+| Stage | Main object | Constraint that must hold |
 |:---|:---|:---|
-| Autocast forward | activation 与算子输出 | 敏感算子仍可保留更高精度 |
-| Scale loss / backward | 缩放后的梯度 | 所有微批次使用一致的有效 scale |
-| Unscale / finite check | 真实梯度 | 裁剪与更新之前完成 |
-| Step 或 skip | 参数、优化器状态 | 任一关键梯度非有限时不得更新 |
-| Scale update | 下一轮缩放因子 | 溢出时降低，稳定运行后可逐步提高 |
+| Autocast forward | activation and operator output | Sensitive operators may still keep higher precision |
+| Scale loss / backward | scaled gradients | All micro-batches use a consistent effective scale |
+| Unscale / finite check | true gradients | Completed before clipping and update |
+| Step or skip | parameters, optimizer state | No update when any key gradient is non-finite |
+| Scale update | next-round scaling factor | Lower on overflow, and may rise gradually after stable operation |
 
-![混合精度训练中的梯度安全链](../public/02_PyTorch_Algorithms/train_mixed_precision_flow.svg)
-## Step 2：FP16、BF16 与 FP32 分别承担哪些计算和状态
+![The gradient safety chain in mixed-precision training](../public/02_PyTorch_Algorithms/train_mixed_precision_flow.svg)
+## Step 2: Which computation and state FP16, BF16, and FP32 each carry
 
-FP16 的指数范围较窄，较小梯度容易下溢、较大中间值容易溢出，因此通常与动态损失缩放配合。BF16 的尾数精度较低，但指数范围接近 FP32，常用路径通常不需要 `GradScaler`；它仍然可能产生 NaN/Inf，所以有限值检查和梯度范数监控依然有意义。优化器主状态是否保留 FP32，则由训练栈和优化器实现决定。
+FP16 has a narrower exponent range, so smaller gradients easily underflow and larger intermediate values easily overflow; it is therefore usually paired with dynamic loss scaling. BF16 has lower mantissa precision but an exponent range close to FP32, and common paths usually do not need `GradScaler`; it can still produce NaN/Inf, so finite-value checks and gradient-norm monitoring remain meaningful. Whether the optimizer master state stays in FP32 is decided by the training stack and the optimizer implementation.
 
-| dtype 路径 | 主要收益 | 主要风险 | 常见保护 |
+| dtype path | Main benefit | Main risk | Common protection |
 |:---|:---|:---|:---|
-| FP16 | Tensor Core 与较低 activation 字节数 | 下溢与溢出 | 动态 loss scaling、有限值检查 |
-| BF16 | 接近 FP32 的指数范围与低精度吞吐 | 尾数精度较低 | 有限值与收敛监控，通常不缩放 |
-| FP32 | 数值范围与精度基线 | 计算和状态代价较高 | 作为敏感算子或主状态基线 |
-## Step 3：在哪个更新边界还原梯度尺度并决定是否写回参数
+| FP16 | Tensor Cores and fewer activation bytes | underflow and overflow | dynamic loss scaling, finite-value checks |
+| BF16 | exponent range close to FP32 and low-precision throughput | lower mantissa precision | finite-value and convergence monitoring, usually without scaling |
+| FP32 | numerical-range and precision baseline | higher computation and state cost | used as the baseline for sensitive operators or master state |
+## Step 3: At which update boundary to restore the gradient scale and decide whether to write back parameters
 
-当一次有效更新由 $K$ 个微批次组成，且第 $i$ 个微批次在完整有效批次中的权重为 $w_i$ 时，缩放梯度先累计为 $g'_{acc}=s\sum_{i=1}^{K}w_i g_i$，到更新边界再统一还原为
+When one effective update consists of $K$ micro-batches, and the weight of the $i$-th micro-batch in the complete effective batch is $w_i$, the scaled gradients first accumulate as $g'_{acc}=s\sum_{i=1}^{K}w_i g_i$ and are restored uniformly at the update boundary:
 
 $$
 g_{acc}=\frac{g'_{acc}}{s}=\sum_{i=1}^{K}w_i g_i,
 \qquad \sum_{i=1}^{K}w_i=1.
 $$
 
-因此每个微批次都执行 scaled backward，梯度在参数上持续累积；只有到第 $K$ 个微批次结束，才统一 unscale、检查有限值、裁剪并执行 `optimizer.step()` 或 skip。若每个微批次都 unscale 或 step，就会破坏梯度尺度和有效批次语义。
+Therefore every micro-batch performs a scaled backward, and gradients keep accumulating on the parameters; only at the end of the $K$-th micro-batch are they unscaled uniformly, checked for finite values, clipped, and passed to `optimizer.step()` or skipped. Unscaling or stepping on every micro-batch would break the gradient scale and the effective-batch semantics.
 
-| 操作 | 每个微批次 | 有效更新边界 |
+| Operation | Every micro-batch | Effective-update boundary |
 |:---|:---:|:---:|
-| autocast forward | 是 | 是 |
-| scaled backward | 是 | 是 |
-| unscale / finite check | 否 | 是 |
-| gradient clipping | 否 | 是 |
-| optimizer step / skip | 否 | 是 |
-| scaler update / zero grad | 否 | 是 |
+| autocast forward | yes | yes |
+| scaled backward | yes | yes |
+| unscale / finite check | no | yes |
+| gradient clipping | no | yes |
+| optimizer step / skip | no | yes |
+| scaler update / zero grad | no | yes |
 
-![梯度累积中的缩放与更新边界](../public/02_PyTorch_Algorithms/train_mixed_precision_accumulation.svg)
+![Scaling and the update boundary in gradient accumulation](../public/02_PyTorch_Algorithms/train_mixed_precision_accumulation.svg)
 <a id="mechanism-practice"></a>
 
-## Step 4：实现梯度尺度还原、有限值检查与更新计划
+## Step 4: Implement gradient unscale, finite-value checks, and the update plan
 
-题目区不模拟完整 `GradScaler`，而是保留决定更新是否安全的三个机制：恢复真实梯度、计算全局范数、依据有限值和裁剪阈值生成更新计划。测试覆盖正常更新、裁剪和溢出跳过三条路径。
+The problem area does not simulate the complete `GradScaler`; it keeps the three mechanisms that decide whether an update is safe: restoring the true gradients, computing the global norm, and generating an update plan from finite values and the clipping threshold. The tests cover the normal update, clipping, and overflow-skip paths.
 
-| TODO / 函数 | 学习者完成的机制 | 必须满足的约束 | 测试证据 |
+| TODO / function | Mechanism the learner completes | Constraint that must hold | Test evidence |
 |:---|:---|:---|:---|
-| TODO 1 · `unscale_gradients` | 恢复真实梯度 | scale 必须为正；不原地修改输入 | 数值与空列表 |
-| TODO 2 · `global_grad_norm` | 汇总多参数梯度范数 | 先按 FP32 累积平方和 | 多张量范数 |
-| TODO 3 · `plan_mixed_precision_update` | finite check、裁剪与 step / skip 决策 | 非有限梯度必须 skip | 裁剪系数与 next scale |
+| TODO 1 · `unscale_gradients` | Restore the true gradients | scale must be positive; do not modify the input in place | values and empty list |
+| TODO 2 · `global_grad_norm` | Aggregate the gradient norm across parameters | Accumulate the sum of squares in FP32 first | multi-tensor norm |
+| TODO 3 · `plan_mixed_precision_update` | finite check, clipping, and the step / skip decision | Non-finite gradients must be skipped | clipping coefficient and next scale |
 
 ```python
 import torch
@@ -100,41 +100,41 @@ import torch
 
 ```python
 def unscale_gradients(scaled_gradients, scale):
-    """返回恢复真实尺度后的梯度副本；None 表示参数本轮没有梯度。"""
+    """Return a copy of the gradients restored to the true scale; None means the parameter has no gradient this round."""
     if scale <= 0:
         raise ValueError("scale must be positive")
     # ==========================================
-    # TODO 1：恢复真实梯度尺度
-    # 作用：保留 None，并为每个有效梯度返回除以 scale 后的新张量。
-    # gradients = ???  # 与 scaled_gradients 等长的梯度列表
+    # TODO 1: Restore the true gradient scale
+    # Purpose: preserve None and return a new tensor divided by scale for each valid gradient.
+    # gradients = ???  # gradient list as long as scaled_gradients
     # ==========================================
     raise NotImplementedError("TODO 1：请生成 gradients")
     return gradients
 
 
 def global_grad_norm(gradients):
-    """用 FP32 平方和计算所有有效梯度的全局 L2 范数。"""
+    """Compute the global L2 norm of all valid gradients using an FP32 sum of squares."""
     squared_sum = torch.zeros((), dtype=torch.float32)
     for gradient in gradients:
         if gradient is not None:
             # ==========================================
-            # TODO 2：累积真实梯度的平方和
-            # 作用：先转为 FP32，再把当前张量所有元素的平方加入总和。
-            # squared_sum = ???  # 更新后的跨参数平方和
+            # TODO 2: Accumulate the sum of squares of the true gradients
+            # Purpose: convert to FP32 first, then add the squares of all elements of the current tensor to the total.
+            # squared_sum = ???  # updated cross-parameter sum of squares
             # ==========================================
             raise NotImplementedError("TODO 2：请更新 squared_sum")
     return squared_sum.sqrt()
 
 
 def plan_mixed_precision_update(scaled_gradients, scale, max_norm, backoff_factor=0.5):
-    """生成一次更新计划，返回梯度、范数、裁剪系数、step 决策和下一 scale。"""
+    """Generate one update plan and return the gradients, norm, clipping coefficient, step decision, and next scale."""
     if max_norm <= 0:
         raise ValueError("max_norm must be positive")
     gradients = unscale_gradients(scaled_gradients, scale)
     # ==========================================
-    # TODO 3：检查所有真实梯度是否有限
-    # 作用：任一梯度含 NaN/Inf 时跳过更新，避免裁剪掩盖溢出。
-    # finite = ???  # 忽略 None 后的全局有限值判断
+    # TODO 3: Check whether all true gradients are finite
+    # Purpose: skip the update when any gradient contains NaN/Inf, so that clipping does not mask overflow.
+    # finite = ???  # global finite-value check ignoring None
     # ==========================================
     raise NotImplementedError("TODO 3：请计算 finite")
     if not finite:
@@ -153,15 +153,15 @@ def plan_mixed_precision_update(scaled_gradients, scale, max_norm, backoff_facto
     }
 ```
 
-## 测试
+## Tests
 
-测试分别验证尺度还原与输入不变、跨参数全局范数、有限梯度裁剪，以及 Inf 触发的安全跳过。
-## 测试
+The tests separately verify scale restoration with an unchanged input, the global norm across parameters, clipping of finite gradients, and the safe skip triggered by Inf.
+## Tests
 
 ```python
-# 机制测试：unscale、全局范数、裁剪和溢出跳过。
+# Mechanism tests: unscale, global norm, clipping, and overflow skip.
 def test_unscale_without_mutation():
-    """验证反缩放恢复真实梯度且不修改输入张量。"""
+    """Verify that unscaling restores the true gradients without modifying the input tensors."""
     source = torch.tensor([6.0, 8.0])
     gradients = unscale_gradients([source, None], scale=2.0)
     assert torch.allclose(gradients[0], torch.tensor([3.0, 4.0]))
@@ -170,13 +170,13 @@ def test_unscale_without_mutation():
 
 
 def test_global_norm_across_parameters():
-    """验证跨参数张量的全局梯度范数。"""
+    """Verify the global gradient norm across parameter tensors."""
     norm = global_grad_norm([torch.tensor([3.0, 4.0]), torch.tensor([12.0])])
     assert torch.isclose(norm, torch.tensor(13.0))
 
 
 def test_finite_update_and_clipping():
-    """验证有限梯度按正确顺序反缩放、裁剪并允许更新。"""
+    """Verify that finite gradients are unscaled and clipped in the correct order and allow an update."""
     plan = plan_mixed_precision_update([torch.tensor([6.0, 8.0])], scale=2.0, max_norm=2.5)
     assert plan['should_step'] is True
     assert torch.isclose(plan['grad_norm'], torch.tensor(5.0))
@@ -185,7 +185,7 @@ def test_finite_update_and_clipping():
 
 
 def test_overflow_skips_update():
-    """验证非有限梯度触发跳步并降低下一轮 scale。"""
+    """Verify that non-finite gradients trigger a skip and lower the next-round scale."""
     plan = plan_mixed_precision_update([torch.tensor([float('inf')])], scale=1024.0, max_norm=1.0)
     assert plan['should_step'] is False
     assert plan['next_scale'] == 512.0
@@ -201,19 +201,19 @@ print("All mixed-precision backward tests passed.")
 
 ---
 
-## 参考代码与解析
-## 参考代码与解析
+## Reference Code and Analysis
+## Reference Code and Analysis
 
 ```python
 def unscale_gradients(scaled_gradients, scale):
-    """返回恢复真实尺度后的梯度副本。"""
+    """Return a copy of the gradients restored to the true scale."""
     if scale <= 0:
         raise ValueError("scale must be positive")
     return [None if gradient is None else gradient / scale for gradient in scaled_gradients]
 
 
 def global_grad_norm(gradients):
-    """在 FP32 中计算所有有效梯度的全局 L2 范数。"""
+    """Compute the global L2 norm of all valid gradients in FP32."""
     squared_sum = torch.zeros((), dtype=torch.float32)
     for gradient in gradients:
         if gradient is not None:
@@ -222,7 +222,7 @@ def global_grad_norm(gradients):
 
 
 def plan_mixed_precision_update(scaled_gradients, scale, max_norm, backoff_factor=0.5):
-    """完成 finite check 与裁剪，生成 step 或 skip 计划。"""
+    """Complete the finite check and clipping, and generate a step-or-skip plan."""
     if max_norm <= 0:
         raise ValueError("max_norm must be positive")
     gradients = unscale_gradients(scaled_gradients, scale)
@@ -243,39 +243,39 @@ def plan_mixed_precision_update(scaled_gradients, scale, max_norm, backoff_facto
     }
 ```
 
-### 解析
+### Analysis
 
-**TODO 1：恢复真实梯度尺度**
+**TODO 1: Restore the true gradient scale**
 
-- loss 放大多少倍，反向梯度就会同步放大多少倍，因此更新前必须除以同一个 `scale`。
-- 实现保留 `None` 梯度并返回新张量；对应测试同时检查数值还原和输入不被原地修改。
+- However many times the loss is amplified, the backward gradient is amplified by the same factor, so it must be divided by the same `scale` before the update.
+- The implementation keeps `None` gradients and returns new tensors; the corresponding test checks both the numerical restoration and the fact that the input is not modified in place.
 
-**TODO 2：汇总全局梯度范数**
+**TODO 2: Aggregate the global gradient norm**
 
-- 梯度裁剪作用于所有参数梯度组成的整体向量，不能分别计算各张量范数后独立裁剪。
-- 实现以 FP32 汇总各梯度平方和再开方；测试用多个张量验证跨张量聚合结果。
+- Gradient clipping acts on the overall vector formed by all parameter gradients; the norm of each tensor cannot be computed separately and clipped independently.
+- The implementation sums the squares of all gradients in FP32 and then takes the square root; the test uses multiple tensors to verify cross-tensor aggregation.
 
-**TODO 3：判断本轮更新是否有效**
+**TODO 3: Decide whether the current update is valid**
 
-- 有限值检查必须先于梯度裁剪，因为非有限梯度不能通过乘缩放系数恢复为可靠数值。
-- 实现要求所有有效梯度均为有限值；测试分别验证正常更新与溢出时跳过更新的门控行为。
+- The finite-value check must precede gradient clipping, because a non-finite gradient cannot be restored to a reliable value by multiplying a scaling coefficient.
+- The implementation requires all effective gradients to be finite; the tests separately verify the gate behavior for a normal update and for skipping on overflow.
 <a id="framework-check"></a>
 
-## 框架一致性核对（可选）
+## Framework conformance check (optional)
 
-下面使用 PyTorch `GradScaler` 的 CPU 路径核对还原尺度和非有限梯度跳步；真实低精度吞吐与显存仍由 Step 5 测量。
+The following uses the CPU path of PyTorch `GradScaler` to check the unscale and the non-finite-gradient skip; real low-precision throughput and memory are still measured in Step 5.
 
-| 核对对象 | 本节实现 | 成熟框架入口 | 通过条件 |
+| Check target | Implementation in this section | Mature framework entry point | Pass condition |
 | --- | --- | --- | --- |
-| 真实尺度梯度 | `unscale_gradients` | `GradScaler.unscale_` | 相同 scale 下还原梯度一致 |
-| 非有限梯度处理 | `plan_mixed_precision_update` | `GradScaler.step` / `update` | 两条路径均跳过参数更新并按相同比例降低 scale |
+| True-scale gradients | `unscale_gradients` | `GradScaler.unscale_` | Restored gradients match under the same scale |
+| Non-finite gradient handling | `plan_mixed_precision_update` | `GradScaler.step` / `update` | Both paths skip the parameter update and lower the scale by the same ratio |
 
 ```python
 from importlib.metadata import version
 
 
 def check_amp_framework_conformance():
-    """核对本地 unscale 与溢出跳步是否符合 PyTorch GradScaler 语义。"""
+    """Check whether the local unscale and the overflow skip match PyTorch GradScaler semantics."""
     parameter = torch.nn.Parameter(torch.tensor([2.0, -1.0]))
     optimizer = torch.optim.SGD([parameter], lr=0.1)
     scaler = torch.amp.GradScaler('cpu', init_scale=8.0, backoff_factor=0.5)
@@ -320,54 +320,54 @@ framework_check
 
 <a id="gpu-experiment"></a>
 
-## Step 5：可选 GPU 实验——AMP 更新语义与资源证据
+## Step 5: Optional GPU experiment — AMP update semantics and resource evidence
 
-CPU 题目确认梯度还原、全局范数和更新门控的顺序；GPU 实验进一步核对 PyTorch AMP 的真实 dtype 路径、溢出处理、时间和峰值显存。
+The CPU problems confirm the order of gradient restoration, the global norm, and the update gate; the GPU experiment further checks the real dtype path, overflow handling, time, and peak memory of PyTorch AMP.
 
-| 学习问题 | CPU 已确认 | GPU 要确认与后续使用 |
+| Learning question | Already confirmed on CPU | To confirm on GPU and use later |
 | --- | --- | --- |
-| 混合精度反向能否形成安全且值得采用的更新路径 | unscale、全局范数、有限值门控的数值关系 | AMP 是否命中目标 dtype、溢出时是否跳过更新，以及当前工作负载下的时间与显存；结果可进入训练策略复测 |
+| Whether a mixed-precision backward can form a safe and worthwhile update path | the numerical relationships of unscale, the global norm, and the finite-value gate | whether AMP hits the target dtype, whether an update is skipped on overflow, and the time and memory under the current workload; the results can enter a training-strategy re-measurement |
 
-#### 5.1 环境与固定工作负载
+#### 5.1 Environment and fixed workload
 
-本实验使用 `TRAIN-CUDA-MECHANISM`。首次运行先完成[专题 Quickstart](../topic_discussion/backpropagation_training_mechanism/quickstart.md#train-cuda-mechanism-quickstart)，已有环境需先通过同名 Profile 预检。本页下载固定的 Qwen2.5-0.5B checkpoint，以固定文本构造训练批次，不下载外部数据集。
+This experiment uses `TRAIN-CUDA-MECHANISM`. On the first run, first complete the [topic Quickstart](../topic_discussion/backpropagation_training_mechanism/quickstart.md#train-cuda-mechanism-quickstart); with an existing environment, pass the same-name Profile preflight first. This page downloads a fixed Qwen2.5-0.5B checkpoint and constructs training batches from fixed text; it does not download an external dataset.
 
-| 配置层 | 本节固定口径 | 修改规则 |
+| Configuration layer | Fixed convention in this section | Modification rule |
 | --- | --- | --- |
-| 运行环境 | 单张 CUDA GPU；`TRAIN-CUDA-MECHANISM` | Profile 预检未返回 `status=ok` 时停止实验 |
-| 资源档位 | 默认矩阵推荐至少 8 GiB；RTX 5070 Ti 实测 `max_memory_allocated` 为 FP32 4.84 GB、AMP 4.32 GB | 显存不足时先将序列长度降为 64；FP32 与 AMP 都必须成功，allocator 峰值不能直接当作最低显存要求 |
-| 工作负载 | `Qwen/Qwen2.5-0.5B`；batch 1；序列长度 128 | 改变模型、commit、长度或重复次数后使用新的运行标签 |
-| 配对变量 | FP32 → FP16/BF16 autocast；FP16 使用 `GradScaler` | 共用初始化、输入、优化器和随机种子，只改变精度路径 |
-| 测量方法 | 正常路径记录 step median/P95、峰值显存和梯度范数；溢出路径检查参数与 scale | 溢出用例不计入性能均值 |
-| 结果资产 | `benchmarks/results/train_mixed_precision_backward/train-amp-backward_<run_label>.json` | 正式复测使用唯一标签并保留旧结果 |
+| Runtime environment | a single CUDA GPU; `TRAIN-CUDA-MECHANISM` | Stop the experiment when the Profile preflight does not return `status=ok` |
+| Resource tier | the default matrix recommends at least 8 GiB; on an RTX 5070 Ti the measured `max_memory_allocated` is 4.84 GB for FP32 and 4.32 GB for AMP | If memory is insufficient, first reduce the sequence length to 64; both FP32 and AMP must succeed, and the allocator peak cannot be taken directly as the minimum memory requirement |
+| Workload | `Qwen/Qwen2.5-0.5B`; batch 1; sequence length 128 | After changing the model, commit, length, or repeat count, use a new run label |
+| Paired variables | FP32 → FP16/BF16 autocast; FP16 uses `GradScaler` | Share initialization, input, optimizer, and random seed; change only the precision path |
+| Measurement method | on the normal path record step median/P95, peak memory, and gradient norm; on the overflow path check the parameters and scale | Overflow cases are not included in the performance mean |
+| Result asset | `benchmarks/results/train_mixed_precision_backward/train-amp-backward_<run_label>.json` | Formal re-measurements use a unique label and keep the old results |
 
 ```python
-RUN_MODE = 'dry_run'  # 默认值 dry_run：只核对配置；改为 real_gpu 执行真实 GPU 矩阵。
-RUN_LABEL = 'default'  # 默认值 default；正式复测改为唯一标签，避免覆盖旧结果。
-PROFILE_ID = 'TRAIN-CUDA-MECHANISM'  # 默认环境 Profile；本节不支持与其他专题环境混装。
-SEMANTIC_ID = 'TRAIN-AMP-BACKWARD'  # 默认稳定机制 ID；结果聚合与跨页引用均使用该值。
-MODEL_ID = 'Qwen/Qwen2.5-0.5B'  # 默认真实模型；四节共用同一 checkpoint。
-MODEL_REVISION = 'main'  # 默认请求主分支；5.2 会解析并记录不可变 commit。
-LOCAL_FILES_ONLY = False  # 默认允许首次下载；完成缓存后可改为 True 做离线复测。
+RUN_MODE = 'dry_run'  # Defaults to dry_run: check the configuration only; change to real_gpu to run the real GPU matrix.
+RUN_LABEL = 'default'  # Defaults to default; for a formal re-measurement use a unique label to avoid overwriting old results.
+PROFILE_ID = 'TRAIN-CUDA-MECHANISM'  # Default environment Profile; this section does not support mixing it with other topic environments.
+SEMANTIC_ID = 'TRAIN-AMP-BACKWARD'  # Default stable mechanism ID; result aggregation and cross-page references both use this value.
+MODEL_ID = 'Qwen/Qwen2.5-0.5B'  # Default real model; the four sections share the same checkpoint.
+MODEL_REVISION = 'main'  # Defaults to requesting the main branch; 5.2 resolves and records an immutable commit.
+LOCAL_FILES_ONLY = False  # Download is allowed on the first run by default; after caching, set to True for offline re-measurement.
 GPU_CONFIG = {
-    'candidate_dtype': 'float16',  # 默认值 float16；可改为 bfloat16，后者不启用 GradScaler。
-    'batch_size': 1,               # 默认值 1；12 GiB 单卡机制基线。
-    'seq_len': 128,                # 默认值 128 Token；增大会提高激活显存。
-    'repeats': 20,                 # 默认值 20；用于稳定比较 median 与 P95。
-    'warmup': 1,                   # 默认值 1；CUDA 与 Kernel 预热次数。
-    'learning_rate': 1e-4,         # 默认值 1e-4；FP32 与 AMP 共用，确保参数变化可观测。
-    'initial_scale': 65536.0,      # 默认值 65536；FP16 从该 scale 开始动态回退。
-    'max_scale_backoff_steps': 12, # 默认值 12；只允许溢出回退，不把失败 step 计入性能。
-    'seed': 2026,                  # 默认值 2026；固定模型初始化、输入和目标。
-    'prompts': ['Explain mixed precision training.'],  # 固定文本构造同一因果语言模型批次。
+    'candidate_dtype': 'float16',  # Default float16; can be changed to bfloat16, which does not enable GradScaler.
+    'batch_size': 1,               # Default 1; mechanism baseline for a 12 GiB single GPU.
+    'seq_len': 128,                # Default 128 tokens; increasing it raises activation memory.
+    'repeats': 20,                 # Default 20; used for a stable comparison of median and P95.
+    'warmup': 1,                   # Default 1; number of CUDA and kernel warmup iterations.
+    'learning_rate': 1e-4,         # Default 1e-4; shared by FP32 and AMP so that parameter changes remain observable.
+    'initial_scale': 65536.0,      # Default 65536; FP16 starts from this scale and backs off dynamically.
+    'max_scale_backoff_steps': 12, # Default 12; only overflow backoff is allowed, and failed steps are not counted in performance.
+    'seed': 2026,                  # Default 2026; fixes the model initialization, input, and target.
+    'prompts': ['Explain mixed precision training.'],  # Fixed text constructs the same causal language model batch.
 }
-RESULTS_RELATIVE_DIR = 'benchmarks/results/train_mixed_precision_backward'  # 默认结果目录；正式结果按 RUN_LABEL 分文件保存。
+RESULTS_RELATIVE_DIR = 'benchmarks/results/train_mixed_precision_backward'  # Default result directory; formal results are saved per RUN_LABEL.
 
 ```
 
-#### 5.2 执行并保存 JSON
+#### 5.2 Execute and save JSON
 
-按相同初始化与输入执行 FP32、AMP 和溢出对照；正常候选比较时间与显存，溢出用例只验证更新门控，不参与性能均值。
+Execute the FP32, AMP, and overflow comparisons with the same initialization and input; the normal candidate compares time and memory, while the overflow case only verifies the update gate and does not participate in the performance mean.
 
 ```python
 from pathlib import Path
@@ -523,9 +523,9 @@ else:
 
 ```
 
-#### 5.3 读取结果
+#### 5.3 Read the results
 
-读取同一 `RUN_LABEL` 的结果，先验证溢出时没有参数更新且 scale 回退，再比较正常 AMP 与 FP32 的时间和峰值显存。
+Read the results for the same `RUN_LABEL`, first verify that no parameter update occurs on overflow and that the scale backs off, then compare the time and peak memory of normal AMP against FP32.
 
 ```python
 if RUN_MODE == 'real_gpu':
@@ -546,21 +546,21 @@ else:
 
 ```
 
-#### 5.4 解释证据与决策
+#### 5.4 Interpret the evidence and make a decision
 
-先确认 FP32 与 AMP 都完成有限梯度更新，再检查人工溢出是否触发跳步和 scale 回退。只有通过更新门控后，时间与峰值显存才具有可比性。
+First confirm that both FP32 and AMP complete a finite-gradient update, then check whether the injected overflow triggers a skip and a scale backoff. Only after the update gate passes are time and peak memory comparable.
 
-RTX 5070 Ti 上的 `default14` 表明，FP16 AMP 在 20 次有效复测中将 allocator 峰值降低约 10.7%，median 与 FP32 基本持平；因此本节接受它作为显存候选，不把结果解释为稳定加速。
+`default14` on the RTX 5070 Ti shows that FP16 AMP reduces the allocator peak by about 10.7% across 20 effective re-measurements, while the median is essentially on par with FP32; this section therefore accepts it as a memory candidate and does not interpret the result as a stable speedup.
 
-| 观察项 | 读取字段 | 当前结果 | 解释与动作 |
+| Observation | Field to read | Current result | Interpretation and action |
 | --- | --- | --- | --- |
-| 运行与口径 | `failure`、`profile_id`、`workload` | `default14`；Qwen2.5-0.5B；序列 128；20 次复测 | 固定 commit、输入和候选后再比较 |
-| 机制与路径 | `dtype`、`scale_backoff_steps`、`scale_before/after` | FP16 回退 6 次，65536 → 1024 后稳定 | 回退 step 未进入性能统计 |
-| 正确性 | `grad_is_finite`、`step_applied`、`parameter_delta_max` | FP32/AMP 均有限且完成更新；人工溢出跳步 | 更新门控与 scale 回退通过 |
-| 资源与性能 | `step_median_ms`、`step_p95_ms`、`peak_allocated_mb` | median 96.50 → 94.21 ms；显存 4841 → 4322 MB | 显存下降约 10.7%；时间基本持平，不宣称稳定加速 |
-| 证据与决策 | `evidence_level`、`decision` | `real_model_mechanism_benchmark`；`accept` | 接受为显存候选，进入训练项目复测 |
+| Run and convention | `failure`, `profile_id`, `workload` | `default14`; Qwen2.5-0.5B; sequence 128; 20 re-measurements | Compare only after fixing the commit, input, and candidate |
+| Mechanism and path | `dtype`, `scale_backoff_steps`, `scale_before/after` | FP16 backs off 6 times, stable after 65536 → 1024 | Backoff steps are not included in the performance statistics |
+| Correctness | `grad_is_finite`, `step_applied`, `parameter_delta_max` | FP32/AMP both finite and updated; the injected overflow skips | Update gate and scale backoff pass |
+| Resources and performance | `step_median_ms`, `step_p95_ms`, `peak_allocated_mb` | median 96.50 → 94.21 ms; memory 4841 → 4322 MB | Memory drops by about 10.7%; time is essentially unchanged, so no stable speedup is claimed |
+| Evidence and decision | `evidence_level`, `decision` | `real_model_mechanism_benchmark`; `accept` | Accepted as a memory candidate; proceed to the training project re-measurement |
 
-## 相关阅读
+## Related Reading
 
 - [PyTorch Automatic Mixed Precision](https://docs.pytorch.org/docs/stable/amp.html)
 - [PyTorch AMP examples](https://docs.pytorch.org/docs/stable/notes/amp_examples.html)

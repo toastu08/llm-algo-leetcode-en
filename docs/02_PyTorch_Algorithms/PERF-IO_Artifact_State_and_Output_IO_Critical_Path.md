@@ -1,6 +1,6 @@
 # PERF-IO. Artifact State and Output IO Critical Path | 模型产物、状态传输与输出回写的 I/O 关键路径
 
-**难度：** Hard | **环境：** [CPU 主线，GPU 可选](#runtime-environment) | **标签：** `产物加载` `状态传输` `输出回写` | **目标人群：** 系统性能学习者
+**Difficulty:** Hard | **Environment:** [CPU mainline, GPU optional](#runtime-environment) | **Tags:** `artifact loading` `state transfer` `output write-back` | **Audience:** system performance learners
 
 > 🚀 **云端运行环境**
 >
@@ -10,98 +10,98 @@
 > [![Open In Studio](https://img.shields.io/badge/Open%20In-ModelScope-blueviolet?logo=alibabacloud)](https://modelscope.cn/my/mynotebook) *(国内推荐：魔搭社区免费实例)*
 
 
-## 本节导读
+## Section Guide
 
-模型文件通常影响首次加载；输入按批次搬运；运行时状态可能在设备间迁移；输出和检查点还要写回。只有阻塞后续工作的 I/O 才会延长完成时间。
+Model files usually affect the first load; inputs are moved batch by batch; runtime state may migrate between devices; outputs and checkpoints must also be written back. Only I/O that blocks subsequent work extends the completion time.
 
-按对象和发生频率拆开 I/O，再判断哪些传输被计算覆盖、哪些会造成等待或队列回压。
+Split I/O by object and occurrence frequency, then judge which transfers are covered by computation and which cause waiting or queue backpressure.
 
-**关键词：** 服务时间、重叠窗口、暴露等待、有限队列、背压
+**Keywords:** service time, overlap window, exposed wait, finite queue, backpressure
 
 <a id="runtime-environment"></a>
 
-## 运行环境
+## Runtime Environment
 
-- **基础练习：** 使用 [BASE-CPU](../guide.md#base-cpu)，运行 [Step 4 的题目与测试](#mechanism-practice)。
-- **GPU 实测：** 阅读 [Step 5](#gpu-experiment)；环境和固定工作负载见其中 5.1。
-## 前置阅读
+- **Basic exercise:** use [BASE-CPU](../guide.md#base-cpu) to run the [Step 4 problems and tests](#mechanism-practice).
+- **GPU measurement:** read [Step 5](#gpu-experiment); the environment and fixed workload are described in its 5.1.
+## Prerequisite Reading
 
-先熟悉输入、路径和主机—设备搬运，便于区分每类 I/O 对象。
+First become familiar with inputs, paths, and host–device movement, so that each type of I/O object can be distinguished.
 
-- [PERF-INPUT：DataLoader、Packing 与输入搬运性能](./PERF-INPUT_Training_Input_Pipeline_Performance.md)：理解输入对象与 H2D 路径。
-- [Part 00 · 04 配置、路径与数据入口](../00_Prerequisites/04_Python_Config_and_Data_Entry.md)：理解路径、manifest 与 artifact。
-- [Part 01 · 07 CPU/GPU 异构调度](../01_Hardware_Math_and_Systems/07_CPU_GPU_Heterogeneous_Scheduling.md)：理解主机、设备与搬运依赖。
-## Step 1：先按对象和生命周期拆分 I/O
+- [PERF-INPUT: DataLoader, Packing, and Input Movement Performance](./PERF-INPUT_Training_Input_Pipeline_Performance.md): understand input objects and the H2D path.
+- [Part 00 · 04 Configuration, Paths, and Data Entry](../00_Prerequisites/04_Python_Config_and_Data_Entry.md): understand paths, manifests, and artifacts.
+- [Part 01 · 07 CPU/GPU Heterogeneous Scheduling](../01_Hardware_Math_and_Systems/07_CPU_GPU_Heterogeneous_Scheduling.md): understand hosts, devices, and movement dependencies.
+## Step 1: First split I/O by object and lifecycle
 
-输入、模型产物、运行时状态和输出的生命周期不同。模型权重通常在冷启动读取并放置；KV 缓存、激活或元数据 可能在每轮或阶段交接时传输；输出词元、日志和检查点 则按不同频率回写。对象与频率不明确时，单个带宽数字无法解释端到端影响。
+Inputs, model artifacts, runtime state, and outputs have different lifecycles. Model weights are usually read and placed at cold start; KV Cache, activations, or metadata may be transferred every round or at a stage handoff; output tokens, logs, and checkpoints are written back at different frequencies. When the object and frequency are unclear, a single bandwidth number cannot explain the end-to-end effect.
 
-| 对象 | 典型生命周期 | 主要路径 | 首要证据 |
+| Object | Typical lifecycle | Main path | Primary evidence |
 | --- | --- | --- | --- |
-| 输入 | 每批次或每请求 | 存储 / 内存 → CPU → GPU | 字节、频率、取批与 H2D 等待 |
-| 模型产物 | 冷启动、重载或版本切换 | 存储 → CPU → GPU | 首次可用时间、反序列化与放置 |
-| 运行时状态 | 每步骤、每词元或阶段交接 | GPU ↔ GPU / CPU / 远端 | 传输时间、依赖与暴露时间 |
-| 输出 | 每 token、每请求或周期保存 | GPU / CPU → 网络或存储 | 回写队列、刷新与背压 |
+| Input | Every batch or every request | Storage / memory → CPU → GPU | Bytes, frequency, batch-fetch and H2D waiting |
+| Model artifact | Cold start, reload, or version switch | Storage → CPU → GPU | Time to first availability, deserialization, and placement |
+| Runtime state | Every step, every token, or stage handoff | GPU ↔ GPU / CPU / remote | Transfer time, dependency, and exposed time |
+| Output | Every token, every request, or periodic save | GPU / CPU → network or storage | Write-back queue, flush, and backpressure |
 
-![四类 I/O 对象及其生命周期](../public/02_PyTorch_Algorithms/perf_io_object_lifecycle.svg)
-## Step 2：字节量、带宽与操作次数怎样决定服务时间
+![Four types of I/O objects and their lifecycles](../public/02_PyTorch_Algorithms/perf_io_object_lifecycle.svg)
+## Step 2: How byte volume, bandwidth, and operation count determine service time
 
-设一次操作搬运 $D$ 字节，路径有效带宽为 $B$ GB/s，固定开销为 $a$ 毫秒。这里 GB 使用十进制 $10^9$ Byte；单次服务时间 $S$ 以毫秒表示，模型为：
+Let one operation move $D$ bytes, with effective path bandwidth $B$ GB/s and fixed overhead $a$ milliseconds. Here GB uses decimal $10^9$ Byte; the single-service time $S$ is expressed in milliseconds, and the model is:
 
 $$
 S=a+\frac{D}{10^9B}\times10^3.
 $$
 
-$D\ge0$、$B>0$、$a\ge0$。零字节操作仍可能产生固定开销；编解码或格式转换可以另列阶段，不能既计入实测带宽又重复加入固定开销。模型给出当前假设下的估算，并不包含所有排队与资源争用。
+$D\ge0$, $B>0$, $a\ge0$. A zero-byte operation may still incur fixed overhead; encoding/decoding or format conversion can be listed as a separate stage and must not be both counted in the measured bandwidth and added again as fixed overhead. The model gives an estimate under the current assumptions and does not include all queuing and resource contention.
 
-若同类操作在所分析工作负载中发生 $f$ 次，累计流量为 $fD$，累计服务量为 $fS$。操作重叠时，累计服务量不等于工作负载完成时间。
+If operations of the same kind occur $f$ times in the analyzed workload, the cumulative traffic is $fD$ and the cumulative service amount is $fS$. When operations overlap, the cumulative service amount is not equal to the workload completion time.
 
-| 输入 | 使用前要明确什么 | 常见误判 |
+| Input | What must be clarified before use | Common misjudgment |
 | --- | --- | --- |
-| 字节量 $D$ | 实际路径搬运的字节，而非对象逻辑元素数 | 忽略重复读取、格式转换与压缩 |
-| 有效带宽 $B$ | 存储层、读写方向和测量范围 | 把硬件标称带宽用于所有路径 |
-| 固定开销 $a$ | 每次操作的调用、连接或其他固定成本 | 小对象高频操作只统计字节 |
-| 次数 $f$ | 指定工作负载内的发生次数 | 用一次冷启动代替稳态每步成本 |
-## Step 3：重叠窗口与有限队列怎样改变等待
+| Byte volume $D$ | Bytes moved on the actual path, not the number of logical elements of the object | Ignoring repeated reads, format conversion, and compression |
+| Effective bandwidth $B$ | Storage tier, read/write direction, and measurement scope | Applying the hardware nominal bandwidth to every path |
+| Fixed overhead $a$ | Call, connection, or other fixed cost per operation | Counting only bytes for high-frequency small-object operations |
+| Count $f$ | Number of occurrences within the specified workload | Using one cold start to replace the steady-state per-step cost |
+## Step 3: How the overlap window and a finite queue change waiting
 
-设服务时间为 $S$，与它同时开始、允许独立执行的工作窗口为 $W$，二者单位相同。若后续计算必须先等待本次 I/O，则无法用这段计算隐藏 I/O；若独立工作可以并行，局部暴露尾部 $E$ 为：
+Let the service time be $S$ and the work window that starts at the same time and is allowed to execute independently be $W$, both in the same unit. If subsequent computation must first wait for this I/O, this computation cannot hide the I/O; if independent work can run in parallel, the local exposed tail $E$ is:
 
 $$
 E=\begin{cases}
-S,&\text{先完成 I/O 才能执行所比较的计算},\\
-\max(0,S-W),&\text{独立工作与 I/O 同时开始且可以并行}.
+S,&\text{I/O must finish before the compared computation can execute},\\
+\max(0,S-W),&\text{independent work and I/O start together and can run in parallel}.
 \end{cases}
 $$
 
-该公式假设共享的重叠窗口不会被重复使用，耗时也不随并发争用改变。多个事件的尾部可能同时发生，分别相加不能自动得到全局关键路径；仍需按真实依赖重建完成时间。
+This formula assumes that the shared overlap window is not reused and that durations do not change with concurrent contention. The tails of multiple events may occur at the same time, and adding them separately does not automatically give the global critical path; the completion time must still be reconstructed from the real dependencies.
 
-输出写回还受到有限容量限制。设第 $i$ 个对象就绪于 $r_i$，实际入队于 $u_i$，单通道服务开始与完成时刻为 $v_i,d_i$，服务时间为 $s_i$，队列容量 $K$ 包括正在服务与排队的对象。容量未满时 $u_i=r_i$；已满时等待最早占用者完成。背压等待 $q_i$ 与服务时刻满足：
+Output write-back is also subject to a finite-capacity limit. Let the $i$-th object be ready at $r_i$ and actually enqueued at $u_i$; let the start and completion times of the single-channel service be $v_i,d_i$, the service time be $s_i$, and the queue capacity $K$ include objects being served and objects waiting. When capacity is not full, $u_i=r_i$; when full, it waits for the earliest occupant to finish. The backpressure wait $q_i$ and the service times satisfy:
 
 $$
 q_i=u_i-r_i,\qquad
 v_i=\max(u_i,d_{i-1}),\qquad d_i=v_i+s_i,\quad d_0=0.
 $$
 
-模型中第 $i$ 次生产耗时为 $p_i$，生产者在完成上次入队后继续生产，因此 $r_i=u_{i-1}+p_i$，初始 $u_0=0$。更大容量能吸收突发，但不能提高单通道的长期服务能力。
+In the model, the $i$-th production takes $p_i$, and the producer continues producing after completing the previous enqueue, so $r_i=u_{i-1}+p_i$, with initial $u_0=0$. A larger capacity can absorb bursts but cannot raise the long-term service capability of a single channel.
 
-| 情况 | 等待变化 | 应继续核对的证据 |
+| Case | Change in waiting | Evidence to keep checking |
 | --- | --- | --- |
-| 无独立工作窗口 | 本次服务全部暴露 | 是否存在可以先做的其他工作 |
-| 窗口足够且没有争用 | 局部暴露可降至零 | 整段完成时间是否缩短 |
-| 队列暂未满 | 生产者继续，输出等待累积 | 未完成对象数与尾部完成时间 |
-| 持续供给快于写回 | 队列满后推迟生产 | 背压、吞吐与新增缓冲占用 |
+| No independent work window | This service is fully exposed | Whether there is other work that can be done first |
+| Window sufficient and no contention | Local exposure can drop to zero | Whether the whole completion time is shortened |
+| Queue not yet full | The producer continues, and output waiting accumulates | Number of unfinished objects and tail completion time |
+| Sustained supply faster than write-back | Production is delayed after the queue fills | Backpressure, throughput, and additional buffer occupancy |
 
-![同一时间比例下的 I/O 与暴露尾部](../public/02_PyTorch_Algorithms/perf_io_critical_path_timeline.svg)
+![I/O and the exposed tail at the same time ratio](../public/02_PyTorch_Algorithms/perf_io_critical_path_timeline.svg)
 <a id="mechanism-practice"></a>
 
-## Step 4：计算服务时间、局部尾部与有限队列背压
+## Step 4: Compute service time, the local tail, and finite-queue backpressure
 
-题目使用确定性的字节、带宽、次数与阶段耗时。骨架负责字段检查和对象分类，你将补全单次时间、可隐藏部分，以及队列满时的入队与服务时刻。汇总中的 `total_exposed_ms` 只是事件尾部的加和估算；仅在尾部不重叠、依赖允许相加时才能作为总延迟。
+The problems use deterministic bytes, bandwidth, counts, and stage times. The skeleton handles field validation and object classification, and you complete the single-service time, the hideable portion, and the enqueue and service times when the queue is full. `total_exposed_ms` in the summary is only a sum estimate of event tails; it can be used as the total latency only when the tails do not overlap and the dependencies allow addition.
 
-| TODO / 函数 | 学习者完成的机制 | 必须满足的约束 | 测试证据 |
+| TODO / function | Mechanism the learner implements | Constraint that must be satisfied | Test evidence |
 | --- | --- | --- | --- |
-| TODO 1：计算服务时间<br>`io_service_time_ms` | 字节除以带宽，换算毫秒并加固定开销 | GB/s 为十进制；字节为非负整数，带宽有限为正 | 已知单位换算、零字节与非有限输入 |
-| TODO 2：计算局部暴露尾部<br>`exposed_io_time_ms` | 按依赖决定可隐藏部分 | 结果介于零与服务时间；阻塞路径不隐藏 | 完全暴露、部分隐藏、窗口相等 |
-| TODO 3：推进有限队列<br>`simulate_output_backpressure` | 计算入队、背压与串行服务开始时刻 | 容量包括服务中对象；后续生产随等待后移 | 容量 1/2、服务边界相等、零时间与非法输入 |
+| TODO 1: Compute the service time<br>`io_service_time_ms` | Divide bytes by bandwidth, convert to milliseconds, and add fixed overhead | GB/s is decimal; bytes are a non-negative integer, and bandwidth is finite and positive | Known unit conversion, zero bytes, and non-finite input |
+| TODO 2: Compute the local exposed tail<br>`exposed_io_time_ms` | Decide the hideable portion by dependency | The result lies between zero and the service time; a blocking path hides nothing | Fully exposed, partially hidden, and window equal to service time |
+| TODO 3: Advance the finite queue<br>`simulate_output_backpressure` | Compute enqueue, backpressure, and serial service start times | Capacity includes the object being served; subsequent production shifts after waiting | Capacity 1/2, equal service boundaries, zero time, and invalid input |
 
 ```python
 from collections import defaultdict
@@ -114,13 +114,13 @@ import math
 VALID_IO_OBJECTS = {"input", "artifact", "state", "output"}
 
 def io_service_time_ms(num_bytes: int, bandwidth_gbps: float, fixed_latency_ms: float = 0.0) -> float:
-    """计算一次 I/O 操作的理想服务时间。"""
+    """Compute the ideal service time of one I/O operation."""
     if not isinstance(num_bytes, int) or isinstance(num_bytes, bool) or num_bytes < 0:
         raise ValueError("字节量必须为非负整数")
     if any(isinstance(x, bool) or not isinstance(x, (int, float)) or not math.isfinite(x)
            for x in (bandwidth_gbps, fixed_latency_ms)) or bandwidth_gbps <= 0 or fixed_latency_ms < 0:
         raise ValueError("字节、带宽或固定延迟非法")
-    # TODO 1：计算 I/O 服务时间。
+    # TODO 1: Compute the I/O service time.
     # transfer_ms = ???
     # service_ms = ???
     raise NotImplementedError("TODO 1：请计算服务时间")
@@ -128,13 +128,13 @@ def io_service_time_ms(num_bytes: int, bandwidth_gbps: float, fixed_latency_ms: 
 
 
 def exposed_io_time_ms(service_ms: float, overlap_window_ms: float, *, blocking_dependency: bool) -> float:
-    """计算一次 I/O 在关键路径上暴露的时间。"""
+    """Compute the time one I/O operation exposes on the critical path."""
     if type(blocking_dependency) is not bool:
         raise ValueError("依赖开关必须为布尔值")
     if any(isinstance(x, bool) or not isinstance(x, (int, float)) or not math.isfinite(x) or x < 0
            for x in (service_ms, overlap_window_ms)):
         raise ValueError("时间不能为负数")
-    # TODO 2：计算暴露 I/O。
+    # TODO 2: Compute the exposed I/O.
     # hidden_ms = ???
     # exposed_ms = ???
     raise NotImplementedError("TODO 2：请计算局部暴露尾部")
@@ -142,7 +142,7 @@ def exposed_io_time_ms(service_ms: float, overlap_window_ms: float, *, blocking_
 
 
 def io_critical_path_ledger(events: list[dict]) -> dict:
-    """累计事件流量与局部尾部；不重建全局关键路径。"""
+    """Accumulate event traffic and local tails; do not reconstruct the global critical path."""
     by_object = defaultdict(lambda: {"bytes": 0, "service_ms": 0.0, "exposed_ms": 0.0})
     for event in events:
         object_type = event["object"]
@@ -170,7 +170,7 @@ def io_critical_path_ledger(events: list[dict]) -> dict:
 def simulate_output_backpressure(
     produce_intervals_ms: list[float], service_times_ms: list[float], queue_capacity: int,
 ) -> list[dict[str, float]]:
-    """模拟单写回通道；容量包括服务中对象，背压推迟后续生产。"""
+    """Simulate a single write-back channel; capacity includes the object being served, and backpressure delays subsequent production."""
     if not isinstance(queue_capacity, int) or isinstance(queue_capacity, bool) or queue_capacity <= 0:
         raise ValueError("queue_capacity 必须为正整数")
     if not produce_intervals_ms or len(produce_intervals_ms) != len(service_times_ms):
@@ -185,7 +185,7 @@ def simulate_output_backpressure(
     for interval_ms, service_ms in zip(produce_intervals_ms, service_times_ms):
         ready_ms = producer_clock + interval_ms
         departures = [value for value in departures if value > ready_ms]
-        # TODO 3：推进有限队列。
+        # TODO 3: Advance the finite queue.
         # admitted_ms = ???
         # queue_wait_ms = ???
         # service_start_ms = ???
@@ -201,11 +201,11 @@ def simulate_output_backpressure(
     return records
 ```
 
-## 测试
+## Tests
 
 ```python
 def test_service_time_units_and_invalid_input():
-    """服务时间必须统一单位，并拒绝非法带宽。"""
+    """Service time must use consistent units and reject invalid bandwidth."""
     assert math.isclose(io_service_time_ms(1_000_000_000, 1.0, 2.0), 1002.0)
     assert io_service_time_ms(0, 10.0, 0.5) == 0.5
     try:
@@ -217,14 +217,14 @@ def test_service_time_units_and_invalid_input():
 
 
 def test_exposed_time():
-    """阻塞依赖全部暴露；非阻塞路径只暴露超出窗口的尾部。"""
+    """A blocking dependency is fully exposed; a non-blocking path exposes only the tail beyond the window."""
     assert exposed_io_time_ms(8, 20, blocking_dependency=True) == 8
     assert exposed_io_time_ms(8, 20, blocking_dependency=False) == 0
     assert exposed_io_time_ms(12, 5, blocking_dependency=False) == 7
 
 
 def test_ledger_frequency_and_objects():
-    """对象账本必须按类别和频率展开。"""
+    """The object ledger must be expanded by category and frequency."""
     events = [
         {"object": "artifact", "bytes": 1_000_000_000, "bandwidth_gbps": 1.0,
          "frequency": 1, "blocking_dependency": True},
@@ -239,7 +239,7 @@ def test_ledger_frequency_and_objects():
 
 
 def test_backpressure_capacity_and_overload():
-    """有限队列只能吸收短时突发，持续过载必须反压生产者。"""
+    """A finite queue can absorb only short bursts; sustained overload must apply backpressure to the producer."""
     capacity_one = simulate_output_backpressure([2, 2, 2], [5, 5, 5], 1)
     capacity_two = simulate_output_backpressure([2, 2, 2], [5, 5, 5], 2)
     assert [item["queue_wait_ms"] for item in capacity_one] == [0.0, 3.0, 3.0]
@@ -250,7 +250,7 @@ def test_backpressure_capacity_and_overload():
 
 
 def test_backpressure_invalid_input():
-    """空序列、长度不一致和非法容量必须报错。"""
+    """An empty sequence, inconsistent lengths, and invalid capacity must raise an error."""
     invalid_cases = [([], [], 1), ([1], [1, 2], 1), ([1], [1], 0)]
     for intervals, services, capacity in invalid_cases:
         try:
@@ -315,48 +315,48 @@ print("✅ 服务时间、局部尾部与有限队列测试通过")
 
 🛑 **STOP HERE** 🛑
 <br><br><br><br><br><br><br><br><br><br>
-> 请先尝试自己完成代码并跑通测试。<br>
-> 如果遇到困难没有思路，可以向下滚动查看参考答案。
+> Try to complete the code and pass the tests yourself first.<br>
+> If you get stuck and have no idea, you can scroll down to view the reference answer.
 <br><br><br><br><br><br><br><br><br><br>
 
 ---
 
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 
 ```python
 VALID_IO_OBJECTS = {"input", "artifact", "state", "output"}
 
 def io_service_time_ms(num_bytes: int, bandwidth_gbps: float, fixed_latency_ms: float = 0.0) -> float:
-    """计算一次 I/O 操作的理想服务时间。"""
+    """Compute the ideal service time of one I/O operation."""
     if not isinstance(num_bytes, int) or isinstance(num_bytes, bool) or num_bytes < 0:
         raise ValueError("字节量必须为非负整数")
     if any(isinstance(x, bool) or not isinstance(x, (int, float)) or not math.isfinite(x)
            for x in (bandwidth_gbps, fixed_latency_ms)) or bandwidth_gbps <= 0 or fixed_latency_ms < 0:
         raise ValueError("字节、带宽或固定延迟非法")
-    # TODO 1：计算 I/O 服务时间。
+    # TODO 1: Compute the I/O service time.
     transfer_ms = num_bytes / (bandwidth_gbps * 1_000_000_000) * 1000
     service_ms = transfer_ms + fixed_latency_ms
     return service_ms
 
 
 def exposed_io_time_ms(service_ms: float, overlap_window_ms: float, *, blocking_dependency: bool) -> float:
-    """计算一次 I/O 在关键路径上暴露的时间。"""
+    """Compute the time one I/O operation exposes on the critical path."""
     if type(blocking_dependency) is not bool:
         raise ValueError("依赖开关必须为布尔值")
     if any(isinstance(x, bool) or not isinstance(x, (int, float)) or not math.isfinite(x) or x < 0
            for x in (service_ms, overlap_window_ms)):
         raise ValueError("时间不能为负数")
-    # TODO 2：计算暴露 I/O。
+    # TODO 2: Compute the exposed I/O.
     hidden_ms = 0.0 if blocking_dependency else min(service_ms, overlap_window_ms)
     exposed_ms = service_ms - hidden_ms
     return exposed_ms
 
 
 def io_critical_path_ledger(events: list[dict]) -> dict:
-    """累计事件流量与局部尾部；不重建全局关键路径。"""
+    """Accumulate event traffic and local tails; do not reconstruct the global critical path."""
     by_object = defaultdict(lambda: {"bytes": 0, "service_ms": 0.0, "exposed_ms": 0.0})
     for event in events:
         object_type = event["object"]
@@ -384,7 +384,7 @@ def io_critical_path_ledger(events: list[dict]) -> dict:
 def simulate_output_backpressure(
     produce_intervals_ms: list[float], service_times_ms: list[float], queue_capacity: int,
 ) -> list[dict[str, float]]:
-    """模拟单写回通道；容量包括服务中对象，背压推迟后续生产。"""
+    """Simulate a single write-back channel; capacity includes the object being served, and backpressure delays subsequent production."""
     if not isinstance(queue_capacity, int) or isinstance(queue_capacity, bool) or queue_capacity <= 0:
         raise ValueError("queue_capacity 必须为正整数")
     if not produce_intervals_ms or len(produce_intervals_ms) != len(service_times_ms):
@@ -399,7 +399,7 @@ def simulate_output_backpressure(
     for interval_ms, service_ms in zip(produce_intervals_ms, service_times_ms):
         ready_ms = producer_clock + interval_ms
         departures = [value for value in departures if value > ready_ms]
-        # TODO 3：推进有限队列。
+        # TODO 3: Advance the finite queue.
         admitted_ms = min(departures) if len(departures) >= queue_capacity else ready_ms
         queue_wait_ms = max(0.0, admitted_ms - ready_ms)
         service_start_ms = max([admitted_ms, *departures])
@@ -414,69 +414,69 @@ def simulate_output_backpressure(
     return records
 ```
 
-### 解析
+### Analysis
 
-#### TODO 1：计算服务时间
+#### TODO 1: Compute the service time
 
-- 字节除以十进制 GB/s，再把秒换成毫秒；固定开销即使在零字节操作中也可能存在。
-- 参考实现将传输与固定开销相加；已知单位换算和零字节测试检查计算，非法数值测试拒绝无穷值及错误单位输入类型。
+- Divide bytes by decimal GB/s, then convert seconds to milliseconds; fixed overhead may exist even for a zero-byte operation.
+- The reference implementation adds transfer and fixed overhead; the known unit conversion and zero-byte tests check the computation, and the invalid-value tests reject infinite values and inputs with the wrong unit type.
 
-#### TODO 2：计算局部暴露尾部
+#### TODO 2: Compute the local exposed tail
 
-- 阻塞依赖不使用独立窗口；可重叠时最多隐藏服务时间与窗口的较小值。
-- 参考实现返回未隐藏的尾部；测试覆盖窗口小于、等于和大于服务时间，防止负等待或隐藏量超过服务量。
+- A blocking dependency does not use an independent window; when overlap is possible, at most the smaller of the service time and the window is hidden.
+- The reference implementation returns the unhidden tail; the tests cover windows smaller than, equal to, and larger than the service time, preventing negative waiting or a hidden amount larger than the service amount.
 
-#### TODO 3：推进有限队列
+#### TODO 3: Advance the finite queue
 
-- 容量计入服务中的对象，容量满时等待最早完成项，单通道服务还要等待全部前序服务完成。
-- 参考实现用入队时刻推进生产者时钟；容量比较测试检查突发缓冲，精确时间序列测试确认背压确实推迟后续生产，边界相等时无需继续等待。
+- Capacity counts the object being served; when capacity is full, it waits for the earliest completion, and the single-channel service must also wait for all preceding services to finish.
+- The reference implementation advances the producer clock with the enqueue time; the capacity-comparison test checks burst buffering, the exact time-series test confirms that backpressure really delays subsequent production, and no further waiting is needed when the boundary is equal.
 <a id="gpu-experiment"></a>
 
-## Step 5：GPU 机制实验——分段 I/O 与复制—计算流水线对照
+## Step 5: GPU mechanism experiment — segmented I/O versus the copy–compute pipeline
 
-CPU 题目估算单次服务、局部尾部与有限队列；GPU 实验分开测量本地保存、热缓存加载、双向搬运及回写，再用相同输入比较串行与双缓冲计算路径。分段测量和流水线对照是两组实验，后者不包含前者全部文件读写阶段。
+The CPU problems estimate single service, local tails, and the finite queue; the GPU experiment separately measures local save, warm-cache load, bidirectional movement, and write-back, then compares the serial and double-buffered computation paths with the same input. Segmented measurement and pipeline comparison are two sets of experiments, and the latter does not include all the file read/write stages of the former.
 
-| 学习问题 | CPU 已确认 | GPU 要确认与后续使用 |
+| Learning question | Already confirmed on CPU | To confirm on GPU and use later |
 | --- | --- | --- |
-| 双缓冲编排是否缩短本机复制＋计算的完成时间 | 局部服务、窗口与背压的确定性模型 | 分段服务量及完整设备流水线时间；本页不实测远端状态传输、集合通信或有限输出队列 |
+| Whether double-buffer orchestration shortens the completion time of local copy + computation | Deterministic models of local service, window, and backpressure | Segmented service amounts and the full device pipeline time; this page does not measure remote state transfer, collective communication, or a finite output queue |
 
 <a id="gpu-experiment-setup"></a>
 
-### 5.1 环境与固定工作负载
+### 5.1 Environment and fixed workload
 
-本实验使用 `PERF-CUDA-MECHANISM`，首次运行按[专题 Quickstart](../topic_discussion/performance_analysis/quickstart.md#perf-cuda-mechanism-quickstart)创建并预检环境，输入与结果见[实验资产表](../topic_discussion/performance_optimization/experiment_assets.md)。本机合成张量，无模型或数据下载。
+This experiment uses `PERF-CUDA-MECHANISM`; on the first run, create and pre-check the environment according to the [topic Quickstart](../topic_discussion/performance_analysis/quickstart.md#perf-cuda-mechanism-quickstart), and see the [experiment asset table](../topic_discussion/performance_optimization/experiment_assets.md) for the input and results. Tensors are synthesized locally, with no model or data download.
 
-| 配置层 | 本节固定设置 | 修改规则 |
+| Configuration layer | Fixed setting in this section | Modification rule |
 | --- | --- | --- |
-| 本地产物 | 64 MiB FP32 张量，结果目录所在文件系统 | 保存未请求 `fsync`；加载受页缓存影响，不解释为持久化介质速度或冷启动 |
-| 分段计时 | 保存、热加载、普通／锁页 H2D、D2H＋保存 | 墙钟与 CUDA 事件范围不同，各项不相加为一次端到端时间 |
-| 流水线对照 | 8 批相同数据、相同矩阵；串行与独立复制流＋双缓冲 | 保留复制完成及槽位计算完成依赖；输出只比较最后一轮累计校验值 |
-| 重复方法 | 5 次预热、20 轮交替顺序 | 保存流水线逐次时间；分段仅有汇总，不含时间线或重叠比例 |
-| 决策门槛 | 校验通过、中位数加速比至少 1.05、P95 下降 | 表示至少约 4.76% 时间下降，不混写为时间下降 5% |
-| 校验版本 | 当前 v3 补充输入文件与输出文件重载比较；计时协议沿用 v2 | 当前历史结果为 v2，其文件重载检查尚不完整；v3 真实校验未运行 |
-| 结果与临时产物 | JSON 与同标签 `runtime_<run_label>` 目录 | 不覆盖已有结果或目录；提交 JSON，临时张量不作为证据附件 |
+| Local artifact | 64 MiB FP32 tensor, on the file system where the result directory resides | Save does not request `fsync`; load is affected by the page cache and is not interpreted as persistent-media speed or cold start |
+| Segmented timing | Save, warm load, pageable/pinned H2D, D2H + save | Wall clock and CUDA event scopes differ, and the items are not added into one end-to-end time |
+| Pipeline comparison | 8 batches of the same data and the same matrix; serial versus independent copy stream + double buffering | Preserve the copy-completion and slot-computation-completion dependencies; the output compares only the cumulative checksum of the last round |
+| Repetition method | 5 warmups, 20 alternating-order rounds | Save the per-run pipeline times; the segmented part has only summaries, without a timeline or overlap ratio |
+| Decision threshold | Checksum passes, median speedup at least 1.05, P95 decreases | Means at least about a 4.76% time reduction, not written interchangeably as a 5% time reduction |
+| Check version | Current v3 adds input-file and output-file reload comparison; the timing protocol follows v2 | The current historical result is v2, whose file-reload check is not yet complete; the v3 real check has not been run |
+| Results and temporary artifacts | JSON and a `runtime_<run_label>` directory with the same label | Do not overwrite existing results or directories; commit the JSON, and temporary tensors are not evidence attachments |
 
 ```python
-RUN_MODE = "dry_run"  # 默认值 dry_run；改为 real_gpu 执行真实 I/O 矩阵。
-RUN_LABEL = "default"  # 默认值 default；正式复测改为唯一标签。
-PROFILE_ID = "PERF-CUDA-MECHANISM"  # 默认性能机制环境。
-SEMANTIC_ID = "PERF-IO"  # 稳定机制 ID。
-WORKLOAD_VERSION = "v3"  # v3 补充文件重载内容校验；阶段计时与流水线协议沿用 v2。
+RUN_MODE = "dry_run"  # Default dry_run; change to real_gpu to execute the real I/O matrix.
+RUN_LABEL = "default"  # Default default; change to a unique label for a formal re-measurement.
+PROFILE_ID = "PERF-CUDA-MECHANISM"  # Default performance mechanism environment.
+SEMANTIC_ID = "PERF-IO"  # Stable mechanism ID.
+WORKLOAD_VERSION = "v3"  # v3 adds file-reload content verification; stage timing and pipeline protocol follow v2.
 GPU_CONFIG = {
-    "tensor_mib": 64,          # 默认值 64 MiB；控制产物、搬运和流水线总字节。
-    "pipeline_batches": 8,     # 默认值 8；将总张量拆成等大的流水线批次。
-    "hidden_size": 1024,       # 默认值 1024；固定每批矩阵计算的特征维度。
-    "minimum_speedup": 1.05,   # 默认值 1.05；采用重叠候选要求的最低中位数加速比。
-    "warmup": 5,               # 默认值 5；用于文件系统、CUDA 与重叠路径预热。
-    "repeats": 20,             # 默认值 20；统计中位数与 P95，运行顺序逐轮交替。
-    "seed": 42,                # 默认值 42；固定张量和权重。
+    "tensor_mib": 64,          # Default 64 MiB; controls the artifact, movement, and pipeline total bytes.
+    "pipeline_batches": 8,     # Default 8; splits the total tensor into equally sized pipeline batches.
+    "hidden_size": 1024,       # Default 1024; fixes the feature dimension of the per-batch matrix computation.
+    "minimum_speedup": 1.05,   # Default 1.05; minimum median speedup required to adopt the overlap candidate.
+    "warmup": 5,               # Default 5; used to warm up the file system, CUDA, and the overlap path.
+    "repeats": 20,             # Default 20; statistics for median and P95, with the run order alternating each round.
+    "seed": 42,                # Default 42; fixes tensors and weights.
 }
 RESULTS_RELATIVE_DIR = "benchmarks/results/perf_io_critical_path"
 ```
 
-### 5.2 执行并保存 JSON
+### 5.2 Execute and save JSON
 
-环境预检通过后执行。两条流水线使用相同缓冲区规模；复制流必须等待槽位前次计算完成，计算流必须等待本批复制完成。新增文件内容校验放在计时区间外，默认 `dry_run` 不读写临时张量，也不导入 CUDA 框架。
+Execute after the environment pre-check passes. The two pipelines use the same buffer size; the copy stream must wait for the slot's previous computation to finish, and the compute stream must wait for this batch's copy to finish. The added file-content check is outside the timing interval, and the default `dry_run` neither reads nor writes temporary tensors and does not import a CUDA framework.
 
 ```python
 from pathlib import Path
@@ -515,15 +515,15 @@ if RUN_MODE == "real_gpu":
     def _p95(values):
         values = sorted(values)
         return values[int(0.95 * (len(values) - 1))]
-
+    
     def _summary(values):
         return {"median_ms": statistics.median(values), "p95_ms": _p95(values)}
-
+    
     def _wall_ms(fn):
         start = time.perf_counter()
         value = fn()
         return value, (time.perf_counter() - start) * 1000
-
+    
     def _cuda_copy_ms(source, non_blocking):
         begin, end = torch.cuda.Event(True), torch.cuda.Event(True)
         begin.record()
@@ -531,9 +531,9 @@ if RUN_MODE == "real_gpu":
         end.record()
         torch.cuda.synchronize()
         return target, begin.elapsed_time(end)
-
+    
     def _serial_pipeline_ms(host_batches, weight, device_buffers, output_buffers):
-        """在默认 Stream 上依次执行 H2D 与矩阵计算。"""
+        """Execute H2D and matrix computation sequentially on the default Stream."""
         begin, end = torch.cuda.Event(True), torch.cuda.Event(True)
         checksum = torch.zeros((), device="cuda")
         begin.record()
@@ -545,9 +545,9 @@ if RUN_MODE == "real_gpu":
         end.record()
         end.synchronize()
         return float(begin.elapsed_time(end)), float(checksum.item())
-
+    
     def _overlapped_pipeline_ms(host_batches, weight, device_buffers, output_buffers):
-        """用复制 Stream 与双缓冲重叠下一批 H2D 和当前批计算。"""
+        """Use a copy Stream and double buffering to overlap the next batch's H2D with the current batch's computation."""
         compute_stream = torch.cuda.current_stream()
         copy_stream = torch.cuda.Stream()
         copy_done = [torch.cuda.Event() for _ in range(2)]
@@ -673,9 +673,9 @@ else:
     print({"run_mode": RUN_MODE, "profile_id": PROFILE_ID, "semantic_id": SEMANTIC_ID, "config": GPU_CONFIG})
 ```
 
-### 5.3 读取结果
+### 5.3 Read the results
 
-填写已有 `RUN_LABEL` 后独立读取。先核对版本、文件校验范围及缓存条件，再读取分段汇总和全部流水线样本；字段名 `median_exposed_reduction_ms` 是历史名称，实际计算为两条路径中位数之差，不是直接测得的暴露 I/O 时长。
+Fill in an existing `RUN_LABEL` and read independently. First check the version, file-check scope, and cache conditions, then read the segmented summaries and all pipeline samples; the field name `median_exposed_reduction_ms` is a historical name, and the actual computation is the difference between the medians of the two paths, not a directly measured exposed I/O duration.
 
 ```python
 from pathlib import Path
@@ -707,24 +707,24 @@ else:
         print(index, serial, overlap)
 ```
 
-### 5.4 解释证据与决策
+### 5.4 Interpret the results and make a decision
 
-当前登记为 [rtx5070ti_io_v2](../../benchmarks/results/perf_io_critical_path/perf-io_rtx5070ti_io_v2.json)，工作负载版本为 v2。20 轮双缓冲设备流水线均比对应串行路径更快，中位数加速比约 1.42；该结果支持本机复制＋计算路径的净收益，没有直接记录搬运重叠比例或跨次运行稳定性。
+The current registration is [rtx5070ti_io_v2](../../benchmarks/results/perf_io_critical_path/perf-io_rtx5070ti_io_v2.json), with workload version v2. All 20 rounds of the double-buffered device pipeline are faster than the corresponding serial path, with a median speedup of about 1.42; this result supports a net benefit for the local copy + computation path, but does not directly record the movement overlap ratio or cross-run stability.
 
-历史 v2 的产物字段只比较源张量与从锁页设备副本回传的张量，未检查加载文件和输出文件重载内容；流水线则只核对最后一轮累计校验值。原始采用状态保留，完整文件往返与逐元素流水线正确性仍需补验，不能把历史字段扩大解释。
+The historical v2 artifact fields compare only the source tensor with the tensor transferred back from the pinned device copy, without checking the reloaded content of the loaded file and output file; the pipeline checks only the cumulative checksum of the last round. The original adoption state is retained; complete file round-trip and element-wise pipeline correctness still need supplementary verification, and the historical fields must not be interpreted more broadly.
 
-| 观察项 | 读取字段 | 当前结果 | 解释与动作 |
+| Observation item | Field read | Current result | Interpretation and action |
 | --- | --- | --- | --- |
-| 存储条件 | `storage.cache_scope` | 本地热缓存，64 MiB FP32 | 不外推冷缓存、远端存储或落盘持久化时间 |
-| 校验范围 | `correctness` | 张量主机—设备—主机比较通过；流水线校验值差为 0 | 尚非完整文件往返或逐元素流水线输出核对；v3 补充文件检查 |
-| 分段服务 | 保存／加载／普通 H2D／锁页 H2D／D2H＋保存 | 中位数约 39.75／14.40／6.44／4.68／49.08 ms | 不把独立测量相加，也不以局部搬运加速替代流水线总时间 |
-| 设备流水线 | 两条路径时间与逐轮样本 | 中位数 7.07 → 4.96 ms，P95 7.15 → 5.07 ms；20/20 轮更快 | 净时间下降约 29.7%；不能把差值全部认定为暴露搬运减少 |
-| 历史决策 | `median_speedup` 与 `decision` | 1.42×，原始 `accept_overlap_for_local_pipeline` | 性能条件满足；保留局部结果，补齐正确性后再用于更大工作负载 |
-## 相关阅读
+| Storage condition | `storage.cache_scope` | Local warm cache, 64 MiB FP32 | Do not extrapolate to cold cache, remote storage, or persisted on-disk time |
+| Check scope | `correctness` | Tensor host–device–host comparison passes; pipeline checksum difference is 0 | Not yet a full file round-trip or element-wise pipeline output check; v3 adds file checks |
+| Segmented service | Save / load / pageable H2D / pinned H2D / D2H + save | Median about 39.75 / 14.40 / 6.44 / 4.68 / 49.08 ms | Do not add independent measurements, and do not substitute a local movement speedup for total pipeline time |
+| Device pipeline | Times of the two paths and per-round samples | Median 7.07 → 4.96 ms, P95 7.15 → 5.07 ms; 20/20 rounds faster | Net time drops by about 29.7%; the whole difference cannot be attributed to reduced exposed movement |
+| Historical decision | `median_speedup` and `decision` | 1.42×, original `accept_overlap_for_local_pipeline` | The performance condition is met; keep the local result and complete correctness before using it for a larger workload |
+## Related Reading
 
-需要测量 H2D、异步执行或检查点读写时，可对照这些页面与官方说明。
+When H2D, asynchronous execution, or checkpoint read/write needs to be measured, these pages and official notes can be consulted.
 
-- [性能优化 · 05 计算、通信与 I/O](../topic_discussion/performance_optimization/05_compute_communication_and_io.md)
-- [Part 01 · 17 CUDA Stream 与异步](../01_Hardware_Math_and_Systems/17_CUDA_Stream_and_Asynchrony.md)
-- [PyTorch CUDA 语义](https://pytorch.org/docs/stable/notes/cuda.html)
-- [PyTorch 序列化语义](https://pytorch.org/docs/stable/notes/serialization.html)
+- [Performance Optimization · 05 Computation, Communication, and I/O](../topic_discussion/performance_optimization/05_compute_communication_and_io.md)
+- [Part 01 · 17 CUDA Stream and Asynchrony](../01_Hardware_Math_and_Systems/17_CUDA_Stream_and_Asynchrony.md)
+- [PyTorch CUDA semantics](https://pytorch.org/docs/stable/notes/cuda.html)
+- [PyTorch serialization semantics](https://pytorch.org/docs/stable/notes/serialization.html)

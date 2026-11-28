@@ -1,6 +1,6 @@
 # PAR-CONTEXT. Context and Sequence Parallelism | 上下文与序列并行
 
-**难度：** Hard | **环境：** CPU-first | **标签：** `通信与并行`, `Context Parallelism`, `长上下文` | **目标人群：** 并行通信学习者
+**Difficulty:** Hard | **Environment:** CPU-first | **Tags:** `parallel communication`, `Context Parallelism`, `long context` | **Audience:** learners of parallel communication
 
 > 🚀 **云端运行环境**
 >
@@ -12,69 +12,69 @@
 
 ---
 
-## 本节导读
+## Section Guide
 
-Tensor Parallelism 沿 Head 或特征维拆分单层计算；当上下文继续增长时，每个 rank 仍可能保存完整序列状态。Context Parallelism（CP）改为沿序列维分片，让不同 rank 分别持有一段 token，并通过通信获得完成 Attention 所需的远端 K/V。
+Tensor Parallelism splits the computation of a single layer along the head or feature dimension; as the context keeps growing, each rank may still hold the complete sequence state. Context Parallelism (CP) instead shards along the sequence dimension, so that different ranks each hold one segment of tokens and obtain the remote K/V needed to complete Attention through communication.
 
-本节从序列分片、远端 K/V 访问和分块 Softmax 合并三个环节解释 CP。重点不是记住某个框架参数，而是理解：切开序列后哪些状态留在本地、哪些信息必须交换，以及通信量为何随上下文和并行规模变化。
+This section explains CP through three steps: sequence sharding, remote K/V access, and chunked Softmax merging. The point is not to memorize a framework parameter, but to understand which state stays local after the sequence is split, which information must be exchanged, and why the communication volume changes with the context and the parallelism degree.
 
-**关键词：** `Context Parallelism`, `Sequence Parallelism`, `Ring Attention`, `online softmax`
-
----
-
-## 前置阅读
-
-**导语：** 先掌握 Attention 中 Q/K/V 的形状和 Tensor Parallelism 的 Head 切分，再比较“切特征维”和“切序列维”改变了什么。
-
-- [04. Attention MHA/GQA | Attention：MHA 与 GQA](./04_Attention_MHA_GQA.md)
-- [29. Tensor Parallelism Sim | Tensor 并行模拟](./29_Tensor_Parallelism_Sim.md)
-- [47. Communication Profiling with NCCL | NCCL 通信剖析](./47_Communication_Profiling_with_NCCL.md)
+**Keywords:** `Context Parallelism`, `Sequence Parallelism`, `Ring Attention`, `online softmax`
 
 ---
-### Step 1：从长上下文压力定位序列切分
 
-对长度为 $S$ 的序列，TP 可以降低每个 rank 的 Head 或隐藏维负担，却不会自动把 $S$ 个 token 分散出去。CP 将序列切为连续分片，每个 rank 保存本地 Q/K/V；计算本地 Query 时，还必须依次访问所有 K/V 分片，才能保持全局可见性。
+## Prerequisite Reading
 
-| 并行维度 | 每个 rank 主要持有什么 | 主要通信 | 解决的压力 |
+**Introduction:** First master the shapes of Q/K/V in Attention and the head sharding of Tensor Parallelism, then compare what changes when we "split the feature dimension" versus "split the sequence dimension".
+
+- [04. Attention MHA/GQA](./04_Attention_MHA_GQA.md)
+- [29. Tensor Parallelism Sim](./29_Tensor_Parallelism_Sim.md)
+- [47. Communication Profiling with NCCL](./47_Communication_Profiling_with_NCCL.md)
+
+---
+### Step 1: Locate sequence sharding from long-context pressure
+
+For a sequence of length $S$, TP can reduce the head or hidden-dimension burden per rank, but it does not automatically spread the $S$ tokens across ranks. CP splits the sequence into contiguous shards; each rank keeps its local Q/K/V, and computing a local Query still requires visiting every K/V shard in turn to preserve global visibility.
+
+| Parallelism dimension | What each rank mainly holds | Main communication | Pressure relieved |
 |---|---|---|---|
-| TP | 部分 Head 或特征维 | All-Reduce / Reduce-Scatter | 单层权重与矩阵计算 |
-| CP | 部分序列 token 及其状态 | K/V 交换、Ring 或 Gather | 长上下文状态与 Attention 工作 |
-| TP × CP | 部分 Head × 部分序列 | 两个并行组内分别通信 | 大模型与长上下文同时扩展 |
+| TP | Part of the heads or feature dimension | All-Reduce / Reduce-Scatter | Single-layer weights and matrix computation |
+| CP | Part of the sequence tokens and their state | K/V exchange, Ring or Gather | Long-context state and Attention work |
+| TP × CP | Part of the heads × part of the sequence | Separate communication within the two parallel groups | Scaling a large model and a long context at the same time |
 
-![Context Parallelism：从全序列状态到序列分片](../public/02_PyTorch_Algorithms/par_context_overview.svg)
+![Context Parallelism: from full-sequence state to sequence shards](../public/02_PyTorch_Algorithms/par_context_overview.svg)
 
-### Step 2：让本地 Query 看见全部 K/V
+### Step 2: Let local Queries see all K/V
 
-序列分片后，本地 Query 只能直接访问本地 K/V。Ring Attention 让 K/V 分片按轮次在 rank 间移动：每轮计算一块局部分数，并维护当前最大值、指数和与加权值。经过全部分片后，每个 Query 仍然看见完整上下文。
+After sequence sharding, a local Query can directly access only the local K/V. Ring Attention moves K/V shards between ranks round by round: each round computes one block of local scores and maintains the current maximum, the exponential sum, and the weighted value. After all shards have been visited, each Query still sees the complete context.
 
-分块 Softmax 不能分别归一化后再平均。设当前累计统计为 $(m, l, o)$，新分片统计为 $(m_i, l_i, o_i)$，必须先用 $m' = \max(m,m_i)$ 对两部分重新缩放，再合并分母和加权和。这个在线归一化不变量也是 FlashAttention 与分块 Attention 的共同基础。
+Chunked Softmax cannot normalize each part separately and then average them. Let the running statistics be $(m, l, o)$ and the new shard statistics be $(m_i, l_i, o_i)$; both parts must first be rescaled with $m' = \max(m,m_i)$, and only then are the denominator and the weighted sum merged. This online-normalization invariant is also the common basis of FlashAttention and chunked Attention.
 
-![Context Parallelism：K/V 分片轮转与在线归一化](../public/02_PyTorch_Algorithms/par_context_ring_softmax.svg)
+![Context Parallelism: K/V shard rotation and online normalization](../public/02_PyTorch_Algorithms/par_context_ring_softmax.svg)
 
-### Step 3：比较容量收益与通信代价
+### Step 3: Compare the capacity benefit with the communication cost
 
-CP 的容量收益来自序列状态分片，代价来自远端 K/V 访问。若每个 rank 的本地长度为 $S/P$，单轮 K/V payload 约与 $2(S/P)D$ 成正比；Ring 路径通常需要 $P-1$ 次远端交换。真实收益还取决于链路拓扑、通信—计算重叠和负载是否均匀。
+The capacity benefit of CP comes from sharding the sequence state, and the cost comes from remote K/V access. If the local length on each rank is $S/P$, the single-round K/V payload is roughly proportional to $2(S/P)D$; the Ring path usually requires $P-1$ remote exchanges. The real benefit also depends on the link topology, communication-computation overlap, and whether the load is balanced.
 
-| 检查项 | 机制问题 | 需要保留的证据 |
+| Check item | Mechanism question | Evidence that must be kept |
 |---|---|---|
-| 分片完整性 | token 是否不重不漏地分给各 rank | shard range、local sequence length |
-| 数值一致性 | 分块统计能否恢复 dense Attention | 最大误差、dtype、mask 口径 |
-| 通信账本 | 每轮搬运多少 K/V、需要多少轮 | payload bytes、rounds、world size |
-| 组合约束 | TP group 与 CP group 是否正确分解 world size | TP degree、CP degree、rank mesh |
-| 性能结论 | 通信是否被计算隐藏 | exposed communication、overlap、吞吐 |
+| Shard integrity | Are the tokens assigned to each rank without duplication or omission? | shard range, local sequence length |
+| Numerical consistency | Can the chunked statistics recover dense Attention? | maximum error, dtype, mask convention |
+| Communication ledger | How much K/V is moved per round, and how many rounds are needed? | payload bytes, rounds, world size |
+| Composition constraint | Do the TP group and the CP group correctly factor the world size? | TP degree, CP degree, rank mesh |
+| Performance conclusion | Is communication hidden by computation? | exposed communication, overlap, throughput |
 
-### Step 4：CPU 实现——分块 Attention 与通信账本
+### Step 4: CPU implementation — chunked Attention and the communication ledger
 
-本题用一组小型 Q/K/V 张量复现序列分片和全局 Attention。骨架已提供输入校验与结果容器；你将补全连续分片、局部 Softmax 统计、跨分片在线合并和 Ring 通信账本。
+This exercise uses a small set of Q/K/V tensors to reproduce sequence sharding and global Attention. The skeleton already provides input validation and result containers; you will complete the contiguous sharding, the local Softmax statistics, the cross-shard online merge, and the Ring communication ledger.
 
-测试区分别覆盖分片完整性、与 dense Attention 的数值等价、大幅值输入的稳定性，以及通信轮数和 payload 的增长规律。
+The test section separately covers shard integrity, numerical equivalence with dense Attention, stability on large-magnitude inputs, and the growth pattern of the communication round count and payload.
 
-| TODO / 函数 | 学习者完成的机制 | 必须满足的约束 | 测试证据 |
+| TODO / function | Mechanism the learner completes | Constraint that must hold | Test evidence |
 |---|---|---|---|
-| TODO 1 · `split_sequence_contiguous` | 连续切分序列并保证 token 不重不漏 | 序列长度可整除，返回等长有序分片 | 拼接恢复与异常输入 |
-| TODO 2 · `local_softmax_statistics` | 计算局部 Softmax 的最大值、分母与加权和 | 不把局部归一化结果当作最终输出 | 形状与大幅值稳定性 |
-| TODO 3 · `merge_softmax_statistics` | 在线合并跨分片统计 | 两侧统计先缩放到同一 `merged_max` | 与 dense Attention 数值等价 |
-| TODO 4 · `estimate_ring_kv_communication` | 建立 Ring K/V 通信账本 | 区分每轮 payload、轮数和单 rank 累计量 | `cp_size=1` 与规模增长 |
+| TODO 1 · `split_sequence_contiguous` | Split the sequence contiguously and guarantee that no token is duplicated or omitted | The sequence length must be divisible; return ordered shards of equal length | Concatenation recovery and invalid input |
+| TODO 2 · `local_softmax_statistics` | Compute the maximum, denominator, and weighted sum of a local Softmax | Do not treat the locally normalized result as the final output | Shapes and large-magnitude stability |
+| TODO 3 · `merge_softmax_statistics` | Merge cross-shard statistics online | Rescale both sides to the same `merged_max` first | Numerical equivalence with dense Attention |
+| TODO 4 · `estimate_ring_kv_communication` | Build the Ring K/V communication ledger | Separate the per-round payload, the round count, and the per-rank total | `cp_size=1` and scaling growth |
 
 
 ```python
@@ -87,22 +87,22 @@ import torch
 
 ```python
 def split_sequence_contiguous(tensor: torch.Tensor, cp_size: int) -> List[torch.Tensor]:
-    """沿倒数第二维把序列连续、等长地分给 CP rank。"""
+    """Split the sequence contiguously and evenly among CP ranks along the second-to-last dimension."""
     if cp_size <= 0:
         raise ValueError('cp_size 必须为正整数')
     sequence_length = tensor.shape[-2]
     if sequence_length % cp_size != 0:
         raise ValueError('序列长度必须能被 cp_size 整除')
 
-    # TODO 1（序列分片）：计算 local_sequence_length，并沿序列维返回有序分片。
+    # TODO 1 (sequence sharding): compute local_sequence_length and return ordered shards along the sequence dimension.
     # local_sequence_length = ???
     # shards = ???
     raise NotImplementedError
 
 
 def local_softmax_statistics(scores: torch.Tensor, value_shard: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    """计算一个 K/V 分片的稳定 Softmax 统计，不在分片内提前输出最终归一化结果。"""
-    # TODO 2（局部统计）：沿 key 维计算稳定 Softmax 的最大值、分母与加权和。
+    """Compute stable Softmax statistics for one K/V shard without emitting the final normalized result inside the shard."""
+    # TODO 2 (local statistics): compute the maximum, denominator, and weighted sum of a stable Softmax along the key dimension.
     # local_max = ???
     local_exp = torch.exp(scores - local_max)
     # local_denominator = ???
@@ -114,14 +114,14 @@ def merge_softmax_statistics(
     running: Tuple[torch.Tensor, torch.Tensor, torch.Tensor] | None,
     local: Tuple[torch.Tensor, torch.Tensor, torch.Tensor],
 ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    """将新分片的统计合并到全局在线 Softmax 状态。"""
+    """Merge the statistics of a new shard into the global online Softmax state."""
     if running is None:
         return local
     running_max, running_denominator, running_numerator = running
     local_max, local_denominator, local_numerator = local
 
     merged_max = torch.maximum(running_max, local_max)
-    # TODO 3（在线合并）：把两侧统计缩放到同一个 merged_max 基准。
+    # TODO 3 (online merge): rescale both sides of the statistics to the same merged_max baseline.
     # running_scale = ???
     # local_scale = ???
     merged_denominator = running_denominator * running_scale + local_denominator * local_scale
@@ -130,7 +130,7 @@ def merge_softmax_statistics(
 
 
 def context_parallel_attention_sim(query: torch.Tensor, key: torch.Tensor, value: torch.Tensor, cp_size: int) -> torch.Tensor:
-    """用 K/V 分片和在线 Softmax 模拟每个本地 Query 对全序列的 Attention。"""
+    """Simulate the Attention of each local Query over the full sequence using K/V shards and online Softmax."""
     key_shards = split_sequence_contiguous(key, cp_size)
     value_shards = split_sequence_contiguous(value, cp_size)
     running = None
@@ -143,7 +143,7 @@ def context_parallel_attention_sim(query: torch.Tensor, key: torch.Tensor, value
 
 
 def estimate_ring_kv_communication(sequence_length: int, hidden_size: int, dtype_bytes: int, cp_size: int) -> Dict[str, int]:
-    """估算每个 rank 在 Ring 路径中搬运 K/V 分片的通信账本。"""
+    """Estimate the communication ledger for each rank moving K/V shards on the Ring path."""
     if min(sequence_length, hidden_size, dtype_bytes, cp_size) <= 0:
         raise ValueError('输入参数必须为正整数')
     if sequence_length % cp_size != 0:
@@ -151,7 +151,7 @@ def estimate_ring_kv_communication(sequence_length: int, hidden_size: int, dtype
 
     local_sequence_length = sequence_length // cp_size
     rounds = cp_size - 1
-    # TODO 4（通信账本）：计算每轮 K/V payload 和单 rank 的累计交换量。
+    # TODO 4 (communication ledger): compute the K/V payload per round and the cumulative exchange volume per rank.
     # payload_per_round_bytes = ???
     # total_payload_per_rank_bytes = ???
     raise NotImplementedError
@@ -160,7 +160,7 @@ def estimate_ring_kv_communication(sequence_length: int, hidden_size: int, dtype
 
 ```python
 def test_sequence_partition_contract():
-    """连续分片必须不重不漏，并能按原顺序恢复序列。"""
+    """Contiguous sharding must not duplicate or omit tokens and must restore the sequence in the original order."""
     tensor = torch.arange(24).reshape(1, 6, 4)
     shards = split_sequence_contiguous(tensor, cp_size=3)
     assert [shard.shape[-2] for shard in shards] == [2, 2, 2]
@@ -174,7 +174,7 @@ def test_sequence_partition_contract():
 
 
 def test_context_parallel_attention_equivalence():
-    """分块在线归一化应恢复 dense Attention 的数值结果。"""
+    """Chunked online normalization should recover the numerical result of dense Attention."""
     torch.manual_seed(7)
     query = torch.randn(2, 4, 8)
     key = torch.randn(2, 8, 8)
@@ -186,7 +186,7 @@ def test_context_parallel_attention_equivalence():
 
 
 def test_online_softmax_stability():
-    """大幅值分数下仍应得到有限且与 dense 路径一致的结果。"""
+    """Large-magnitude scores should still produce finite results consistent with the dense path."""
     query = torch.tensor([[[100.0, 0.0]]])
     key = torch.tensor([[[1.0, 0.0], [0.9, 0.0], [-1.0, 0.0], [0.0, 1.0]]])
     value = torch.arange(8, dtype=torch.float32).reshape(1, 4, 2)
@@ -198,7 +198,7 @@ def test_online_softmax_stability():
 
 
 def test_ring_communication_ledger():
-    """通信账本应区分本地长度、远端轮数与每 rank 总 payload。"""
+    """The communication ledger should distinguish the local length, the remote round count, and the total payload per rank."""
     single = estimate_ring_kv_communication(1024, 4096, 2, cp_size=1)
     assert single['rounds'] == 0
     assert single['total_payload_per_rank_bytes'] == 0
@@ -220,18 +220,18 @@ print('✅ 序列分片、在线 Softmax 与 Ring 通信账本验证通过。')
 
 🛑 **STOP HERE** 🛑
 <br><br><br><br><br><br><br><br><br><br>
-> 请先尝试自己完成代码并跑通测试。<br>
-> 如果你正在 Colab 中运行，并且遇到困难没有思路，可以向下滚动查看参考答案。
+> Please try to complete the code yourself and get the tests passing first.<br>
+> If you are running in Colab and encounter difficulties, you can scroll down to view the reference answer.
 <br><br><br><br><br><br><br><br><br><br>
 
 ---
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 ```python
 def split_sequence_contiguous(tensor: torch.Tensor, cp_size: int) -> List[torch.Tensor]:
-    """沿倒数第二维把序列连续、等长地分给 CP rank。"""
+    """Split the sequence contiguously and evenly among CP ranks along the second-to-last dimension."""
     if cp_size <= 0:
         raise ValueError('cp_size 必须为正整数')
     sequence_length = tensor.shape[-2]
@@ -242,7 +242,7 @@ def split_sequence_contiguous(tensor: torch.Tensor, cp_size: int) -> List[torch.
 
 
 def local_softmax_statistics(scores: torch.Tensor, value_shard: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    """计算一个 K/V 分片的稳定 Softmax 统计。"""
+    """Compute stable Softmax statistics for one K/V shard."""
     local_max = scores.max(dim=-1, keepdim=True).values
     local_exp = torch.exp(scores - local_max)
     local_denominator = local_exp.sum(dim=-1, keepdim=True)
@@ -251,7 +251,7 @@ def local_softmax_statistics(scores: torch.Tensor, value_shard: torch.Tensor) ->
 
 
 def merge_softmax_statistics(running, local):
-    """将新分片统计合并到全局在线 Softmax 状态。"""
+    """Merge the new shard statistics into the global online Softmax state."""
     if running is None:
         return local
     running_max, running_denominator, running_numerator = running
@@ -265,7 +265,7 @@ def merge_softmax_statistics(running, local):
 
 
 def context_parallel_attention_sim(query: torch.Tensor, key: torch.Tensor, value: torch.Tensor, cp_size: int) -> torch.Tensor:
-    """用 K/V 分片和在线 Softmax 模拟全局 Attention。"""
+    """Simulate global Attention with K/V shards and online Softmax."""
     key_shards = split_sequence_contiguous(key, cp_size)
     value_shards = split_sequence_contiguous(value, cp_size)
     running = None
@@ -278,7 +278,7 @@ def context_parallel_attention_sim(query: torch.Tensor, key: torch.Tensor, value
 
 
 def estimate_ring_kv_communication(sequence_length: int, hidden_size: int, dtype_bytes: int, cp_size: int) -> Dict[str, int]:
-    """估算每个 rank 在 Ring 路径中搬运 K/V 分片的通信账本。"""
+    """Estimate the communication ledger for each rank moving K/V shards on the Ring path."""
     if min(sequence_length, hidden_size, dtype_bytes, cp_size) <= 0:
         raise ValueError('输入参数必须为正整数')
     if sequence_length % cp_size != 0:
@@ -295,61 +295,61 @@ def estimate_ring_kv_communication(sequence_length: int, hidden_size: int, dtype
     }
 ```
 
-### 解析
+### Analysis
 
-**TODO 1：序列分片**
+**TODO 1: Sequence sharding**
 
-- 连续等长分片让每个 token 只属于一个 rank，也使通信账本能够用统一的本地长度计算。
-- 不可整除的配置应在执行前失败，不能静默丢弃尾部 token。
+- Contiguous equal-length shards let each token belong to exactly one rank and let the communication ledger use a uniform local length.
+- A configuration that does not divide evenly should fail before execution instead of silently dropping trailing tokens.
 
-**TODO 2：局部 Softmax 统计**
+**TODO 2: Local Softmax statistics**
 
-- 先减去局部最大值，避免大分数在指数运算中溢出。
-- 局部分母和加权和仍是未完成状态，不能直接当作最终 Attention 输出。
+- Subtract the local maximum first to avoid overflow when large scores are exponentiated.
+- The local denominator and weighted sum are still incomplete and must not be used directly as the final Attention output.
 
-**TODO 3：在线合并**
+**TODO 3: Online merge**
 
-- 两个分片必须先对齐到新的全局最大值，再合并指数和与加权和。
-- 该不变量保证分块顺序不改变最终归一化结果。
+- The two shards must first be aligned to the new global maximum, then their exponential sums and weighted sums are merged.
+- This invariant guarantees that the shard order does not change the final normalized result.
 
-**TODO 4：Ring 通信账本**
+**TODO 4: Ring communication ledger**
 
-- 每个分片同时包含 K 和 V，因此每轮 payload 含两份状态。
-- `cp_size=1` 没有远端交换；扩大 CP 会缩短本地序列，却增加远端轮数。真实结论还需测量链路与 overlap。
+- Each shard contains both K and V, so every round's payload carries two copies of the state.
+- `cp_size=1` has no remote exchange; increasing CP shortens the local sequence but increases the number of remote rounds. A real conclusion still requires measuring the link and the overlap.
 
-### Step 5：可选多 GPU 复测——K/V 交换与局部 Query
+### Step 5: Optional multi-GPU re-measurement — K/V exchange and local Query
 
-CPU 实验验证分块 Softmax 与通信账本；本实验让每个 rank 保存局部 Q/K/V，通过真实 NCCL all-gather 形成全局 K/V，再与预先复制全量 K/V 的计算路径比较。它验证通信暴露量，不等同于 Ring Attention 专用 kernel。
+The CPU experiment verifies chunked Softmax and the communication ledger; this experiment has each rank keep local Q/K/V, forms global K/V through a real NCCL all-gather, and compares it with a computation path that replicates the full K/V in advance. It verifies communication exposure, not a dedicated Ring Attention kernel.
 
-| CPU 机制价值 | GPU 实验价值 | 仍不能推出 |
+| Value of the CPU mechanism | Value of the GPU experiment | What still cannot be concluded |
 | --- | --- | --- |
-| 验证分片、在线 Softmax 和理论 payload | 验证全局 K/V 交换、输出一致性和暴露交换时间 | 专用 Ring kernel、长上下文模型质量和生产吞吐 |
+| Verify sharding, online Softmax, and the theoretical payload | Verify global K/V exchange, output consistency, and exposed exchange time | Dedicated Ring kernels, long-context model quality, and production throughput |
 
-#### 5.1 环境与固定 workload
+#### 5.1 Environment and fixed workload
 
-安装与双卡预检见[通信与并行实验 Quickstart](../topic_discussion/communication_parallelism/quickstart.md)。本单元固定全局序列长度、Head 布局与重复协议。
+Installation and the dual-GPU preflight are described in the [communication and parallelism experiment Quickstart](../topic_discussion/communication_parallelism/quickstart.md). This unit fixes the global sequence length, the head layout, and the repetition protocol.
 
 ```python
 from tools.project_runtime import resolve_project_root
 
 PROJECT_ROOT = resolve_project_root()
-RUN_MODE = 'dry_run'  # 默认 dry_run；双卡 Profile 预检通过后改为 real_gpu。
-RUN_LABEL = 'default'  # 默认 default；正式复测改为唯一标签并保留历史 JSON。
-ENVIRONMENT_PROFILE = 'PAR-CUDA-MECHANISM'  # K/V 交换使用的双卡机制环境。
-WORKLOAD_ID = 'par-context-kv-exchange'  # 局部 Query 与全局 K/V 交换实验。
-WORLD_SIZE = 2  # 序列分片数和 NCCL rank 数。
-SEQ_LEN = 2048  # 全局上下文长度，必须能被 WORLD_SIZE 整除。
-NUM_HEADS = 8  # 每个 rank 使用相同的 Query Head 数。
-HEAD_DIM = 64  # 单个 Attention Head 的维度。
-DTYPE = 'bfloat16'  # Attention 与通信张量的数据类型。
-WARMUP = 3  # 预热轮数，不进入统计。
-REPEATS = 10  # 正式重复轮数。
-RESULT_PATH = str(PROJECT_ROOT / f'benchmarks/results/par_context_attention_{RUN_LABEL}.json')  # 标签隔离历史结果。
+RUN_MODE = 'dry_run'  # Defaults to dry_run; change to real_gpu after the dual-GPU Profile preflight passes.
+RUN_LABEL = 'default'  # Defaults to default; for a formal re-measurement use a unique label and keep the historical JSON.
+ENVIRONMENT_PROFILE = 'PAR-CUDA-MECHANISM'  # Dual-GPU mechanism environment used for K/V exchange.
+WORKLOAD_ID = 'par-context-kv-exchange'  # Experiment exchanging local Queries with global K/V.
+WORLD_SIZE = 2  # Number of sequence shards and NCCL ranks.
+SEQ_LEN = 2048  # Global context length; must be divisible by WORLD_SIZE.
+NUM_HEADS = 8  # Number of Query heads, identical on each rank.
+HEAD_DIM = 64  # Dimension of a single Attention head.
+DTYPE = 'bfloat16'  # Data type of Attention and communication tensors.
+WARMUP = 3  # Warmup rounds, excluded from statistics.
+REPEATS = 10  # Number of formal repetition rounds.
+RESULT_PATH = str(PROJECT_ROOT / f'benchmarks/results/par_context_attention_{RUN_LABEL}.json')  # Label isolates historical results.
 print({'run_mode': RUN_MODE, 'profile': ENVIRONMENT_PROFILE, 'world_size': WORLD_SIZE, 'seq_len': SEQ_LEN, 'heads': NUM_HEADS, 'head_dim': HEAD_DIM, 'result': RESULT_PATH})
 
 ```
 
-#### 5.2 执行 K/V 交换与 Attention
+#### 5.2 Execute the K/V exchange and Attention
 
 
 ```python
@@ -369,18 +369,18 @@ else:
 
 ```
 
-#### 5.3 读取结果
+#### 5.3 Read the results
 
-#### 5.4 解释证据并形成决策
+#### 5.4 Interpret the evidence and make a decision
 
-先确认局部 Query 使用交换后的全局 K/V 得到正确输出，再比较本地状态字节、交换字节和暴露交换时间。当前实现使用 All-Gather 验证数据依赖，不把结果写成专用 Ring Attention 计算内核证据。
+First confirm that local Queries produce correct outputs using the exchanged global K/V, then compare the local state bytes, the exchanged bytes, and the exposed exchange time. The current implementation uses All-Gather to verify the data dependency and does not present the result as evidence for a dedicated Ring Attention compute kernel.
 
-| 观察项 | 读取字段 | 当前结果 | 解释与动作 |
+| Observation | Field to read | Current result | Interpretation and action |
 | --- | --- | --- | --- |
-| 正确性 | `max_abs_error`、`failure` | 运行后填写 | 失败时检查序列分片与 K/V 拼接顺序 |
-| 容量 | `local_kv_bytes_per_rank`、`replicated_kv_bytes_per_rank` | 运行后填写 | 确认序列切分带来的本地状态收益 |
-| 通信 | `kv_exchange_bytes_per_rank`、`exposed_exchange_ms_proxy` | 运行后填写 | 判断上下文增长后交换代价是否可接受 |
-| 证据出口 | `evidence_level`、`decision` | 运行后填写 | 专用 Ring 计算内核和模型质量留到项目复测 |
+| Correctness | `max_abs_error`, `failure` | Fill in after running | On failure, check the sequence shards and the K/V concatenation order |
+| Capacity | `local_kv_bytes_per_rank`, `replicated_kv_bytes_per_rank` | Fill in after running | Confirm the local-state benefit from sequence sharding |
+| Communication | `kv_exchange_bytes_per_rank`, `exposed_exchange_ms_proxy` | Fill in after running | Judge whether the exchange cost is acceptable as the context grows |
+| Evidence exit | `evidence_level`, `decision` | Fill in after running | Leave the dedicated Ring compute kernel and model quality to project re-measurement |
 
 ```python
 import json
@@ -398,9 +398,9 @@ else:
 
 ```
 
-## 相关阅读
+## Related Reading
 
-- [Ring Attention 论文](https://arxiv.org/abs/2310.01889)
-- [PyTorch Distributed：Context Parallel](https://docs.pytorch.org/tutorials/unstable/context_parallel.html)
-- [49. Parallelism Strategy Selection | 并行策略选型](./49_Parallelism_Strategy_Selection.md)
-- [79. Distributed Parallel Benchmark | 分布式并行基准](./79_Distributed_Parallel_Benchmark.md)
+- [Ring Attention paper](https://arxiv.org/abs/2310.01889)
+- [PyTorch Distributed: Context Parallel](https://docs.pytorch.org/tutorials/unstable/context_parallel.html)
+- [49. Parallelism Strategy Selection](./49_Parallelism_Strategy_Selection.md)
+- [79. Distributed Parallel Benchmark](./79_Distributed_Parallel_Benchmark.md)

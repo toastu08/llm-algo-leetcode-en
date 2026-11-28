@@ -1,6 +1,6 @@
 # PERF-REGRESSION. Paired Benchmark and Regression Thresholds | 配对基准与性能回归阈值
 
-**难度：** Medium | **环境：** [CPU 主线，GPU 可选](#runtime-environment) | **标签：** `性能分析` `配对基准` `回归阈值` | **目标人群：** 性能测试学习者
+**Difficulty:** Medium | **Environment:** [CPU mainline, GPU optional](#runtime-environment) | **Tags:** `performance analysis` `paired benchmark` `regression threshold` | **Audience:** performance testing learners
 
 > 🚀 **云端运行环境**
 >
@@ -10,44 +10,44 @@
 > [![Open In Studio](https://img.shields.io/badge/Open%20In-ModelScope-blueviolet?logo=alibabacloud)](https://modelscope.cn/my/mynotebook) *(国内推荐：魔搭社区免费实例)*
 
 
-## 本节导读
+## Section Guide
 
-一次运行更快，可能来自顺序、温度或后台负载变化。把同一轮基线和候选配成一对，能保留轮次差异；失败和缺失也要单独计入结果。
+One run being faster may come from changes in order, temperature, or background load. Pairing the baseline and the candidate of the same round preserves round-to-round differences; failures and missing records must also be counted separately in the results.
 
-从逐轮延迟比例估计变化范围，再按预先设定的回归边界区分通过、拒绝和需要补测。
+Estimate the range of variation from the per-round latency ratios, then use a pre-set regression boundary to separate pass, reject, and re-measurement needed.
 
-**关键词：** 配对试验、延迟比例、自助重采样、中位数、性能回归
+**Keywords:** paired trial, latency ratio, bootstrap resampling, median, performance regression
 
 <a id="runtime-environment"></a>
 
-## 运行环境
+## Runtime Environment
 
-- **基础练习：** 使用 [BASE-CPU](../guide.md#base-cpu)，运行 [Step 4 的题目与测试](#mechanism-practice)。
-- **GPU 实测：** 阅读 [Step 5](#gpu-experiment)；环境和固定工作负载见其中 5.1。
-## 前置阅读
+- **Basic exercises:** use [BASE-CPU](../guide.md#base-cpu), and run the [problems and tests in Step 4](#mechanism-practice).
+- **GPU measurement:** read [Step 5](#gpu-experiment); the environment and fixed workload are described in 5.1 there.
+## Prerequisite Reading
 
-先学习如何固定工作负载、计时范围和重复运行，再进入配对统计。
+First learn how to fix the workload, the timing scope, and repeated runs, then move on to paired statistics.
 
-- [Part 00 · 20 性能证据与实验设计](../00_Prerequisites/20_Performance_Evidence_and_Experiment_Design.md)
-- [性能分析 · 02 可重复基线](../topic_discussion/performance_analysis/02_reproducible_baseline.md)
-## Step 1：哪些运行可以配成一对
+- [Part 00 · 20 Performance Evidence and Experiment Design](../00_Prerequisites/20_Performance_Evidence_and_Experiment_Design.md)
+- [Performance Analysis · 02 Reproducible Baseline](../topic_discussion/performance_analysis/02_reproducible_baseline.md)
+## Step 1: Which runs can be paired
 
-一对试验使用相同输入、模型权重、环境与计时范围，只改变待比较的方案。执行顺序在不同轮次交替，减少固定先后带来的偏差，但不能保证消除温度漂移或后台干扰。配对编号连接的是同一轮，而不是让基线与候选永远按相同顺序运行。
+A trial pair uses the same input, model weights, environment, and timing scope, and changes only the scheme under comparison. The execution order alternates across rounds to reduce the bias caused by a fixed order, but it cannot guarantee the removal of temperature drift or background interference. The pair ID connects the same round; it does not make the baseline and candidate always run in the same order.
 
-基线与候选任一侧缺失、失败或计时无效时，该轮不能进入成功比例分布，仍需计入试验记录。若两侧都没有留下记录，仅靠编号并集无法知道它曾被计划；因此还要保留计划轮数，与完成轮数核对。
+When either side of the baseline and candidate is missing, failed, or has an invalid timing, that round cannot enter the successful ratio distribution, but it must still be counted in the trial record. If neither side left a record, the union of IDs alone cannot reveal that it was ever planned; therefore the planned round count must also be kept and checked against the completed round count.
 
-| 信息 | 配对要求 | 不满足时怎样处理 |
+| Information | Pairing requirement | What to do when it is not met |
 | --- | --- | --- |
-| 试验编号 | 每侧唯一，连接同一轮运行 | 重复编号拒绝；单侧缺失单独登记 |
-| 工作负载签名 | 编码输入、形状、模型及环境等固定条件；本次汇总只对应一种签名 | 任一有效运行签名不一致则拒绝合并 |
-| 延迟 | 两侧均为有限正数，单位相同 | 非法计时拒绝，不生成比例 |
-| 执行状态 | 两侧均成功才能比较时间 | 失败保留编号；不能仅凭剩余成功样本采用候选 |
-| 计划与完成轮数 | 计划量独立保存，不能由成功数倒推 | 缺失需修复或补测；当前严格规则不允许失败运行通过 |
+| Trial ID | Unique on each side, connecting the same round | Duplicate IDs are rejected; a one-sided missing record is registered separately |
+| Workload signature | Encodes fixed conditions such as input, shape, model, and environment; this summary corresponds to only one signature | Merging is rejected if the signature of any valid run differs |
+| Latency | Both sides are finite positive numbers in the same unit | Invalid timings are rejected, and no ratio is produced |
+| Execution status | Times can be compared only when both sides succeed | Failures keep their IDs; the candidate cannot be adopted from the remaining successful samples alone |
+| Planned and completed rounds | The planned amount is stored independently and cannot be inferred backwards from the number of successes | Missing records must be fixed or re-measured; the current strict rule does not allow a failed run to pass |
 
-![配对运行与缺失失败记录](../public/02_PyTorch_Algorithms/perf_regression_paired_runs.svg)
-## Step 2：怎样从逐对延迟得到中位比例区间
+![Paired runs and missing or failed records](../public/02_PyTorch_Algorithms/perf_regression_paired_runs.svg)
+## Step 2: How to obtain the median ratio interval from per-pair latencies
 
-设共有 $N$ 个成功配对，第 $i$ 对的基线和候选延迟分别为 $b_i,c_i$，二者均为正数且使用相同时间单位。先求逐对比例 $r_i$，再计算其中位数 $\hat r$ 和变慢占比 $s$：
+Suppose there are $N$ successful pairs, and the baseline and candidate latencies of the $i$-th pair are $b_i,c_i$ respectively, both positive and in the same time unit. First compute the per-pair ratio $r_i$, then its median $\hat r$ and the slower fraction $s$:
 
 $$
 r_i=\frac{c_i}{b_i},\qquad
@@ -55,52 +55,52 @@ r_i=\frac{c_i}{b_i},\qquad
 s=\frac{1}{N}\sum_{i=1}^{N}\mathbf{1}[r_i>1].
 $$
 
-$\mathbf{1}[\cdot]$ 在条件成立时取 1，否则取 0；$r_i>1$ 表示该轮候选更慢。这里统计的是“逐对比例的中位数”，不是“两组延迟中位数之比”，两者一般不同。
+$\mathbf{1}[\cdot]$ takes 1 when the condition holds and 0 otherwise; $r_i>1$ means the candidate is slower in that round. What is computed here is the "median of per-pair ratios", not the "ratio of the two groups' median latencies"; the two generally differ.
 
-为估计中位比例的不确定性，每次从 $N$ 个已配对比例中有放回抽取 $N$ 个数，求一个重采样中位数。重复 $K$ 次形成 $\hat r_1^*,\ldots,\hat r_K^*$，取其 5% 与 95% 分位得到 90% 百分位自助区间 $[L,U]$：
+To estimate the uncertainty of the median ratio, draw $N$ numbers with replacement from the $N$ paired ratios each time and compute one resampled median. Repeat $K$ times to form $\hat r_1^*,\ldots,\hat r_K^*$, then take their 5% and 95% quantiles to obtain the 90% percentile bootstrap interval $[L,U]$:
 
 $$
 L=Q_{0.05}(\hat r_1^*,\ldots,\hat r_K^*),\qquad
 U=Q_{0.95}(\hat r_1^*,\ldots,\hat r_K^*).
 $$
 
-$Q_p$ 表示分位函数，代码使用排序后最接近的位置取值。该方法把配对视为可独立重采样的观测；持续漂移和轮次相关会削弱区间解释，固定种子只让计算可重复，不会消除这些偏差。增加重采样次数也不能代替新增真实配对。
+$Q_p$ denotes the quantile function, and the code takes the value at the closest position after sorting. This method treats pairs as observations that can be resampled independently; persistent drift and round-to-round correlation weaken the interpretation of the interval, and a fixed seed only makes the computation reproducible without removing these biases. Increasing the number of resamples also cannot replace adding real pairs.
 
-| 统计量 | 回答的问题 | 不能替代的证据 |
+| Statistic | Question it answers | Evidence it cannot replace |
 | --- | --- | --- |
-| 中位比例 | 典型配对比基线快还是慢 | 不表达差异的不确定性 |
-| 90% 自助区间 | 当前样本下中位比例的估计范围 | 不是包含 90% 单次延迟的区间，也不是全部负载的联合保证 |
-| 变慢占比 | 有多少成功配对变慢 | 不表达变慢幅度，也不包含失败运行 |
-## Step 3：区间相对允许回归边界怎样决定结果
+| Median ratio | Whether a typical pair is faster or slower than the baseline | Does not express the uncertainty of the difference |
+| 90% bootstrap interval | The estimated range of the median ratio under the current sample | Not an interval containing 90% of single latencies, and not a joint guarantee for all workloads |
+| Slower fraction | How many successful pairs got slower | Does not express the magnitude of the slowdown and does not include failed runs |
+## Step 3: How the interval relative to the allowed regression boundary determines the result
 
-设事先允许的相对延迟增加量为 $\delta\ge0$，例如 $\delta=0.05$ 表示允许慢 5%；对应比例边界 $\tau$ 为：
+Let the relative latency increase allowed in advance be $\delta\ge0$; for example, $\delta=0.05$ means a 5% slowdown is allowed. The corresponding ratio boundary $\tau$ is:
 
 $$
 \tau=1+\delta.
 $$
 
-先检查正确性与执行失败，再检查缺失和有效配对数量，最后将中位比例区间 $[L,U]$ 与 $\tau$ 比较。当前教学规则对执行失败零容忍，缺失则要求补齐；多个负载分别判断，任一拒绝则整体拒绝，其余存在待复测项则整体继续复测。即使 $U\le\tau$，候选也可能略慢，不能把回归检查通过写成已证明加速。
+First check correctness and execution failures, then check missing records and the number of valid pairs, and finally compare the median ratio interval $[L,U]$ with $\tau$. The current teaching rule has zero tolerance for execution failures, and missing records must be filled in; multiple workloads are judged separately, an overall reject follows any reject, and otherwise an overall re-measurement continues if any remaining item needs one. Even when $U\le\tau$, the candidate may be slightly slower; passing the regression check must not be written as proven speedup.
 
-| 条件，按顺序判断 | 结果 | 下一步 |
+| Condition, judged in order | Result | Next step |
 | --- | --- | --- |
-| 正确性未通过或存在执行失败 | `reject` | 修复或回退，保留失败记录 |
-| 存在缺失配对或有效数量不足 | `tune` | 补齐运行后重新统计 |
-| $L>\tau$ | `reject` | 区间整体超过允许变慢幅度，回退候选 |
-| $U\le\tau$ | `accept` | 通过当前回归检查，再检查质量与交付目标 |
-| 其他位置，包括 $L=\tau<U$ | `tune` | 区间未能明确落在边界一侧，固定条件复测 |
+| Correctness not passed or an execution failure exists | `reject` | Fix or roll back, and keep the failure record |
+| Missing pairs exist or the valid count is insufficient | `tune` | Fill in the runs and recompute the statistics |
+| $L>\tau$ | `reject` | The whole interval exceeds the allowed slowdown, so roll back the candidate |
+| $U\le\tau$ | `accept` | Passes the current regression check, then check quality and delivery goals |
+| Other positions, including $L=\tau<U$ | `tune` | The interval does not clearly fall on one side of the boundary; re-measure under fixed conditions |
 
-![性能回归的顺序判断](../public/02_PyTorch_Algorithms/perf_regression_decision_gate.svg)
+![Sequential judgment of a performance regression](../public/02_PyTorch_Algorithms/perf_regression_decision_gate.svg)
 <a id="mechanism-practice"></a>
 
-## Step 4：实现配对检查、重采样与回归判断
+## Step 4: Implement pairing checks, resampling, and regression decisions
 
-输入基线和候选的运行记录，先检查唯一编号与工作负载签名，再补全配对分支、比例重采样和决策条件。骨架负责字段校验与失败清单；失败和缺失计数需要传给决策函数，不能只传成功样本的区间。没有成功配对时无法估计区间，应直接报告无法统计，不把空数据当作没有回归。
+Given the run records of the baseline and the candidate, first check unique IDs and workload signatures, then complete the pairing branches, the ratio resampling, and the decision conditions. The skeleton handles field validation and the failure list; failure and missing counts must be passed to the decision function, and not only the interval of the successful samples. When there are no successful pairs the interval cannot be estimated, so report that statistics are impossible directly instead of treating empty data as no regression.
 
-| TODO / 函数 | 学习者完成的机制 | 必须满足的约束 | 测试证据 |
+| TODO / function | Mechanism the learner implements | Constraint that must be satisfied | Test evidence |
 | --- | --- | --- | --- |
-| TODO 1：建立配对运行<br>`pair_benchmark_runs` | 区分成功、缺失和失败 | 编号唯一；有效记录同一签名；保留全部已见轮次 | 乱序配对、两侧缺失、执行失败、重复编号、签名冲突 |
-| TODO 2：汇总比例分布<br>`summarize_paired_ratios` | 逐对求比值，并有放回重采样中位数 | 延迟有限为正；固定种子；每次抽取原样本量 | 已知比例、单样本、固定种子复现、非法计时 |
-| TODO 3：判断性能回归<br>`decide_performance_regression` | 按质量、失败、完整性和区间顺序判断 | 失败优先拒绝；不足与跨界继续复测；允许边界相等 | 三种决策、失败优先级、最小样本量和阈值等号 |
+| TODO 1: Build paired runs<br>`pair_benchmark_runs` | Distinguish success, missing, and failure | IDs are unique; valid records share the same signature; all seen rounds are kept | Out-of-order pairing, missing on both sides, execution failure, duplicate IDs, signature conflict |
+| TODO 2: Summarize the ratio distribution<br>`summarize_paired_ratios` | Compute the per-pair ratios and resample medians with replacement | Latencies are finite and positive; fixed seed; each draw uses the original sample size | Known ratios, a single sample, fixed-seed reproducibility, invalid timings |
+| TODO 3: Decide the performance regression<br>`decide_performance_regression` | Judge in the order quality, failure, completeness, and interval | Failures reject first; insufficiency and crossing continue re-measurement; equality at the boundary is allowed | The three decisions, failure priority, minimum sample size, and threshold equality |
 
 ```python
 from math import isfinite
@@ -112,7 +112,7 @@ from typing import Dict, List, Sequence
 
 ```python
 def _finite_latency(value):
-    """要求真实计时为有限正数，不把布尔值当作时间。"""
+    """Require real timings to be finite positive numbers and do not treat booleans as times."""
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not isfinite(value) or value <= 0:
         raise ValueError("延迟必须为有限正数")
     return float(value)
@@ -137,7 +137,7 @@ def _index_runs(runs):
 
 
 def pair_benchmark_runs(baseline_runs, candidate_runs):
-    """配对同一负载的运行，同时保留缺失和执行失败。"""
+    """Pair the runs of the same workload while preserving missing records and execution failures."""
     baseline, candidate = _index_runs(baseline_runs), _index_runs(candidate_runs)
     signatures = {run["workload_signature"] for run in list(baseline.values()) + list(candidate.values())}
     if len(signatures) > 1:
@@ -148,7 +148,7 @@ def pair_benchmark_runs(baseline_runs, candidate_runs):
                    for side, runs in (("baseline", baseline), ("candidate", candidate))
                    for trial_id, run in sorted(runs.items()) if run["failure"]]
     for trial_id in sorted(set(baseline) | set(candidate)):
-        # TODO 1：建立配对运行
+        # TODO 1: Build paired runs
         # missing_baseline = ???
         # missing_candidate = ???
         # failed_pair = ???
@@ -170,14 +170,14 @@ def pair_benchmark_runs(baseline_runs, candidate_runs):
 
 
 def _quantile(values, probability):
-    """对排序样本取最接近的离散位置，与 GPU 统计保持相同约定。"""
+    """Take the closest discrete position of the sorted sample, matching the convention used by the GPU statistics."""
     ordered = sorted(values)
     index = int(round((len(ordered) - 1) * probability))
     return float(ordered[index])
 
 
 def summarize_paired_ratios(pairs, bootstrap_samples=1000, seed=42):
-    """对逐对比例进行独立重采样，返回中位数的90%百分位区间。"""
+    """Independently resample the per-pair ratios and return the 90% percentile interval of the median."""
     if not pairs or not isinstance(bootstrap_samples, int) or isinstance(bootstrap_samples, bool) or bootstrap_samples <= 0:
         raise ValueError("需要成功配对与正整数重采样次数")
     if not isinstance(seed, int) or isinstance(seed, bool):
@@ -186,7 +186,7 @@ def summarize_paired_ratios(pairs, bootstrap_samples=1000, seed=42):
         _finite_latency(pair["baseline_ms"])
         _finite_latency(pair["candidate_ms"])
     rng = Random(seed)
-    # TODO 2：汇总比例分布
+    # TODO 2: Summarize the ratio distribution
     # ratios = ???
     # bootstrap_medians = ???
     # ci_low = ???
@@ -199,7 +199,7 @@ def summarize_paired_ratios(pairs, bootstrap_samples=1000, seed=42):
 
 def decide_performance_regression(summary, quality_passed, regression_threshold, minimum_pairs,
                                   failed_pairs=0, missing_pairs=0):
-    """依次判断质量、失败、配对完整性、样本量及允许回归边界。"""
+    """Judge quality, failures, pair completeness, sample size, and the allowed regression boundary in order."""
     if type(quality_passed) is not bool:
         raise ValueError("质量状态必须为布尔值")
     if isinstance(regression_threshold, bool) or not isinstance(regression_threshold, (int, float)) or not isfinite(regression_threshold) or regression_threshold < 0:
@@ -214,7 +214,7 @@ def decide_performance_regression(summary, quality_passed, regression_threshold,
            for value in (low, high)) or low > high:
         raise ValueError("区间必须有限、为正且按低到高排列")
     boundary = 1.0 + regression_threshold
-    # TODO 3：判断性能回归
+    # TODO 3: Decide the performance regression
     # quality_failed = ???
     # insufficient_pairs = ???
     # confirmed_regression = ???
@@ -233,7 +233,7 @@ def decide_performance_regression(summary, quality_passed, regression_threshold,
     return {"decision": decision, "reason": reason, "regression_boundary": boundary}
 ```
 
-## 测试
+## Tests
 
 ```python
 def _runs(latencies, signature="shape-a", failed_trial=None):
@@ -281,7 +281,7 @@ def test_known_ratios_and_reproducibility():
     assert first["ci_low"] == 0.9 and first["ci_high"] == 1.1
     single = summarize_paired_ratios([{"baseline_ms": 10, "candidate_ms": 9}], 50)
     assert single["ci_low"] == single["ci_high"] == single["median_ratio"] == 0.9
-    # 逐对比例的中位数不能被两组中位数之比代替。
+    # The median of per-pair ratios cannot be replaced by the ratio of the two group medians.
     different = [{"baseline_ms": b, "candidate_ms": c} for b, c in ((1, 100), (10, 1), (100, 10))]
     assert summarize_paired_ratios(different, 50)["median_ratio"] == 0.1
     assert median(p["candidate_ms"] for p in different) / median(p["baseline_ms"] for p in different) == 1.0
@@ -316,7 +316,7 @@ def test_quality_failure_and_missing_priority():
 def test_failure_counts_reach_decision():
     report = pair_benchmark_runs(_runs([10] * 21), _runs([9] * 21, failed_trial=20))
     summary = summarize_paired_ratios(report["pairs"], 100)
-    # 20 个较快成功样本不能掩盖第 21 轮执行失败。
+    # The 20 faster successful samples cannot hide the execution failure of the 21st round.
     decision = decide_performance_regression(summary, True, 0.05, 20,
         failed_pairs=len(report["failed_runs"]),
         missing_pairs=len(report["excluded"]["missing_baseline"]) + len(report["excluded"]["missing_candidate"]))
@@ -333,7 +333,7 @@ def test_invalid_decision_inputs():
 
 
 def run_perf_regression_tests():
-    """核对配对、统计与决策的八组行为。"""
+    """Check the eight groups of pairing, statistics, and decision behavior."""
     for test in (test_pairing_and_exclusions, test_duplicate_and_signature_checks,
                  test_known_ratios_and_reproducibility, test_invalid_statistical_inputs,
                  test_decision_regions_and_equalities, test_quality_failure_and_missing_priority,
@@ -349,18 +349,18 @@ run_perf_regression_tests()
 
 🛑 **STOP HERE** 🛑
 <br><br><br><br><br><br><br><br><br><br>
-> 请先尝试自己完成代码并跑通测试。<br>
-> 如果遇到困难，再向下查看参考代码与解析。
+> Please try to complete the code and get the tests passing on your own first.<br>
+> If you get stuck, scroll down to the reference code and analysis.
 <br><br><br><br><br><br><br><br><br><br>
 
 ---
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 ```python
 def _finite_latency(value):
-    """要求真实计时为有限正数，不把布尔值当作时间。"""
+    """Require real timings to be finite positive numbers and do not treat booleans as times."""
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not isfinite(value) or value <= 0:
         raise ValueError("延迟必须为有限正数")
     return float(value)
@@ -385,7 +385,7 @@ def _index_runs(runs):
 
 
 def pair_benchmark_runs(baseline_runs, candidate_runs):
-    """配对同一负载的运行，同时保留缺失和执行失败。"""
+    """Pair the runs of the same workload while preserving missing records and execution failures."""
     baseline, candidate = _index_runs(baseline_runs), _index_runs(candidate_runs)
     signatures = {run["workload_signature"] for run in list(baseline.values()) + list(candidate.values())}
     if len(signatures) > 1:
@@ -396,7 +396,7 @@ def pair_benchmark_runs(baseline_runs, candidate_runs):
                    for side, runs in (("baseline", baseline), ("candidate", candidate))
                    for trial_id, run in sorted(runs.items()) if run["failure"]]
     for trial_id in sorted(set(baseline) | set(candidate)):
-        # TODO 1：建立配对运行
+        # TODO 1: Build paired runs
         missing_baseline = trial_id not in baseline
         missing_candidate = trial_id not in candidate
         failed_pair = (not missing_baseline and not missing_candidate
@@ -418,14 +418,14 @@ def pair_benchmark_runs(baseline_runs, candidate_runs):
 
 
 def _quantile(values, probability):
-    """对排序样本取最接近的离散位置，与 GPU 统计保持相同约定。"""
+    """Take the closest discrete position of the sorted sample, matching the convention used by the GPU statistics."""
     ordered = sorted(values)
     index = int(round((len(ordered) - 1) * probability))
     return float(ordered[index])
 
 
 def summarize_paired_ratios(pairs, bootstrap_samples=1000, seed=42):
-    """对逐对比例进行独立重采样，返回中位数的90%百分位区间。"""
+    """Independently resample the per-pair ratios and return the 90% percentile interval of the median."""
     if not pairs or not isinstance(bootstrap_samples, int) or isinstance(bootstrap_samples, bool) or bootstrap_samples <= 0:
         raise ValueError("需要成功配对与正整数重采样次数")
     if not isinstance(seed, int) or isinstance(seed, bool):
@@ -434,7 +434,7 @@ def summarize_paired_ratios(pairs, bootstrap_samples=1000, seed=42):
         _finite_latency(pair["baseline_ms"])
         _finite_latency(pair["candidate_ms"])
     rng = Random(seed)
-    # TODO 2：汇总比例分布
+    # TODO 2: Summarize the ratio distribution
     ratios = [float(pair["candidate_ms"]) / float(pair["baseline_ms"]) for pair in pairs]
     if any(not isfinite(ratio) or ratio <= 0 for ratio in ratios):
         raise ValueError("比例超出有效数值范围")
@@ -448,7 +448,7 @@ def summarize_paired_ratios(pairs, bootstrap_samples=1000, seed=42):
 
 def decide_performance_regression(summary, quality_passed, regression_threshold, minimum_pairs,
                                   failed_pairs=0, missing_pairs=0):
-    """依次判断质量、失败、配对完整性、样本量及允许回归边界。"""
+    """Judge quality, failures, pair completeness, sample size, and the allowed regression boundary in order."""
     if type(quality_passed) is not bool:
         raise ValueError("质量状态必须为布尔值")
     if isinstance(regression_threshold, bool) or not isinstance(regression_threshold, (int, float)) or not isfinite(regression_threshold) or regression_threshold < 0:
@@ -463,7 +463,7 @@ def decide_performance_regression(summary, quality_passed, regression_threshold,
            for value in (low, high)) or low > high:
         raise ValueError("区间必须有限、为正且按低到高排列")
     boundary = 1.0 + regression_threshold
-    # TODO 3：判断性能回归
+    # TODO 3: Decide the performance regression
     quality_failed = not quality_passed or failed_pairs > 0
     insufficient_pairs = missing_pairs > 0 or summary["pair_count"] < minimum_pairs
     confirmed_regression = low > boundary
@@ -481,69 +481,69 @@ def decide_performance_regression(summary, quality_passed, regression_threshold,
     return {"decision": decision, "reason": reason, "regression_boundary": boundary}
 ```
 
-### 解析
+### Analysis
 
-#### TODO 1：建立配对运行
+#### TODO 1: Build paired runs
 
-- 编号先经过唯一性检查，再按两侧是否存在和是否成功分流；不能用字典覆盖重复记录，也不能把失败轮当作不存在。
-- 答案保留缺失清单、失败明细与已见轮数；乱序和两侧缺失测试核对配对关系，重复编号与签名冲突测试阻止混合比较。
+- IDs first pass the uniqueness check and are then routed by whether both sides exist and whether they succeeded; a dictionary must not overwrite duplicate records, and a failed round must not be treated as nonexistent.
+- The answer keeps the missing list, the failure details, and the number of seen rounds; the out-of-order and both-sides-missing tests check the pairing relationship, and the duplicate-ID and signature-conflict tests prevent mixed comparisons.
 
-#### TODO 2：汇总比例分布
+#### TODO 2: Summarize the ratio distribution
 
-- 先计算逐对比例，再对比例有放回重采样；每次抽取与原配对数相同的样本，得到中位数而不是重采样均值。
-- 答案固定随机种子，并从重采样中位数取 5% 和 95% 分位；已知比例、单样本和复现测试验证算法，非法计时测试避免无效比例传播。
+- Compute the per-pair ratios first, then resample the ratios with replacement; each draw takes the same number of samples as the original pair count and yields a median rather than a resampled mean.
+- The answer fixes the random seed and takes the 5% and 95% quantiles of the resampled medians; the known-ratio, single-sample, and reproducibility tests verify the algorithm, and the invalid-timing test prevents invalid ratios from propagating.
 
-#### TODO 3：判断性能回归
+#### TODO 3: Decide the performance regression
 
-- 质量与失败优先于统计收益；缺失或成功数量不足时继续补测，区间上界等于允许边界时可通过回归检查。
-- 答案按顺序组合条件；集成用例用 20 个更快的成功配对和 1 次失败检查“成功样本不能掩盖失败”，等号测试区分通过与跨界。
+- Quality and failures take priority over statistical gains; missing records or an insufficient success count continue re-measurement, and when the interval upper bound equals the allowed boundary the regression check can pass.
+- The answer combines the conditions in order; the integration case uses 20 faster successful pairs and 1 failure to check that "successful samples cannot hide a failure", and the equality test distinguishes passing from crossing the boundary.
 <a id="gpu-experiment"></a>
 
-## Step 5：GPU 机制实验——普通执行与编译执行的配对复测
+## Step 5: GPU mechanism experiment — paired re-measurement of eager and compiled execution
 
-CPU 练习验证配对与统计规则；GPU 实验在同一微型多层感知机、相同权重与输入上交替运行普通执行和 `torch.compile`。首次执行单独计时，避免把编译准备成本混入稳态比例。
+The CPU exercise verifies the pairing and statistical rules; the GPU experiment alternately runs eager execution and `torch.compile` on the same tiny multilayer perceptron with the same weights and input. The first execution is timed separately to avoid mixing the compilation preparation cost into the steady-state ratios.
 
-| 学习问题 | CPU 已确认 | GPU 要确认与后续使用 |
+| Learning question | Confirmed on CPU | To confirm on GPU and how it is used later |
 | --- | --- | --- |
-| 编译方案是否通过各负载的允许回归检查 | 成功配对、失败缺失记录、中位比例区间与判断顺序 | 逐负载首次调用、稳态配对延迟与首次输出一致性；通过不等于加速，不能外推完整模型或服务收益 |
+| Whether the compiled scheme passes the allowed regression check on each workload | Successful pairing, failure and missing records, the median ratio interval, and the decision order | The first call of each workload, the steady-state paired latency, and first-output consistency; passing does not mean speedup and cannot be extrapolated to full-model or serving gains |
 
 <a id="gpu-experiment-setup"></a>
 
-### 5.1 环境与固定工作负载
+### 5.1 Environment and fixed workload
 
-本实验使用 `PERF-CUDA-MECHANISM`，首次运行按[专题 Quickstart](../topic_discussion/performance_analysis/quickstart.md#perf-cuda-mechanism-quickstart)创建并预检环境，结果登记见[实验资产表](../topic_discussion/performance_analysis/experiment_assets.md)。
+This experiment uses `PERF-CUDA-MECHANISM`; for the first run, create and preflight the environment according to the [topic Quickstart](../topic_discussion/performance_analysis/quickstart.md#perf-cuda-mechanism-quickstart), and see the [experiment asset table](../topic_discussion/performance_analysis/experiment_assets.md) for the result registration.
 
-| 配置层 | 本节固定设置 | 修改规则 |
+| Configuration layer | Fixed setting in this section | Modification rule |
 | --- | --- | --- |
-| 运行环境 | 单张 CUDA GPU；`PERF-CUDA-MECHANISM` | Profile 预检未通过时停止 |
-| 模型与输入 | 本机随机初始化 TinyMLP，固定种子 42；1、32、256 三档 Token；无外部下载 | 相同权重与输入下比较普通执行和编译执行；改变模型、负载或编译选项后使用新标签 |
-| 配对协议 | 每档先记录首次调用，再进行每条路径 10 次预热、30 对交替顺序复测 | 首次执行使用同步墙钟，稳态使用 CUDA 事件时间；两者不能直接合并 |
-| 正确性 | 各档首次输出 `allclose(atol=1e-3, rtol=1e-3)` | 当前不是逐对输出核对；未验证不同输入与完整模型质量 |
-| 统计方法 | 2000 次配对比例重采样，90% 百分位区间；种子为 42＋Token 数 | 各负载分别估计，没有多负载同时置信保证 |
-| 决策门槛 | 正确性通过、无执行失败、完成计划配对、至少 20 对、允许慢 5% | 任一负载拒绝则整体拒绝；有待复测且无拒绝时整体继续复测 |
-| 结果资产 | `benchmarks/results/perf_regression/<workload_id>_<run_label>.json` | 同标签不覆盖；5.3 可独立读取 |
+| Runtime environment | A single CUDA GPU; `PERF-CUDA-MECHANISM` | Stop when the profile preflight does not pass |
+| Model and input | A TinyMLP randomly initialized on the local machine with fixed seed 42; three token tiers of 1, 32, and 256; no external download | Compare eager and compiled execution under the same weights and input; use a new label after changing the model, workload, or compilation options |
+| Pairing protocol | For each tier, record the first call first, then run 10 warmups per path and 30 pairs of re-measurement in alternating order | The first execution uses a synchronized wall clock and the steady state uses CUDA event time; the two cannot be merged directly |
+| Correctness | The first output of each tier satisfies `allclose(atol=1e-3, rtol=1e-3)` | This is not a per-pair output check; different inputs and full-model quality are not verified |
+| Statistical method | 2000 bootstrap resamples of the paired ratios and a 90% percentile interval; the seed is 42 + the token count | Each workload is estimated separately, with no simultaneous confidence guarantee across workloads |
+| Decision gate | Correctness passes, no execution failures, the planned pairs are completed, at least 20 pairs, and a 5% slowdown is allowed | Any rejected workload rejects the whole; when something still needs re-measurement and nothing is rejected, the whole continues re-measurement |
+| Result asset | `benchmarks/results/perf_regression/<workload_id>_<run_label>.json` | The same label is not overwritten; 5.3 can read it independently |
 
 ```python
-RUN_MODE = "dry_run"  # 默认值 dry_run；改为 real_gpu 后执行真实配对复测。
-RUN_LABEL = "default"  # 默认值 default；正式复测使用唯一标签。
-ENVIRONMENT_PROFILE = "PERF-CUDA-MECHANISM"  # 预检必须通过的环境标识。
-SEMANTIC_ID = "PERF-REGRESSION"  # 机制页稳定标识。
-WORKLOAD_ID = "perf-paired-regression"  # 稳定工作负载标识。
-WORKLOAD_VERSION = "v4"  # v4 增加多 Token 负载、首次调用成本和逐负载决策。
-TOKEN_COUNTS = [1, 32, 256]  # 默认 Token 负载矩阵；同时覆盖低负载噪声区和较高计算负载。
-HIDDEN_SIZE = 2048  # 默认隐藏维度；显存不足时下调。
-WARMUP_STEPS = 10  # 每条路径的预热次数。
-PAIRED_TRIALS = 30  # 默认配对试验数。
-REGRESSION_THRESHOLD = 0.05  # 默认允许 5% 延迟回归。
-MINIMUM_PAIRS = 20  # 作出 accept/reject 前要求的最少合法配对数。
-BOOTSTRAP_SAMPLES = 2000  # 自助重采样次数；增大后区间更稳定但统计时间更长。
-SEED = 42  # 固定输入和自助重采样的随机种子。
-RESULT_RELATIVE_DIR = "benchmarks/results/perf_regression"  # 结果 JSON 的仓库相对目录。
+RUN_MODE = "dry_run"  # Default is dry_run; change to real_gpu to run the real paired re-measurement.
+RUN_LABEL = "default"  # Default is default; a formal re-measurement uses a unique label.
+ENVIRONMENT_PROFILE = "PERF-CUDA-MECHANISM"  # Environment identifier that must pass the preflight.
+SEMANTIC_ID = "PERF-REGRESSION"  # Stable identifier of the mechanism page.
+WORKLOAD_ID = "perf-paired-regression"  # Stable workload identifier.
+WORKLOAD_VERSION = "v4"  # v4 adds multi-token workloads, first-call cost, and per-workload decisions.
+TOKEN_COUNTS = [1, 32, 256]  # Default token workload matrix; covers both the low-load noise region and higher compute loads.
+HIDDEN_SIZE = 2048  # Default hidden dimension; lower it when memory is insufficient.
+WARMUP_STEPS = 10  # Number of warmup runs per path.
+PAIRED_TRIALS = 30  # Default number of paired trials.
+REGRESSION_THRESHOLD = 0.05  # Default allows a 5% latency regression.
+MINIMUM_PAIRS = 20  # Minimum number of valid pairs required before making an accept/reject decision.
+BOOTSTRAP_SAMPLES = 2000  # Number of bootstrap resamples; increasing it makes the interval more stable but lengthens the statistics time.
+SEED = 42  # Random seed for the fixed input and the bootstrap resampling.
+RESULT_RELATIVE_DIR = "benchmarks/results/perf_regression"  # Repository-relative directory for the result JSON.
 ```
 
-### 5.2 执行配对复测并保存 JSON
+### 5.2 Execute the paired re-measurement and save JSON
 
-默认 `dry_run` 检查配置；预检通过后改为 `real_gpu` 执行配对测量。中途失败时保存已完成配对和失败阶段，该负载判为 `reject`。
+The default `dry_run` checks the configuration; after the preflight passes, change to `real_gpu` to run the paired measurement. If it fails midway, the completed pairs and the failing phase are saved, and that workload is judged `reject`.
 
 ```python
 from pathlib import Path
@@ -563,7 +563,7 @@ def _gpu_quantile(values, probability):
 
 
 def _gpu_summarize_paired_ratios(pairs, bootstrap_samples, seed):
-    """按 CPU 练习的同一重采样约定独立统计真实计时。"""
+    """Independently summarize real timings with the same resampling convention as the CPU exercise."""
     if not pairs or not isinstance(bootstrap_samples, int) or isinstance(bootstrap_samples, bool) or bootstrap_samples <= 0:
         raise ValueError("需要成功配对与正整数重采样次数")
     if any(isinstance(pair[key], bool) or not isinstance(pair[key], (int, float))
@@ -749,9 +749,9 @@ else:
     print("⏭️ RUN_MODE=dry_run；未执行 GPU 配对复测。")
 ```
 
-### 5.3 读取结果
+### 5.3 Read the results
 
-按已有 `RUN_LABEL` 读取结果，查看工作负载版本、逐负载决策和配对记录。
+Read the result with an existing `RUN_LABEL` and inspect the workload version, the per-workload decisions, and the paired records.
 
 ```python
 from pathlib import Path
@@ -781,20 +781,20 @@ else:
                   pair["candidate_ms"] / pair["baseline_ms"])
 ```
 
-### 5.4 解释配对结果
+### 5.4 Interpret the paired results
 
-当前登记为 [rtx5070ti_regression_v3](../../benchmarks/results/perf_regression/perf-paired-regression_rtx5070ti_regression_v3.json)，工作负载版本为 v4。RTX 5070 Ti 实测中，三档负载均通过输出一致性检查且没有执行失败。编译候选没有在任一负载下获得稳态加速；随着 Token 数增加，延迟差距由明确回归逐步缩小。
+The current registration is [rtx5070ti_regression_v3](../../benchmarks/results/perf_regression/perf-paired-regression_rtx5070ti_regression_v3.json), with workload version v4. In the RTX 5070 Ti measurement, all three tiers pass the output-consistency check and have no execution failures. The compiled candidate achieves no steady-state speedup under any workload; as the token count increases, the latency gap gradually narrows from a clear regression.
 
-| 观察项 | 读取字段 | 当前结果 | 解释与动作 |
+| Observation | Field read | Current result | Interpretation and action |
 | --- | --- | --- | --- |
-| 正确性与执行 | `failure`、`quality.outputs_allclose` | 三档首次输出均 `allclose=true`；各 30 对，无失败 | 当前差异可以进入性能判断，不由正确性失败解释 |
-| 首次调用代价 | `first_execution.eager_ms`、`compile_ms` 与比例 | 1 Token：7.27 / 404.44 ms；32 Token：0.46 / 29.00 ms；256 Token：1.11 / 245.67 ms | 候选首次调用包含编译准备且受形状与缓存影响，不混入稳态分布 |
-| 稳态回归 | `summary.median_ratio` 与 90% Bootstrap 区间 | 1 Token：1.089，区间 [1.082, 1.100]；32 Token：1.055，[1.050, 1.063]；256 Token：1.017，[1.014, 1.020] | 1 Token 确认超过 5% 回归；32 Token 跨越门槛；256 Token 未越过门槛但仍略慢 |
-| 适用边界 | 三档逐负载决策与总决策 | `reject / tune / accept`；总决策 `reject` | `accept` 仅表示未确认超过回归门槛；三档均未证明编译加速，不能将 256 Token 的 `accept` 表述为性能收益 |
-## 相关阅读
+| Correctness and execution | `failure`, `quality.outputs_allclose` | The first output of all three tiers is `allclose=true`; 30 pairs each, with no failures | The current difference can enter the performance judgment and is not explained by a correctness failure |
+| First-call cost | `first_execution.eager_ms`, `compile_ms`, and the ratio | 1 Token: 7.27 / 404.44 ms; 32 Token: 0.46 / 29.00 ms; 256 Token: 1.11 / 245.67 ms | The first call of the candidate includes compilation preparation and is affected by shape and cache, so it is not mixed into the steady-state distribution |
+| Steady-state regression | `summary.median_ratio` and the 90% Bootstrap interval | 1 Token: 1.089, interval [1.082, 1.100]; 32 Token: 1.055, [1.050, 1.063]; 256 Token: 1.017, [1.014, 1.020] | 1 Token confirms a regression above 5%; 32 Token crosses the gate; 256 Token does not cross the gate but is still slightly slower |
+| Applicable boundary | The per-workload decisions of the three tiers and the overall decision | `reject / tune / accept`; the overall decision is `reject` | `accept` only means that exceeding the regression threshold was not confirmed; none of the three tiers proves a compilation speedup, so the `accept` of 256 Token cannot be described as a performance gain |
+## Related Reading
 
-把配对方法用于训练和服务比较时，继续核对各自的工作负载和质量约束。
+When applying the pairing method to training and serving comparisons, continue to check the respective workloads and quality constraints.
 
-- [性能分析 · 回归、噪声与阈值](../topic_discussion/performance_analysis/06_benchmark_design_and_regression_validation.md)
-- [Part 02 · 推理性能比较](./66_Inference_Performance_Comparison.md)：在服务负载下应用比较方法。
-- [Part 02 · 训练性能分析](./73_Training_Performance_Analysis.md)：将计时与质量约束用于训练路径。
+- [Performance Analysis · Regression, Noise, and Thresholds](../topic_discussion/performance_analysis/06_benchmark_design_and_regression_validation.md)
+- [Part 02 · 66 Inference Performance Comparison](./66_Inference_Performance_Comparison.md): Apply the comparison method under serving workloads.
+- [Part 02 · 73 Training Performance Analysis](./73_Training_Performance_Analysis.md): Apply timing and quality constraints to the training path.

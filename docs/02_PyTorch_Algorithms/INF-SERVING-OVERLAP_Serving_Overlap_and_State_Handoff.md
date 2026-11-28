@@ -1,6 +1,6 @@
 # INF-SERVING-OVERLAP. Serving Overlap and State Handoff | 服务重叠与状态交接
 
-**难度：** Hard | **环境：** CPU-first | **标签：** `推理优化`, `执行重叠`, `状态交接`
+**Difficulty:** Hard | **Environment:** CPU-first | **Tags:** `inference optimization`, `execution overlap`, `state handoff`
 
 > 🚀 **云端运行环境**
 >
@@ -10,57 +10,57 @@
 > [![Open In Studio](https://img.shields.io/badge/Open%20In-ModelScope-blueviolet?logo=alibabacloud)](https://modelscope.cn/my/mynotebook) *(国内推荐：魔搭社区免费实例)*
 
 
-## 本节导读
+## Section Guide
 
-服务流水线可以让 CPU 准备下一批请求、GPU 执行当前批次以及 KV / 元数据传输发生重叠，但重叠不会消除数据依赖。你将区分总传输时间与真正暴露在关键路径上的时间，并检查预填充状态何时满足解码所需的所有权、版本和依赖条件。
-## 前置阅读
+A serving pipeline can overlap CPU preparation of the next request batch, GPU execution of the current batch, and KV / metadata transfer, but overlap does not eliminate data dependencies. You will distinguish total transfer time from the time actually exposed on the critical path, and check when prefill state satisfies all ownership, version, and dependency conditions required by decode.
+## Prerequisite Reading
 
-- [38：Prefill / Decode Scheduling](./38_Prefill_Decode_Scheduling.md)：阶段切分与 Chunked Prefill。
-- [39：Heterogeneous PD and Serving Tiers](./39_Hetero_PD_and_Serving_Tiers.md)：异构路由和服务分层。
-### Step 1：哪些工作可以重叠
+- [38: Prefill / Decode Scheduling](./38_Prefill_Decode_Scheduling.md): stage partitioning and Chunked Prefill.
+- [39: Heterogeneous PD and Serving Tiers](./39_Hetero_PD_and_Serving_Tiers.md): heterogeneous routing and serving tiers.
+### Step 1: Which work can overlap
 
-CPU 调度、GPU 计算内核和状态传输只有在资源与依赖允许时才能并行。双线程可让调度器准备下一轮，双 CUDA Stream 可让独立传输与计算并发；如果二者争用同一引擎、同一带宽或同一状态，名义重叠不会变成关键路径收益。
+Control-plane preparation, device computation, and state transfer can run in parallel only when data dependencies are resolved and execution resources are independent. If two pieces of work contend for the same compute resource, the same link, or the same state, appearing concurrent on the timeline will not shorten the critical path.
 
-| 工作 | 可重叠对象 | 主要约束 |
+| Work | Object that can overlap | Main constraint |
 |:---|:---|:---|
-| CPU batch preparation | 当前 GPU compute | Python / 调度线程与队列同步 |
-| H2D / D2H / P2P transfer | 独立 GPU compute | copy engine、链路带宽、stream dependency |
-| communication collective | 无依赖 compute | kernel / SM / network 资源争用 |
-| Prefill–Decode handoff | 其他请求的计算 | 当前请求 Decode 仍必须等待状态可见 |
+| Next-round batch preparation | Current device computation | Scheduling state, queue synchronization, and data readiness |
+| Host–device or device-to-device transfer | Device computation with no dependency on that state | Copy engines, link bandwidth, and dependency order |
+| Collective communication | Computation with no data dependency | Contention for compute units, memory bandwidth, and network resources |
+| Prefill–decode handoff | Computation of other requests | The current request's decode must still wait for the state to become visible |
 
-![Serving overlap 时间线](../public/02_PyTorch_Algorithms/inf_serving_overlap_timeline.svg)
-### Step 2：总时间与暴露时间为什么不同
+![Serving overlap timeline](../public/02_PyTorch_Algorithms/inf_serving_overlap_timeline.svg)
+### Step 2: Why total time and exposed time differ
 
-若状态传输耗时 `T_transfer`，可利用的独立计算窗口为 `T_window`，最小暴露传输时间近似为 `max(T_transfer - T_window, 0)`。这个估算是准入判断，不代表实际系统一定达到理想重叠；stream 同步、带宽争用和分块粒度都会缩短有效窗口。
+If the state transfer takes `T_{transfer}` and the available independent computation window is `T_{window}`, the minimum exposed transfer time is approximately `max(T_{transfer} - T_{window}, 0)`. This is an ideal lower bound; synchronization waits, bandwidth contention, and task granularity all shorten the effective window.
 
-| 指标 | 含义 | 判断用途 |
+| Metric | Meaning | Use in judgment |
 |:---|:---|:---|
-| transfer time | 状态移动的完整时间 | 链路与 payload 成本 |
-| overlap window | 可与传输并行的独立工作 | 理论隐藏上限 |
-| exposed time | 仍留在关键路径的传输 | 对 TTFT / TPOT 的直接影响 |
-| overlap ratio | 被隐藏时间 / transfer time | overlap 是否真正生效 |
-### Step 3：KV Handoff 还包含所有权与元数据
+| Full transfer time | Complete time to move the state | Link and payload cost |
+| Overlappable window | Independent work that can run in parallel with the transfer | Theoretical hiding ceiling |
+| Exposed time | Transfer still left on the critical path | Direct impact on first-token latency and adjacent-token latency |
+| Overlap ratio | Hidden time / full transfer time | Whether overlap actually shortens the critical path |
+### Step 3: KV state handoff also includes ownership and metadata
 
-预填充—解码分离时，交接对象不仅是 K/V 字节，还包括块表、序列位置、数据类型、缩放因子、请求标识和所有权状态。解码阶段在这些信息可见之前不能安全读取缓存；因此状态交接的完成点应由事件或协议确认，而不是只依据传输动作已经提交。
+In prefill–decode disaggregation, the handoff object is not only the K/V bytes but also the block table, sequence positions, data type, scaling factors, request identifier, and ownership state. Decode cannot safely read the cache before this information is visible; therefore the completion point of the state handoff should be confirmed by an event or protocol, not merely by the transfer action having been submitted.
 
-| 阶段 | 必须完成的状态 | 失败表现 |
+| Stage | State that must be complete | Failure symptom |
 |:---|:---|:---|
-| Prefill finalize | KV 写入完成、元数据冻结 | 读取未完成状态 |
-| Transfer | payload 与 metadata 到达目标 | 字节缺失、版本不一致 |
-| Register | block 地址和所有权对 Decode 可见 | 找不到页、重复释放 |
-| Decode start | 依赖事件满足 | 首 token 阻塞或错误 |
+| Prefill wrap-up | KV writes complete, metadata frozen | Reading an incomplete state |
+| State transfer | Payload and metadata arrive at the target | Missing bytes, version mismatch |
+| State registration | Block addresses and ownership visible to decode | Page not found, double free |
+| Decode start | Dependency events satisfied | First-token stall or error |
 
-![Prefill–Decode 状态交接依赖](../public/02_PyTorch_Algorithms/inf_serving_handoff.svg)
-### Step 4：实现暴露时间与状态交接门槛
+![Prefill–Decode state handoff dependencies](../public/02_PyTorch_Algorithms/inf_serving_handoff.svg)
+### Step 4: Implement exposed time and the state handoff gate
 
-本题用时间区间和状态字典复现状态交接。区间遍历、返回结构和启动动作已经给出；你将补全覆盖区间、链路换算、状态兼容性与 deadline 判断。测试分别覆盖重叠窗口、固定延迟、缺失元数据、版本不兼容和 deadline 边界。
+This problem reproduces state handoff with time intervals and a state dictionary. Interval traversal, the return structure, and the start action are given; you will complete the covered intervals, link conversion, state compatibility, and the deadline decision. The tests cover overlap windows, fixed latency, missing metadata, version incompatibility, and the deadline boundary.
 
-| TODO / 函数 | 学习者完成的机制 | 必须满足的约束 | 测试证据 |
+| TODO / function | Mechanism the learner completes | Constraint that must be satisfied | Test evidence |
 | --- | --- | --- | --- |
-| TODO 1 · `compute_exposed_interval` | 计算未被隐藏的传输区间 | 覆盖窗口先裁剪到传输区间，再合并重叠部分 | 无覆盖、局部覆盖、重叠窗口与完全隐藏 |
-| TODO 2 · `estimate_handoff` | 换算完整状态交接时间 | 带宽单位统一为 Gbit/s；加入固定延迟并保留总时间与暴露时间 | 字节换算、固定延迟与覆盖窗口 |
-| TODO 3 · `validate_handoff_state` | 检查状态可消费条件 | 分别收集未就绪依赖与请求身份、版本不兼容项 | 完整状态、缺失依赖和版本冲突 |
-| TODO 4 · `plan_decode_start` | 选择 Decode 启动动作 | 依赖未齐时仅在 deadline 内等待；超时时拒绝或回退 | 立即启动、等待和超时三类决策 |
+| TODO 1: Compute the exposed interval<br>`compute_exposed_interval` | Compute the transfer interval not hidden by independent work | Clip covered windows to the transfer interval first, then merge overlaps | No coverage, partial coverage, overlapping windows, and full hiding |
+| TODO 2: Estimate the handoff time<br>`estimate_handoff` | Convert the full state handoff time | Unify bandwidth units as Gbit/s; add fixed latency and retain total and exposed time | Byte conversion, fixed latency, and covered windows |
+| TODO 3: Validate the handoff state<br>`validate_handoff_state` | Check the conditions for the state to be consumable | Collect unready dependencies and request identity / version incompatibilities separately | Complete state, missing dependencies, and version conflicts |
+| TODO 4: Choose the decode action<br>`plan_decode_start` | Choose the decode start action | Wait only within the deadline when dependencies are incomplete; reject or fall back on timeout | The three decisions of immediate start, wait, and timeout |
 
 ```python
 from math import isclose
@@ -69,12 +69,12 @@ from math import isclose
 
 ```python
 def compute_exposed_interval(transfer_interval, cover_intervals):
-    """计算传输区间未被独立工作覆盖的时间。"""
+    """Compute the time in the transfer interval not covered by independent work."""
     start, end = transfer_interval
     if end < start:
         raise ValueError('transfer interval 非法')
-    # TODO 1（关键路径）：先把覆盖窗口裁剪到传输区间，再合并重叠部分。
-    # clipped = ???  # 排序后的有效交集区间；空交集不进入列表。
+    # TODO 1 (critical path): First clip the covered windows to the transfer interval, then merge overlapping parts.
+    # clipped = ???  # Sorted valid intersection intervals; empty intersections are not added to the list.
     merged = []
     for left, right in clipped:
         if not merged or left > merged[-1][1]:
@@ -82,17 +82,17 @@ def compute_exposed_interval(transfer_interval, cover_intervals):
         else:
             merged[-1][1] = max(merged[-1][1], right)
     total_ms = end - start
-    # hidden_ms = ???  # 合并后各覆盖区间长度之和，不得重复计数。
+    # hidden_ms = ???  # Sum of the merged covered-interval lengths; no double counting.
     return {'total_ms': total_ms, 'hidden_ms': hidden_ms, 'exposed_ms': total_ms - hidden_ms}
 
 
 def estimate_handoff(payload_bytes, bandwidth_gbps, fixed_latency_ms, start_ms, cover_intervals):
-    """估算状态传输区间、暴露时间和 overlap ratio。"""
+    """Estimate the state transfer interval, exposed time, and overlap ratio."""
     if payload_bytes < 0 or bandwidth_gbps <= 0 or fixed_latency_ms < 0:
         raise ValueError('payload、bandwidth 与 fixed latency 非法')
-    # TODO 2（传输时间线）：完成 Gbit/s 到 bytes/ms 的换算并加入固定延迟。
-    # bytes_per_ms = ???  # 当前链路每毫秒可传输的字节数。
-    # transfer_ms = ???  # 固定延迟与 payload 传输时间之和。
+    # TODO 2 (transfer timeline): Complete the Gbit/s to bytes/ms conversion and add the fixed latency.
+    # bytes_per_ms = ???  # Number of bytes the current link can transfer per millisecond.
+    # transfer_ms = ???  # Sum of the fixed latency and the payload transfer time.
     interval = (start_ms, start_ms + transfer_ms)
     exposure = compute_exposed_interval(interval, cover_intervals)
     return {
@@ -103,44 +103,44 @@ def estimate_handoff(payload_bytes, bandwidth_gbps, fixed_latency_ms, start_ms, 
 
 
 def validate_handoff_state(handoff_state, expected_request_id, expected_version):
-    """验证 Decode 消费状态所需的数据、所有权和版本契约。"""
+    """Validate the data, ownership, and version contract required by Decode to consume the state."""
     required = ['payload_ready', 'metadata_ready', 'ownership_ready']
-    # TODO 3（状态协议）：分别收集未就绪依赖与身份/版本不兼容项。
-    # missing = ???  # required 中值不为真的字段名。
-    # incompatible = ???  # request_id 或 version 不符合预期时记录对应字段名。
+    # TODO 3 (state protocol): Collect unready dependencies and identity/version incompatibilities separately.
+    # missing = ???  # Names of fields in required whose value is not true.
+    # incompatible = ???  # Record the field name when request_id or version does not match the expectation.
     return {'ready': not missing and not incompatible, 'missing': missing, 'incompatible': incompatible}
 
 
 def plan_decode_start(validation, ready_at_ms, deadline_ms):
-    """根据交接验证和 deadline 选择 Decode 启动动作。"""
+    """Choose the Decode start action from the handoff validation and the deadline."""
     if validation['incompatible']:
         return 'recompute'
     if validation['ready']:
         return 'ready'
-    # TODO 4（启动决策）：依赖未齐时判断是否仍可在 deadline 内等待。
-    # can_wait = ???  # ready_at_ms 恰好等于 deadline_ms 时仍可等待。
+    # TODO 4 (start decision): When dependencies are incomplete, decide whether waiting is still possible within the deadline.
+    # can_wait = ???  # Waiting is still allowed when ready_at_ms equals deadline_ms exactly.
     return 'wait' if can_wait else 'fallback'
 
 ```
 
-### 测试
+### Tests
 
-测试检查完全隐藏、部分暴露、单位换算和状态依赖，避免只验证一个延迟公式。
+The tests check full hiding, partial exposure, unit conversion, and state dependencies, avoiding validation of only one latency formula.
 
 ```python
 def test_interval_union_and_exposed_time():
-    """交叠覆盖窗口必须先合并，避免重复扣减暴露时间。"""
+    """Overlapping covered windows must be merged first to avoid subtracting the exposed time twice."""
     report = compute_exposed_interval((0.0, 10.0), [(1.0, 4.0), (3.0, 7.0), (12.0, 14.0)])
     assert report == {'total_ms': 10.0, 'hidden_ms': 6.0, 'exposed_ms': 4.0}
 
 def test_handoff_estimate():
-    """链路吞吐换算应保留固定延迟并得到正确暴露时间。"""
+    """The link-throughput conversion should retain the fixed latency and produce the correct exposed time."""
     report = estimate_handoff(125_000_000, 10.0, 1.0, 0.0, [(0.0, 6.0)])
     assert isclose(report['transfer_ms'], 101.0, rel_tol=1e-6)
     assert isclose(report['exposed_ms'], 95.0, rel_tol=1e-6)
 
 def test_handoff_protocol_and_decision():
-    """缺失依赖、版本变化与 deadline 应产生不同启动动作。"""
+    """Missing dependencies, version changes, and the deadline should produce different start actions."""
     state = {'payload_ready':True, 'metadata_ready':False, 'ownership_ready':True, 'request_id':'r1', 'version':3}
     validation = validate_handoff_state(state, 'r1', 3)
     assert validation['missing'] == ['metadata_ready'] and validation['incompatible'] == []
@@ -159,17 +159,17 @@ print('✅ Serving Overlap 机制测试通过')
 
 🛑 **STOP HERE** 🛑
 <br><br><br><br><br><br><br><br><br><br>
-> 请先尝试自己完成代码并跑通测试。<br>
-> 如果遇到困难，再向下查看参考代码与解析。
+> Try to complete the code and pass the tests yourself first.<br>
+> If you get stuck, look further down at the reference code and analysis.
 <br><br><br><br><br><br><br><br><br><br>
 
 ---
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 ```python
-# TODO 1：计算未被隐藏的传输区间。
+# TODO 1: Compute the transfer interval that is not hidden.
 def compute_exposed_interval(transfer_interval, cover_intervals):
     start, end = transfer_interval
     if end < start:
@@ -182,7 +182,7 @@ def compute_exposed_interval(transfer_interval, cover_intervals):
     total = end - start; hidden = sum(b - a for a, b in merged)
     return {'total_ms': total, 'hidden_ms': hidden, 'exposed_ms': total - hidden}
 
-# TODO 2：换算完整状态交接时间。
+# TODO 2: Convert the full state handoff time.
 def estimate_handoff(payload_bytes, bandwidth_gbps, fixed_latency_ms, start_ms, cover_intervals):
     if payload_bytes < 0 or bandwidth_gbps <= 0: raise ValueError('invalid payload or bandwidth')
     bytes_per_ms = bandwidth_gbps * 1_000_000 / 8.0
@@ -191,7 +191,7 @@ def estimate_handoff(payload_bytes, bandwidth_gbps, fixed_latency_ms, start_ms, 
     exposure = compute_exposed_interval(interval, cover_intervals)
     return {'transfer_ms': transfer_ms, 'start_ms': interval[0], 'end_ms': interval[1], 'exposed_ms': exposure['exposed_ms'], 'overlap_ratio': exposure['hidden_ms'] / transfer_ms if transfer_ms else 1.0}
 
-# TODO 3：检查状态可消费条件。
+# TODO 3: Check the conditions for the state to be consumable.
 def validate_handoff_state(handoff_state, expected_request_id, expected_version):
     required = ['payload_ready', 'metadata_ready', 'ownership_ready']
     missing = [name for name in required if not handoff_state.get(name, False)]
@@ -200,61 +200,76 @@ def validate_handoff_state(handoff_state, expected_request_id, expected_version)
     if handoff_state.get('version') != expected_version: incompatible.append('version')
     return {'ready': not missing and not incompatible, 'missing': missing, 'incompatible': incompatible}
 
-# TODO 4：选择 Decode 启动动作。
+# TODO 4: Choose the Decode start action.
 def plan_decode_start(validation, ready_at_ms, deadline_ms):
     if validation['incompatible']: return 'recompute'
     if validation['ready']: return 'ready'
     return 'wait' if ready_at_ms <= deadline_ms else 'fallback'
 ```
 
-### 解析
+### Analysis
 
-本题依次完成区间合并、链路时间换算、状态兼容性检查和 Decode 启动决策。答案保留题目区的时间线与返回结构，只补全四个机制判断。
+#### TODO 1: Merge covered intervals
 
-**TODO 1：合并覆盖区间**
+- Clip overlappable windows to the transfer interval and then merge them; overlapping intervals are counted only once, and hidden time plus exposed time must equal the full transfer time.
+- The answer computes the covered length through interval clipping and merging; the tests cover intersecting windows, windows outside the interval, empty windows, and full coverage.
 
-- 覆盖窗口先裁剪到传输区间，再合并相交部分，避免同一时间段被重复扣减。
-- 区间测试同时包含重叠窗口和区间外窗口，核对隐藏时间与暴露时间守恒。
+#### TODO 2: Convert the handoff time
 
-**TODO 2：换算交接时间**
+- State size and link bandwidth determine the movement time, and the fixed latency is counted separately; bytes, bits, and milliseconds must be unified before the hideable intervals can be subtracted.
+- The answer first converts the full transfer time, then calls the interval ledger; the tests check the relation among total time, hidden time, and exposed time.
 
-- `1 Gbit/s` 等于 `125,000 bytes/ms`；固定延迟必须在带宽时间之外单独保留。
-- 链路测试核对完整传输时间、覆盖窗口和最终暴露时间。
+#### TODO 3: Validate the handoff state
 
-**TODO 3：验证交接状态**
+- Payload, metadata, ownership, request identity, and version jointly determine whether the receiver can consume the state; missing fields and identity or version incompatibilities must be reported separately.
+- The answer collects unready dependencies and incompatible items separately; the tests create a missing state, a request mismatch, and a version conflict and check the failure reasons.
 
-- payload、metadata、ownership、request identity 和版本共同决定状态能否消费。
-- 协议测试分别制造缺失字段和版本变化，确认两类失败不会混为一谈。
+#### TODO 4: Choose the start action
 
-**TODO 4：选择启动动作**
+- When the state is complete, decode can start; when the identity or version is incompatible, it must recompute; when dependencies are incomplete, waiting is allowed only if the expected ready time is no later than the deadline.
+- The answer decides in order by compatibility, readiness, and the deadline; the tests cover immediate start, wait, fallback, and the boundary where the ready time equals the deadline.
 
-- 版本不兼容需要重算；状态齐全可立即启动；依赖未齐时再由 deadline 决定等待或回退。
-- deadline 边界测试确认就绪时刻等于门槛时仍可等待。
+### Step 5: GPU mechanism experiment — transfer–compute overlap with CUDA Stream
 
-### Step 5：GPU 机制实验——CUDA Stream 的传输—计算重叠
+| Learning question | CPU mechanism experiment | Real GPU experiment |
+| --- | --- | --- |
+| Can independent transfer be hidden by a computation window | Use time intervals to compute the theoretical hidden time, exposed time, and the handoff gate | Use PyTorch CUDA Stream to compare serial and overlap timelines, checking the real copy path, computation correctness, and the distance from the theoretical lower bound |
 
-CPU 部分计算理想暴露时间；GPU 实验用 PyTorch CUDA Stream 对照串行与重叠时间线，验证独立 H2D 传输能否被矩阵计算隐藏。它只形成单卡物理重叠证据，不代表请求队列或 Prefill–Decode 服务协议已经成立。
+GPU results only prove physical transfer–compute overlap on a single GPU; they do not mean that the request queue or the prefill–decode serving protocol is already established.
 
-#### 5.1 配置环境与固定工作负载
+#### 5.1 Environment and fixed workload
 
-首次运行按[推理优化实验 Quickstart](../topic_discussion/inference_optimization/quickstart.md#inf-cuda-mechanism-quickstart)创建 `INF-CUDA-MECHANISM` 环境；模型、Profile 与结果状态见[实验资产表](../topic_discussion/inference_optimization/experiment_assets.md)。除运行开关和结果标签外，其余参数共同定义本节固定工作负载。
+For the first run, create the `INF-CUDA-MECHANISM` environment according to the [inference optimization experiment Quickstart](../topic_discussion/inference_optimization/quickstart.md#inf-cuda-mechanism-quickstart); see the [experiment asset table](../topic_discussion/inference_optimization/experiment_assets.md) for the Profile and result status. The Profile pre-check before running must return `status=ok`.
+
+| Configuration layer | Fixed convention of this experiment | Modification rule |
+| --- | --- | --- |
+| Payload | Fixed host–device transfers of `16/64/128 MiB` | Increment the workload version after changing a tier |
+| Computation window | Independent `2048 × 2048` matrix multiplication | Keep the matrix size, precision, and input unchanged |
+| Paired variable | Compare serial and dual-Stream overlap under the same payload and matrix | Both paths use the same data and are measured interleaved |
+| Measurement | After warmup, record Median, P95, the theoretical lower bound, and overlap efficiency | Do not replace the long tail with a single run or the mean |
+| Result | Correctness, path evidence, hardware snapshot, and JSON path | Use a unique `RUN_LABEL` for formal re-measurement |
 
 
 ```python
-RUN_MODE = 'dry_run'  # 默认值 dry_run：只登记计划；改为 real_gpu 后执行真实 CUDA Stream 对照。
-RUN_LABEL = 'default'  # 默认值 default：同一工作负载复测时改为新的唯一标签。
-ENVIRONMENT_PROFILE = 'INF-CUDA-MECHANISM'  # 默认值：本专题单卡机制实验环境。
-PAYLOAD_MIB = [16, 64, 128]  # 默认值：三档固定 H2D payload，用于观察重叠收益随传输量变化。
-MATRIX_SIZE = 2048  # 默认值：独立 BF16 方阵乘规模，提供可与传输重叠的计算窗口。
-WARMUP_STEPS = 5  # 默认值：正式计时前的预热次数。
-REPEAT_STEPS = 20  # 默认值：每种时间线的重复测量次数，用于 median/P95。
-SEED = 42  # 默认值：固定张量内容，保证串行与重叠路径可比较。
+RUN_MODE = 'dry_run'  # Default dry_run: only register the plan; change to real_gpu to run the real CUDA Stream comparison.
+RUN_LABEL = 'default'  # Default default: change to a new unique label when re-measuring the same workload.
+ENVIRONMENT_PROFILE = 'INF-CUDA-MECHANISM'  # Default: the single-GPU mechanism experiment environment of this topic.
+WORKLOAD_ID = 'inference-serving-overlap'  # Stable workload identity.
+WORKLOAD_VERSION = 'v2'  # v2 uses reused Streams, interleaved pairing, and the theoretical lower bound.
+GPU_DTYPE = 'auto'  # Default auto: prefer native BF16, otherwise use FP16.
+PAYLOAD_MIB = [16, 64, 128]  # Default: three fixed H2D payload tiers, used to observe how the overlap benefit changes with transfer volume.
+MATRIX_SIZE = 2048  # Default: independent BF16 square-matrix multiplication size, providing a computation window that can overlap with the transfer.
+WARMUP_STEPS = 5  # Default: number of warmup iterations before formal timing.
+REPEAT_STEPS = 20  # Default: number of repeated measurements per timeline, used for median/P95.
+MIN_GAIN_RATIO = 0.02  # Default: the Median must improve by at least 2% to pass the benefit gate.
+MAX_P95_RATIO = 1.05  # Default: the overlap path's P95 may regress by at most 5%.
+SEED = 42  # Default: fix the tensor contents so the serial and overlap paths are comparable.
 
 ```
 
-#### 5.2 执行串行与重叠时间线
+#### 5.2 Execute the serial and overlap timelines
 
-执行单元只消费 5.1 配置。每个 payload 都使用相同的源张量和矩阵乘；候选路径通过两个 CUDA Stream 并发提交复制与计算，并用事件建立开始与完成依赖。
+The execution cell consumes only the 5.1 configuration. Each payload uses the same source tensor and matrix multiplication; the candidate path submits the copy and the computation concurrently through two CUDA Streams and uses events to establish the start and completion dependencies.
 
 
 ```python
@@ -273,11 +288,25 @@ def percentile_95(values):
     return ordered[max(0, int(0.95 * len(ordered)) - 1)]
 
 
-def time_case(host_source, device_target, left, right, overlap):
-    copy_stream = torch.cuda.Stream()
-    compute_stream = torch.cuda.Stream()
+def select_gpu_dtype():
+    if GPU_DTYPE == 'float16':
+        return torch.float16
+    if GPU_DTYPE == 'bfloat16':
+        return torch.bfloat16
+    if GPU_DTYPE != 'auto':
+        raise ValueError('GPU_DTYPE 只能是 auto / float16 / bfloat16')
+    try:
+        supported = torch.cuda.is_bf16_supported(including_emulation=False)
+    except TypeError:
+        supported = torch.cuda.get_device_capability()[0] >= 8
+    return torch.bfloat16 if supported else torch.float16
+
+
+def time_case(host_source, device_target, left, right, copy_stream, compute_stream, overlap):
     start = torch.cuda.Event(enable_timing=True)
+    copy_start = torch.cuda.Event(enable_timing=True)
     copy_done = torch.cuda.Event(enable_timing=True)
+    compute_start = torch.cuda.Event(enable_timing=True)
     compute_done = torch.cuda.Event(enable_timing=True)
     end = torch.cuda.Event(enable_timing=True)
     torch.cuda.synchronize()
@@ -286,32 +315,46 @@ def time_case(host_source, device_target, left, right, overlap):
         copy_stream.wait_event(start)
         compute_stream.wait_event(start)
         with torch.cuda.stream(copy_stream):
+            copy_start.record()
             device_target.copy_(host_source, non_blocking=True)
             copy_done.record()
         with torch.cuda.stream(compute_stream):
+            compute_start.record()
             product = left @ right
             compute_done.record()
         torch.cuda.current_stream().wait_event(copy_done)
         torch.cuda.current_stream().wait_event(compute_done)
     else:
+        copy_start.record()
         device_target.copy_(host_source, non_blocking=True)
         copy_done.record()
+        compute_start.record()
         product = left @ right
         compute_done.record()
     end.record()
     end.synchronize()
-    return {'total_ms': start.elapsed_time(end), 'copy_ms': start.elapsed_time(copy_done), 'compute_ms': start.elapsed_time(compute_done), 'checksum': float(product[0, 0])}
+    return {
+        'total_ms': start.elapsed_time(end),
+        'copy_ms': copy_start.elapsed_time(copy_done),
+        'compute_ms': compute_start.elapsed_time(compute_done),
+        'checksum': float(product[0, 0]),
+    }
 
 
 result = {
-    'schema_version': 'inference-mechanism-gpu/v1',
+    'schema_version': 'inference-mechanism-gpu/v2',
     'semantic_id': 'INF-SERVING-OVERLAP',
     'run_mode': RUN_MODE,
     'run_label': RUN_LABEL,
     'environment_profile': ENVIRONMENT_PROFILE,
     'framework': {'torch': package_version('torch')},
     'hardware': {'cuda_available': torch.cuda.is_available()},
-    'workload': {'payload_mib': PAYLOAD_MIB, 'matrix_size': MATRIX_SIZE, 'warmup_steps': WARMUP_STEPS, 'repeat_steps': REPEAT_STEPS, 'seed': SEED},
+    'workload': {
+        'id': WORKLOAD_ID, 'version': WORKLOAD_VERSION, 'payload_mib': PAYLOAD_MIB,
+        'matrix_size': MATRIX_SIZE, 'dtype': GPU_DTYPE,
+        'warmup_steps': WARMUP_STEPS, 'repeat_steps': REPEAT_STEPS, 'seed': SEED,
+        'minimum_gain_ratio': MIN_GAIN_RATIO, 'maximum_p95_ratio': MAX_P95_RATIO,
+    },
     'cases': [], 'failure': None, 'evidence_level': 'dry_run', 'decision': 'not_measured',
 }
 
@@ -322,31 +365,66 @@ if RUN_MODE == 'real_gpu':
         properties = torch.cuda.get_device_properties(0)
         result['hardware'].update({'device': torch.cuda.get_device_name(0), 'cuda': torch.version.cuda, 'async_engine_count': getattr(properties, 'async_engine_count', None)})
         torch.manual_seed(SEED)
-        left = torch.randn(MATRIX_SIZE, MATRIX_SIZE, device='cuda', dtype=torch.bfloat16)
-        right = torch.randn(MATRIX_SIZE, MATRIX_SIZE, device='cuda', dtype=torch.bfloat16)
+        dtype = select_gpu_dtype()
+        result['workload']['resolved_dtype'] = str(dtype)
+        left = torch.randn(MATRIX_SIZE, MATRIX_SIZE, device='cuda', dtype=dtype)
+        right = torch.randn(MATRIX_SIZE, MATRIX_SIZE, device='cuda', dtype=dtype)
+        copy_stream = torch.cuda.Stream()
+        compute_stream = torch.cuda.Stream()
+        distinct_streams = copy_stream.cuda_stream != compute_stream.cuda_stream
         for payload_mib in PAYLOAD_MIB:
-            elements = payload_mib * 1024 * 1024 // 2
-            host_source = torch.randn(elements, dtype=torch.bfloat16, pin_memory=True)
+            elements = payload_mib * 1024 * 1024 // torch.empty((), dtype=dtype).element_size()
+            host_source = torch.randn(elements, dtype=dtype, pin_memory=True)
             device_target = torch.empty_like(host_source, device='cuda')
             for _ in range(WARMUP_STEPS):
-                time_case(host_source, device_target, left, right, False)
-                time_case(host_source, device_target, left, right, True)
-            serial = [time_case(host_source, device_target, left, right, False) for _ in range(REPEAT_STEPS)]
-            overlap = [time_case(host_source, device_target, left, right, True) for _ in range(REPEAT_STEPS)]
+                time_case(host_source, device_target, left, right, copy_stream, compute_stream, False)
+                time_case(host_source, device_target, left, right, copy_stream, compute_stream, True)
+            serial = []
+            overlap = []
+            for repeat_index in range(REPEAT_STEPS):
+                order = (False, True) if repeat_index % 2 == 0 else (True, False)
+                for overlap_enabled in order:
+                    sample = time_case(
+                        host_source, device_target, left, right, copy_stream, compute_stream, overlap_enabled
+                    )
+                    (overlap if overlap_enabled else serial).append(sample)
             serial_ms = statistics.median(item['total_ms'] for item in serial)
             overlap_ms = statistics.median(item['total_ms'] for item in overlap)
+            serial_p95_ms = percentile_95([item['total_ms'] for item in serial])
+            overlap_p95_ms = percentile_95([item['total_ms'] for item in overlap])
+            copy_median_ms = statistics.median(item['copy_ms'] for item in serial)
+            compute_median_ms = statistics.median(item['compute_ms'] for item in serial)
+            theoretical_lower_bound_ms = max(copy_median_ms, compute_median_ms)
+            hidden_ms = max(serial_ms - overlap_ms, 0.0)
+            hideable_ms = max(serial_ms - theoretical_lower_bound_ms, 0.0)
+            overlap_efficiency = min(hidden_ms / hideable_ms, 1.0) if hideable_ms > 0 else 0.0
+            latency_ratio = overlap_ms / serial_ms
+            p95_ratio = overlap_p95_ms / serial_p95_ms
+            copy_correct = torch.equal(device_target.cpu(), host_source)
+            compute_correct = abs(serial[0]['checksum'] - overlap[0]['checksum']) < 1e-2
+            path_evidence = {
+                'host_memory_pinned': bool(host_source.is_pinned()),
+                'distinct_streams': bool(distinct_streams),
+                'non_blocking_copy': True,
+            }
+            path_confirmed = all(path_evidence.values())
             result['cases'].append({
-                'payload_mib': payload_mib, 'serial_median_ms': serial_ms, 'serial_p95_ms': percentile_95([item['total_ms'] for item in serial]),
-                'overlap_median_ms': overlap_ms, 'overlap_p95_ms': percentile_95([item['total_ms'] for item in overlap]),
-                'latency_ratio': overlap_ms / serial_ms, 'hidden_ms': max(serial_ms - overlap_ms, 0.0),
-                'copy_correct': torch.equal(device_target.cpu(), host_source),
-                'compute_correct': abs(serial[0]['checksum'] - overlap[0]['checksum']) < 1e-2,
-                'path_confirmed': True,
+                'payload_mib': payload_mib,
+                'serial_median_ms': serial_ms, 'serial_p95_ms': serial_p95_ms,
+                'overlap_median_ms': overlap_ms, 'overlap_p95_ms': overlap_p95_ms,
+                'copy_median_ms': copy_median_ms, 'compute_median_ms': compute_median_ms,
+                'theoretical_lower_bound_ms': theoretical_lower_bound_ms,
+                'latency_ratio': latency_ratio, 'p95_ratio': p95_ratio,
+                'hidden_ms': hidden_ms, 'overlap_efficiency': overlap_efficiency,
+                'copy_correct': copy_correct, 'compute_correct': compute_correct,
+                'path_evidence': path_evidence, 'path_confirmed': path_confirmed,
+                'benefit_gate_passed': latency_ratio <= 1.0 - MIN_GAIN_RATIO and p95_ratio <= MAX_P95_RATIO,
             })
         correct = all(item['copy_correct'] and item['compute_correct'] and item['path_confirmed'] for item in result['cases'])
-        faster = any(item['latency_ratio'] < 0.98 for item in result['cases'])
+        accepted_cases = sum(item['benefit_gate_passed'] for item in result['cases'])
+        result['summary'] = {'correctness_passed': correct, 'accepted_cases': accepted_cases, 'total_cases': len(result['cases'])}
         result['evidence_level'] = 'local_mechanism_benchmark'
-        result['decision'] = 'accept_physical_overlap' if correct and faster else ('tune_overlap_window' if correct else 'reject_incorrect_path')
+        result['decision'] = 'accept_physical_overlap' if correct and accepted_cases > 0 else ('tune_overlap_window' if correct else 'reject_incorrect_path')
     except Exception as exc:
         result['failure'] = {'type': type(exc).__name__, 'message': str(exc)}
         result['evidence_level'] = 'failed_real_gpu_attempt'
@@ -360,9 +438,9 @@ result_path
 
 ```
 
-#### 5.3 读取结果
+#### 5.3 Read the results
 
-读取单一结果文件，先核对执行路径和正确性，再比较不同 payload 下的串行与重叠时间。
+Read a single result file, verify the execution path and correctness first, then compare the serial and overlap times across payloads.
 
 
 ```python
@@ -372,19 +450,19 @@ summary, report.get('cases', [])
 
 ```
 
-#### 5.4 解释结果并作出决策
+#### 5.4 Interpret the results and make a decision
 
-先检查复制结果、计算校验和与双 Stream 路径，再观察 payload 增大时 `latency_ratio` 和 `hidden_ms` 是否稳定改善。若正确性通过但没有收益，应调整计算窗口或 payload，而不是把 Stream 已创建解释成重叠已经生效。
+First check the copy result, computation checksum, pinned memory, independent Streams, and non-blocking copy, then compare the total time, theoretical lower bound, and P95 across the three payload tiers. This result only proves physical transfer–compute overlap on a single GPU; it does not mean that a complete serving queue or Prefill–Decode handoff is already established.
 
-| 证据 | 关键字段 | 可接受现象 | 决策 |
+| Observation item | Fields read | Current result | Interpretation and action |
 |:---|:---|:---|:---|
-| 路径与正确性 | `path_confirmed`、`copy_correct`、`compute_correct` | 三项均为真 | 否则拒绝候选 |
-| 延迟 | `serial_median_ms`、`overlap_median_ms`、P95 | 至少一档 payload 稳定缩短 | 接受单卡物理重叠证据 |
-| 暴露时间 | `latency_ratio`、`hidden_ms` | payload 矩阵能解释收益拐点 | 无收益时调整窗口 |
-| 证据边界 | `evidence_level` | `local_mechanism_benchmark` | 队列和 handoff 仍交给项目验证 |
+| Path and correctness | `path_evidence`, `path_confirmed`, `copy_correct`, `compute_correct` | All three tiers pass; host memory is pinned, Streams are independent, and the copy is non-blocking | The current path conditions hold, but the timeline is still needed to judge whether a benefit is produced |
+| Resources and performance | Serial / overlap Median, P95, `latency_ratio` | All three tiers pass the benefit gate; total latency ratios are `0.788/0.934/0.965` | The overlap path shortens them by about `21.2%/6.6%/3.5%` respectively |
+| Exposed time | `copy_median_ms`, `compute_median_ms`, `theoretical_lower_bound_ms`, `hidden_ms`, `overlap_efficiency` | Hidden time is about `0.318–0.333 ms`, and overlap efficiency is `95.7%–97.6%` | When the transfer dominates, it is closer to the theoretical lower bound; the benefit still depends on the computation window |
+| Evidence and decision | `evidence_level`, `decision` | `local_mechanism_benchmark`; `accept_physical_overlap` | The current evidence confirms the physical overlap path and cannot be directly extrapolated to a request-level throughput benefit |
 
-## 相关阅读
+## Related Reading
 
 - [CUDA C++ Programming Guide: Asynchronous Concurrent Execution](https://docs.nvidia.com/cuda/cuda-c-programming-guide/index.html#asynchronous-concurrent-execution)
-- [38：Prefill / Decode Scheduling](./38_Prefill_Decode_Scheduling.md)
-- [70：Serving Scheduler Benchmark](./70_Serving_Scheduler_Benchmark.md)
+- [38: Prefill / Decode Scheduling](./38_Prefill_Decode_Scheduling.md)
+- [70: Serving Scheduler Benchmark](./70_Serving_Scheduler_Benchmark.md)

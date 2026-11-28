@@ -1,6 +1,6 @@
 # PAR-MODEL-INTERNAL. Model Internal Parallel Benchmark | 模型内部并行基准
 
-**难度：** Hard | **环境：** CPU-first | **标签：** `PP`, `TP`, `CP`, `Device Mesh`
+**Difficulty:** Hard | **Environment:** CPU-first | **Tags:** `PP`, `TP`, `CP`, `Device Mesh`
 
 > 🚀 **云端运行环境**
 >
@@ -10,44 +10,44 @@
 > [![Open In Studio](https://img.shields.io/badge/Open%20In-ModelScope-blueviolet?logo=alibabacloud)](https://modelscope.cn/my/mynotebook) *(国内推荐：魔搭社区免费实例)*
 
 
-## 本节导读
+## Section Guide
 
-本项目比较 Pipeline、Tensor 与 Context Parallel 三种模型内部切分轴。学习者先把 world size 分解为 Device Mesh，再检查层、张量和序列布局是否兼容，最后用容量、通信、bubble 与吞吐门槛筛选组合策略。
+This project compares the three model-internal partitioning axes: Pipeline, Tensor, and Context Parallel. The learner first decomposes the world size into a Device Mesh, then checks whether the layer, tensor, and sequence layouts are compatible, and finally screens combination strategies with capacity, communication, bubble, and throughput gates.
 
-## 前置阅读
+## Prerequisite Reading
 
-先理解三种切分对象，再进入组合项目：
+First understand the three objects being partitioned, then enter the combination project:
 
 - [28 Pipeline Parallel](./28_Pipeline_Parallelism_MicroBatch.md)
 - [29 Tensor Parallel](./29_Tensor_Parallelism_Sim.md)
 - [PAR-CONTEXT Context / Sequence Parallel](./PAR-CONTEXT_Context_and_Sequence_Parallelism.md)
 - [49 Parallelism Strategy Selection](./49_Parallelism_Strategy_Selection.md)
 
-### Step 1：从切分对象建立 Device Mesh
+### Step 1: Build the Device Mesh from the partitioning axes
 
-PP 切连续层，TP 切单层矩阵与 Head，CP 切序列。组合策略必须满足 `pp × tp × cp = world size`，每个 mesh 维度对应独立进程组，不能把不同轴的 collective 混为一组。
+PP partitions consecutive layers, TP partitions the matrices and Heads within a layer, and CP partitions the sequence. A combination strategy must satisfy `pp × tp × cp = world size`; each mesh dimension corresponds to an independent process group, and collectives on different axes must not be mixed into one group.
 
-| 切分轴 | 分摊对象 | 主要新增代价 |
+| Partitioning axis | Object partitioned | Main added cost |
 | --- | --- | --- |
-| PP | 层与 stage | activation P2P、bubble、stage 不均 |
-| TP | 矩阵、特征维与 Head | 高频 All-Reduce / Gather / Scatter |
-| CP | sequence / context | K/V 或中间状态交换、长序列通信 |
+| PP | Layers and stages | activation P2P, bubble, uneven stages |
+| TP | Matrices, feature dimension, and Heads | Frequent All-Reduce / Gather / Scatter |
+| CP | sequence / context | K/V or intermediate-state exchange, long-sequence communication |
 
-### Step 2：检查布局兼容性
+### Step 2: Check layout compatibility
 
-层数应能映射到 PP stage，Attention Head / KV Head 应能映射到 TP rank，序列分块应能映射到 CP rank。可整除只是最低条件；负载均衡、padding 和通信组仍会改变实际效率。
+The number of layers should map to PP stages, the Attention Heads / KV Heads should map to TP ranks, and sequence blocks should map to CP ranks. Divisibility is only the minimum condition; load balance, padding, and communication groups still change the actual efficiency.
 
-### Step 3：用容量与关键路径比较组合
+### Step 3: Compare combinations by capacity and critical path
 
-组合策略先满足单 rank 容量，再比较 bubble、暴露通信和吞吐。增加并行维度并不自动带来收益：TP/CP 增加层内同步，PP 增加流水空转，三者还可能在同一时间线竞争链路。
+A combination strategy must first satisfy per-rank capacity, then compare bubble, exposed communication, and throughput. Adding a parallel dimension does not automatically bring benefits: TP/CP add intra-layer synchronization, PP adds pipeline idling, and the three may also contend for links on the same timeline.
 
-### Step 4：实现 Mesh 校验、候选准入与选择
+### Step 4: Implement mesh validation, candidate admission, and selection
 
-| TODO | 机制责任 | 重点验证 |
+| TODO | Mechanism responsibility | Key validation |
 | --- | --- | --- |
-| TODO 1 | 校验 world size 与 PP/TP/CP 布局 | mesh 乘积、层、Head、序列整除 |
-| TODO 2 | 应用容量、bubble 与通信门槛 | 多个失败原因、运行失败 |
-| TODO 3 | 从合格候选选择组合 | 吞吐优先，通信和显存作为 tie-break |
+| TODO 1 | Validate the world size and the PP/TP/CP layout | mesh product, layer, Head, and sequence divisibility |
+| TODO 2 | Apply the capacity, bubble, and communication gates | Multiple failure reasons, runtime failure |
+| TODO 3 | Select a combination from eligible candidates | Throughput first, communication and memory as tie-breakers |
 
 
 ```python
@@ -58,16 +58,16 @@ from copy import deepcopy
 
 ```python
 def validate_mesh_layout(config):
-    """校验 PP、TP、CP 的 Device Mesh 与模型布局。"""
-    # TODO 1：模型内部切分机制——检查 mesh 乘积以及层、Head、序列的整除关系。
+    """Validate the Device Mesh and model layout of PP, TP, and CP."""
+    # TODO 1: Model-internal partitioning mechanism — check the mesh product and the divisibility of layers, Heads, and sequence.
     # errors = ???
     return {'valid': not errors, 'errors': errors}
 
 
 def evaluate_internal_parallel_candidate(metrics, limits):
-    """按运行状态、容量、bubble 和通信占比判断候选是否准入。"""
+    """Decide whether a candidate is admitted by runtime state, capacity, bubble, and communication share."""
     result = deepcopy(metrics)
-    # TODO 2：候选准入机制——保留全部失败原因，不只返回布尔值。
+    # TODO 2: Candidate admission mechanism — retain all failure reasons, do not return only a boolean.
     # failures = ???
     result['eligible'] = not failures
     result['gate_failures'] = failures
@@ -75,17 +75,17 @@ def evaluate_internal_parallel_candidate(metrics, limits):
 
 
 def select_internal_parallel_candidate(candidates):
-    """从通过门槛的 PP/TP/CP 组合中选择候选。"""
+    """Select a candidate from the PP/TP/CP combinations that pass the gates."""
     eligible = [item for item in candidates if item['eligible']]
     if not eligible:
         return {'decision': 'reject', 'candidate': None}
-    # TODO 3：优先吞吐，其次通信占比和单 rank 峰值显存。
+    # TODO 3: Throughput first, then communication share and per-rank peak memory.
     # selected = ???
     return {'decision': 'accept', 'candidate': selected['name']}
 
 ```
 
-### 测试
+### Tests
 
 
 ```python
@@ -112,18 +112,18 @@ run_model_internal_parallel_tests()
 
 🛑 **STOP HERE** 🛑
 
-> 请先完成题目区并通过测试，再查看参考代码。
+> Try to complete the problem section and pass the tests first, then look at the reference code.
 
 ---
 
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 
 ```python
 def validate_mesh_layout(config):
-    """校验 PP、TP、CP 的 Device Mesh 与模型布局。"""
+    """Validate the Device Mesh and model layout of PP, TP, and CP."""
     errors = []
     if config['pp'] * config['tp'] * config['cp'] != config['world_size']:
         errors.append('mesh_product')
@@ -137,7 +137,7 @@ def validate_mesh_layout(config):
 
 
 def evaluate_internal_parallel_candidate(metrics, limits):
-    """按运行状态、容量、bubble 和通信占比判断候选是否准入。"""
+    """Decide whether a candidate is admitted by runtime state, capacity, bubble, and communication share."""
     result = deepcopy(metrics)
     failures = []
     if metrics.get('failure'):
@@ -154,7 +154,7 @@ def evaluate_internal_parallel_candidate(metrics, limits):
 
 
 def select_internal_parallel_candidate(candidates):
-    """从通过门槛的 PP/TP/CP 组合中选择候选。"""
+    """Select a candidate from the PP/TP/CP combinations that pass the gates."""
     eligible = [item for item in candidates if item['eligible']]
     if not eligible:
         return {'decision': 'reject', 'candidate': None}
@@ -163,41 +163,41 @@ def select_internal_parallel_candidate(candidates):
 
 ```
 
-### 解析
+### Analysis
 
-- **TODO 1** 把 Device Mesh 乘积与模型布局约束分开记录，便于定位是资源分解还是结构映射失败。
-- **TODO 2** 先过运行、容量、bubble 和通信门槛；未准入的高吞吐结果不能进入最终排序。
-- **TODO 3** 排序规则表达当前 workload 的目标，不能替代真实多卡时间线和正确性证据。
+- **TODO 1** Record the Device Mesh product and the model layout constraints separately, making it easier to locate whether resource decomposition or structural mapping failed.
+- **TODO 2** Pass the runtime, capacity, bubble, and communication gates first; high-throughput results that are not admitted cannot enter the final ranking.
+- **TODO 3** The ranking rule expresses the goal of the current workload and cannot replace real multi-GPU timeline and correctness evidence.
 
-### Step 5（可选）：真实多卡组合验证
+### Step 5 (optional): Real multi-GPU combination validation
 
-#### 5.1 环境与固定 workload
+#### 5.1 Environment and fixed workload
 
-固定模型 revision、tokenizer、global/micro batch、序列长度、dtype、world size、拓扑、warmup 和 repeats。GPU 验证将在最终环境验证阶段完成。
+Fix the model revision, tokenizer, global/micro batch, sequence length, dtype, world size, topology, warmup, and repeats. GPU validation will be completed in the final environment validation stage.
 
-#### 5.2 多卡与 backend 预检
+#### 5.2 Multi-GPU and backend pre-check
 
-检查 CUDA、NCCL、torchrun、Device Mesh API 与可见 GPU。
+Check CUDA, NCCL, torchrun, the Device Mesh API, and the visible GPUs.
 
-#### 5.3 配置 G0 / G1 / G2
+#### 5.3 Configure G0 / G1 / G2
 
-G0 为单轴 TP 或 PP，G1 为另一单轴候选，G2 为 PP×TP 或 TP×CP 组合；每组使用独立 JSON。
+G0 is single-axis TP or PP, G1 is another single-axis candidate, and G2 is a PP×TP or TP×CP combination; each group uses a separate JSON.
 
-#### 5.4 执行并保存 JSON
+#### 5.4 Execute and save JSON
 
-执行命令在真实环境确认后登记，不在 Notebook 打开时自动启动多进程。
+The execution commands are registered after confirmation in the real environment, and multi-process runs are not started automatically when the Notebook is opened.
 
-#### 5.5 读取结果与记录证据
+#### 5.5 Read the results and record evidence
 
-结果至少包含 workload、hardware、mesh、metrics、artifact、failure、evidence_level 与 decision。
+The result contains at least workload, hardware, mesh, metrics, artifact, failure, evidence_level, and decision.
 
-#### 5.6 解释结果与形成决策
+#### 5.6 Interpret the results and form a decision
 
-联合解释单 rank 显存、bubble、collective、暴露通信、吞吐、正确性和扩展效率。
+Jointly interpret per-rank memory, bubble, collective, exposed communication, throughput, correctness, and scaling efficiency.
 
 
 ```python
-# 默认关闭；真实多卡验证留到统一 GPU 环境阶段。
+# Off by default; real multi-GPU validation is left to the unified GPU environment stage.
 RUN_GPU_EXPERIMENT = False
 WORLD_SIZE = 4
 EXPERIMENTS = [
