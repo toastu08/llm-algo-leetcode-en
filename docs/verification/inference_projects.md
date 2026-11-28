@@ -1,16 +1,16 @@
-# 66–72 推理项目验证清单
+# Verification Checklist for Inference Projects 66–72
 
-本页是 `Part 02` 推理项目的执行清单。它补充 Notebook 中的实验说明，不替代各节的题目、答案和策略解释。
+This page is the execution checklist for the `Part 02` inference projects. It supplements the experiment notes in the notebooks and does not replace each section's problems, answers, and strategy explanations.
 
-## 验证顺序
+## Verification Sequence
 
 ```text
-静态检查 → 答案区回归 → 真实 backend smoke test → JSON schema 检查 → 扩大 workload 后再下结论
+Static checks → answer-area regression → real backend smoke test → JSON schema check → conclude only after scaling up the workload
 ```
 
-## 1. 静态检查与答案区回归
+## 1. Static Checks and Answer-Area Regression
 
-在仓库根目录执行：
+Run from the repository root:
 
 ```bash
 python -m py_compile \
@@ -26,7 +26,7 @@ python tools/check_docs_links.py \
   --skip-convert --skip-mirror-check --skip-build
 ```
 
-如果只验证单节：
+To verify a single section only:
 
 ```bash
 python tools/test_notebook_answers.py \
@@ -34,71 +34,71 @@ python tools/test_notebook_answers.py \
   --mode answer
 ```
 
-## 2. 运行入口与项目分级
+## 2. Run Entry Points and Project Grading
 
-| 项目 | 默认级别 | Notebook 开关 | 结果文件 | 验证边界 |
+| Project | Default level | Notebook switch | Result file | Verification boundary |
 |---|---|---|---|---|
-| 66 | Practice-P2 | `RUN_REAL_BACKEND = True` | `66_vllm_real.json` | 完整验证模型解析、dtype、端口、vLLM 生命周期和 benchmark |
-| 67 | Practice-P1；可选 P2 | `RUN_REAL_BACKEND = True` | `67_quantized_deployment.json` | 默认是部署 smoke test；量化模型和量化启动参数需要另行配置 |
-| 68 | Practice-P1；P2 扩展 | `RUN_BACKEND_SMOKE = True` | `68_backend_smoke.json` | 只能验证 baseline endpoint；不能据此宣称 speculative decoding 已启用 |
-| 69 | Practice-P1；可选 P2 | `RUN_REAL_BACKEND = True` | `69_prefix_cache.json` | 必须确认 prefix cache 开关、命中率和失效开销，而不只是服务启动成功 |
-| 70 | Practice-P1；可选 P2 | `RUN_REAL_BACKEND = True` | `70_scheduler.json` | 需要并发 workload；单次 smoke test 不能代表调度器整体收益 |
-| 72 | Practice-P1；可选 P2 | Step 5 部署开关 | `72_model_deployment.json` | 固定 workload，比较具体 model / revision / artifact / backend / hardware；记录加载状态、TTFT、TPOT、吞吐、P99、显存和质量 |
+| 66 | Practice-P2 | `RUN_REAL_BACKEND = True` | `66_vllm_real.json` | Fully verifies model resolution, dtype, ports, the vLLM lifecycle, and the benchmark |
+| 67 | Practice-P1; optional P2 | `RUN_REAL_BACKEND = True` | `67_quantized_deployment.json` | Defaults to a deployment smoke test; the quantized model and quantization launch parameters need separate configuration |
+| 68 | Practice-P1; P2 extension | `RUN_BACKEND_SMOKE = True` | `68_backend_smoke.json` | Can only verify the baseline endpoint; speculative decoding cannot be claimed to be enabled on this basis |
+| 69 | Practice-P1; optional P2 | `RUN_REAL_BACKEND = True` | `69_prefix_cache.json` | Must confirm the prefix cache switch, hit rate, and invalidation overhead, not just that the service started successfully |
+| 70 | Practice-P1; optional P2 | `RUN_REAL_BACKEND = True` | `70_scheduler.json` | Requires a concurrent workload; a single smoke test cannot represent the scheduler's overall benefit |
+| 72 | Practice-P1; optional P2 | Step 5 deployment switch | `72_model_deployment.json` | With a fixed workload, compares the specific model / revision / artifact / backend / hardware; records load status, TTFT, TPOT, throughput, P99, memory, and quality |
 
-在真实 GPU 环境中，Notebook 会通过 `tools/inference_project_runtime.py`：
+In a real GPU environment, the notebook uses `tools/inference_project_runtime.py` to:
 
-- 从 `auto`、`modelscope`、`huggingface` 或 `local` 解析模型；
-- 自动选择可用 dtype；
-- 自动选择空闲端口并等待服务就绪；
-- 运行 OpenAI-compatible benchmark；
-- 把结果保存到 `benchmarks/results/`；
-- 在 `finally` 中停止 backend。
+- resolve the model from `auto`, `modelscope`, `huggingface`, or `local`;
+- select an available dtype automatically;
+- select a free port automatically and wait for the service to become ready;
+- run an OpenAI-compatible benchmark;
+- save the results to `benchmarks/results/`;
+- stop the backend in `finally`.
 
-66 使用兼容旧版 vLLM / 多环境 Notebook 的专用入口，但仍然复用相同的 benchmark 参数和 `normalized_result` 输出；67–70 使用共享 runtime helper。72 当前先完成配置审计和对照记录，真实 backend 启动与结果落盘作为后续增量。已接入 runtime 的入口都必须满足“启动失败不生成成功结论、服务结束后执行清理、结果写入仓库根目录”的要求。
+66 uses a dedicated entry point compatible with older vLLM / multi-environment notebooks, but still reuses the same benchmark parameters and the `normalized_result` output; 67–70 use the shared runtime helper. For 72, configuration auditing and comparison records are completed first, while real backend startup and result persistence are a later increment. Every entry point connected to the runtime must satisfy the requirement that “a failed startup does not produce a successful conclusion, cleanup runs after the service ends, and results are written under the repository root”.
 
-从 Colab / ModelScope 打开 Notebook 时，先确保仓库已经 clone，并从仓库根目录运行；没有 GPU 时保持真实 backend 开关关闭。
+When opening a notebook from Colab / ModelScope, first make sure the repository is already cloned and run from the repository root; if there is no GPU, keep the real backend switch off.
 
-## 3. 66 真实 backend 验证
+## 3. 66 Real Backend Verification
 
-在 66 节配置单元中设置：
+In section 66's configuration cell, set:
 
 ```python
 RUN_REAL_BACKEND = True
 ```
 
-运行 Step 6。完成后检查：
+Run Step 6. After it completes, check:
 
 ```bash
 ls -lh benchmarks/results/66_vllm_real.json
 jq '.normalized_result' benchmarks/results/66_vllm_real.json
 ```
 
-应能看到模型、backend、dtype、并发、TTFT、TPOT、E2E latency、吞吐和 decision 等字段。
+You should see fields such as model, backend, dtype, concurrency, TTFT, TPOT, E2E latency, throughput, and decision.
 
-## 4. 67–72 验证
+## 4. 67–72 Verification
 
-分别打开对应 Notebook 的可选运行单元：
+Open the optional run cell of each corresponding notebook:
 
-- 67：设置 `RUN_REAL_BACKEND = True`。若要验证真正量化部署，把 `MODEL_ID` 换成量化模型或本地量化目录；当前默认模型只证明服务链路。
-- 68：设置 `RUN_BACKEND_SMOKE = True`。该结果是 speculative baseline 的 backend smoke test，真正 speculative 实验还需要 draft model 和 verify 能力。
-- 69：设置 `RUN_REAL_BACKEND = True`，并确认 backend 的 prefix-cache 配置确实打开。
-- 70：设置 `RUN_REAL_BACKEND = True`，至少使用并发 4 的 workload，再比较 TTFT、TPOT、吞吐和公平性。
-- 72：在 Step 5 中打开部署开关，先固定 66 的 workload，再一次只改变模型、模型产物或 backend；必须记录 model ID、revision、格式、dtype、硬件和加载状态。
+- 67: Set `RUN_REAL_BACKEND = True`. To verify a genuinely quantized deployment, replace `MODEL_ID` with a quantized model or a local quantized directory; the current default model only proves the serving pipeline.
+- 68: Set `RUN_BACKEND_SMOKE = True`. The result is a backend smoke test of the speculative baseline; a real speculative experiment still requires a draft model and verify capability.
+- 69: Set `RUN_REAL_BACKEND = True` and confirm that the backend's prefix-cache configuration is actually enabled.
+- 70: Set `RUN_REAL_BACKEND = True`, use a workload with concurrency 4 at minimum, then compare TTFT, TPOT, throughput, and fairness.
+- 72: Turn on the deployment switch in Step 5, first fix the 66 workload, then change only the model, model artifact, or backend at a time; you must record the model ID, revision, format, dtype, hardware, and load status.
 
-各节的自动化边界如下：
+The automation boundaries of each section are as follows:
 
-| 项目 | 自动完成 | 仍需学习者确认 |
+| Project | Completed automatically | Still requires learner confirmation |
 |---|---|---|
-| 66 | 模型解析、端口、服务生命周期、benchmark、结果保存 | vLLM 与当前 CUDA/驱动是否匹配 |
-| 67 | 模型解析、服务 smoke、结果保存 | 量化格式、量化启动参数和质量回归 |
-| 68 | baseline backend smoke、结果保存、服务清理 | draft model、接受率、verify 成本和真实 speculative 配置 |
-| 69 | backend 启动、benchmark、结果保存、服务清理 | prefix cache 是否真正开启、命中率和失效开销 |
-| 70 | backend 启动、并发 benchmark、结果保存、服务清理 | workload 规模、公平性、排队和长时间稳定性 |
-| 72 | 模型与 backend 配置检查、对照记录和结果字段准备 | 具体模型是否支持目标 backend、artifact / kernel 是否匹配，以及真实质量和性能证据 |
+| 66 | Model resolution, ports, service lifecycle, benchmark, result saving | Whether vLLM matches the current CUDA/driver |
+| 67 | Model resolution, service smoke, result saving | Quantization format, quantization launch parameters, and quality regression |
+| 68 | baseline backend smoke, result saving, service cleanup | draft model, acceptance rate, verify cost, and the real speculative configuration |
+| 69 | backend startup, benchmark, result saving, service cleanup | Whether the prefix cache is truly enabled, the hit rate, and the invalidation overhead |
+| 70 | backend startup, concurrent benchmark, result saving, service cleanup | workload scale, fairness, queuing, and long-run stability |
+| 72 | Model and backend configuration checks, comparison records, and result field preparation | Whether the specific model supports the target backend, whether the artifact / kernel matches, and real quality and performance evidence |
 
-因此，`RUN_BACKEND_SMOKE = True` 只适用于 68 的链路检查；它不会自动把 baseline smoke 升级成 speculative decoding 实验。67 的默认 Qwen 模型也只验证部署链路，不能直接代表量化收益。72 的 CPU 路径只验证配置和决策逻辑，不能替代真实模型与 backend 的部署证据。
+Therefore, `RUN_BACKEND_SMOKE = True` applies only to the pipeline check for 68; it does not automatically upgrade a baseline smoke test into a speculative decoding experiment. 67's default Qwen model also only verifies the deployment pipeline and cannot directly represent quantization gains. 72's CPU path only verifies configuration and decision logic and cannot replace deployment evidence for a real model and backend.
 
-检查结果文件：
+Check the result files:
 
 ```bash
 ls -lh \
@@ -109,12 +109,12 @@ ls -lh \
   benchmarks/results/72_model_deployment.json
 ```
 
-## 5. 统一 JSON schema 检查
+## 5. Unified JSON Schema Check
 
-66–72 的结果允许保留策略特有字段，但公共结果位于 `normalized_result`，版本为
-`inference-benchmark/v1`。执行：
+The 66–72 results may keep strategy-specific fields, but the common results are located in `normalized_result`, with version
+`inference-benchmark/v1`. Run:
 
-历史 66 结果可能只有旧版顶层字段。不要覆盖原始测量文件，可使用下面的工具另存一份规范化结果：
+Historical 66 results may have only the old top-level fields. Do not overwrite the raw measurement files; you can use the tool below to save a separate normalized result:
 
 ```bash
 python tools/normalize_inference_results.py \
@@ -124,7 +124,7 @@ python tools/normalize_inference_results.py \
   --strategy vllm-real
 ```
 
-新运行由 `tools/benchmark_inference_backend.py` 自动写入 `normalized_result`；迁移工具主要用于保留历史实验的可比字段。
+New runs have `normalized_result` written automatically by `tools/benchmark_inference_backend.py`; the migration tool is mainly used to preserve comparable fields from historical experiments.
 
 ```bash
 for f in \
@@ -150,7 +150,7 @@ for f in \
 done
 ```
 
-公共字段包括：
+The common fields include:
 
 ```text
 model / backend / dtype / prompt_tokens / generated_tokens
@@ -159,13 +159,13 @@ TTFT / TPOT / e2e_latency / throughput / P99 / peak_memory
 quality / decision
 ```
 
-`68` 的 acceptance rate、`69` 的 cache hit rate、`70` 的公平性和队列开销放在
-`strategy_metrics`，不修改公共 schema。
+`68`'s acceptance rate, `69`'s cache hit rate, and `70`'s fairness and queueing overhead go in
+`strategy_metrics` and do not modify the common schema.
 
-## 6. 结果解释边界
+## 6. Result Interpretation Boundaries
 
-- smoke test 只能证明链路可运行，不能代表稳定线上性能；
-- 真实 backend 结果必须同时保留模型、版本、dtype、workload 和硬件环境；
-- 交互式服务优先看 TTFT / P99，批处理优先看吞吐；
-- 只有在质量、资源预算和目标指标同时满足时，才允许输出 `accept`；
-- 指标不稳定或证据不足时输出 `tune`，不要为了得到结论而扩大单次测试的解释范围。
+- a smoke test can only prove that the pipeline runs and cannot represent stable online performance;
+- real backend results must preserve the model, version, dtype, workload, and hardware environment at the same time;
+- for interactive serving, look at TTFT / P99 first; for batch processing, look at throughput first;
+- `accept` may be output only when quality, resource budget, and target metrics are all satisfied;
+- output `tune` when the metrics are unstable or the evidence is insufficient, and do not expand the interpretation scope of a single test just to reach a conclusion.

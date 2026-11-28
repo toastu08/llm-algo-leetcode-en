@@ -4,52 +4,52 @@ Last updated: 2026-08-17
 
 ## Scope
 
-这份清单服务 `topic_discussion/` 下的横向专题与基础支撑专题图片资产审核。
+This checklist serves the image asset review for the cross-cutting topics and foundational support topics under `topic_discussion/`.
 
-当前先不做全量逐图细审，先锁三件事：
+For now we do not perform a full image-by-image detailed review; we lock down three things first:
 
-- 图片也必须先分级，再决定是否进入正文
-- 未审核图片不进入正文主叙事位置
-- `visual_assets` 页可以作为图片缓冲区，但不等于自动批准进入正文
+- Images must also be classified first before deciding whether they enter the main text
+- Unreviewed images do not enter the main narrative position of the main text
+- The `visual_assets` page can serve as an image buffer, but it is not automatic approval to enter the main text
 
 ## Current Rule
 
-从现在开始，`topic_discussion` 图片统一遵守下面的入口规则：
+From now on, `topic_discussion` images uniformly follow the entry rules below:
 
-1. 未审核图片，不进入正文。
-2. 未审核图片如需暂存，只放在：
+1. An unreviewed image does not enter the main text.
+2. If an unreviewed image needs temporary storage, it goes only in:
    - `*_visual_assets.md`
-   - 附录页
-   - 素材汇总页
-3. 只有在完成下面三步后，图片才可以进入正文：
-   - 职责分级
-   - 可读性初审
-   - 动作判断：保留 / 减字 / 中文化 / 重画 / 后置
+   - appendix pages
+   - asset summary pages
+3. Only after the following three steps are complete may an image enter the main text:
+   - responsibility classification
+   - initial readability review
+   - action decision: keep / text reduction / Chinese localization / redraw / defer
 
 ## Role Model
 
-和 `Part02` 保持同一套三层职责模型：
+Keep the same three-tier responsibility model as `Part02`:
 
-### 1. 核心教学图
+### 1. Core Teaching Diagram
 
-- 直接解释某个专题正文中的核心机制
-- 一张图优先只讲一个主线
-- 不替代正文大段解释
+- Directly explains the core mechanism in a topic's main text
+- One diagram preferably covers only one main thread
+- Does not replace long explanatory passages in the main text
 
-### 2. 路线收束图 / 决策图
+### 2. Route-Closure Diagram / Decision Diagram
 
-- 负责说明专题页之间的连接、比较框架或决策路径
-- 不承担底层机制主解释
+- Responsible for explaining the connections between topic pages, the comparison framework, or the decision path
+- Does not carry the main explanation of the underlying mechanism
 
-### 3. 结构占位图 / 过渡图
+### 3. Structural Placeholder Diagram / Transition Diagram
 
-- 用于暂时占位或说明页面边界
-- 不优先精修
-- 不在未定稿前进入正文
+- Used to hold a place temporarily or to explain page boundaries
+- Not prioritized for refinement
+- Does not enter the main text before the draft is finalized
 
 ## Existing Asset Clusters
 
-当前 `topic_discussion` 已经存在较多图片引用，主要分布在这些专题：
+`topic_discussion` currently already has many image references, mainly distributed across these topics:
 
 - `fine_tuning_training`
 - `inference_optimization`
@@ -62,7 +62,7 @@ Last updated: 2026-08-17
 - `backpropagation_training_mechanism`
 - `model_architecture`
 
-另有已知本地素材文件：
+There are also known local asset files:
 
 - `topic_discussion/backpropagation_training_mechanism/attention_backward_impl_compare.svg`
 - `topic_discussion/model_architecture/qwen_version_split.svg`
@@ -70,61 +70,61 @@ Last updated: 2026-08-17
 
 ## Inference Optimization Audit
 
-当前先审 `topic_discussion/inference_optimization` 这一组。
+Review the `topic_discussion/inference_optimization` group first.
 
-### 已进入正文的图片
+### Images Already in the Main Text
 
-| 资产名 | 所在正文页 | 当前职责判断 | 是否建议继续留在正文 | 当前主要问题 | 建议动作 |
+| Asset name | Main text page | Current responsibility judgment | Keep in main text? | Current main issue | Recommended action |
 |:---|:---|:---|:---:|:---|:---|
-| `request_lifecycle.svg` | `01_request_path_and_metrics.md` | 核心教学图 | Y | 待审图本身，但页内职责合理 | 保留在正文，后续做可读性初审 |
-| `prefill_attention.svg` | `02_prefill_and_attention_kernel.md` | 核心教学图 | Y | 待审图本身，但页内职责合理 | 保留在正文，后续做可读性初审 |
-| `decode_strategies.svg` | `03_decoding_strategies.md` | 核心教学图 | Y | 待审图本身，但页内职责合理 | 保留在正文，后续做可读性初审 |
-| `kv_cache_lifecycle_zh.svg` | `04_kv_cache_lifecycle_and_reuse.md` | 核心教学图 | Y | 已重做：覆盖增长、复用、容量边界，并桥接 07 | 保留在正文，后续同步 docs 镜像 |
-| `kv_cache_backend_mechanisms_zh.svg` | `04_kv_cache_lifecycle_and_reuse.md` | vLLM / SGLang 机制对照图 | Y | 新增：区分物理分页与前缀复用 | 保留在正文，后续同步 docs 镜像 |
-| `quantized_deployment.svg` | `05_quantized_inference_and_deployment.md` | 核心教学图 | Y | 待审图本身，但页内职责合理 | 保留在正文，后续做可读性初审 |
-| `benchmark_decision.svg` | `06_benchmark_and_decision.md` | 路线收束图 / 决策图 | Y | 待审图本身，但页内职责合理 | 保留在正文，后续做可读性初审 |
+| `request_lifecycle.svg` | `01_request_path_and_metrics.md` | Core teaching diagram | Y | The diagram itself still needs review, but its role on the page is reasonable | Keep in the main text; do an initial readability review later |
+| `prefill_attention.svg` | `02_prefill_and_attention_kernel.md` | Core teaching diagram | Y | The diagram itself still needs review, but its role on the page is reasonable | Keep in the main text; do an initial readability review later |
+| `decode_strategies.svg` | `03_decoding_strategies.md` | Core teaching diagram | Y | The diagram itself still needs review, but its role on the page is reasonable | Keep in the main text; do an initial readability review later |
+| `kv_cache_lifecycle_zh.svg` | `04_kv_cache_lifecycle_and_reuse.md` | Core teaching diagram | Y | Already redone: covers growth, reuse, and capacity boundaries, and bridges to 07 | Keep in the main text; sync the docs mirror later |
+| `kv_cache_backend_mechanisms_zh.svg` | `04_kv_cache_lifecycle_and_reuse.md` | vLLM / SGLang mechanism comparison diagram | Y | New: distinguishes physical paging from prefix reuse | Keep in the main text; sync the docs mirror later |
+| `quantized_deployment.svg` | `05_quantized_inference_and_deployment.md` | Core teaching diagram | Y | The diagram itself still needs review, but its role on the page is reasonable | Keep in the main text; do an initial readability review later |
+| `benchmark_decision.svg` | `06_benchmark_and_decision.md` | Route-closure diagram / decision diagram | Y | The diagram itself still needs review, but its role on the page is reasonable | Keep in the main text; do an initial readability review later |
 
-### 当前结论
+### Current Conclusion
 
-- `01-05` 的图当前都属于“正文主解释图”，职责是成立的。
-- `06` 的图更像“收口决策图”，放在正文也是成立的。
-- 这一组目前**没有明显应该先撤回 `07_visual_assets.md` 的图片**。
+- The diagrams for `01-05` are all “main-text primary explanation diagrams” for now, and that role holds.
+- The `06` diagram is more like a “closing decision diagram”, and placing it in the main text also holds.
+- For this set, **no image clearly needs to be pulled back to `07_visual_assets.md` first**.
 
-也就是说，`inference_optimization` 这组的主要矛盾不是“图不该进正文”，而是：
+In other words, the main tension in the `inference_optimization` set is not “diagrams should not enter the main text”, but:
 
-- 图本身是否已经过审
-- 图内文字是否过多
-- 图是否开始替代正文解释
+- Whether the diagram itself has been reviewed
+- Whether the diagram contains too much text
+- Whether the diagram is starting to replace the main-text explanation
 
-### 本组后续规则
+### Follow-up Rules for This Set
 
-在这一组里，后续图片要进入正文，必须满足：
+In this set, a later image must meet the following conditions to enter the main text:
 
-1. 图只解释当前页的一个主问题。
-2. 图不把跨页路线、算法细节和最终决策混在一起。
-3. 图先经过资产表登记，再决定是否放正文。
+1. The diagram explains only one main question of the current page.
+2. The diagram does not mix cross-page routes, algorithm details, and the final decision.
+3. The diagram is registered in the asset table first, then a decision is made on whether it goes into the main text.
 
-当前建议推进顺序：
+Currently recommended order of work:
 
-1. 先逐图审核 `request_lifecycle.svg`
-2. 再审 `prefill_attention.svg`
-3. 再审 `decode_strategies.svg`
-4. 再审 `kv_cache_scheduling.svg`
-5. 再审 `quantized_deployment.svg`
-6. 最后审 `benchmark_decision.svg`
+1. Review `request_lifecycle.svg` image by image first
+2. Then review `prefill_attention.svg`
+3. Then review `decode_strategies.svg`
+4. Then review `kv_cache_scheduling.svg`
+5. Then review `quantized_deployment.svg`
+6. Finally review `benchmark_decision.svg`
 
 ## Next Steps
 
-建议后续按专题批次推进，而不是把 `topic_discussion` 全量图片一起处理：
+It is recommended to proceed in topic batches later, rather than processing all `topic_discussion` images at once:
 
-1. 先审 `inference_optimization`
-2. 再审 `memory_performance_tuning`
-3. 再审 `communication_parallel / profiling`
-4. 最后审其余基础支撑专题
+1. Review `inference_optimization` first
+2. Then review `memory_performance_tuning`
+3. Then review `communication_parallel / profiling`
+4. Finally review the remaining foundational support topics
 
-每批次最少输出：
+Each batch outputs at least:
 
-- 该专题有哪些图片已经进入正文
-- 哪些是核心教学图
-- 哪些只是路线图或占位图
-- 哪些应该先撤回到 `visual_assets` 页
+- Which images in the topic have already entered the main text
+- Which are core teaching diagrams
+- Which are only route diagrams or placeholder diagrams
+- Which should first be pulled back to the `visual_assets` page
