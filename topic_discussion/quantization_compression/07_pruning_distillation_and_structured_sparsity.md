@@ -1,37 +1,37 @@
-# 07. Pruning, Distillation, and Structured Sparsity | 剪枝、蒸馏与结构稀疏
+# 07. Pruning, Distillation, and Structured Sparsity
 
-## 学习问题
+## Learning Questions
 
-量化改变数值表示，但不是唯一的模型压缩方法。剪枝改变参数或连接是否保留，结构稀疏改变可执行的计算结构，蒸馏则通过教师信号训练更小的学生模型。三类方法可以使用同一套“对象—训练状态—执行路径—质量证据”框架比较，再根据训练预算、目标硬件和质量要求选择验证路径。
+Quantization changes the numerical representation, but it is not the only model-compression method. Pruning changes whether parameters or connections are retained, structured sparsity changes the executable compute structure, and distillation trains a smaller student model through a teacher signal. The three classes of method can be compared with the same “object—training state—execution path—quality evidence” framework, and the verification path is then chosen according to the training budget, target hardware, and quality requirements.
 
-![量化主线与压缩扩展改变不同对象](../../docs/public/topic_discussion/quantization_compression/compression_extensions.svg)
+![The quantization main line and compression extensions change different objects](../../docs/public/topic_discussion/quantization_compression/compression_extensions.svg)
 
-## 核心机制
+## Core Mechanism
 
-这些方法可以组合，但收益不能直接相加。量化后的稀疏权重可能没有对应计算内核；剪枝后的结构可能改变量化敏感度；蒸馏得到的小模型也需要重新校准，而不是继承教师模型的量化参数。
+These methods can be combined, but their gains cannot be added directly. Sparse weights after quantization may have no corresponding compute kernel; a pruned structure may change quantization sensitivity; and a distilled small model also needs recalibration rather than inheriting the teacher model's quantization parameters.
 
-| 方法 | 主要改变对象 | 是否通常需要训练 | 理论收益首先体现在哪里 | 真正生效还需要什么 |
+| Method | Main object changed | Whether it usually needs training | Where the theoretical gain first appears | What it still needs to take real effect |
 |:---|:---|:---|:---|:---|
-| 量化 | 权重、激活、训练状态或 KV Cache 的数值表示 | PTQ 不需要；QAT/QLoRA 需要 | 每元素字节数、带宽与容量 | 加载器、低精度计算内核和执行后端支持 |
-| 非结构化剪枝 | 单个权重或连接的掩码 | 通常需要恢复训练 | 非零参数数量 | 稀疏存储与匹配的稀疏计算内核；否则可能只增加索引开销 |
-| 结构化剪枝 | Head、通道、神经元、层或 Block | 通常需要恢复训练 | 张量形状、参数量和 FLOPs | 导出后的形状必须被框架与计算内核正确接收 |
-| 结构稀疏 | 满足 N:M、块稀疏等硬件友好约束的连接 | 常与剪枝/训练联合 | 可被硬件识别的稀疏计算量 | 目标 GPU、库和计算内核支持同一种稀疏模式 |
-| 蒸馏 | 学生模型的函数、表示或输出分布 | 需要教师—学生训练 | 学生模型规模和目标能力 | 教师输出、数据、损失权重与独立评测协议 |
+| Quantization | The numerical representation of weights, activations, training state, or KV Cache | PTQ does not; QAT/QLoRA does | Bytes per element, bandwidth, and capacity | Loader, low-precision compute kernel, and execution backend support |
+| Unstructured pruning | The mask over individual weights or connections | Usually needs recovery training | The number of non-zero parameters | Sparse storage and a matching sparse compute kernel; otherwise it may only add indexing overhead |
+| Structured pruning | Head, channel, neuron, layer, or Block | Usually needs recovery training | Tensor shapes, parameter count, and FLOPs | The exported shapes must be accepted correctly by the framework and the compute kernel |
+| Structured sparsity | Connections that satisfy hardware-friendly constraints such as N:M and block sparsity | Often combined with pruning/training | The sparse compute volume that hardware can recognize | The target GPU, library, and compute kernel support the same sparsity pattern |
+| Distillation | The student model's function, representation, or output distribution | Needs teacher–student training | Student model scale and target capability | Teacher outputs, data, loss weights, and an independent evaluation protocol |
 
-### 训练状态与产物
+### Training State and Artifacts
 
-压缩实验必须说明哪些状态参与更新。量化 PTQ 主要维护校准统计和量化元数据；剪枝需要掩码、稀疏度计划与恢复训练状态；蒸馏还需要教师版本、学生版本、输出分布 / 隐藏状态对齐配置和蒸馏损失。恢复训练时继续记录优化器、学习率调度器、随机数生成器、训练进度与验证状态，不能只保存最终权重。
+A compression experiment must state which state participates in the update. Quantization PTQ mainly maintains calibration statistics and quantization metadata; pruning needs masks, a sparsity schedule, and recovery-training state; distillation also needs the teacher version, the student version, output-distribution / hidden-state alignment configuration, and the distillation loss. During recovery training, keep recording the optimizer, learning-rate scheduler, random number generator, training progress, and validation state; do not save only the final weights.
 
-| 路径 | 必须保存的专属状态 | 主要产物 |
+| Path | Dedicated state that must be saved | Main artifact |
 |:---|:---|:---|
-| PTQ / QAT | 校准统计、缩放因子、零点、粒度、敏感层或高精度回退 | 量化权重与量化配置 |
-| 剪枝 / 结构稀疏 | 掩码、目标稀疏度、调度、结构变化与恢复模型检查点 | 稀疏权重或重构后的模型结构 |
-| 蒸馏 | 教师 / 学生版本标识、温度、损失权重、数据清单 | 独立学生模型及训练报告 |
+| PTQ / QAT | Calibration statistics, scale factors, zero points, granularity, sensitive layers, or high-precision fallback | Quantized weights and quantization configuration |
+| Pruning / structured sparsity | Masks, target sparsity, schedule, structural changes, and the recovery model checkpoint | Sparse weights or the reconstructed model structure |
+| Distillation | Teacher / student version identifiers, temperature, loss weights, data manifest | An independent student model and a training report |
 
-## 选择条件与验证证据
+## Selection Conditions and Validation Evidence
 
-先按目标选择机制：容量或带宽受限时优先检查量化；模型本身过大且可重新训练时再考虑结构化剪枝或蒸馏；目标硬件明确支持稀疏计算内核时，结构稀疏才具有直接性能价值。非结构化稀疏率、参数量或理论 FLOPs 都不能单独证明端到端加速。
+Choose the mechanism by objective first: when capacity or bandwidth is limited, check quantization first; when the model itself is too large and can be retrained, then consider structured pruning or distillation; only when the target hardware explicitly supports sparse compute kernels does structured sparsity have direct performance value. The unstructured sparsity ratio, parameter count, or theoretical FLOPs cannot on their own prove end-to-end speedup.
 
-候选至少通过四类证据：固定评测集上的质量、压缩产物与加载契约、目标执行后端的实际执行路径，以及同工作负载的内存和延迟 / 吞吐结果。缺少稀疏计算内核时，剪枝结果只能证明参数被置零；缺少独立学生评测时，蒸馏损失只能证明训练目标下降。
+A candidate passes at least four classes of evidence: quality on a fixed evaluation set, the compression artifact and its loading contract, the actual execution path on the target execution backend, and memory and latency / throughput results under the same workload. Without a sparse compute kernel, a pruning result can only prove that parameters were set to zero; without independent student evaluation, the distillation loss can only prove that the training objective decreased.
 
-蒸馏需要继续验证教师—学生训练与独立质量，稀疏方法需要检查数据布局和计算内核，所有候选还要完成资源归因和设备兼容验证。对应入口分别是[后训练优化](../post_training_optimization/intro.md)、[算子优化](../operator_optimization/intro.md)、[性能优化](../performance_optimization/intro.md)和[部署与异构系统](../deployment_heterogeneous/intro.md)。
+Distillation still needs continued verification of teacher–student training and independent quality, sparse methods need to check the data layout and the compute kernel, and all candidates also have to complete resource attribution and device-compatibility verification. The corresponding entry points are [Post-Training Optimization](../post_training_optimization/intro.md), [Operator Optimization](../operator_optimization/intro.md), [Performance Optimization](../performance_optimization/intro.md), and [Deployment and Heterogeneous Systems](../deployment_heterogeneous/intro.md).

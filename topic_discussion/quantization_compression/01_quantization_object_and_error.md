@@ -1,61 +1,61 @@
-# 01. Quantization Objects, Representation, and Error | 量化对象、表示与误差
+# 01. Quantization Objects, Representation, and Error
 
-## 学习问题
+## Learning Questions
 
-本节回答两个问题：
+This section answers two questions:
 
-- 量化到底在压什么，压的是权重、激活、训练状态，还是 KV Cache？
-- 为什么量化的核心不是“位宽更小”，而是“误差能不能被系统接受”？
+- What exactly does quantization compress: weights, activations, training state, or KV Cache?
+- Why is the core of quantization not “a smaller bit width”, but “whether the error can be accepted by the system”?
 
-读完后应能写出一份量化问题定义：对象、表示、目标工作负载、误差来源、质量下限和证据等级，并据此选择后续验证路径。
+After reading, you should be able to write a quantization problem definition: object, representation, target workload, error sources, quality floor, and evidence level, and choose the subsequent validation path based on it.
 
-## 核心机制
+## Core Mechanism
 
-量化最容易被误解成“把 `fp16` 改成 `int8`”。但真正决定量化效果的，不只是位宽，而是三件事：
+Quantization is most easily misunderstood as “changing `fp16` to `int8`”. But what really determines the effect of quantization is not only the bit width, but three things:
 
-- 你压缩的是哪一类对象；
-- 你用什么缩放因子 / 零点 / 粒度去表示它；
-- 量化误差会不会落在系统最敏感的位置。
+- which type of object you are compressing;
+- what scale factor / zero point / granularity you use to represent it;
+- whether the quantization error falls on the most sensitive position of the system.
 
-如果这三件事没分清，后面的 PTQ、QAT、GPTQ、AWQ、FP8 都会变成名词堆叠。
+If these three things are not distinguished, the PTQ, QAT, GPTQ, AWQ, and FP8 that follow all become a stack of nouns.
 
-开始量化前，先确认：
+Before starting quantization, first confirm:
 
-- 当前要压的是权重、激活、梯度/优化器状态，还是 KV Cache。
-- 你的目标是省显存、降带宽，还是配合硬件执行栈。
-- 误差更敏感的是训练稳定性、任务质量，还是运行时容量和速度。
+- whether what you want to compress is weights, activations, gradients/optimizer state, or KV Cache.
+- whether your goal is to save memory, reduce bandwidth, or work with the hardware execution stack.
+- whether the error is more sensitive to training stability, task quality, or runtime capacity and speed.
 
-量化的核心矛盾是：低比特表示能显著降低存储和带宽成本，但也会引入表示误差。量化专题的主线，就是在“压缩率”和“误差可接受性”之间找平衡。
+The core contradiction of quantization is: low-bit representation can significantly reduce storage and bandwidth costs, but it also introduces representation error. The main thread of the quantization topic is to find a balance between “compression rate” and “error acceptability”.
 
-### 量化映射
+### Quantization Mapping
 
-对一个浮点值 `x` 做线性量化时，常见形式是：
+When linearly quantizing a floating-point value `x`, the common form is:
 
 ```text
 q = clamp(round(x / scale) + zero_point, q_min, q_max)
 x_hat = (q - zero_point) * scale
 ```
 
-`scale` 决定数值范围映射到多少个离散等级，`zero_point` 负责非对称范围的平移，`clamp` 处理超出范围的值。误差不只来自位宽，还来自校准样本、分组或通道粒度、异常值处理以及反量化发生的位置。量化公式只能解释数值偏差；训练稳定性、任务质量和运行速度还取决于对象生命周期、模型结构、执行路径与工作负载。
+`scale` determines how many discrete levels the numerical range maps to, `zero_point` handles the translation of an asymmetric range, and `clamp` handles values outside the range. The error comes not only from the bit width, but also from calibration samples, group or channel granularity, outlier handling, and the position where dequantization occurs. The quantization formula can only explain the numerical deviation; training stability, task quality, and runtime speed also depend on object lifecycle, model structure, execution path, and workload.
 
-| 决策变量 | 改变什么 | 需要观察的结果 |
+| Decision variable | What it changes | Result to observe |
 |:---|:---|:---|
-| 位宽 | 可表示等级数量和存储大小 | 量化误差、模型大小、加载显存 |
-| 缩放因子 / 零点 | 浮点范围到整数范围的映射 | 饱和比例、均方误差、输出偏差 |
-| 粒度 | 一组数值共享一套量化参数的范围 | 参数开销、误差分布、计算内核适配 |
-| 校准数据 | 量化参数覆盖的输入分布 | 代表性变化时的质量稳定性 |
+| Bit width | Number of representable levels and storage size | Quantization error, model size, loading memory |
+| Scale factor / zero point | Mapping from the floating-point range to the integer range | Saturation ratio, mean squared error, output deviation |
+| Granularity | The range over which a group of values shares one set of quantization parameters | Parameter overhead, error distribution, compute-kernel compatibility |
+| Calibration data | The input distribution covered by the quantization parameters | Quality stability when the representative changes |
 
-![量化对象：权重、激活、训练状态与 KV Cache](../../docs/public/topic_discussion/quantization_compression/quantization_objects.svg)
+![Quantization objects: weights, activations, training state, and KV Cache](../../docs/public/topic_discussion/quantization_compression/quantization_objects.svg)
 
-## 选择条件与验证证据
+## Selection Conditions and Validation Evidence
 
-按“对象 → 粒度 → 敏感性 → 介入时机”判断路线，并为下一阶段保留对应证据。权重量化首先影响驻留大小和带宽；激活量化更容易遇到执行路径和数值稳定性问题；KV Cache 量化更偏推理容量，不应与权重量化混为一谈。
+Judge the route by “object → granularity → sensitivity → intervention timing”, and keep the corresponding evidence for the next stage. Weight quantization first affects residency size and bandwidth; activation quantization is more likely to run into execution-path and numerical-stability problems; KV Cache quantization is more about inference capacity and should not be conflated with weight quantization.
 
-CPU 或纯 PyTorch 实验可以验证量化公式、舍入、截断、误差统计和不同粒度的差异；训练稳定性、推理执行路径和性能收益还需要分别在对应工作负载中验证。完成对象与误差定义后，进入 [02 校准协议与 PTQ/QAT 分流](./02_ptq_and_qat_timing.md)，判断量化应发生在训练之后，还是需要把误差带回训练过程。
+CPU or pure PyTorch experiments can verify the quantization formula, rounding, clipping, error statistics, and the difference between granularities; training stability, the inference execution path, and performance gains still need to be verified separately in the corresponding workload. After completing the object and error definition, proceed to [02 Calibration Protocol and PTQ/QAT Branching](./02_ptq_and_qat_timing.md) to decide whether quantization should happen after training, or whether the error needs to be brought back into the training process.
 
-| 先观察什么 | 更可能进入的路线 | 下一步要留下的证据 |
+| What to observe first | More likely route | Evidence to keep for the next step |
 |:---|:---|:---|
-| 权重驻留是显存主因 | W8A16、GPTQ / AWQ | 量化配置、校准数据版本、权重误差和产物清单 |
-| PTQ 后任务质量不足，但仍有训练预算 | QLoRA、QAT 或量化微调 | 适配器 / 合并模型、验证集质量和训练配置 |
-| 矩阵乘执行路径或带宽是主因 | 激活量化、FP8 | 缩放因子、数据类型、硬件能力和计算内核 / 执行后端证据 |
-| 长上下文或高并发使缓存成为主因 | KV Cache 量化 | 缓存数据类型、上下文工作负载、显存和 TPOT |
+| Weight residency is the main cause of memory | W8A16, GPTQ / AWQ | Quantization config, calibration data version, weight error, and artifact list |
+| Task quality is insufficient after PTQ, but there is still a training budget | QLoRA, QAT, or quantization fine-tuning | Adapter / merged model, validation-set quality, and training config |
+| The matrix-multiply execution path or bandwidth is the main cause | Activation quantization, FP8 | Scale factor, data type, hardware capability, and compute kernel / execution backend evidence |
+| Long context or high concurrency makes the cache the main cause | KV Cache quantization | Cache data type, context workload, memory, and TPOT |

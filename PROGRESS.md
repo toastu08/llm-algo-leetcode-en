@@ -1,8 +1,8 @@
 # PROGRESS.md — English Translation Progress
 
 > **Last updated:** 2026-11-29  
-> **Overall:** 434 / 472 source files translated (91.9%)  
-> **Current focus:** M7 — Topic discussions — `07-0`…`07-14` are complete (167/167). Next: `07-15` (topic: quantization_compression, 13 files)
+> **Overall:** 447 / 472 source files translated (94.7%)  
+> **Current focus:** M7 — Topic discussions — complete (180/180). Next: M8 — Team study (6 files), then M9 — Docs-only pages (14 files)
 
 This file is the single source of truth for translation status. Update it
 after every file and every batch. Do not delete completed rows.
@@ -29,12 +29,12 @@ after every file and every batch. Do not delete completed rows.
 | M4 | Part 03 — Triton Kernels | 26 | 26 | 0 | 0 | 0 | 100% |
 | M5 | Part 04 — CUDA and System Optimization | 25 | 25 | 0 | 0 | 0 | 100% |
 | M6 | Part 05 — Integrated Projects and Decisions | 13 | 13 | 0 | 0 | 0 | 100% |
-| M7 | Topic discussions | 180 | 167 | 0 | 0 | 13 | 93% |
+| M7 | Topic discussions | 180 | 180 | 0 | 0 | 0 | 100% |
 | M8 | Team study | 6 | 0 | 0 | 0 | 6 | 0% |
 | M9 | Docs-only pages | 14 | 0 | 0 | 0 | 14 | 0% |
 | M10 | Ancillary development and environment docs (optional) | 5 | 0 | 0 | 0 | 5 | 0% |
 | M11 | Regeneration and final QA | 0 | 0 | 0 | 0 | 0 | — |
-| **Total** | | **472** | **434** | **0** | **0** | **38** | **91.9%** |
+| **Total** | | **472** | **447** | **0** | **0** | **25** | **94.7%** |
 
 Update the counts as you go. A file counts as “Translated” only when it
 meets the definition of done in `AGENTS.md` §13. “Reviewed” means a second
@@ -42,11 +42,11 @@ agent checked it and confirmed the same criteria.
 
 ## Current focus
 
-**M4 — Part 03 — is complete (26/26).** **M5 — Part 04 — is complete (25/25).** **M6 — Part 05 — is complete (13/13).** **M7 — Topic discussions — `07-0`…`07-14` are complete (167/167).**
+**M4 — Part 03 — is complete (26/26).** **M5 — Part 04 — is complete (25/25).** **M6 — Part 05 — is complete (13/13).** **M7 — Topic discussions — is complete (180/180).**
 
 Next focus:
 
-- Translate **M7 `07-15`** (topic: quantization_compression, 13 files) — the last topic-discussion batch.
+- Translate **M8 — Team study** (6 files), then **M9 — Docs-only pages** (14 files) and **M10 — Ancillary docs** (5 files, optional).
 - Part 05 sub-page `index.md` and notebook mirrors remain deferred to final QA (`SPEC.md` §6.2); only `intro.md` and the two summary pages are synced this phase.
 
 ### M0 dry-run notes
@@ -640,19 +640,19 @@ notes. Append `· reviewed`, `· blocked: reason`, or a short note as needed.
 
 #### 07-15 — Topic: quantization_compression (13 files, 17,445 CJK)
 
-- [ ] `topic_discussion/quantization_compression/01_quantization_object_and_error.md`
-- [ ] `topic_discussion/quantization_compression/02_ptq_and_qat_timing.md`
-- [ ] `topic_discussion/quantization_compression/03_low_bit_training_adaptation.md`
-- [ ] `topic_discussion/quantization_compression/04_weight_only_compression.md`
-- [ ] `topic_discussion/quantization_compression/05_fp8_and_kv_cache_quantization.md`
-- [ ] `topic_discussion/quantization_compression/06_deployment_and_benchmark_decision.md`
-- [ ] `topic_discussion/quantization_compression/07_pruning_distillation_and_structured_sparsity.md`
-- [ ] `topic_discussion/quantization_compression/casebook.md`
-- [ ] `topic_discussion/quantization_compression/experiment_assets.md`
-- [ ] `topic_discussion/quantization_compression/glossary.md`
-- [ ] `topic_discussion/quantization_compression/intro.md`
-- [ ] `topic_discussion/quantization_compression/quickstart.md`
-- [ ] `topic_discussion/quantization_compression/walkthrough.md`
+- [x] `topic_discussion/quantization_compression/01_quantization_object_and_error.md`
+- [x] `topic_discussion/quantization_compression/02_ptq_and_qat_timing.md`
+- [x] `topic_discussion/quantization_compression/03_low_bit_training_adaptation.md`
+- [x] `topic_discussion/quantization_compression/04_weight_only_compression.md`
+- [x] `topic_discussion/quantization_compression/05_fp8_and_kv_cache_quantization.md`
+- [x] `topic_discussion/quantization_compression/06_deployment_and_benchmark_decision.md`
+- [x] `topic_discussion/quantization_compression/07_pruning_distillation_and_structured_sparsity.md`
+- [x] `topic_discussion/quantization_compression/casebook.md`
+- [x] `topic_discussion/quantization_compression/experiment_assets.md`
+- [x] `topic_discussion/quantization_compression/glossary.md`
+- [x] `topic_discussion/quantization_compression/intro.md`
+- [x] `topic_discussion/quantization_compression/quickstart.md`
+- [x] `topic_discussion/quantization_compression/walkthrough.md`
 
 ### M8 — Team study (6 files, 2,994 CJK)
 
@@ -742,6 +742,7 @@ notes. Append `· reviewed`, `· blocked: reason`, or a short note as needed.
 | 2026-11-28 | OpenCode | M7 `07-12` (topic: performance_analysis, 14 prose pages) | 14 | Structure diff vs HEAD (heading levels, table shapes, link/image targets, fences, line/blank counts, trailing newline), residual-CJK scan in sources and mirrors (stripping link targets and anchors), math-span and fence-body comparison, link/anchor resolution, mirror check, chapter links, topic sync with `--prune` | 0 CJK in prose in 13 of 14 pages; `glossary.md` intentionally keeps its Chinese primary-term column (86 chars) as a bilingual mapping, and the remaining CJK is confined to 10 preserved Chinese `#fragment` targets (formula_reference 212, 03/04/05 20/19/24, 06 34) plus the glossary's one fragment; added 10 compatibility `<a id="…">` anchors before the translated headings those fragments target (`建立可比较的时间基线`, `同一时间窗口怎样汇总`, `先定位峰值与生命周期`, `用驻留区间解释峰值`, `用算术强度比较计算与带宽约束`, `通信何时延长完成时间`, `配对比值怎样变成回归判断`, `为什么要配对、记录顺序和失败`, `结果如何进入下一步`, `配对回归、收益与失败分母`), so all fragments and every intra-topic link resolve in sources and mirrors; the pre-existing `perf-cuda-mechanism-quickstart` anchor is unchanged and all external `#perf-cuda-mechanism-quickstart` links still resolve; heading levels, table shapes, link/image target multisets, fence bodies, math spans, and blank-line structure match the baseline exactly, with the only line-count deltas being the 10 anchors; H1s `01`–`07` keep numeric prefixes with natural English titles, `casebook`/`walkthrough` keep only their English H1 halves, and other pages use natural English titles; `Part00`/`Part02`/`Part05·03` labels normalized to `Part 00`/`Part 02`/`Part 05 · 03`; all 14 mirrors regenerated with `sync_docs_navigation.py --topic performance_analysis --prune` (0 stale pruned, 0 out-of-scope rewrites); `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by five parallel subagents and independently re-validated; SVG labels and two pre-existing label/claim drifts recorded, not fixed |
 | 2026-11-28 | OpenCode | M7 `07-13` (topic: performance_optimization, 13 prose pages) | 13 | Structure diff vs HEAD (heading levels, table shapes/link/image targets, fences, HTML tag counts, line/blank counts), residual-CJK scan in sources and mirrors, anchor-resolution sweep across the whole source tree, mirror check, chapter links, topic sync with `--prune` | 0 CJK in prose in 11 of 13 pages; `glossary.md` intentionally keeps its Chinese primary-term column (111 chars) as a bilingual mapping plus 8 chars in two `#机制实验` fragments, `experiment_assets.md` has 8 chars in two added compatibility anchors, `07` has 4 chars in the `#项目实验` fragment, and `quickstart.md` has 22 chars in three `#_3-中断续装与重新进入` / `#_4-手动创建-可选` / `#_5-验证与常见问题` fragments pointing into the performance_analysis Quickstart; added `<a id="机制实验"></a>` and `<a id="项目实验"></a>` in `experiment_assets.md` so those inbound fragments resolve, and repaired three anchors in `topic_discussion/performance_analysis/quickstart.md` (`_3-中断续装与重新进入`, `_4-手动创建-可选`, `_5-验证与常见问题`) that the `07-12` batch had left unresolved after translating those headings, so a repo-wide fragment-link sweep now reports zero broken links; the pre-existing `<a id="perf-delivery-quickstart"></a>` anchor is unchanged and `docs/gpu_environment_assets.md` still resolves; heading level sequences, table shapes, link/image target multisets, fence counts, and HTML tag counts match the baseline, with the only structural deltas being the two added anchors (+4 lines) in `experiment_assets.md`; `intro.md` keeps the source U+3000 ideographic space in the topic-type blockquote, matching the `agent`/`memory_performance_tuning` precedent; H1s `01`–`07` keep numeric prefixes with natural English titles, `intro` uses `# Performance Optimization`, and `casebook`/`glossary`/`walkthrough`/`quickstart` use natural English titles; terminology follows `performance_analysis` (guardrail, exposed time, critical path, capacity gate, fixed-workload gain, single-candidate gate); all 13 mirrors regenerated with `sync_docs_navigation.py --topic performance_optimization --prune` (0 stale pruned, 0 out-of-scope rewrites) plus `--topic performance_analysis` for the anchor repair (only its `quickstart.md` mirror changed); `check_source_docs_mirror.py` and `check_chapter_links.py` pass, `check_docs_links.py` skipped (no vitepress deps); translated by five parallel subagents and independently re-validated; SVG labels and documented content drift recorded, not fixed |
 | 2026-11-29 | OpenCode | M7 `07-14` (topic: post_training_optimization, 17 prose pages) | 17 | Structure diff vs HEAD (heading sequences, per-table row×column shapes, alignment rows, fence counts/bodies, link/image target multisets, math-span multisets, line/blank counts), residual-CJK scan in sources and mirrors, repo-wide fragment-link sweep, mirror check, chapter links, topic sync with `--prune` | 0 CJK in prose in 12 of 17 pages; `glossary.md` keeps its Chinese primary-term column (331 chars over 70 rows, verified byte-identical to baseline; only the five `中文主称` header cells translated) plus its `#教师反馈与独立学生训练` fragment (11); `10` (15), `casebook` (15), `experiment_assets` (29), `formula_reference` (11) and `intro` (4) / `quickstart` (7) carry only preserved link fragments and the four added compatibility anchors; added `<a id="能力提升与学生压缩使用不同参照"></a>` before the translated heading in `10`, `<a id="教师反馈与独立学生训练"></a>` in `formula_reference`, and `<a id="项目实验"></a>` / `<a id="结果版本与复现"></a>` in `experiment_assets`, so every intra-topic fragment (`casebook`→10, `glossary`→formula_reference, `intro`→experiment_assets, `quickstart`→experiment_assets) resolves; preserved the existing `sft-upgrade-conditions` (04), `verl-共享系统记录` and `stage-selection` (walkthrough) anchors and all six externally linked `pt-cpu`/`pt-sft-cuda`/`pt-rl-cuda`/`pt-verl-cuda`/`pt-distill-cuda`/`pt-delivery-cuda-quickstart` anchors referenced from dozens of Part 02 notebooks and `docs/gpu_environment_assets.md`; a repo-wide fragment sweep reports zero broken links; heading sequences, table shapes, fence bodies, link/image target multisets, and 164 inline math spans match the baseline, with the only structural deltas being the four added anchors (+2 lines each in `10` and `formula_reference`, +4 in `experiment_assets`); `intro.md` keeps the source U+3000 ideographic space in the topic-type blockquote; `01`–`10` keep the `# NN · ` prefix with natural English titles, and `intro`/`casebook`/`walkthrough` use only their English H1 halves; five ASCII double-quote pairs introduced in prose by subagents were normalized to the repository's curly-quote style; all 17 mirrors regenerated with `sync_docs_navigation.py --topic post_training_optimization --prune` (0 stale pruned, 0 out-of-scope rewrites); `check_source_docs_mirror.py` and `check_chapter_links.py` pass, `check_docs_links.py` skipped (no vitepress deps); translated by six parallel subagents and independently re-validated; SVG labels and documented content drift recorded, not fixed |
+| 2026-11-29 | OpenCode | M7 `07-15` (topic: quantization_compression, 13 prose pages) + M7 close-out | 13 | Structure diff vs HEAD (heading sequences, per-table row×column shapes, alignment rows, fence counts/bodies, link/image target multisets, math-span and inline-code multisets, line/blank counts), residual-CJK scan in sources and mirrors, repo-wide fragment-link sweep, mirror check, chapter links, topic sync with `--prune` | 0 CJK in prose in 11 of 13 pages; `glossary.md` keeps its Chinese primary-term column (39 rows, verified byte-identical to baseline; only the header cell `中文主称` translated) plus one verbatim mixed-language example in the usage rules (170 CJK chars total); `experiment_assets.md` has only the two added compatibility anchors (13 chars); added `<a id="机制实验注册表"></a>` and `<a id="项目验证顺序"></a>` because `topic_discussion/inference_optimization/experiment_assets.md` and `02_PyTorch_Algorithms/82_Quantization_Artifact_Evaluation_Project.ipynb` link to those Chinese slugs; preserved all four `q-cpu`/`q-cuda-mechanism`/`q-qlora`/`q-vllm-quickstart` anchors referenced by 35 links across Part 02 notebooks and `docs/gpu_environment_assets.md`; a repo-wide fragment sweep reports zero broken links; H1s `01`–`07` keep only the English half of the source's bilingual `# NN. English \| 中文` headings (including `06`, where the Chinese half came first), and `casebook`/`experiment_assets`/`glossary`/`intro`/`quickstart`/`walkthrough` use natural English titles; a shared heading vocabulary (`Learning Questions`, `Core Mechanism`, `Selection Conditions and Validation Evidence`, etc.) was enforced across all five subagent groups; heading sequences, table shapes, fence bodies, link/image target multisets, and inline-code spans match the baseline, with the only structural deltas being the two added anchors (+4 lines) in `experiment_assets.md`; `intro.md` keeps the source U+3000 ideographic space in the topic-type blockquote; all 13 mirrors regenerated with `sync_docs_navigation.py --topic quantization_compression --prune` (0 stale pruned, 0 out-of-scope rewrites); `check_source_docs_mirror.py` and `check_chapter_links.py` pass, `check_docs_links.py` skipped (no vitepress deps); translated by five parallel subagents and independently re-validated; M7 closed at 180/180; SVG labels and documented content drift recorded, not fixed |
 
 ## Roadblocks and quirks
 
@@ -1174,6 +1175,21 @@ Add new terms discovered during translation. Later, merge them into
 | 能力回归 | capability regression | `topic_discussion/post_training_optimization/10` | Loss of previously held capability after an update |
 | 学生压缩 | student compression | `topic_discussion/post_training_optimization/10` | Distilled student used to cut deployment cost, judged against different references |
 | 教师反馈 / 独立学生训练 | teacher feedback / independent student training | `topic_discussion/post_training_optimization/formula_reference`, `glossary` | Fixed-trajectory KD versus student on-policy training |
+| 量化对象 | quantization target | `topic_discussion/quantization_compression/glossary`, `01` | Weights, activations, training state, or KV Cache whose numeric representation changes |
+| 量化范围 | quantization range | `topic_discussion/quantization_compression/glossary`, `02` | Upper and lower bounds applied before mapping floating-point values to discrete codes |
+| 量化参数 | quantization parameters / qparams | `topic_discussion/quantization_compression/glossary`, `01` | Scale, zero point, granularity, axis, and dtype that together define the mapping |
+| 量化粒度 | quantization granularity | `topic_discussion/quantization_compression/01`, `04` | Whether one set of qparams is shared per tensor, channel, or group |
+| 饱和误差 / 舍入误差 | saturation error / rounding error | `topic_discussion/quantization_compression/02` | Error from clipping beyond the range versus error from mapping to the nearest code |
+| 校准协议 | calibration protocol | `topic_discussion/quantization_compression/02` | Which samples, statistics, and range search fix the quantization parameters |
+| 介入时序 | intervention timing | `topic_discussion/quantization_compression/02`, `intro` | Whether quantization is applied after training (PTQ) or inside it (QAT) |
+| 训练辅助量化 | training-assisted quantization | `topic_discussion/quantization_compression/03` | QAT and low-bit adapter training that brings quantization error into training |
+| 伪量化 | fake quantization | `topic_discussion/quantization_compression/03` | Simulating low-bit rounding in the forward pass while keeping trainable floating-point state |
+| 权重量化 | weight-only quantization / W8A16 | `topic_discussion/quantization_compression/04` | Quantizing only weights while activations stay in a wider format |
+| 质量回归层次 | quality regression levels | `topic_discussion/quantization_compression/04` | Local error, task metric, and holdout-set evidence as separate levels |
+| 运行期量化路径 | runtime quantization path | `topic_discussion/quantization_compression/05` | FP8 or KV Cache quantization applied during execution rather than to the artifact |
+| 产物与执行后端 | artifact and execution backend | `topic_discussion/quantization_compression/06`, `experiment_assets` | Loadable artifact plus the loader and backend that actually run it |
+| 固定比较契约 | fixed comparison contract | `topic_discussion/quantization_compression/06` | Same model source, tokenizer, input, and run conditions across baseline and candidate |
+| 结构稀疏 | structured sparsity | `topic_discussion/quantization_compression/07` | Removing whole heads, channels, or blocks rather than individual weights |
 
 ## Content issues
 
@@ -1353,7 +1369,7 @@ Translate it faithfully anyway; do not fix it.
 | `topic_discussion/inference_optimization/01_request_path_and_metrics.md` | Related-reading label for notebook 66 says “Single-Card Inference Measurement Baseline” while the notebook H1 is “Inference Measurement Baseline” | Label translated faithfully; mismatch preserved |
 | `topic_discussion/inference_optimization/experiment_assets.md` | The Attention row's “1/32 Token” unit is ambiguous (tokens per batch or batch size), and the root-path MoE result directory differs from the directory-style paths used by sibling experiments | Translated literally; ambiguity preserved |
 | `topic_discussion/inference_optimization/glossary.md` | Maps 连续接受长度 to `accepted prefix length`, while the Part 02 glossary addition records `consecutive acceptance length`; the page also describes the Chinese-first writing convention | Used `accepted prefix length` consistently within this topic (including `03` and `casebook`); Chinese term column preserved; cross-topic alias recorded here |
-| `topic_discussion/inference_optimization/experiment_assets.md` | The outbound `../quantization_compression/experiment_assets.md#机制实验注册表` link currently has no explicit `<a id>` in that untranslated page and resolves only through its Chinese heading slug | Target preserved; `07-15` will add the compatibility anchor when that page is translated |
+| `topic_discussion/inference_optimization/experiment_assets.md` | The outbound `../quantization_compression/experiment_assets.md#机制实验注册表` link had no explicit `<a id>` and resolved only through the Chinese heading slug | **Resolved in `07-15`:** `<a id="机制实验注册表"></a>` added to `quantization_compression/experiment_assets.md`; target preserved |
 | `topic_discussion/inference_optimization/quickstart.md` | The `#常见异常` anchor has no inbound link anywhere in the repository | Preserved as written for compatibility |
 | `topic_discussion/inference_optimization/04_kv_cache_lifecycle_and_reuse.md` | The source glosses 块表 with the identical English term “block table” | Rendered once as “block table”; redundant gloss not repeated |
 | `topic_discussion/llm_architecture_evolution/08_representative_models.md`, `casebook.md`, `walkthrough.md` | Link labels drift from the target notebooks' English H1s: 08 is labelled “Configuration and Structure Audit” (H1 “Model Configuration Choices”), 61 “Model Architecture Exploration” (H1 “Model Architecture Audit”), 71 “MLA / KV Structure Benchmark” (H1 “MLA / KV Cache Architecture Benchmark”), 44 “Local and Sparse Attention” (H1 “Local, Sliding-Window, and Sparse Attention”) | Labels translated as written; targets unchanged |
@@ -1407,6 +1423,16 @@ Translate it faithfully anyway; do not fix it.
 | `topic_discussion/post_training_optimization/quickstart.md` | §1 `PT-DISTILL-CUDA` row says “fixed-trajectory KD and online distillation” while §2 and the walkthrough use “student on-policy distillation”; §5 requires a same-name Jupyter kernel but exempts `PT-VERL-CUDA` from kernel registration | Rendered literally; self-tension preserved |
 | `topic_discussion/post_training_optimization/intro.md` | Task0 labels notebook 33 “Post-Training Admission” (its H1 is “Post-Training Admission and Stage Selection”; other translated pages use “Fine-Tuning Admission”) | Short label kept as written |
 | `topic_discussion/post_training_optimization/*.md` | Embedded SVGs (`post_training_roadmap`, `sft_prediction_and_label_alignment`, `sft_data_supervision_pipeline`, `lora_peft_decision`, `sft_training_control_timeline`, `dpo_pairwise_objective`, `rlhf_ppo_system_loop`, and the walkthrough diagrams) keep Chinese labels | Alt text translated; diagram text out of scope for this phase |
+| `topic_discussion/quantization_compression/01`, `02` | `01` table cell 量化参数覆盖的输入分布 → 代表性变化时的质量稳定性 is terse; `02` says “不能只‘随便取几条样本’” and calls PTQ “一次低成本分流” | Translated literally; emphasis preserved |
+| `topic_discussion/quantization_compression/03_low_bit_training_adaptation.md` | States that QLoRA and QAT are “the training branches currently built” (a scope claim about the repository); keeps the `计算数据类型（compute dtype）` parenthetical | Translated as written; parenthetical kept |
+| `topic_discussion/quantization_compression/04_weight_only_compression.md` | First bullet ends with `;` and the second with `.`; page 02 is cited inline as a bare number | Punctuation and bare number preserved |
+| `topic_discussion/quantization_compression/06_deployment_and_benchmark_decision.md` | `Task5` / `Task6` carry no space, unlike the `Task 6` style used elsewhere; the Task5 arrow chain is inline code whose stage names had to be translated | Markers kept as `Task5:` / `Task6:`; code span translated as prose |
+| `topic_discussion/quantization_compression/07_pruning_distillation_and_structured_sparsity.md` | Table row lists `Head, channel, neuron, layer, or Block` with mixed capitalization and granularity; the “object—training state—execution path—quality evidence” em-dash chain is kept | Capitalization and chain preserved |
+| `topic_discussion/quantization_compression/casebook.md` | Link labels drift from target H1s: `01 Object and Error` vs “Quantization Objects, Representation, and Error”; `04 Weight Quantization` vs “Weight-Only Quantization”; `05 Runtime Quantization Path` (singular) vs “…Paths”; `06 Execution and Decision` vs “Artifact, Execution, and Workload Decision”; capital `Cache` in `Cache 账本` | Labels translated as written; targets unchanged |
+| `topic_discussion/quantization_compression/experiment_assets.md` | Two registered artifact directories are absent from the repository (`benchmarks/artifacts/40_gptq_awq/default11/`, `benchmarks/artifacts/53_smoothquant/default111/`); the page mixes capitalized `Kernel`/`Serving`/`Prefill` with lowercase terms; two result JSONs lack a notebook-number prefix | Paths and capitalization preserved; pre-existing missing assets not fixed |
+| `topic_discussion/quantization_compression/glossary.md` | Usage rules still describe the Chinese-first convention (“Chinese primary term (English)”) and quote the prohibited mixed-language example “比较 baseline 和 candidate 的 latency gain” verbatim | Term column kept as a bilingual mapping; example kept untranslated because it illustrates the style being prohibited |
+| `topic_discussion/quantization_compression/intro.md`, `quickstart.md`, `walkthrough.md` | `intro` keeps the U+3000 ideographic space and `Part 05·04`; Task2 says “Task1 的 25 提供表示前置”; `quickstart` uses a full-width colon in `## Q-CPU：…` but half-width in the other three environment headings; `walkthrough`’s causal chain is inline code whose prose had to be translated | All preserved or translated in place without normalization |
+| `topic_discussion/quantization_compression/*.md` | Embedded SVGs (`quantization_objects`, `ptq_qat_timing`, `low_bit_training_state`, `weight_only_compression`, `fp8_kv_cache`, `artifact_execution_decision`, `compression_extensions`, `quantization_symptom_diagnosis`, and the walkthrough diagrams) keep Chinese labels | Alt text translated; diagram text out of scope for this phase |
 
 ## How to update this file
 

@@ -1,97 +1,101 @@
-# 量化与压缩实验资产表
+# Quantization and Compression Experiment Assets
 
-本表回答“某个量化实验具体使用什么输入、比较什么候选、输出到哪里、当前证据到哪一步”。环境创建命令见[实验 Quickstart](./quickstart.md)；Profile 与隔离关系见[环境资产索引](../../docs/gpu_environment_assets.md)，实际依赖版本和硬件快照写入结果 JSON。本页不复制安装命令和逐包版本。
+This table answers “what input a given quantization experiment actually uses, which candidates it compares, where the output goes, and how far the current evidence has reached”. For environment creation commands, see the [experiment Quickstart](./quickstart.md); for Profiles and isolation relationships, see the [environment asset index](../../docs/gpu_environment_assets.md); the actual dependency versions and hardware snapshots are written into the result JSON. This page does not copy installation commands or per-package versions.
 
-## 环境角色
+## Environment Roles
 
-机制、训练和服务使用相互隔离的环境。依赖解析成功只代表环境可用，不代表量化路径、计算内核或性能已经验证。
+Mechanism, training, and serving use mutually isolated environments. Successful dependency resolution only means the environment is usable; it does not mean the quantization path, compute kernel, or performance has been verified.
 
-| 环境 ID | 角色与直接入口 | 证据边界 |
+| Environment ID | Role and direct entry | Evidence boundary |
 |:---|:---|:---|
-| `Q-CPU` | TorchAO、LLM Compressor、compressed-tensors 与 HQQ 的小规模框架核对 | 只形成 CPU 框架语义证据，不作为 Kernel、显存或性能证据 |
-| `Q-CUDA-MECHANISM` | 25、40、41、53、54、Mixed-bit、QAT、Part 05·04 量化阶段 | 单卡真实模型机制、产物生成或局部执行证据；不等于 Serving 证据 |
-| `Q-QLORA` | 26、65 | BF16 LoRA / NF4 QLoRA 配对训练和适配器交付 |
-| `INF-VLLM-011-CU128`（专题角色：`Q-VLLM`） | 67、82、83 的主服务后端 | 量化产物加载、实际请求和服务性能证据；使用 vLLM 0.11 / PyTorch 2.8 / CUDA 12.8 锁定组合 |
-| `Q-SGLANG` | 67、83 的可选同口径对照 | 必须固定同一模型、产物、硬件和请求清单 |
-| `Q-GGUF` | 67 的 llama.cpp / 端侧扩展 | 尚未建立默认环境，不进入当前主实验链 |
+| `Q-CPU` | Small-scale framework checks for TorchAO, LLM Compressor, compressed-tensors, and HQQ | Forms only CPU framework semantic evidence, and is not used as Kernel, VRAM, or performance evidence |
+| `Q-CUDA-MECHANISM` | 25, 40, 41, 53, 54, Mixed-bit, QAT, and the Part 05·04 quantization stage | Single-GPU real-model mechanism, artifact generation, or local execution evidence; not equal to Serving evidence |
+| `Q-QLORA` | 26, 65 | Paired BF16 LoRA / NF4 QLoRA training and adapter delivery |
+| `INF-VLLM-011-CU128` (topic role: `Q-VLLM`) | The main serving backend for 67, 82, and 83 | Quantized artifact loading, actual request, and serving performance evidence; uses the locked combination of vLLM 0.11 / PyTorch 2.8 / CUDA 12.8 |
+| `Q-SGLANG` | Optional same-protocol comparison for 67 and 83 | Must fix the same model, artifact, hardware, and request list |
+| `Q-GGUF` | The llama.cpp / on-device extension for 67 | No default environment has been established yet; it does not enter the current main experiment chain |
 
-## 模型与数据口径
+## Model and Data Conventions
 
-| 角色 | 固定选择 | 使用规则 |
+| Role | Fixed choice | Usage rules |
 |:---|:---|:---|
-| 机制矩阵基线 | `Qwen/Qwen2.5-0.5B-Instruct` | 用于真实层形状、多候选和质量对照；模型与分词器使用同一 commit |
-| 规模交叉候选 | `Qwen/Qwen2.5-1.5B-Instruct` | 用于 QLoRA 规模复测和后续服务候选；不得与 0.5B 结果合并 |
-| 新架构兼容候选 | `Qwen/Qwen3-0.6B` | 只验证新架构、分词器或后端兼容性，单独登记结果 |
-| 校准与质量数据 | `Salesforce/wikitext / wikitext-2-raw-v1` | 固定 revision；校准、训练、验证和测试按页面职责隔离并保存样本 ID 哈希 |
-| 无数据集工作负载 | 固定层、提示、Token 长度和随机种子 | 25、41、54 使用工作负载清单，不为执行路径验证下载无关数据集 |
+| Mechanism matrix baseline | `Qwen/Qwen2.5-0.5B-Instruct` | Used for real layer shapes, multiple candidates, and quality comparison; the model and tokenizer use the same commit |
+| Scale crossover candidate | `Qwen/Qwen2.5-1.5B-Instruct` | Used for QLoRA scale re-measurement and subsequent serving candidates; must not be merged with the 0.5B results |
+| New-architecture compatibility candidate | `Qwen/Qwen3-0.6B` | Verifies only new-architecture, tokenizer, or backend compatibility; results are registered separately |
+| Calibration and quality data | `Salesforce/wikitext / wikitext-2-raw-v1` | Fix the revision; calibration, training, validation, and test are isolated according to page responsibilities, and sample ID hashes are saved |
+| Dataset-free workload | Fixed layers, prompts, token lengths, and random seeds | 25, 41, and 54 use workload manifests and do not download unrelated datasets for execution-path verification |
 
-模型、数据或量化格式改变后必须使用新的运行标签。离线 JSONL 只有在样本身份、划分和内容哈希可复核时，才能替代 Hugging Face 数据快照。
+After the model, data, or quantization format changes, a new run label must be used. An offline JSONL can replace a Hugging Face data snapshot only when sample identity, splitting, and content hashes can be reviewed.
 
-## 机制实验注册表
+<a id="机制实验注册表"></a>
 
-每个实验只在本表登记一次。详细候选参数留在对应 Notebook 的 5.1，完整指标保存在结果 JSON。
+## Mechanism Experiment Registry
 
-| 实验 ID / 页面 | 环境与输入 | 固定对照 | 结果资产与当前结论 |
+Each experiment is registered only once in this table. Detailed candidate parameters remain in 5.1 of the corresponding Notebook, and complete metrics are saved in the result JSON.
+
+| Experiment ID / page | Environment and input | Fixed comparison | Result assets and current conclusion |
 |:---|:---|:---|:---|
-| `QUANT-W8A16-LAYER` / 25 | `Q-CUDA-MECHANISM`；0.5B 的 `q_proj` / `gate_proj` / `down_proj`；1 / 32 / 256 Token | FP16 Linear → torchao INT8 仅权重量化 | `benchmarks/results/25_torchao_w8a16_layer_microbenchmark_default1.json`；容量和质量通过，只有 `q_proj`、32 Token 达到明显加速 |
-| `QUANT-QLORA-MECHANISM` / 26 | `Q-QLORA`；0.5B 与 1.5B；固定训练 / 验证 / 测试划分 | BF16 LoRA → NF4 QLoRA | 结果：`benchmarks/results/26_lora_qlora_mechanism_matrix_default2.json`；适配器：`benchmarks/artifacts/26_qlora/default2/`；1.5B 显存收益伴随质量和单步时间代价 |
-| `QUANT-WEIGHT-PTQ` / 40 | `Q-CUDA-MECHANISM`；0.5B；互斥校准 / 评测数据 | BF16 → RTN / GPTQ / AWQ W4A16 | 结果：`benchmarks/results/40_llmcompressor_gptq_awq_default11.json`；产物：`benchmarks/artifacts/40_gptq_awq/default11/`；GPTQ 入选下游检查，尚无 Serving 性能结论 |
-| `QUANT-SMOOTHQUANT` / 53 | `Q-CUDA-MECHANISM`；0.5B；互斥校准 / 评测数据 | BF16 / 普通 W8A8 → `alpha=0.5/0.7/0.8/0.9` | 结果：`benchmarks/results/53_llmcompressor_smoothquant_default111.json`；产物：`benchmarks/artifacts/53_smoothquant/default111/`；`alpha=0.5` 入选，真实 W8A8 Kernel 仍待验证 |
-| `QUANT-FP8-RUNTIME` / 41 | `Q-CUDA-MECHANISM`；0.5B；提示 × Token 长度矩阵 | BF16 → FP8 仅权重 / dynamic 逐张量 / dynamic PerRow | `benchmarks/results/41_torchao_fp8_runtime_default13.json`；18 个矩阵点完成，存储与接口事件已记录；局部数值门槛未全部通过、无加速点，决策为 `tune_or_fallback`。原生路径仍需关联 CUDA 子内核与输入／累加类型 |
-| `QUANT-KV-RUNTIME` / 54 | `Q-CUDA-MECHANISM`；0.5B；上下文 × 高精度残留窗口 | Transformers `DynamicCache` → HQQ `QuantizedCache`，K/V 同轴 | `benchmarks/results/54_transformers_quantized_cache_matrix_default18.json`；六组矩阵，2048词元候选通过本地门槛，`accept_local_cache_candidate`。容量为生成增量峰值，时间含 Prefill；质量仅16词元固定轨迹，不代表独立任务集、KIVI 异轴收益或 Serving 准入 |
-| `QUANT-MIXED-BIT-ALLOCATION` / Mixed-bit | `Q-CUDA-MECHANISM`；0.5B；全层 Block 敏感度与独立评测 | 统一 INT8 / INT4 → 12.5% / 25% / 50% 高敏感 Block 保护 | `benchmarks/results/quant_mixed_bit_mechanism_default3.json`；接受 3/24 最小容量候选，6/24 为稳健候选；无加速结论 |
-| `QUANT-QAT-CLOSED-LOOP` / QAT | `Q-CUDA-MECHANISM`；0.5B 中间 Block；训练 / 验证 / 测试隔离 | INT4 PTQ → QAT 训练 5 / 20 / 50 步后转换 | 结果：`benchmarks/results/quant_qat_closed_loop_default2.json`；产物：`benchmarks/artifacts/quant_qat/default2/block_12_50_steps.pt`；证明局部质量恢复，不证明完整模型压缩或生产 Kernel |
+| `QUANT-W8A16-LAYER` / 25 | `Q-CUDA-MECHANISM`; `q_proj` / `gate_proj` / `down_proj` of 0.5B; 1 / 32 / 256 Token | FP16 Linear → torchao INT8 weight-only quantization | `benchmarks/results/25_torchao_w8a16_layer_microbenchmark_default1.json`; capacity and quality pass, and only `q_proj` at 32 Token reaches an obvious speedup |
+| `QUANT-QLORA-MECHANISM` / 26 | `Q-QLORA`; 0.5B and 1.5B; fixed training / validation / test split | BF16 LoRA → NF4 QLoRA | Results: `benchmarks/results/26_lora_qlora_mechanism_matrix_default2.json`; adapters: `benchmarks/artifacts/26_qlora/default2/`; the 1.5B VRAM gain comes with quality and per-step time costs |
+| `QUANT-WEIGHT-PTQ` / 40 | `Q-CUDA-MECHANISM`; 0.5B; mutually exclusive calibration / evaluation data | BF16 → RTN / GPTQ / AWQ W4A16 | Results: `benchmarks/results/40_llmcompressor_gptq_awq_default11.json`; artifacts: `benchmarks/artifacts/40_gptq_awq/default11/`; GPTQ is selected for downstream checks, and there is no Serving performance conclusion yet |
+| `QUANT-SMOOTHQUANT` / 53 | `Q-CUDA-MECHANISM`; 0.5B; mutually exclusive calibration / evaluation data | BF16 / ordinary W8A8 → `alpha=0.5/0.7/0.8/0.9` | Results: `benchmarks/results/53_llmcompressor_smoothquant_default111.json`; artifacts: `benchmarks/artifacts/53_smoothquant/default111/`; `alpha=0.5` is selected, and the real W8A8 Kernel still awaits verification |
+| `QUANT-FP8-RUNTIME` / 41 | `Q-CUDA-MECHANISM`; 0.5B; prompt × Token length matrix | BF16 → FP8 weight-only / dynamic per-tensor / dynamic PerRow | `benchmarks/results/41_torchao_fp8_runtime_default13.json`; 18 matrix points completed, storage and interface events recorded; not all local numeric gates passed, there is no speedup point, and the decision is `tune_or_fallback`. The native path still needs to associate the CUDA sub-kernel with the input / accumulation types |
+| `QUANT-KV-RUNTIME` / 54 | `Q-CUDA-MECHANISM`; 0.5B; context × high-precision residual window | Transformers `DynamicCache` → HQQ `QuantizedCache`, K/V on the same axis | `benchmarks/results/54_transformers_quantized_cache_matrix_default18.json`; six matrix groups, the 2048-token candidate passes the local gate, `accept_local_cache_candidate`. Capacity is the incremental peak during generation, and the time includes Prefill; quality covers only a fixed 16-token trajectory and does not represent an independent task set, KIVI different-axis gains, or Serving admission |
+| `QUANT-MIXED-BIT-ALLOCATION` / Mixed-bit | `Q-CUDA-MECHANISM`; 0.5B; all-layer Block sensitivity and independent evaluation | Uniform INT8 / INT4 → 12.5% / 25% / 50% high-sensitivity Block protection | `benchmarks/results/quant_mixed_bit_mechanism_default3.json`; accepts the 3/24 minimal-capacity candidate, and 6/24 is the robust candidate; no speedup conclusion |
+| `QUANT-QAT-CLOSED-LOOP` / QAT | `Q-CUDA-MECHANISM`; 0.5B intermediate Block; training / validation / test isolation | INT4 PTQ → QAT training for 5 / 20 / 50 steps, then conversion | Results: `benchmarks/results/quant_qat_closed_loop_default2.json`; artifacts: `benchmarks/artifacts/quant_qat/default2/block_12_50_steps.pt`; proves local quality recovery, and does not prove full-model compression or a production Kernel |
 
-## 产物与执行后端
+## Artifacts and Execution Backends
 
-| 路径 | 交付物 | 验证入口 | 明确限制 |
+| Path | Deliverable | Verification entry | Explicit limitation |
 |:---|:---|:---|:---|
-| INT8 仅权重量化 | 当前进程内 torchao 模块 | 25 / PyTorch | 不自动形成 vLLM 可加载产物 |
-| NF4 QLoRA | 适配器、基础模型与量化配置 | 26 → 65 / Transformers | 适配器不是 GPTQ、AWQ 或 GGUF 产物 |
-| GPTQ / AWQ W4A16 | 带量化元数据的模型目录 | 40 → 82 → 67 / vLLM | 产物生成成功不证明加载器和 Kernel 支持 |
-| SmoothQuant W8A8 | W8A8 压缩产物 | 53 → 82 → 兼容后端 | 必须单独确认真实 W8A8 计算内核 |
-| FP8 路径 | 进程内模型或运行配置 | 41 / PyTorch | 存储类型、累加精度和 Kernel 分别取证 |
-| KV Cache 量化 | Transformers 运行时 Cache 状态 | 54 / Transformers | 不代表 vLLM/SGLang 的量化 Cache 路径 |
-| GGUF | `.gguf` 文件 | 67 扩展 → llama.cpp | 使用独立环境和端侧证据，不交给 vLLM |
+| INT8 weight-only quantization | The current in-process torchao module | 25 / PyTorch | Does not automatically form a vLLM-loadable artifact |
+| NF4 QLoRA | Adapter, base model, and quantization configuration | 26 → 65 / Transformers | The adapter is not a GPTQ, AWQ, or GGUF artifact |
+| GPTQ / AWQ W4A16 | Model directory with quantization metadata | 40 → 82 → 67 / vLLM | Successful artifact generation does not prove loader and Kernel support |
+| SmoothQuant W8A8 | W8A8 compressed artifact | 53 → 82 → compatible backend | The real W8A8 compute kernel must be confirmed separately |
+| FP8 path | In-process model or run configuration | 41 / PyTorch | Storage type, accumulation precision, and Kernel are each evidenced separately |
+| KV Cache quantization | Transformers runtime Cache state | 54 / Transformers | Does not represent the quantized Cache path of vLLM/SGLang |
+| GGUF | `.gguf` file | 67 extension → llama.cpp | Uses a separate environment and on-device evidence, and is not handed to vLLM |
 
-vLLM 是 GPTQ/AWQ 服务执行的主验证后端；SGLang 只作同口径对照。TensorRT-LLM 只有在建立版本化容器、Engine 构建记录和插件支持矩阵后，才能加入默认候选。
+vLLM is the main verification backend for GPTQ/AWQ serving execution; SGLang serves only as a same-protocol comparison. TensorRT-LLM can join the default candidates only after a versioned container, Engine build records, and a plugin support matrix have been established.
 
-## 项目出口
+## Project Exit Points
 
-| 稳定项目 ID | 输入 → 输出 | 当前承载与主责 |
+| Stable project ID | Input → output | Current carrier and primary owner |
 |:---|:---|:---|
-| `PT-QLORA-SELECTION` | 固定数据、rank、steps 与预算 → 训练 JSON、适配器清单 | 65；后训练主归属，量化训练交叉入口 |
-| `QUANT-ARTIFACT-GATE` | 40 的已接受结果与获选产物 → 通过血缘、文件哈希、质量记录和真实加载器检查的产物 | 82；通过 `UPSTREAM_RUN_LABEL` 自动定位候选包，无需复制路径 |
-| `QUANT-INFERENCE-DEPLOY` | 浮点基线与合格产物 → 同模型后端部署结果 | 67；vLLM 主验证，GGUF 走独立路径 |
-| `QUANT-SERVING-PROFILE` | 同一产物与请求清单 → 延迟优先、均衡、吞吐优先结果 | 83；服务配置与决策收口 |
-| `QUANT-INTEGRATED-DELIVERY` | 固定模型与数据 → GPTQ 产物、留出集质量及 vLLM 服务配对 | Part 05·04；独立生成量化产物并形成跨环境交付结论，不替代 40、82、67、83 的专项证据 |
+| `PT-QLORA-SELECTION` | Fixed data, rank, steps, and budget → training JSON, adapter manifest | 65; primary owner in post-training, crossover entry for quantization training |
+| `QUANT-ARTIFACT-GATE` | The accepted result and selected artifact of 40 → an artifact that passes lineage, file hash, quality record, and real-loader checks | 82; locates the candidate bundle automatically through `UPSTREAM_RUN_LABEL`, with no need to copy paths |
+| `QUANT-INFERENCE-DEPLOY` | Floating-point baseline and a qualified artifact → same-model backend deployment result | 67; vLLM is the main verification, GGUF takes a separate path |
+| `QUANT-SERVING-PROFILE` | The same artifact and request list → latency-first, balanced, and throughput-first results | 83; serving configuration and decision close-out |
+| `QUANT-INTEGRATED-DELIVERY` | Fixed model and data → GPTQ artifact, holdout-set quality, and vLLM serving pairing | Part 05·04; independently generates quantization artifacts and forms cross-environment delivery conclusions, without replacing the dedicated evidence of 40, 82, 67, and 83 |
 
-### 项目验证顺序
+<a id="项目验证顺序"></a>
 
-量化项目按证据阶段运行，不按 Notebook 编号排序。每一阶段只消费一个必需的直接上游资产；更早阶段的模型、数据和产物血缘由该资产继续携带。
+### Project Validation Order
 
-| 顺序 | 项目与输入 | 本阶段验证 | 通过后输出 |
+Quantization projects run by evidence stage, not in Notebook number order. Each stage consumes only one required direct upstream asset; the model, data, and artifact lineage of earlier stages continue to be carried by that asset.
+
+| Order | Project and input | Verified at this stage | Output after passing |
 |:---|:---|:---|:---|
-| 0 | 40 / `Q-CUDA-MECHANISM`，唯一 `RUN_LABEL` | 运行 RTN / GPTQ / AWQ 矩阵；确认决策接受且获选目录含 `candidate_bundle.json` | 40 结果 JSON 与本地产物目录 |
-| 1 | `INF-VLLM-011-CU128` | 检查 Serving 环境、模型缓存和结果目录；候选权重须可从本地路径读取 | 可执行加载器预检的环境 |
-| 2 | `QUANT-ARTIFACT-GATE` / 82，填写 40 的 `UPSTREAM_RUN_LABEL` | 自动定位获选候选；核对文件角色、哈希、数据隔离、质量方向和 vLLM 加载 | 合格产物 companion 与稳定引用 |
-| 3 | `QUANT-INFERENCE-DEPLOY` / 67，填写 82 的 `UPSTREAM_RUN_LABEL` | 本地不可变浮点快照与同源量化产物；三轮交替顺序配对、相同请求与后端；启动参数不充当量化内核证据 | 原始成员、报告和回执；仅 accept 生成部署引用 |
-| 4 | `QUANT-SERVING-PROFILE` / 83，填写 67 的 `UPSTREAM_RUN_LABEL` | 延迟、均衡、吞吐三类压力都完成后按各自 SLO 判断；重复 p95 是各轮 p95 均值 | 逐场景结论、汇总报告与回执 |
-| 5 | 全链资产复核 | schema、血缘、失败记录、结果路径和唯一运行标签 | 可进入 Part 05 的项目证据 |
+| 0 | 40 / `Q-CUDA-MECHANISM`, a single `RUN_LABEL` | Run the RTN / GPTQ / AWQ matrix; confirm that the decision accepts and the selected directory contains `candidate_bundle.json` | The 40 result JSON and the local artifact directory |
+| 1 | `INF-VLLM-011-CU128` | Check the Serving environment, model cache, and result directory; the candidate weights must be readable from a local path | An environment that can execute the loader preflight |
+| 2 | `QUANT-ARTIFACT-GATE` / 82, filling in the `UPSTREAM_RUN_LABEL` of 40 | Locate the selected candidate automatically; check file roles, hashes, data isolation, quality direction, and vLLM loading | A qualified artifact companion and a stable reference |
+| 3 | `QUANT-INFERENCE-DEPLOY` / 67, filling in the `UPSTREAM_RUN_LABEL` of 82 | A local immutable floating-point snapshot and a same-source quantized artifact; three rounds of alternating-order pairing with the same requests and backend; startup parameters do not serve as quantization kernel evidence | Raw members, reports, and receipts; only accept generates a deployment reference |
+| 4 | `QUANT-SERVING-PROFILE` / 83, filling in the `UPSTREAM_RUN_LABEL` of 67 | Judge by their respective SLOs after all three stress classes of latency, balanced, and throughput are complete; the repeated p95 is the mean of the per-round p95 | Per-scenario conclusions, a summary report, and receipts |
+| 5 | Full-chain asset review | schema, lineage, failure records, result paths, and unique run labels | Project evidence that can enter Part 05 |
 
-40 必须先生成并接受候选包，82 才能进行加载准入；82、67、83 的项目结果需在对应环境按顺序完成。新环境复现时，先运行 40，再把该次运行标签填入 82 的 `UPSTREAM_RUN_LABEL`。机制实验的局部结论不能代替量化服务链验收。
+40 must generate and accept the candidate bundle first before 82 can perform load admission; the project results of 82, 67, and 83 must be completed in order in the corresponding environments. When reproducing in a new environment, run 40 first, then fill that run label into the `UPSTREAM_RUN_LABEL` of 82. Local conclusions of mechanism experiments cannot replace acceptance of the quantization serving chain.
 
-82 的 `accept` 只表示产物可以进入部署验证；67 的 `accept` 表示固定工作负载下量化候选有足够执行证据并达到本页门槛，默认加载日志和启动参数尚不足时保持 `pending`；83 的 `accept` 要求三类压力均完成，且至少一类满足自身 SLO，范围仅限达标场景。当前尚未登记这三页新协议的真实结果。驱动、backend、候选产物或固定 workload 发生变化时，从受影响的最早阶段开始复测，不覆盖历史结果。
+An `accept` from 82 only means the artifact can enter deployment verification; an `accept` from 67 means the quantized candidate has sufficient execution evidence under a fixed workload and reaches the gates on this page, and it stays `pending` by default while the loading logs and startup parameters are not yet sufficient; an `accept` from 83 requires all three stress classes to be complete and at least one to satisfy its own SLO, with the scope limited to the scenarios that pass. Real results for the new protocols of these three pages have not been registered yet. When the driver, backend, candidate artifact, or fixed workload changes, re-measure from the earliest affected stage and do not overwrite historical results.
 
-## 量化契约增量
+## Quantization Contract Additions
 
-通用结果字段与证据等级遵循[Part 02 结果资产与证据契约](../../docs/part02_result_assets.md)。量化实验额外记录以下内容。
+Common result fields and evidence levels follow the [Part 02 Result Assets and Evidence Contract](../../docs/part02_result_assets.md). Quantization experiments additionally record the following.
 
-| 量化特有层 | 必须固定或记录的字段 |
+| Quantization-specific layer | Fields that must be fixed or recorded |
 |:---|:---|
-| 表示配置 | 量化对象、格式、bits、scheme、缩放因子、零点、粒度、分组大小 |
-| 数据隔离 | 校准 / 训练 / 验证 / 测试职责、revision、样本 ID 哈希和更新统计的阶段 |
-| 产物身份 | `artifact_id`、manifest、文件哈希、量化工具版本、基础模型版本 |
-| 路径证据 | 实际 dtype、量化状态、loader、Kernel 或性能剖析器事件、fallback 原因 |
+| Representation configuration | quantization target, format, bits, scheme, scale, zero point, granularity, group size |
+| Data isolation | calibration / training / validation / test responsibilities, revision, sample ID hashes, and the stage at which statistics are updated |
+| Artifact identity | `artifact_id`, manifest, file hashes, quantization tool version, base model version |
+| Path evidence | actual dtype, quantization state, loader, Kernel or profiler events, fallback reason |
 
-只有通用契约和量化增量同时完整，结果才能从“入口已设计”升级为“已验证快照”。
+Only when both the common contract and the quantization additions are complete can a result be upgraded from “entry designed” to “verified snapshot”.

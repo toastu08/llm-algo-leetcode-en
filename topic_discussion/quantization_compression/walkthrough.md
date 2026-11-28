@@ -1,75 +1,75 @@
-# 量化问题链：从数值表示到跨工作负载决策
+# Quantization Question Chain: From Numerical Representation to Cross-Workload Decisions
 
-量化选型从对象和工作负载约束开始，而不是从算法名称开始。训练可能受模型状态容量、数值稳定性和吞吐限制；推理可能受权重驻留、激活带宽、KV Cache 容量或低精度执行路径限制。不同问题对应不同的量化对象、介入时机和验证方法。
+Quantization selection starts from the object and the workload constraints, not from the algorithm name. Training may be limited by model-state capacity, numerical stability, and throughput; inference may be limited by weight residency, activation bandwidth, KV Cache capacity, or the low-precision execution path. Different problems correspond to different quantization objects, intervention timing, and verification methods.
 
-整条阅读路径使用同一条因果链：
+The whole reading path uses a single causal chain:
 
-`对象与表示 → 校准统计 → 缩放因子 / 量化粒度 → 量化误差 → 量化产物 → 加载器 / 计算内核 / 执行后端 → 工作负载证据 → 条件化决策`
+`Object and representation → calibration statistics → scale factor / quantization granularity → quantization error → quantized artifact → loader / compute kernel / execution backend → workload evidence → conditional decision`
 
-正文页负责解释单个节点，下面的段落负责说明这些节点如何连接。
+The main text pages explain each node, and the paragraphs below explain how these nodes connect.
 
-## 如何使用这组图
+## How to Use This Set of Figures
 
-专题入口的路线图负责给出 Task0–6 顺序，知识地图负责按量化对象查找机制、执行资产和证据。本页不重复两张总览图，而是用局部图继续回答“误差怎样传播、训练与推理怎样分流、执行证据怎样升级、候选怎样进入最终决策”。
+The roadmap at the topic entry gives the Task0–6 order, and the knowledge map supports looking up mechanisms, execution assets, and evidence by quantization object. This page does not repeat the two overview figures; instead, it uses local figures to continue answering “how error propagates, how training and inference branch, how execution evidence escalates, and how candidates enter the final decision”.
 
-## 第一段：先定位约束和压缩对象
+## Segment 1: First locate the constraint and the compression object
 
-先判断问题来自权重、激活、训练状态还是 KV Cache。权重量化主要改变模型常驻容量和权重读取带宽；激活量化影响中间状态、算子执行和数值稳定性；训练状态量化影响参数更新的容量与稳定性；KV Cache 量化影响长上下文请求的缓存容量、读写带宽和并发上限。
+First determine whether the problem comes from weights, activations, training state, or the KV Cache. Weight quantization mainly changes the model's resident capacity and weight-read bandwidth; activation quantization affects intermediate state, operator execution, and numerical stability; training-state quantization affects the capacity and stability of parameter updates; KV Cache quantization affects the cache capacity, read/write bandwidth, and concurrency ceiling of long-context requests.
 
-如果对象没有确定，直接比较 INT4、INT8 或 FP8 没有意义。还要明确目标是降低显存、降低带宽、提高并发，还是匹配某种硬件计算内核。
+If the object is not determined, directly comparing INT4, INT8, or FP8 is meaningless. It is also necessary to clarify whether the goal is to reduce memory, reduce bandwidth, increase concurrency, or match a particular hardware compute kernel.
 
-对应 [01 量化对象、表示与误差](./01_quantization_object_and_error.md)。该页建立缩放因子、零点、量化粒度和误差来源的共同口径。
+See [01 Quantization Objects, Representation, and Error](./01_quantization_object_and_error.md). That page establishes the shared baseline for scale factors, zero points, quantization granularity, and error sources.
 
-![量化对象：权重、激活、训练状态与 KV Cache](../../docs/public/topic_discussion/quantization_compression/quantization_objects.svg)
+![Quantization objects: weights, activations, training state, and KV Cache](../../docs/public/topic_discussion/quantization_compression/quantization_objects.svg)
 
-## 第二段：理解误差如何进入系统
+## Segment 2: Understand how error enters the system
 
-量化把连续的浮点值映射到有限的离散等级。缩放因子、零点、分组粒度、异常值处理和校准数据共同决定映射误差。误差可能停留在权重层，也可能通过矩阵乘、激活或 KV Cache 读写累积到输出质量。
+Quantization maps continuous floating-point values to a finite set of discrete levels. Scale factors, zero points, grouping granularity, outlier handling, and calibration data jointly determine the mapping error. The error may stay at the weight layer, or it may accumulate into output quality through matrix multiplication, activations, or KV Cache reads and writes.
 
-因此，位宽只能说明表示范围和存储下界，不能单独说明任务质量或运行速度。需要把量化误差与目标评测集、输入分布和服务工作负载对齐。
+Therefore, bit width only indicates the representation range and a storage lower bound; it cannot by itself indicate task quality or runtime speed. Quantization error must be aligned with the target evaluation set, input distribution, and serving workload.
 
-这一部分连接 [01 量化对象、表示与误差](./01_quantization_object_and_error.md) 与 [02 PTQ 与 QAT 的介入时机](./02_ptq_and_qat_timing.md)。
+This part connects [01 Quantization Objects, Representation, and Error](./01_quantization_object_and_error.md) with [02 Timing of PTQ and QAT](./02_ptq_and_qat_timing.md).
 
-![量化误差如何从局部映射传播到模型输出](../../docs/public/topic_discussion/quantization_compression/quantization_error_propagation.svg)
+![How quantization error propagates from local mapping to model output](../../docs/public/topic_discussion/quantization_compression/quantization_error_propagation.svg)
 
-## 第三段：决定量化介入时机
+## Segment 3: Decide when quantization intervenes
 
-PTQ 适合已有模型的快速校准和部署试探；当 PTQ 的质量损失超过边界，且仍有训练预算时，才考虑 QAT 或量化微调。QLoRA 属于训练显存受限下的低比特适配路径，重点是减少可训练状态和维持任务质量，并不等于完成了推理侧权重量化。
+PTQ suits fast calibration and deployment trials for an existing model; only when PTQ's quality loss exceeds the boundary and a training budget remains should QAT or quantization-aware fine-tuning be considered. QLoRA is a low-bit adaptation path under constrained training memory, focused on reducing trainable state and maintaining task quality; it does not amount to completing inference-side weight quantization.
 
-选择时需要同时计算校准成本、训练成本、验证成本和部署收益。不能因为 QAT 理论上能恢复质量，就跳过 PTQ 基线；也不能因为 QLoRA 使用低比特基座，就把它的结果直接当作 GPTQ、AWQ 或 GGUF 的推理结果。
+The choice must account for calibration cost, training cost, verification cost, and deployment benefit together. Do not skip the PTQ baseline because QAT can theoretically recover quality, and do not treat QLoRA results as GPTQ, AWQ, or GGUF inference results just because QLoRA uses a low-bit base.
 
-对应 [02 PTQ 与 QAT 的介入时机](./02_ptq_and_qat_timing.md)、[QUANT-QAT 量化感知训练](../../02_PyTorch_Algorithms/QUANT-QAT_Quantization_Aware_Training.ipynb)和[03 低比特训练适配](./03_low_bit_training_adaptation.md)。
+See [02 Timing of PTQ and QAT](./02_ptq_and_qat_timing.md), [QUANT-QAT Quantization-Aware Training](../../02_PyTorch_Algorithms/QUANT-QAT_Quantization_Aware_Training.ipynb), and [03 Low-Bit Training Adaptation](./03_low_bit_training_adaptation.md).
 
-![PTQ 与 QAT 的介入时机](../../docs/public/topic_discussion/quantization_compression/ptq_qat_timing.svg)
+![Timing of PTQ and QAT](../../docs/public/topic_discussion/quantization_compression/ptq_qat_timing.svg)
 
-## 第四段：区分方法、格式和执行路径
+## Segment 4: Distinguish methods, formats, and execution paths
 
-进入权重量化时，需要把三个层次分开：GPTQ / AWQ 是误差控制方法，INT4 / INT8 / NF4 / FP8 是数值表示，GGUF 是文件格式与部署封装；Transformers、bitsandbytes、vLLM、llama.cpp 和 TensorRT-LLM 则决定如何加载和执行。
+When entering weight quantization, three layers must be kept separate: GPTQ / AWQ are error-control methods, INT4 / INT8 / NF4 / FP8 are numerical representations, and GGUF is a file format and deployment packaging; Transformers, bitsandbytes, vLLM, llama.cpp, and TensorRT-LLM determine how the artifact is loaded and executed.
 
-同一种表示在不同执行后端上可能走不同的反量化和矩阵乘路径。模型文件变小，只能说明存储表示发生变化；是否减少运行时显存、是否使用低比特计算内核、是否提升吞吐，必须由目标执行后端验证。
+The same representation may take different dequantization and matrix-multiplication paths on different execution backends. A smaller model file only shows that the storage representation changed; whether runtime memory decreases, whether a low-bit compute kernel is used, and whether throughput improves must be verified by the target execution backend.
 
-对应 [04 权重量化与后训练压缩](./04_weight_only_compression.md)、[53 激活量化与 SmoothQuant](../../02_PyTorch_Algorithms/53_Activation_Quantization_and_SmoothQuant.ipynb)、[QUANT-MIXED-BIT 混合位宽分配](../../02_PyTorch_Algorithms/QUANT-MIXED-BIT_Mixed_Bit_Allocation.ipynb)、[05 运行期量化路径](./05_fp8_and_kv_cache_quantization.md)与[54 K/V 量化策略](../../02_PyTorch_Algorithms/54_KV_Cache_Quantization_Strategies.ipynb)。
+See [04 Weight Quantization and Post-Training Compression](./04_weight_only_compression.md), [53 Activation Quantization and SmoothQuant](../../02_PyTorch_Algorithms/53_Activation_Quantization_and_SmoothQuant.ipynb), [QUANT-MIXED-BIT Mixed-Bit Allocation](../../02_PyTorch_Algorithms/QUANT-MIXED-BIT_Mixed_Bit_Allocation.ipynb), [05 Runtime Quantization Paths](./05_fp8_and_kv_cache_quantization.md), and [54 K/V Quantization Strategies](../../02_PyTorch_Algorithms/54_KV_Cache_Quantization_Strategies.ipynb).
 
-![权重量化与运行时低精度路径](../../docs/public/topic_discussion/quantization_compression/weight_only_compression.svg)
+![Weight quantization and runtime low-precision paths](../../docs/public/topic_discussion/quantization_compression/weight_only_compression.svg)
 
-![激活量化、FP8 执行与 KV Cache 量化的路径分流](../../docs/public/topic_discussion/quantization_compression/fp8_kv_cache.svg)
+![Path split across activation quantization, FP8 execution, and KV Cache quantization](../../docs/public/topic_discussion/quantization_compression/fp8_kv_cache.svg)
 
-## 第五段：将候选放回目标工作负载
+## Segment 5: Put candidates back into the target workload
 
-训练与推理不能共用一份结论。训练比较固定数据与更新条件，观察稳定性、质量和训练资源；推理比较固定模型、输入与执行后端，只替换量化候选。CPU 机制、GPU 局部执行、量化产物生成和执行后端基准测试使用不同证据等级，不能互相替代。
+Training and inference cannot share one conclusion. Training compares fixed data and update conditions, observing stability, quality, and training resources; inference compares a fixed model, input, and execution backend while replacing only the quantization candidate. CPU mechanisms, local GPU execution, quantized artifact generation, and execution-backend benchmarks use different evidence levels and cannot substitute for one another.
 
-对应 [06 产物、执行与工作负载决策](./06_deployment_and_benchmark_decision.md)。
+See [06 Artifact, Execution, and Workload Decision](./06_deployment_and_benchmark_decision.md).
 
-![训练与推理量化的固定比较契约](../../docs/public/topic_discussion/quantization_compression/workload_evidence_matrix.svg)
+![Fixed comparison contract for training and inference quantization](../../docs/public/topic_discussion/quantization_compression/workload_evidence_matrix.svg)
 
-## 第六段：形成有条件的决策
+## Segment 6: Form a conditional decision
 
-最终判断不是“哪种量化最先进”，而是候选能否在指定模型、硬件、执行后端和工作负载下同时满足质量与资源门槛。训练分支交付训练质量与资源证据，推理分支交付量化产物、执行路径与服务证据；[06 产物、执行与工作负载决策](./06_deployment_and_benchmark_decision.md)统一给出 `accept / tune / reject` 及适用范围。
+The final judgment is not “which quantization is most advanced”, but whether a candidate can simultaneously meet the quality and resource thresholds under the specified model, hardware, execution backend, and workload. The training branch delivers training-quality and resource evidence, and the inference branch delivers quantized-artifact, execution-path, and serving evidence; [06 Artifact, Execution, and Workload Decision](./06_deployment_and_benchmark_decision.md) gives `accept / tune / reject` and the applicable scope in one place.
 
-![从量化产物到目标工作负载决策](../../docs/public/topic_discussion/quantization_compression/artifact_execution_decision.svg)
+![From quantized artifact to target-workload decision](../../docs/public/topic_discussion/quantization_compression/artifact_execution_decision.svg)
 
-## 压缩扩展：剪枝、蒸馏与结构稀疏
+## Compression Extension: Pruning, Distillation, and Structured Sparsity
 
-当前成熟路线仍以量化为主。剪枝需要额外维护掩码、稀疏度调度和恢复训练状态，蒸馏需要教师 / 学生版本、蒸馏损失和独立评测，结构稀疏还要求目标硬件与计算内核支持同一种模式。这些状态不能压缩成量化产物的附属字段。
+The current mature route is still mainly quantization. Pruning requires additional maintenance of masks, sparsity schedules, and recovery training state; distillation requires teacher / student versions, a distillation loss, and independent evaluation; structured sparsity also requires the target hardware and compute kernel to support the same pattern. These states cannot be compressed into an auxiliary field of a quantized artifact.
 
-需要比较这些路径时进入[07 剪枝、蒸馏与结构稀疏](./07_pruning_distillation_and_structured_sparsity.md)。该页负责建立压缩对象与证据分工；具体训练实现、稀疏计算内核和真实项目仍是后续建设项。
+To compare these paths, go to [07 Pruning, Distillation, and Structured Sparsity](./07_pruning_distillation_and_structured_sparsity.md). That page establishes the division of labor between compression objects and evidence; concrete training implementations, sparse compute kernels, and real projects remain future work.

@@ -1,12 +1,12 @@
-# 量化与压缩实验 Quickstart
+# Quantization and Compression Experiment Quickstart
 
-本页只回答“如何创建或重新进入可运行环境”。模型、数据、候选矩阵、结果路径、实际环境和硬件快照见[实验资产表](./experiment_assets.md)及结果 JSON；精确 Profile 定义在注册表中维护，跨专题隔离关系见[环境资产索引](../../gpu_environment_assets.md)。以下命令均在仓库根目录执行。
+This page only answers “how to create or re-enter a runnable environment”. For models, data, candidate matrices, result paths, actual environments, and hardware snapshots, see the [experiment assets table](./experiment_assets.md) and the result JSON; exact Profile definitions are maintained in the registry, and cross-topic isolation relationships are in the [environment asset index](../../gpu_environment_assets.md). All commands below are run from the repository root.
 
 <a id="q-cpu-quickstart"></a>
 
-## Q-CPU：量化 CPU 框架核对环境
+## Q-CPU: Quantization CPU Framework Conformance Environment
 
-该环境运行机制页中标记为“框架一致性核对”的 CPU 单元，只比较配置映射、状态转换和小模块数值语义，不形成 GPU Kernel、显存或性能结论。
+This environment runs the CPU units marked “framework conformance check” in the mechanism pages; it only compares configuration mapping, state transitions, and the numerical semantics of small modules, and does not produce GPU Kernel, memory, or performance conclusions.
 
 ```bash
 python tools/install_environment_profile.py \
@@ -20,17 +20,17 @@ python tools/test_framework_conformance.py \
   --require-passed
 ```
 
-后续运行 Notebook 时选择 `Python (llm_quant_cpu)`。QAT 等只依赖 PyTorch 官方参考算子的核对仍使用 `BASE-CPU`，不要求切换到本环境。
+When running Notebooks afterward, choose `Python (llm_quant_cpu)`. Checks such as QAT that rely only on official PyTorch reference operators still use `BASE-CPU` and do not require switching to this environment.
 
 <a id="q-cuda-mechanism-quickstart"></a>
 
-## Q-CUDA-MECHANISM：量化机制环境
+## Q-CUDA-MECHANISM: Quantization Mechanism Environment
 
-25、40、41、53、54、Mixed-bit 和 QAT 使用这一独立环境。它不安装 vLLM 或 SGLang，也不与 Serving 环境混用。
+25, 40, 41, 53, 54, Mixed-bit, QAT, and the quantized artifact generation stage of Part 05·04 use this independent environment. It does not install vLLM or SGLang, and it is not mixed with the Serving environment.
 
-### 一键创建（推荐）
+### One-Click Creation (Recommended)
 
-在仓库根目录执行以下命令。安装器读取 `requirements/environment-profiles.json`，依次创建环境、写入 Profile 要求的 `PYTHONNOUSERSITE` / `PYTHONPATH` 隔离变量、安装依赖、注册仓库公共运行时、执行 `pip check` 与 Profile 预检，并注册同名 Jupyter Kernel；已有环境默认不会被覆盖。
+Run the following command from the repository root. The installer reads `requirements/environment-profiles.json`, then in order creates the environment, writes the `PYTHONNOUSERSITE` / `PYTHONPATH` isolation variables required by the Profile, installs dependencies, registers the repository's shared runtime, runs `pip check` and the Profile pre-check, and registers a Jupyter Kernel of the same name; an existing environment is not overwritten by default.
 
 ```bash
 python tools/install_environment_profile.py \
@@ -41,9 +41,9 @@ conda activate llm_quant_cu128
 python -m jupyter lab
 ```
 
-需要先检查安装计划时添加 `--dry-run`。只有明确确认已有环境仍属于同一 Profile 时才能添加 `--reuse`；出现依赖冲突时应创建新环境，而不是在原环境逐包覆盖。
+Add `--dry-run` when you need to inspect the installation plan first. Add `--reuse` only when you have explicitly confirmed that the existing environment still belongs to the same Profile; when dependency conflicts appear, create a new environment instead of overwriting packages one by one in the original environment.
 
-### 手动创建
+### Manual Creation
 
 ```bash
 conda create -n llm_quant_cu128 python=3.12 -y
@@ -63,9 +63,9 @@ python -m ipykernel install --user \
 python -m jupyter lab
 ```
 
-`register_notebook_runtime.py` 会在当前环境写入只包含本仓库路径的 `.pth` 文件，使 VS Code 从 Notebook 所在目录启动 Kernel 时也能导入 `tools`。执行注册后必须重启 Kernel。Notebook 中选择 `Python (llm_quant_cu128)`，并用 `sys.executable` 确认解释器位于该 Conda 环境。只有 `pip check` 无冲突且 Profile 预检返回 `status=ok`，才把 `RUN_MODE` 改为 `real_gpu`。
+`register_notebook_runtime.py` writes a `.pth` file containing only this repository's path into the current environment, so that VS Code can also import `tools` when it starts the Kernel from the Notebook's directory. After registration, the Kernel must be restarted. In the Notebook, choose `Python (llm_quant_cu128)` and use `sys.executable` to confirm that the interpreter is in that Conda environment. Only when `pip check` reports no conflicts and the Profile pre-check returns `status=ok` should `RUN_MODE` be changed to `real_gpu`.
 
-### 后续复测
+### Subsequent Re-testing
 
 ```bash
 conda activate llm_quant_cu128
@@ -74,15 +74,15 @@ python tools/environment_preflight.py --profile Q-CUDA-MECHANISM
 python -m jupyter lab
 ```
 
-2026-10-06 之前创建的同名环境可能缺少后续补入的量化依赖或仓库运行时注册。重新执行 `python -m pip install -r requirements/quantization.txt` 和 `python tools/register_notebook_runtime.py`，重启 Kernel 后再运行 `pip check` 和 Profile 预检；不要从 PyPI 单独安装同名占位包。
+An environment with the same name created before 2026-10-06 may lack quantization dependencies or the repository runtime registration added later. Re-run `python -m pip install -r requirements/quantization.txt` and `python tools/register_notebook_runtime.py`, restart the Kernel, and then run `pip check` and the Profile pre-check; do not install a same-name placeholder package separately from PyPI.
 
 <a id="q-qlora-quickstart"></a>
 
-## Q-QLORA：低比特训练环境
+## Q-QLORA: Low-Bit Training Environment
 
-26、65 使用独立的 QLoRA 环境。不要在 `Q-CUDA-MECHANISM` 中追加 bitsandbytes，也不要与 Serving 后端混装。
+26 and 65 use an independent QLoRA environment. Do not append bitsandbytes to `Q-CUDA-MECHANISM`, and do not mix it with the Serving backend.
 
-### 首次创建
+### First Creation
 
 ```bash
 conda create -n llm_qlora_cu128 python=3.12 -y
@@ -102,7 +102,7 @@ python -m ipykernel install --user \
 python -m jupyter lab
 ```
 
-### 后续复测
+### Subsequent Re-testing
 
 ```bash
 conda activate llm_qlora_cu128
@@ -112,11 +112,11 @@ python -m jupyter lab
 
 <a id="q-vllm-quickstart"></a>
 
-## INF-VLLM-011-CU128：量化 Serving 环境
+## INF-VLLM-011-CU128: Quantized Serving Environment
 
-67、82、83 使用这一 Profile 完成产物加载、真实请求和 Serving profile。82 使用 40 已生成的本地候选包；新环境需先在 `Q-CUDA-MECHANISM` 中运行 40，再在 82 填入该次运行标签。vLLM 自行提供匹配的 PyTorch、xFormers 与 compressed-tensors；不要先安装 `torch-cu128.txt`，也不要向该环境追加 LLM Compressor、torchao、HQQ 或 SGLang。
+67, 82, and 83 use this Profile to complete artifact loading, real requests, and the Serving profile. 82 uses the local candidate bundle already generated by 40; a new environment must first run 40 in `Q-CUDA-MECHANISM`, and then fill that run's label into 82. vLLM provides its own matching PyTorch, xFormers, and compressed-tensors; do not install `torch-cu128.txt` first, and do not append LLM Compressor, torchao, HQQ, or SGLang to that environment.
 
-### 一键创建（推荐）
+### One-Click Creation (Recommended)
 
 ```bash
 python tools/install_environment_profile.py \
@@ -127,7 +127,7 @@ conda activate llm_vllm_cu128
 python -m jupyter lab
 ```
 
-### 手动创建
+### Manual Creation
 
 ```bash
 conda create -n llm_vllm_cu128 python=3.12 -y
@@ -145,15 +145,15 @@ python -m ipykernel install --user \
 python -m jupyter lab
 ```
 
-首次验证先确保 40 已生成并接受候选包，再运行 82。只有 loader 结果为 `loaded`、往返输出非空且候选包哈希通过，才将稳定引用交给 67；不要因为产物能被 Transformers 读取，就直接认定 vLLM 兼容。
+For the first verification, first make sure 40 has generated and accepted the candidate bundle, then run 82. Only when the loader result is `loaded`, the round-trip output is non-empty, and the candidate-bundle hash passes should the stable reference be handed to 67; do not assume vLLM compatibility merely because Transformers can read the artifact.
 
-## 常见异常入口
+## Common Exception Entry Points
 
-| 现象 | 处理入口 |
+| Symptom | Resolution entry |
 |:---|:---|
-| `pip check` 报跨环境依赖冲突 | 停止实验，按对应 requirements 和 constraints 重建独立环境 |
-| Notebook 使用了错误解释器 | 重新选择本页登记的 ipykernel，并检查 `sys.executable` |
-| Notebook 报 `No module named 'tools'` | 在仓库根目录执行 `python tools/register_notebook_runtime.py`，随后重启当前 Kernel |
-| ROS、系统 Python 或用户目录污染 | 查看[环境隔离故障处理](../../gpu_environment_assets.md#environment-isolation-troubleshooting) |
-| Hugging Face 下载在 SOCKS 代理下失败 | 重新安装对应 requirements；不要在 Notebook 中记录代理地址或凭据 |
-| CUDA、计算能力或低精度路径预检失败 | 保持 `RUN_MODE=dry_run`，将失败状态写入结果，不绕过硬件 gate |
+| `pip check` reports a cross-environment dependency conflict | Stop the experiment and rebuild an independent environment using the corresponding requirements and constraints |
+| The Notebook uses the wrong interpreter | Reselect the ipykernel registered on this page and check `sys.executable` |
+| The Notebook reports `No module named 'tools'` | Run `python tools/register_notebook_runtime.py` from the repository root, then restart the current Kernel |
+| ROS, system Python, or user-directory contamination | See [environment isolation troubleshooting](../../gpu_environment_assets.md#environment-isolation-troubleshooting) |
+| Hugging Face downloads fail under a SOCKS proxy | Reinstall the corresponding requirements; do not record proxy addresses or credentials in the Notebook |
+| CUDA, compute-capability, or low-precision path pre-check fails | Keep `RUN_MODE=dry_run`, write the failure status into the results, and do not bypass the hardware gate |

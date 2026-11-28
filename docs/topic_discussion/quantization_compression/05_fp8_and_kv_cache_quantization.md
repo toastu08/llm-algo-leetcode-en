@@ -1,65 +1,65 @@
-# 05. Runtime Quantization Paths | 运行期量化路径
+# 05. Runtime Quantization Paths
 
-## 学习问题
+## Learning Questions
 
-本节回答三个相互关联但不能混为一谈的问题：激活表示、FP8 计算路径和 KV Cache 状态分别改变什么；硬件、执行后端和上下文长度如何改变选择。
+This section answers three interrelated but distinct questions: what activation representation, the FP8 compute path, and KV Cache state each change; and how hardware, execution backend, and context length change the choice.
 
-输出不是笼统的“低精度有效”，而是三类独立候选：激活量化、FP8 执行和 KV Cache 量化，各自记录对象、缩放因子、计算内核或缓存行为、质量与资源证据。
+The output is not a blanket “low precision is effective”, but three independent classes of candidate: activation quantization, FP8 execution, and KV Cache quantization, each recording its object, scale factors, compute kernel or cache behavior, and quality and resource evidence.
 
-## 核心机制
+## Core Mechanism
 
-三条路径都会减少某类数据的字节数，但改变的对象和阶段不同：
+All three paths reduce the number of bytes of some class of data, but the objects and the stages they change differ:
 
-- 激活量化处理层间张量范围、异常值和矩阵乘输入；
-- FP8 依赖硬件、缩放因子与计算内核，改变低精度计算路径；
-- KV Cache 量化压缩请求生命周期中的追加状态，主要影响长上下文和并发预算。
+- activation quantization handles inter-layer tensor ranges, outliers, and matrix multiplication inputs;
+- FP8 depends on the hardware, scale factors, and compute kernel, and changes the low-precision compute path;
+- KV Cache quantization compresses the appended state over a request's lifetime, mainly affecting long-context and concurrency budgets.
 
-它们都不同于只改变权重驻留的仅权重量化路线，不能共用一份执行结论。
+All of them differ from the weight-only quantization route, which changes only weight residency, and they cannot share a single execution conclusion.
 
-选择运行时低精度路径前，先确认：
+Before choosing a runtime low-precision path, first confirm:
 
-- 当前瓶颈来自执行栈，还是来自缓存预算。
-- 硬件是否已经原生支持 FP8。
-- 长上下文和并发是否已经使 KV Cache 成为第一约束。
+- whether the current bottleneck comes from the execution stack, or from the cache budget.
+- whether the hardware already has native FP8 support.
+- whether long context and concurrency have already made KV Cache the first constraint.
 
-激活量化需要在异常值与执行收益之间取舍；FP8 需要硬件和计算内核栈配合；KV Cache 量化能扩大上下文和并发预算，但会增加状态量化、读取和质量风险。
+Activation quantization must trade off outliers against execution gains; FP8 requires the hardware and compute-kernel stack to work together; KV Cache quantization can expand the context and concurrency budget, but it adds state quantization, read, and quality risks.
 
-### 运行时路径
+### Runtime Paths
 
-激活量化先改变中间张量的表示，再决定 FP8 是否能沿着硬件和计算内核路径执行；KV Cache 量化则改变请求生命周期中 K/V 状态的存储与读取方式。三者都可能减少字节数，但影响的阶段不同：激活量化影响算子间状态，FP8 影响执行路径，KV Cache 量化集中在解码阶段的缓存读写。权重量化与 KV Cache 量化可以同时出现，但必须分别记录容量和质量，组合收益不能直接相加。
+Activation quantization first changes the representation of intermediate tensors, and then decides whether FP8 can execute along the hardware and compute-kernel path; KV Cache quantization changes how the K/V state is stored and read over a request's lifetime. All three may reduce the number of bytes, but they affect different stages: activation quantization affects inter-operator state, FP8 affects the execution path, and KV Cache quantization is concentrated in cache reads and writes during the decode stage. Weight quantization and KV Cache quantization can appear at the same time, but capacity and quality must be recorded separately, and the combined gain cannot be added directly.
 
-| 路线 | 主要对象 | 关键变量 | 需要对齐的工作负载 |
+| Route | Main object | Key variables | Workload that must be aligned |
 |:---|:---|:---|:---|
-| 激活量化 | 中间激活与矩阵乘输入输出 | 校准、缩放因子、异常值、累积精度 | prefill / decode、输入长度、输出长度 |
-| FP8 | 权重、激活或矩阵乘输入输出 | 缩放、硬件能力、计算内核、混合精度边界 | prefill / decode、输入长度、输出长度 |
-| KV Cache 量化 | 每个请求的 K/V 状态 | 缓存数据类型、量化粒度、更新与反量化位置 | 上下文长度、并发、前缀共享、TPOT |
+| Activation quantization | Intermediate activations and matrix multiplication inputs and outputs | Calibration, scale factors, outliers, accumulation precision | prefill / decode, input length, output length |
+| FP8 | Weights, activations, or matrix multiplication inputs and outputs | Scaling, hardware capability, compute kernel, mixed-precision boundary | prefill / decode, input length, output length |
+| KV Cache quantization | Per-request K/V state | Cache data type, quantization granularity, update and dequantization location | Context length, concurrency, prefix sharing, TPOT |
 
-![激活量化、FP8 执行与 KV Cache 量化的路径分流](../../public/topic_discussion/quantization_compression/fp8_kv_cache.svg)
+![Path split of activation quantization, FP8 execution, and KV Cache quantization](../../public/topic_discussion/quantization_compression/fp8_kv_cache.svg)
 
-## 选择条件与验证证据
+## Selection Conditions and Validation Evidence
 
-1. 先判断主要约束来自激活范围、低精度计算路径，还是缓存预算。
-2. 激活异常值或层间搬运是主因时，先看激活量化与平滑。
-3. 执行栈和硬件支持是主因时，验证 FP8。
-4. 长上下文和高并发预算是主因时，验证 KV Cache 量化。
-5. 最后在真实请求链路和容量账本中验证综合效果。
+1. First judge whether the main constraint comes from the activation range, the low-precision compute path, or the cache budget.
+2. When activation outliers or inter-layer movement are the main cause, look first at activation quantization and smoothing.
+3. When the execution stack and hardware support are the main cause, verify FP8.
+4. When long context and a high-concurrency budget are the main cause, verify KV Cache quantization.
+5. Finally, verify the combined effect in the real request path and in the capacity ledger.
 
-### 运行时状态如何变化
+### How Runtime State Changes
 
-运行时低精度的关键不只是位宽，还包括缩放因子由谁计算、何时更新，以及读取时在哪里恢复精度：
+The key to runtime low precision is not only the bit width, but also who computes the scale factors, when they are updated, and where precision is restored on read:
 
-| 状态 | 量化参数通常在哪里产生 | 读取 / 计算时需要确认什么 |
+| State | Where quantization parameters are usually produced | What must be confirmed on read / compute |
 |:---|:---|:---|
-| 激活 | 校准阶段或运行时统计 | 缩放因子是否覆盖当前输入，累积精度是否足够 |
-| FP8 输入 / 权重 | 模型配置、历史统计或动态缩放因子 | Tensor Core 路径、累积数据类型、回退路径 |
-| KV Cache | 缓存初始化或按块 / 按 Token 更新 | 量化粒度、反量化位置、缓存读写开销 |
+| Activation | Calibration stage or runtime statistics | Whether the scale factors cover the current input, and whether accumulation precision is sufficient |
+| FP8 inputs / weights | Model configuration, historical statistics, or dynamic scale factors | Tensor Core path, accumulation data type, fallback path |
+| KV Cache | Cache initialization or per-block / per-token updates | Quantization granularity, dequantization location, cache read/write overhead |
 
-### 证据层级
+### Evidence Levels
 
-同样的低比特表示在离线张量误差上可接受，进入长上下文服务后仍可能出现 TPOT、质量或并发收益不稳定。激活范围主导误差时检查平滑与累积精度；计算路径是主因时检查 FP8 计算内核；长上下文容量是主因时检查 KV Cache 粒度、读写成本与质量。完成局部机制验证后，使用 [06 产物、执行与工作负载决策](./06_deployment_and_benchmark_decision.md)检查加载、执行和工作负载证据。
+The same low-bit representation can be acceptable on offline tensor error and still show unstable TPOT, quality, or concurrency gains once it enters long-context serving. When the activation range dominates the error, check smoothing and accumulation precision; when the compute path is the main cause, check the FP8 compute kernel; when long-context capacity is the main cause, check KV Cache granularity, read/write cost, and quality. After completing local mechanism verification, use [06 Artifact, Execution, and Workload Decision](./06_deployment_and_benchmark_decision.md) to check the loading, execution, and workload evidence.
 
-| 证据层级 | 能回答什么 | 不能替代什么 |
+| Evidence level | What it can answer | What it cannot replace |
 |:---|:---|:---|
-| CPU / 数值模拟 | 缩放因子、量化误差、字节数、KV Cache 账本 | 真实计算内核、显存和服务延迟 |
-| GPU 环境预检 / 局部机制基准测试 | FP8 数据类型、缩放因子、Tensor Core 候选路径是否可运行 | 目标服务执行后端的完整行为 |
-| 执行后端基准测试 | 缓存分配、TTFT、TPOT、并发、质量和回退路径 | 不同工作负载下的泛化结论 |
+| CPU / numerical simulation | Scale factors, quantization error, byte counts, KV Cache ledger | Real compute kernels, VRAM, and serving latency |
+| GPU environment pre-check / local mechanism benchmark | Whether FP8 data types, scale factors, and candidate Tensor Core paths can run | The complete behavior of the target serving execution backend |
+| Execution backend benchmark | Cache allocation, TTFT, TPOT, concurrency, quality, and fallback paths | Generalization conclusions under different workloads |

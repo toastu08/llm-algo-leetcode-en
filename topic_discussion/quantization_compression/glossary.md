@@ -1,56 +1,56 @@
-# 量化与压缩专题术语表
+# Quantization and Compression Topic Glossary
 
-本表集中解释量化语境中容易混淆的概念。全教程的标准中文名、英文名和写作规则仍以[术语表与中英文写作规范](../../docs/terminology.md)为准；本页只补充量化专题中的机制含义和概念边界。
+This table explains the concepts that are easily confused in a quantization context. The standard Chinese names, English names, and writing rules for the whole tutorial still follow the [Terminology and Bilingual Writing Conventions](../../docs/terminology.md); this page only supplements the mechanism meanings and conceptual boundaries of the quantization topic.
 
-| 中文主称 | 英文 / 缩写 | 在本专题中的含义 | 容易混淆的概念 | 学习入口 |
+| Chinese primary term | English / abbreviation | Meaning in this topic | Easily confused concepts | Learning entry |
 |:---|:---|:---|:---|:---|
-| 量化对象 | quantization target | 被改变数值表示的权重、激活、训练状态或 KV Cache | “整个模型都执行整数计算” | [01 对象、表示与误差](./01_quantization_object_and_error.md) |
-| 位宽 | bit width | 一个量化码或浮点格式用于表示数值的位数 | 数据类型、实际存储字节、累加精度 | [Part 01 · 21 量化理论](../../01_Hardware_Math_and_Systems/21_Quantization_Theory_and_INT4_INT8.ipynb) |
-| 量化范围 | quantization range | 浮点数值映射到离散码之前采用的上下界 | 数据类型本身的理论范围 | [52 校准与误差](../../02_PyTorch_Algorithms/52_Quantization_Calibration_and_Error.ipynb) |
-| 缩放因子 | scale | 浮点值与量化码之间的映射步长 | SmoothQuant 的通道平滑系数 | [25 W8A16](../../02_PyTorch_Algorithms/25_Quantization_W8A16.ipynb) |
-| 零点 | zero point | 非对称量化中浮点零对应的整数码 | 数值范围中点 | [25 W8A16](../../02_PyTorch_Algorithms/25_Quantization_W8A16.ipynb) |
-| 量化参数 | quantization parameters, qparams | 缩放因子、零点及其粒度、轴和数据类型等共同决定量化映射的状态 | 模型超参数、训练参数 | [25 W8A16](../../02_PyTorch_Algorithms/25_Quantization_W8A16.ipynb) |
-| 计算数据类型 | compute dtype | 低比特权重反量化后参与前向或反向计算时采用的数据类型 | 权重存储格式、累加数据类型 | [03 低比特训练适配](./03_low_bit_training_adaptation.md) |
-| 量化粒度 | granularity | 一组数值共享缩放因子和零点的范围 | 位宽、分组大小 | [25 W8A16](../../02_PyTorch_Algorithms/25_Quantization_W8A16.ipynb) |
-| 逐张量 / 逐通道 / 逐组 | per-tensor / per-channel / per-group | 整个张量、单个通道或固定大小元素组分别共享一套量化参数 | 位宽、张量并行组 | [25 W8A16](../../02_PyTorch_Algorithms/25_Quantization_W8A16.ipynb) |
-| 分组大小 | group size | 分组量化中共享量化参数的连续元素数量 | 批大小、张量并行组 | [40 GPTQ / AWQ](../../02_PyTorch_Algorithms/40_GPTQ_and_AWQ_Weight_Quantization.ipynb) |
-| 对称量化 | symmetric quantization | 以零为中心、通常使用零点 0 的映射 | 数值分布本身完全对称 | [25 W8A16](../../02_PyTorch_Algorithms/25_Quantization_W8A16.ipynb) |
-| 非对称量化 | asymmetric quantization | 用缩放因子与非零零点覆盖偏移范围 | 仅使用无符号整数 | [25 W8A16](../../02_PyTorch_Algorithms/25_Quantization_W8A16.ipynb) |
-| 校准 | calibration | 使用独立样本估计范围、异常值或敏感度统计 | 训练、任务评测 | [52 校准与误差](../../02_PyTorch_Algorithms/52_Quantization_Calibration_and_Error.ipynb) |
-| 饱和 / 裁剪 | saturation / clipping | 超出量化范围的值被限制到边界码 | 浮点溢出 | [52 校准与误差](../../02_PyTorch_Algorithms/52_Quantization_Calibration_and_Error.ipynb) |
-| 训练后量化 | post-training quantization, PTQ | 不重新训练完整模型，使用校准或权重统计生成低精度产物 | QLoRA、QAT | [02 PTQ 与 QAT](./02_ptq_and_qat_timing.md) |
-| 量化感知训练 | quantization-aware training, QAT | 训练时用伪量化误差调整浮点主权重 | 直接以整数权重训练 | [QUANT-QAT](../../02_PyTorch_Algorithms/QUANT-QAT_Quantization_Aware_Training.ipynb) |
-| 伪量化 | fake quantization | 前向模拟裁剪和舍入、反向使用近似梯度的浮点训练操作 | 真实 INT8 / INT4 计算内核 | [QUANT-QAT](../../02_PyTorch_Algorithms/QUANT-QAT_Quantization_Aware_Training.ipynb) |
-| 参考量化表示 | reference quantized representation | 用可解释、可转换的张量表示验证量化数值或训练质量闭环，但不主张已经获得紧凑存储或生产计算内核 | 可部署量化产物、真实低精度计算内核 | [QUANT-QAT](../../02_PyTorch_Algorithms/QUANT-QAT_Quantization_Aware_Training.ipynb) |
-| 统计观测器 | observer | 收集权重或激活范围并生成量化参数的训练期模块 | 性能分析中的运行时观测工具 | [QUANT-QAT](../../02_PyTorch_Algorithms/QUANT-QAT_Quantization_Aware_Training.ipynb) |
-| 直通估计器 | straight-through estimator, STE | 为不可导的舍入操作指定近似反向梯度 | 自动求导得到的精确梯度 | [QUANT-QAT](../../02_PyTorch_Algorithms/QUANT-QAT_Quantization_Aware_Training.ipynb) |
-| 仅权重量化 | weight-only quantization | 权重低比特存储，激活和累加通常仍使用浮点格式 | 纯整数端到端执行 | [04 权重量化](./04_weight_only_compression.md) |
-| 激活平滑 | activation smoothing | 在保持线性层浮点等价的前提下，把激活异常值压力迁移到权重 | 普通归一化层 | [53 SmoothQuant](../../02_PyTorch_Algorithms/53_Activation_Quantization_and_SmoothQuant.ipynb) |
-| 混合位宽 | mixed-bit quantization | 不同层或组依据敏感度和后端支持使用不同位宽 | 混合精度训练 | [QUANT-MIXED-BIT](../../02_PyTorch_Algorithms/QUANT-MIXED-BIT_Mixed_Bit_Allocation.ipynb) |
-| 层敏感度 | layer sensitivity | 在固定校准协议下，将某层降到更低位宽后引入的质量变化，用于形成保护层排序 | 单层参数量、梯度大小 | [QUANT-MIXED-BIT](../../02_PyTorch_Algorithms/QUANT-MIXED-BIT_Mixed_Bit_Allocation.ipynb) |
-| 打包格式 | packing format | 量化码在张量底层的排列和存储布局，它决定可使用的张量子类与计算内核 | 位宽、量化粒度、文件格式 | [QUANT-MIXED-BIT](../../02_PyTorch_Algorithms/QUANT-MIXED-BIT_Mixed_Bit_Allocation.ipynb) |
-| KV 异轴量化 | asymmetric K/V axes | Key 和 Value 根据不同异常值分布选择不同统计轴 | 非对称量化 | [54 KV Cache 量化](../../02_PyTorch_Algorithms/54_KV_Cache_Quantization_Strategies.ipynb) |
-| 高精度残留窗口 | residual window | KV Cache 中暂不量化的最新 Token 区域 | Transformer 残差连接 | [54 KV Cache 量化](../../02_PyTorch_Algorithms/54_KV_Cache_Quantization_Strategies.ipynb) |
-| 量化产物 | quantized artifact | 量化权重、量化参数、格式和产物清单组成的可加载交付物 | 原始模型检查点、适配器 | [06 执行与基准测试](./06_deployment_and_benchmark_decision.md) |
-| 产物清单 | artifact manifest | 记录模型来源、量化配置、文件、哈希和兼容条件的可追溯清单 | 单个权重文件、结果 JSON | [06 执行与基准测试](./06_deployment_and_benchmark_decision.md) |
-| 合并模型 | merged model | 已将适配器增量合并回基础权重、可独立加载的模型产物 | 独立适配器、推理量化产物 | [03 低比特训练适配](./03_low_bit_training_adaptation.md) |
-| 加载器 | loader | 读取量化产物并恢复模型结构与量化元数据的组件 | 执行后端、计算内核 | [06 执行与基准测试](./06_deployment_and_benchmark_decision.md) |
-| 执行后端 | backend | 负责组织模型、缓存和计算内核运行的执行系统 | 加载器、模型格式 | [06 执行与基准测试](./06_deployment_and_benchmark_decision.md) |
-| 计算内核 | kernel | 在目标设备上执行低精度计算或反量化的具体算子实现 | 数值格式、执行后端 | [06 执行与基准测试](./06_deployment_and_benchmark_decision.md) |
-| 路径证据 | path evidence | 记录实际张量类型、打包格式、量化状态、性能剖析器事件或计算内核，证明候选确实命中声明路径 | 配置文件中写了目标数据类型 | [实验资产表](./experiment_assets.md) |
-| 后端预检 | backend preflight | 在下载大模型和数据前，用最小真实算子验证设备、张量表示和目标执行路径是否可初始化 | 机制实验结果、性能结论 | [实验 Quickstart](./quickstart.md) |
-| 浮点回退 | floating-point fallback | 执行后端不支持目标格式或计算内核时，转为反量化或普通浮点执行 | 正确命中低精度计算内核 | [41 FP8 运行时](../../02_PyTorch_Algorithms/41_FP8_Runtime_Low_Precision_Paths.ipynb) |
-| 工作负载 | workload | 用于形成结论的模型、输入长度、批大小、并发、生成长度和采样条件组合 | 单个样本、数据集名称 | [06 执行与基准测试](./06_deployment_and_benchmark_decision.md) |
-| 基线 / 候选 | baseline / candidate | 在相同工作负载与环境下进行配对比较的参照方案和待评估方案 | 任意两次未对齐条件的运行 | [06 执行与基准测试](./06_deployment_and_benchmark_decision.md) |
-| 证据等级 | evidence level | 区分机制模拟、产物生成、执行后端实测和项目决策的证据强度 | 用一个低层结果替代端到端结论 | [实验资产表](./experiment_assets.md) |
+| 量化对象 | quantization target | The weights, activations, training state, or KV Cache whose numeric representation is changed | “the whole model performs integer computation” | [01 Objects, Representation, and Error](./01_quantization_object_and_error.md) |
+| 位宽 | bit width | The number of bits a quantization code or floating-point format uses to represent a value | data type, actual stored bytes, accumulation precision | [Part 01 · 21 Quantization Theory](../../01_Hardware_Math_and_Systems/21_Quantization_Theory_and_INT4_INT8.ipynb) |
+| 量化范围 | quantization range | The lower and upper bounds adopted before floating-point values are mapped to discrete codes | the theoretical range of the data type itself | [52 Calibration and Error](../../02_PyTorch_Algorithms/52_Quantization_Calibration_and_Error.ipynb) |
+| 缩放因子 | scale | The mapping step between floating-point values and quantization codes | the channel smoothing coefficient of SmoothQuant | [25 W8A16](../../02_PyTorch_Algorithms/25_Quantization_W8A16.ipynb) |
+| 零点 | zero point | The integer code that corresponds to floating-point zero in asymmetric quantization | the midpoint of the value range | [25 W8A16](../../02_PyTorch_Algorithms/25_Quantization_W8A16.ipynb) |
+| 量化参数 | quantization parameters, qparams | The state jointly determined by the scale, the zero point and its granularity, axis, and data type, which decides the quantization mapping | model hyperparameters, training parameters | [25 W8A16](../../02_PyTorch_Algorithms/25_Quantization_W8A16.ipynb) |
+| 计算数据类型 | compute dtype | The data type used when low-bit weights are dequantized and participate in forward or backward computation | weight storage format, accumulation data type | [03 Low-Bit Training Adaptation](./03_low_bit_training_adaptation.md) |
+| 量化粒度 | granularity | The range over which a group of values shares a scale and zero point | bit width, group size | [25 W8A16](../../02_PyTorch_Algorithms/25_Quantization_W8A16.ipynb) |
+| 逐张量 / 逐通道 / 逐组 | per-tensor / per-channel / per-group | The whole tensor, a single channel, or a fixed-size group of elements each shares one set of quantization parameters | bit width, tensor parallel group | [25 W8A16](../../02_PyTorch_Algorithms/25_Quantization_W8A16.ipynb) |
+| 分组大小 | group size | The number of consecutive elements that share quantization parameters in group quantization | batch size, tensor parallel group | [40 GPTQ / AWQ](../../02_PyTorch_Algorithms/40_GPTQ_and_AWQ_Weight_Quantization.ipynb) |
+| 对称量化 | symmetric quantization | A mapping centered on zero that usually uses zero point 0 | the value distribution itself being fully symmetric | [25 W8A16](../../02_PyTorch_Algorithms/25_Quantization_W8A16.ipynb) |
+| 非对称量化 | asymmetric quantization | Covering an offset range with a scale and a nonzero zero point | using only unsigned integers | [25 W8A16](../../02_PyTorch_Algorithms/25_Quantization_W8A16.ipynb) |
+| 校准 | calibration | Using independent samples to estimate ranges, outliers, or sensitivity statistics | training, task evaluation | [52 Calibration and Error](../../02_PyTorch_Algorithms/52_Quantization_Calibration_and_Error.ipynb) |
+| 饱和 / 裁剪 | saturation / clipping | Values outside the quantization range are limited to the boundary code | floating-point overflow | [52 Calibration and Error](../../02_PyTorch_Algorithms/52_Quantization_Calibration_and_Error.ipynb) |
+| 训练后量化 | post-training quantization, PTQ | Generating low-precision artifacts from calibration or weight statistics without retraining the full model | QLoRA, QAT | [02 PTQ and QAT](./02_ptq_and_qat_timing.md) |
+| 量化感知训练 | quantization-aware training, QAT | Adjusting the floating-point master weights during training with the fake-quantization error | training directly with integer weights | [QUANT-QAT](../../02_PyTorch_Algorithms/QUANT-QAT_Quantization_Aware_Training.ipynb) |
+| 伪量化 | fake quantization | A floating-point training operation that simulates clipping and rounding in the forward pass and uses approximate gradients in the backward pass | real INT8 / INT4 compute kernels | [QUANT-QAT](../../02_PyTorch_Algorithms/QUANT-QAT_Quantization_Aware_Training.ipynb) |
+| 参考量化表示 | reference quantized representation | Using an interpretable, convertible tensor representation to verify the closed loop of quantization numerics or training quality, without claiming that compact storage or a production compute kernel has been obtained | deployable quantized artifacts, real low-precision compute kernels | [QUANT-QAT](../../02_PyTorch_Algorithms/QUANT-QAT_Quantization_Aware_Training.ipynb) |
+| 统计观测器 | observer | A training-time module that collects weight or activation ranges and produces quantization parameters | runtime observation tools in performance analysis | [QUANT-QAT](../../02_PyTorch_Algorithms/QUANT-QAT_Quantization_Aware_Training.ipynb) |
+| 直通估计器 | straight-through estimator, STE | Assigning an approximate backward gradient to the non-differentiable rounding operation | the exact gradient obtained by automatic differentiation | [QUANT-QAT](../../02_PyTorch_Algorithms/QUANT-QAT_Quantization_Aware_Training.ipynb) |
+| 仅权重量化 | weight-only quantization | Weights are stored at low bit width, while activations and accumulation usually still use floating-point formats | pure end-to-end integer execution | [04 Weight Quantization](./04_weight_only_compression.md) |
+| 激活平滑 | activation smoothing | Migrating activation outlier pressure onto the weights while keeping the linear layer floating-point equivalent | ordinary normalization layers | [53 SmoothQuant](../../02_PyTorch_Algorithms/53_Activation_Quantization_and_SmoothQuant.ipynb) |
+| 混合位宽 | mixed-bit quantization | Different layers or groups use different bit widths according to sensitivity and backend support | mixed-precision training | [QUANT-MIXED-BIT](../../02_PyTorch_Algorithms/QUANT-MIXED-BIT_Mixed_Bit_Allocation.ipynb) |
+| 层敏感度 | layer sensitivity | The quality change introduced by lowering a layer to a lower bit width under a fixed calibration protocol, used to form a protected-layer ranking | the parameter count of a single layer, gradient magnitude | [QUANT-MIXED-BIT](../../02_PyTorch_Algorithms/QUANT-MIXED-BIT_Mixed_Bit_Allocation.ipynb) |
+| 打包格式 | packing format | The arrangement and storage layout of quantization codes at the tensor level, which decides the tensor subclasses and compute kernels that can be used | bit width, quantization granularity, file format | [QUANT-MIXED-BIT](../../02_PyTorch_Algorithms/QUANT-MIXED-BIT_Mixed_Bit_Allocation.ipynb) |
+| KV 异轴量化 | asymmetric K/V axes | Key and Value choose different statistical axes according to their different outlier distributions | asymmetric quantization | [54 KV Cache Quantization](../../02_PyTorch_Algorithms/54_KV_Cache_Quantization_Strategies.ipynb) |
+| 高精度残留窗口 | residual window | The most recent token region in the KV Cache that is not quantized for now | Transformer residual connections | [54 KV Cache Quantization](../../02_PyTorch_Algorithms/54_KV_Cache_Quantization_Strategies.ipynb) |
+| 量化产物 | quantized artifact | A loadable deliverable consisting of quantized weights, quantization parameters, format, and artifact manifest | the original model checkpoint, an adapter | [06 Execution and Benchmarking](./06_deployment_and_benchmark_decision.md) |
+| 产物清单 | artifact manifest | A traceable manifest recording model provenance, quantization configuration, files, hashes, and compatibility conditions | a single weights file, result JSON | [06 Execution and Benchmarking](./06_deployment_and_benchmark_decision.md) |
+| 合并模型 | merged model | A model artifact that has merged the adapter increment back into the base weights and can be loaded independently | a standalone adapter, an inference quantized artifact | [03 Low-Bit Training Adaptation](./03_low_bit_training_adaptation.md) |
+| 加载器 | loader | A component that reads a quantized artifact and restores the model structure and quantization metadata | execution backend, compute kernel | [06 Execution and Benchmarking](./06_deployment_and_benchmark_decision.md) |
+| 执行后端 | backend | The execution system responsible for organizing the model, cache, and compute-kernel execution | loader, model format | [06 Execution and Benchmarking](./06_deployment_and_benchmark_decision.md) |
+| 计算内核 | kernel | The concrete operator implementation that performs low-precision computation or dequantization on the target device | numeric format, execution backend | [06 Execution and Benchmarking](./06_deployment_and_benchmark_decision.md) |
+| 路径证据 | path evidence | Recording the actual tensor type, packing format, quantization state, profiler events, or compute kernel to prove that the candidate really hits the declared path | the target data type written in the configuration file | [Experiment Assets](./experiment_assets.md) |
+| 后端预检 | backend preflight | Before downloading a large model or dataset, using a minimal real operator to verify whether the device, tensor representation, and target execution path can be initialized | mechanism experiment results, performance conclusions | [Experiment Quickstart](./quickstart.md) |
+| 浮点回退 | floating-point fallback | When the execution backend does not support the target format or compute kernel, switching to dequantized or ordinary floating-point execution | correctly hitting the low-precision compute kernel | [41 FP8 Runtime](../../02_PyTorch_Algorithms/41_FP8_Runtime_Low_Precision_Paths.ipynb) |
+| 工作负载 | workload | The combination of model, input length, batch size, concurrency, generation length, and sampling conditions used to form a conclusion | a single sample, a dataset name | [06 Execution and Benchmarking](./06_deployment_and_benchmark_decision.md) |
+| 基线 / 候选 | baseline / candidate | The reference scheme and the scheme to be evaluated, compared pairwise under the same workload and environment | any two runs whose conditions are not aligned | [06 Execution and Benchmarking](./06_deployment_and_benchmark_decision.md) |
+| 证据等级 | evidence level | Distinguishing the evidence strength of mechanism simulation, artifact generation, execution-backend measurement, and project decision | replacing an end-to-end conclusion with a single low-level result | [Experiment Assets](./experiment_assets.md) |
 
-## 使用规则
+## Usage Rules
 
-- 正文首次出现术语时使用“中文主称（English）”，后续只使用中文主称或本表列出的通用缩写。
-- 代码、反引号内的配置项、JSON 字段、官方类名、模型名和格式名保留原始英文；不要为了中文化改写可执行标识符。
-- `PTQ`、`QAT`、`QLoRA`、`GPTQ`、`AWQ`、`SmoothQuant`、`FP8`、`INT8`、`INT4`、`KV Cache` 可直接使用；普通叙述不直接使用 artifact、backend、workload、baseline、candidate、scale、zero point、group size、observer、kernel、manifest、fallback。
-- 标题可以保留中英对照；正文句子避免“比较 baseline 和 candidate 的 latency gain”一类半中半英表达。
-- 新术语先判断是否属于全教程共同概念；共同概念更新全局术语表，只有量化语境中的差异才加入本页。
-- 同名概念存在多种含义时，在“容易混淆的概念”中明确区分，不通过新增近义词解决。
-- 术语修订必须逐处判断语义，不对 Markdown、代码注释或 Notebook JSON 做无上下文批量替换。`scale`、`zero_point`、`group_size`、Attention 的 K/V、配置键和结果字段属于受保护标识符。
-- 修改后回查变量级提示、题目/答案/测试标识符、K/V 语义和相邻重复词；例如 `# scale = ???` 不得改成中文变量名，Value 不得按普通“数值”替换。
+- Use “Chinese primary term (English)” on first occurrence, and use the Chinese primary term or a common abbreviation listed in this table thereafter.
+- Code, configuration items inside backticks, JSON fields, official class names, model names, and format names keep their original English; do not rewrite executable identifiers for the sake of Chinese.
+- `PTQ`, `QAT`, `QLoRA`, `GPTQ`, `AWQ`, `SmoothQuant`, `FP8`, `INT8`, `INT4`, and `KV Cache` can be used directly; ordinary narrative does not use artifact, backend, workload, baseline, candidate, scale, zero point, group size, observer, kernel, manifest, or fallback directly.
+- Headings may keep a Chinese–English parallel form; body sentences avoid half-Chinese, half-English expressions such as “比较 baseline 和 candidate 的 latency gain”.
+- For a new term, first decide whether it is a concept shared by the whole tutorial; update the global terminology table for shared concepts, and add to this page only the differences that exist in a quantization context.
+- When a concept with the same name has several meanings, distinguish them explicitly in “Easily confused concepts” rather than solving it by adding a new synonym.
+- Terminology revisions must judge the meaning of each occurrence individually, and must not perform context-free bulk replacement on Markdown, code comments, or Notebook JSON. `scale`, `zero_point`, `group_size`, the K/V of Attention, configuration keys, and result fields are protected identifiers.
+- After a change, re-check variable-level hints, question/answer/test identifiers, K/V semantics, and adjacent repeated words; for example, `# scale = ???` must not be changed to a Chinese variable name, and Value must not be replaced as an ordinary “value”.
