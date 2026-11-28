@@ -1,37 +1,37 @@
-# 反向传播与训练机制专题术语表
+# Backpropagation and Training Mechanics Topic Glossary
 
-全教程写作遵循[术语表与中英文写作规范](../../docs/terminology.md)。本表聚焦训练机制中容易混淆的对象、更新边界和运行时证据；公式符号统一查询[公式索引与符号约定](./formula_reference.md)，代码标识符与结果 JSON 键名保留英文。
+The whole tutorial follows the [Terminology and Bilingual Writing Conventions](../../docs/terminology.md). This table focuses on objects, update boundaries, and runtime evidence that are easily confused in training mechanics; look up formula symbols in the [Formula Index and Symbol Conventions](./formula_reference.md); code identifiers and result JSON keys are kept in English.
 
-| 中文主称 | 英文 / 缩写 | 本专题含义 | 容易混淆之处 |
+| Chinese primary term | English / abbreviation | Meaning in this topic | Easily confused concepts |
 |:---|:---|:---|:---|
-| 自动求导 | Autograd | 根据前向计算图组织局部反向并累积梯度 | 不等于优化器更新 |
-| 上游梯度 | upstream gradient | 当前算子输出从后续路径接收到的损失梯度 | 不是当前算子的局部导数；二者通过 VJP 形成输入梯度 |
-| 向量—雅可比积 | VJP | 上游向量与局部雅可比相乘形成输入梯度 | 非标量输出调用 `backward` 时需要上游梯度 |
-| 梯度汇合 | gradient accumulation at branches | 同一张量或参数被多条路径使用时，各路径梯度贡献在反向阶段相加 | 不等于跨微批次的梯度累积，也不等于跨 rank 同步 |
-| 叶子张量 | leaf tensor | 对需要求导的张量而言，由用户直接创建、没有生成它的可追踪操作的张量 | 需要求导的叶子默认累积 `.grad`；中间张量默认不保留 `.grad` |
-| 激活 | activation | 前向算子产生并可能被后续前向或反向消费的张量 | 只有反向公式需要的部分才属于保存张量 |
-| 保存张量 | saved tensor | 反向公式需要从前向保留的状态 | 可能与输入或激活共享存储；显存账本不能因此重复计数 |
-| 有效监督位置 | effective supervised token | 掩码为 1、实际进入损失分子和分母的 Token 位置 | Attention mask 控制可见性；监督掩码控制损失位置 |
-| 累计窗口 | accumulation window | 在一次更新尝试前共同汇总梯度的一组微批次 | 窗口结束后可能因溢出跳步，不与下一个窗口合并计数 |
-| 梯度累积 | gradient accumulation | 多个微批次的梯度累加后执行一次优化器更新 | 不等于数据并行的跨 rank 梯度同步 |
-| 有效批次 | effective batch | 一次参数更新实际汇总的样本或有效 token | 不能只用微批次大小表示 |
-| 损失缩放 | loss scaling | 为 FP16 反向放大损失与梯度，再在更新前还原 | `loss scale` 是缩放因子；BF16 通常不依赖同样的动态缩放 |
-| 非有限梯度 | non-finite gradient | 梯度包含 `inf` 或 `nan` | 停止本次更新并排查来源；采用动态损失缩放时还需按其规则调整尺度 |
-| 有效更新 | effective update | 梯度有限、优化器实际写入参数且相关更新时钟同步推进的一次更新 | 调用了训练循环不代表参数已经更新；溢出跳步不计入有效更新 |
-| 更新时钟 | update clock | 以成功参数更新次数为基准推进的 scheduler、日志和评测步数 | 不应直接用微批次编号或失败的更新尝试推进 |
-| 训练状态生命周期 | training-state lifecycle | 参数、激活、保存张量、梯度、优化器状态和工作区从创建到最后消费及释放的区间 | 状态类别与驻留设备是两个不同维度 |
-| 工作区 | workspace | 算子、内核或通信过程临时申请的运行时缓冲区 | 不属于模型参数，也不一定在步骤结束前持续驻留 |
-| 已分配显存与保留显存 | allocated / reserved memory | 前者由活动张量实际占用，后者还包含分配器保留、可复用但尚未归还的显存 | `reserved - allocated` 不是模型状态本身，也不能直接视为内存泄漏 |
-| 激活检查点 | activation checkpointing | 少保存激活，在反向时重算前向片段 | 改变计算—显存关系，不改变数学目标 |
-| 激活卸载 | activation offload | 把暂不使用的保存状态搬到 host，反向前取回 | 用传输与同步换 GPU 驻留，不等于重算 |
-| 暴露传输时间 | exposed transfer time | 卸载往返时间扣除可与计算重叠部分后，仍留在关键路径上的等待 | 总传输时间较长不代表全部都会增加单步时间 |
-| 峰值重叠 | peak overlap | 多类状态在同一阶段同时驻留形成显存峰值 | 参数量之和不一定等于运行峰值 |
-| 正确性门槛 | correctness gate | 在比较性能前检查输出、梯度、有限值和更新语义 | 性能更快不能覆盖错误梯度 |
+| 自动求导 | Autograd | Organizes local backward passes from the forward computation graph and accumulates gradients | Not the same as an optimizer update |
+| 上游梯度 | upstream gradient | The loss gradient that the output of the current operator receives from subsequent paths | Not the local derivative of the current operator; the two form the input gradient through the VJP |
+| 向量—雅可比积 | VJP | The upstream vector is multiplied by the local Jacobian to form the input gradient | A non-scalar output requires an upstream gradient when calling `backward` |
+| 梯度汇合 | gradient accumulation at branches | When the same tensor or parameter is used by multiple paths, the gradient contributions of each path are summed during the backward pass | Not the same as gradient accumulation across micro-batches, nor cross-rank synchronization |
+| 叶子张量 | leaf tensor | For a tensor that requires gradients, a tensor created directly by the user that has no traceable operation generating it | Leaves that require gradients accumulate `.grad` by default; intermediate tensors do not retain `.grad` by default |
+| 激活 | activation | A tensor produced by a forward operator that may be consumed by a later forward or backward pass | Only the part needed by the backward formula belongs to saved tensors |
+| 保存张量 | saved tensor | State that the backward formula needs to retain from the forward pass | May share storage with inputs or activations; the memory ledger must not count it twice for that reason |
+| 有效监督位置 | effective supervised token | Token positions whose mask is 1 and that actually enter the loss numerator and denominator | The Attention mask controls visibility; the supervision mask controls loss positions |
+| 累计窗口 | accumulation window | A group of micro-batches whose gradients are aggregated together before one update attempt | After the window ends, the step may be skipped because of overflow and is not merged into the next window's count |
+| 梯度累积 | gradient accumulation | The gradients of multiple micro-batches are accumulated before one optimizer update is performed | Not the same as cross-rank gradient synchronization in data parallelism |
+| 有效批次 | effective batch | The samples or effective tokens actually aggregated by one parameter update | Cannot be expressed by micro-batch size alone |
+| 损失缩放 | loss scaling | Amplify the loss and gradients for the FP16 backward pass, then restore them before the update | `loss scale` is the scaling factor; BF16 usually does not rely on the same dynamic scaling |
+| 非有限梯度 | non-finite gradient | The gradient contains `inf` or `nan` | Stop this update and investigate the source; when dynamic loss scaling is used, adjust the scale according to its rules as well |
+| 有效更新 | effective update | One update in which the gradients are finite, the optimizer actually writes the parameters, and the related update clocks advance in sync | Calling the training loop does not mean the parameters have already been updated; overflow skips are not counted as effective updates |
+| 更新时钟 | update clock | The scheduler, logging, and evaluation step counts advanced on the basis of successful parameter update counts | Should not be advanced directly by micro-batch numbers or failed update attempts |
+| 训练状态生命周期 | training-state lifecycle | The interval from creation to final consumption and release of parameters, activations, saved tensors, gradients, optimizer state, and workspace | State category and residency device are two different dimensions |
+| 工作区 | workspace | Runtime buffers temporarily allocated by an operator, kernel, or communication process | Not part of the model parameters, and not necessarily resident continuously until the end of the step |
+| 已分配显存与保留显存 | allocated / reserved memory | The former is actually occupied by live tensors; the latter also includes memory retained by the allocator that is reusable but not yet returned | `reserved - allocated` is not the model state itself, nor can it be directly regarded as a memory leak |
+| 激活检查点 | activation checkpointing | Save fewer activations and recompute forward segments during the backward pass | Changes the compute–memory relationship, not the mathematical objective |
+| 激活卸载 | activation offload | Move saved state that is temporarily unused to the host and fetch it back before the backward pass | Trades transfer and synchronization for GPU residency; not the same as recomputation |
+| 暴露传输时间 | exposed transfer time | The waiting that remains on the critical path after subtracting the part of the offload round-trip time that can overlap with computation | A longer total transfer time does not mean all of it increases the single-step time |
+| 峰值重叠 | peak overlap | Multiple categories of state are resident in the same phase at the same time, forming a memory peak | The sum of parameter counts does not necessarily equal the runtime peak |
+| 正确性门槛 | correctness gate | Check outputs, gradients, finite values, and update semantics before comparing performance | Faster performance cannot cover up wrong gradients |
 
-## 使用规则
+## Usage rules
 
-- 首次出现使用“中文主称（English）”，后续使用中文主称或通用缩写。
-- `Autograd`、`VJP`、`AMP` 可保留；普通叙述优先使用“上游梯度、保存张量、累计窗口、有效更新、更新时钟”等中文主称。
-- `step`、`skip`、`allocated`、`reserved` 只在框架输出、代码字段或首次释义中保留；连续中文叙述分别写“更新”“跳步”“已分配显存”和“保留显存”。
-- 前向状态、保存张量、梯度、优化器状态和工作区必须分开记录，不统称为“训练显存”。
-- 不对 Notebook JSON、代码变量和框架 API 做无上下文批量替换。
+- Use “Chinese primary term (English)” on first occurrence, and use the Chinese primary term or a common abbreviation thereafter.
+- `Autograd`, `VJP`, and `AMP` may be kept; ordinary narrative prefers Chinese primary terms such as “upstream gradient, saved tensor, accumulation window, effective update, and update clock”.
+- `step`, `skip`, `allocated`, and `reserved` are kept only in framework output, code fields, or first-occurrence explanations; continuous Chinese narrative writes “update”, “skip”, “allocated memory”, and “reserved memory” respectively.
+- Forward state, saved tensors, gradients, optimizer state, and workspace must be recorded separately, not collectively called “training memory”.
+- Do not perform context-free bulk replacement on notebook JSON, code variables, and framework APIs.

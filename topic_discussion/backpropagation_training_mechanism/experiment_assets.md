@@ -1,56 +1,56 @@
-# 反向传播与训练机制实验资产表
+# Backpropagation and Training Mechanics Experiment Asset Registry
 
-本表登记训练机制实验的环境、工作负载、指标和证据状态。环境创建见[实验 Quickstart](./quickstart.md)，Profile 与隔离关系见[环境资产索引](../../docs/gpu_environment_assets.md)，实际依赖与硬件写入结果 JSON。
+This table registers the environments, workloads, metrics, and evidence status of the training-mechanics experiments. For environment creation, see the [experiment Quickstart](./quickstart.md); for Profiles and isolation relationships, see the [environment asset index](../../docs/gpu_environment_assets.md); the actual dependencies and hardware are written into the result JSON.
 
-## 直接运行环境
+## Direct Runtime Environments
 
-本专题的六个机制级 GPU 实验只使用一个环境。CPU 机制练习不需要单独创建 GPU Profile；后训练和多卡实验是后续跨专题入口，不属于本专题的安装要求。
+The six mechanism-level GPU experiments in this topic use only one environment. The CPU mechanism exercises do not require a separate GPU Profile; post-training and multi-GPU experiments are later cross-topic entry points and are not part of this topic's installation requirements.
 
-| 环境 ID | 直接入口 | 可形成的证据 |
+| Environment ID | Direct entry point | Evidence it can produce |
 |:---|:---|:---|
-| `TRAIN-CPU` | Part 02 · 09–12、混合精度反向、55、56、19 的框架一致性核对 | 原生算子、Accelerate、Transformers 与 checkpoint 行为 |
-| `TRAIN-CUDA-MECHANISM` | Part 02 · 11、TRAIN-MIXED-PRECISION-BACKWARD、55、56、19、42 | 单卡梯度累积、AMP、更新幅度、持续预训练、检查点和卸载的正确性、峰值显存与单步时间 |
+| `TRAIN-CPU` | Framework conformance checks for Part 02 · 09–12, mixed-precision backward, 55, 56, and 19 | Native operators, Accelerate, Transformers, and checkpoint behavior |
+| `TRAIN-CUDA-MECHANISM` | Part 02 · 11, TRAIN-MIXED-PRECISION-BACKWARD, 55, 56, 19, 42 | Correctness, peak memory, and step time for single-GPU gradient accumulation, AMP, update magnitude, continual pretraining, checkpointing, and offload |
 
-`TRAIN-CUDA-MECHANISM` 不安装 Serving、多卡编排或量化产物工具。六个 GPU 实验共用 `Qwen/Qwen2.5-0.5B` 的同一不可变 commit，以固定文本构造训练批次；它们验证真实模型计算图上的局部机制，完整训练和策略组合进入项目页。
+`TRAIN-CUDA-MECHANISM` does not install Serving, multi-GPU orchestration, or quantized-artifact tooling. The six GPU experiments share the same immutable commit of `Qwen/Qwen2.5-0.5B` and build training batches from fixed text; they verify local mechanisms on the computation graph of a real model, while full training and strategy combinations move to the project pages.
 
-### 跨专题环境入口
+### Cross-Topic Environment Entry Points
 
-| 后续任务 | 独立 Profile | 进入条件 |
+| Follow-up task | Standalone Profile | Entry condition |
 |:---|:---|:---|
-| 完整 SFT 与 LoRA | `PT-SFT-CUDA` | 需要真实模型、数据集和训练产物时进入后训练专题 |
-| 偏好优化与 RL | `PT-RL-CUDA` | 需要 rollout、奖励或策略更新时进入后训练专题 |
-| 多卡同步与切分 | `PAR-CUDA-MECHANISM` | 需要 collective、状态切分或扩展效率时进入通信与并行专题 |
+| Full SFT and LoRA | `PT-SFT-CUDA` | Enter the post-training topic when a real model, dataset, and training artifacts are needed |
+| Preference optimization and RL | `PT-RL-CUDA` | Enter the post-training topic when rollouts, rewards, or policy updates are needed |
+| Multi-GPU synchronization and sharding | `PAR-CUDA-MECHANISM` | Enter the communication and parallelism topic when collectives, state sharding, or scaling efficiency are needed |
 
-## 机制实验注册表
+## Mechanism Experiment Registry
 
-| 实验 ID / 页面 | 固定对照 | 主要指标 | 当前状态 |
+| Experiment ID / page | Fixed control | Main metrics | Current status |
 |:---|:---|:---|:---|
-| `TRAIN-LOCAL-BACKWARD` / Part 02 · 09 | 手写局部梯度 → Autograd | 输出、输入梯度、参数梯度、误差 | CPU 机制完整；不需要独立 GPU benchmark |
-| `TRAIN-ATTENTION-BACKWARD` / Part 02 · 10 | 手写 Attention backward → Autograd | Q/K/V 梯度、保存状态、数值误差 | CPU 机制完整；真实 Kernel 归算子优化 |
-| `TRAIN-GRADIENT-ACCUMULATION` / Part 02 · 11 | 完整批次 → 2 / 4 次微批次累积 | 参数/loss 差异、绝对与增量峰值、step median/P95 | RTX 5070 Ti、Qwen2.5-0.5B 的序列 128 / 256 对照已验证；短序列为 `tune`，序列 256 最多降低约 17.3% 峰值并增加约 33.5% median |
-| `TRAIN-SCHEDULER-CLOCK` / Part 02 · 12 | 成功更新与跳步下的 WSD 时钟 | Warmup/Stable/Decay 边界、有效更新计数 | CPU 机制完整；无需独立 GPU benchmark |
-| `TRAIN-UPDATE-DYNAMICS` / Part 02 · 55 | 基准学习率 / 高学习率无裁剪 / 高学习率裁剪 | 有限值、梯度范数、裁剪系数、参数增量、峰值、step median/P95 | GPU 实验已准备；局部稳定性不替代独立质量与保留集评测 |
-| `TRAIN-CONTINUAL-PRETRAIN` / Part 02 · 56 | 0 更新基线 → 固定步数全序列领域续训 | 领域 / 保留 token loss、有限值、checkpoint 字段、峰值、step median/P95 | GPU 实验已准备；内置小文本只验证测量链，真实结论需版本化领域与保留集 |
-| `TRAIN-AMP-BACKWARD` / 混合精度反向 | FP32 → AMP 与溢出样本 | 有限值、scale、跳步、峰值、单步时间 | RTX 5070 Ti、Qwen2.5-0.5B 的 `default14` 已验证；FP16 显存下降约 10.7%，时间基本持平 |
-| `TRAIN-CHECKPOINT` / Part 02 · 19 | 普通保存 → 原生 gradient checkpointing | loss/梯度范数、峰值、单步时间 | RTX 5070 Ti、Qwen2.5-0.5B 的 `b2s512_default2` 已验证；allocated 峰值降低约 33.7%，median 增加约 19.2%，决策为 `accept` |
-| `TRAIN-OFFLOAD` / Part 02 · 42 | GPU 驻留 → host offload | loss/梯度范数、D2H/H2D、峰值、单步时间 | RTX 5070 Ti、Qwen2.5-0.5B 的 `b2s512_default1` 已验证；allocated 峰值降低约 34.3%，median 增至 5.87 倍，决策为 `tune` |
-| `TRAIN-STATE-LEDGER` / Part 02 · 43 | 基线生命周期 → 策略后生命周期 | 分阶段驻留、峰值对象、理论峰值 | CPU 账本完整；真实峰值由 Part 02 · 19、42、76 提供 |
+| `TRAIN-LOCAL-BACKWARD` / Part 02 · 09 | Hand-written local gradients → Autograd | Output, input gradients, parameter gradients, error | CPU mechanism complete; no standalone GPU benchmark needed |
+| `TRAIN-ATTENTION-BACKWARD` / Part 02 · 10 | Hand-written attention backward → Autograd | Q/K/V gradients, saved state, numerical error | CPU mechanism complete; the real kernel belongs to operator optimization |
+| `TRAIN-GRADIENT-ACCUMULATION` / Part 02 · 11 | Full batch → 2 / 4 micro-batch accumulation | Parameter/loss difference, absolute and incremental peak, step median/P95 | On RTX 5070 Ti with Qwen2.5-0.5B, the sequence 128 / 256 comparison has been verified; the short-sequence case is `tune`, and sequence 256 lowers the peak by up to about 17.3% while increasing the median by about 33.5% |
+| `TRAIN-SCHEDULER-CLOCK` / Part 02 · 12 | WSD clock under successful updates and skipped steps | Warmup/Stable/Decay boundaries, effective update count | CPU mechanism complete; no standalone GPU benchmark needed |
+| `TRAIN-UPDATE-DYNAMICS` / Part 02 · 55 | Baseline learning rate / high learning rate without clipping / high learning rate with clipping | Finite values, gradient norm, clipping coefficient, parameter delta, peak, step median/P95 | GPU experiment prepared; local stability does not replace independent quality and holdout-set evaluation |
+| `TRAIN-CONTINUAL-PRETRAIN` / Part 02 · 56 | 0-update baseline → fixed-step full-sequence domain continued training | Domain / holdout token loss, finite values, checkpoint fields, peak, step median/P95 | GPU experiment prepared; the built-in short text only verifies the measurement chain, and real conclusions require a versioned domain set and holdout set |
+| `TRAIN-AMP-BACKWARD` / mixed-precision backward | FP32 → AMP and overflow samples | Finite values, scale, skipped steps, peak, step time | `default14` on RTX 5070 Ti with Qwen2.5-0.5B has been verified; FP16 memory drops by about 10.7%, and time is essentially unchanged |
+| `TRAIN-CHECKPOINT` / Part 02 · 19 | Regular save → native gradient checkpointing | loss/gradient norm, peak, step time | `b2s512_default2` on RTX 5070 Ti with Qwen2.5-0.5B has been verified; allocated peak drops by about 33.7% and the median increases by about 19.2%, with a decision of `accept` |
+| `TRAIN-OFFLOAD` / Part 02 · 42 | GPU resident → host offload | loss/gradient norm, D2H/H2D, peak, step time | `b2s512_default1` on RTX 5070 Ti with Qwen2.5-0.5B has been verified; allocated peak drops by about 34.3% and the median rises to 5.87×, with a decision of `tune` |
+| `TRAIN-STATE-LEDGER` / Part 02 · 43 | Baseline lifecycle → post-strategy lifecycle | Staged residency, peak objects, theoretical peak | CPU ledger complete; real peaks are provided by Part 02 · 19, 42, and 76 |
 
-## 项目接口
+## Project Interfaces
 
-| 稳定项目 ID | 输入机制资产 | 项目补充的证据 |
+| Stable project ID | Input mechanism assets | Evidence the project adds |
 |:---|:---|:---|
-| `TRAIN-BASELINE` / Part 02 · 73 | 监督、有效更新与 AMP | 固定模型和数据的训练基线、吞吐与质量 |
-| `TRAIN-PROFILING-DIAGNOSIS` / Part 02 · 74 | 生命周期账本与 trace 字段 | 主导状态、关键路径和候选归因 |
-| `TRAIN-MEMORY-STRATEGY` / Part 02 · 76 | checkpoint、offload、AMP | 单策略与组合策略的质量—容量—时间决策 |
+| `TRAIN-BASELINE` / Part 02 · 73 | Supervision, effective updates, and AMP | Training baseline, throughput, and quality for a fixed model and data |
+| `TRAIN-PROFILING-DIAGNOSIS` / Part 02 · 74 | Lifecycle ledger and trace fields | Dominant state, critical path, and candidate attribution |
+| `TRAIN-MEMORY-STRATEGY` / Part 02 · 76 | checkpoint, offload, AMP | Quality–capacity–time decisions for single and combined strategies |
 
-## 公共结果字段
+## Common Result Fields
 
-| 字段组 | 必须记录 |
+| Field group | Must be recorded |
 |:---|:---|
-| 身份 | `semantic_id`、`workload_id`、`run_label`、页面与候选 |
-| 工作负载 | 模型 ID 与 commit、tokenizer、输入 shape、有效 batch、更新次数、dtype、随机种子 |
-| 环境 | Profile ID、Python、PyTorch、CUDA、GPU 与显存 |
-| 正确性 | 输出/梯度误差、有限值、跳过更新与更新次数 |
-| 资源与性能 | 峰值 allocated/reserved、单步 median/P95、搬运量或重算次数 |
-| 结论 | `failure`、`evidence_level`、decision 与下一步 |
+| Identity | `semantic_id`, `workload_id`, `run_label`, page and candidate |
+| Workload | model ID and commit, tokenizer, input shape, effective batch, update count, dtype, random seed |
+| Environment | Profile ID, Python, PyTorch, CUDA, GPU and memory |
+| Correctness | output/gradient error, finite values, skipped updates and update count |
+| Resources and performance | peak allocated/reserved, step median/P95, transfer volume or recomputation count |
+| Conclusion | `failure`, `evidence_level`, decision, and next action |

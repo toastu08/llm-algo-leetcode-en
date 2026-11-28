@@ -1,62 +1,62 @@
-# 01. 训练闭环与计算图 | Training Loop and Computation Graph
+# 01. Training Loop and Computation Graph
 
-## 学习问题
+## Learning Questions
 
-损失能够算出，为什么参数仍可能没有更新？一轮训练中，模型参数必须影响预测，预测再与目标形成损失，反向传播才能求出相应梯度。优化器使用这些梯度及自身状态更新参数，下一轮前向才会读到更新后的值。
+The loss can be computed, so why might the parameters still not be updated? In one training round, the model parameters must affect the predictions, the predictions then form a loss together with the targets, and only then can backpropagation derive the corresponding gradients. The optimizer uses these gradients and its own state to update the parameters, and only the next forward pass reads the updated values.
 
-## 核心机制
+## Core Mechanism
 
-模型前向产生预测分数（logits）和中间激活；激活是各层计算得到的特征，只有反向仍需读取的部分才需要继续保存。参数是训练要调整的值，缓冲区则保存模块的其他状态，例如统计量；参数梯度通常写入 `.grad`，与参数本身是不同对象。
+The model forward pass produces prediction scores (logits) and intermediate activations; activations are the features computed by each layer, and only the parts that the backward pass still needs to read must continue to be retained. Parameters are the values that training adjusts, while buffers hold the module's other state, such as statistics; parameter gradients are usually written to `.grad`, which is a different object from the parameters themselves.
 
-| 阶段 | 主要输入 | 发生的变化 | 为后续保留的对象 |
+| Stage | Main inputs | What changes | Objects retained for later |
 |:---|:---|:---|:---|
-| 初始化 | 模型结构、随机种子、dtype | 参数获得初始值 | 参数与模块状态 |
-| 前向传播 | 批次、参数、缓冲区 | 产生 logits 和中间激活 | 反向传播需要的反向保存张量 |
-| 损失计算 | logits、标签、掩码 | 把监督目标变成标量或逐项误差 | 损失节点及其依赖 |
-| 反向传播 | 损失、上游梯度、反向保存张量 | 沿反向边形成并汇合梯度 | 参数 `.grad` |
-| 参数更新 | 参数、梯度、优化器状态 | 更新参数和优化器状态 | 下一次更新使用的新状态 |
-| 验证 | 固定模型、验证批次 | 计算损失和任务指标 | 汇总指标，不写入训练梯度 |
+| Initialization | model structure, random seed, dtype | parameters receive initial values | parameters and module state |
+| Forward pass | batch, parameters, buffers | produces logits and intermediate activations | saved tensors needed by the backward pass |
+| Loss computation | logits, labels, masks | turns the supervision target into a scalar or per-item errors | the loss node and its dependencies |
+| Backward pass | loss, upstream gradient, saved tensors | forms and merges gradients along the backward edges | parameter `.grad` |
+| Parameter update | parameters, gradients, optimizer state | updates the parameters and the optimizer state | the new state used by the next update |
+| Validation | fixed model, validation batch | computes the loss and task metrics | aggregated metrics, not written into training gradients |
 
-这条链的关键不是 API 顺序，而是依赖关系：损失必须连接到待训练参数；某个局部反向过程若需要前向输入或输出，相应状态就要保留到它被消费；参数更新只能发生在目标累积窗口完成以后。
+The key to this chain is not the API order but the dependency relations: the loss must be connected to the parameters to be trained; if a local backward process needs a forward input or output, the corresponding state must be retained until it is consumed; a parameter update can only happen after the target accumulation window is complete.
 
-### 计算图如何组织梯度
+### How the computation graph organizes gradients
 
-计算图中的节点表示张量或算子，边表示数值依赖。反向传播从损失出发，将上游梯度与局部导数结合，再沿反向路径传给输入与参数。
+Nodes in the computation graph represent tensors or operators, and edges represent numerical dependencies. Backpropagation starts from the loss, combines the upstream gradient with the local derivative, and then passes it along the backward paths to the inputs and parameters.
 
-图中存在分支时，同一张量可能从多条路径接收梯度；存在残差路径或共享参数时，这些贡献需要在汇合点相加。因此，代码的书写顺序不能直接代替梯度依赖图。
+When the graph has branches, the same tensor may receive gradients from multiple paths; with residual paths or shared parameters, these contributions must be added at the merge point. Therefore, the order in which the code is written cannot directly stand in for the gradient dependency graph.
 
-| 图结构 | 反向含义 | 常见检查 |
+| Graph structure | Backward meaning | Common check |
 |:---|:---|:---|
-| 单链 | 梯度逐层传递 | 每层形状与局部导数是否匹配 |
-| 分支 | 同一输入接收多条梯度贡献 | 汇合处是否执行求和 |
-| 残差路径 | 恒等路径与变换分支共同回传 | 主路径是否保持可导 |
-| 共享参数 | 参数在多处使用 | `.grad` 是否累计全部使用位置的贡献 |
-| 图切断 | 某条依赖不参与当前反向传播 | `detach`、`no_grad` 的范围是否符合预期 |
-| 冻结参数 | 当前参数不接收训练梯度 | 参数冻结不一定阻断该模块输入的梯度 |
+| Single chain | gradients pass layer by layer | whether each layer's shape and local derivative match |
+| Branch | the same input receives multiple gradient contributions | whether the merge point performs the sum |
+| Residual path | the identity path and the transformation branch propagate back together | whether the main path stays differentiable |
+| Shared parameter | a parameter is used in multiple places | whether `.grad` accumulates the contributions of all usage sites |
+| Graph cut | one dependency does not participate in the current backward pass | whether the scope of `detach` and `no_grad` matches expectations |
+| Frozen parameter | the current parameter receives no training gradient | freezing a parameter does not necessarily block gradients to that module's inputs |
 
-### 保存状态为什么进入训练成本
+### Why saved state enters the training cost
 
-不是所有前向传播输出都要保留。只有局部反向过程仍需读取的输入、输出或统计量才属于保存状态。它们的大小和驻留时间共同决定激活压力；如果选择重算或融合，数学梯度可以不变，但保存点和读取路径会发生变化。
+Not all forward-pass outputs have to be retained. Only the inputs, outputs, or statistics that the local backward process still needs to read count as saved state. Their size and residency time together determine activation pressure; if recomputation or fusion is chosen, the mathematical gradients can stay unchanged, but the save points and read paths change.
 
-因此，分析训练问题时应依次确认：
+Therefore, when analyzing a training problem, confirm in order:
 
-1. 损失是否连接到目标参数；
-2. 梯度经过哪些分支并在哪里汇合；
-3. 每个局部反向过程需要哪些前向状态；
-4. 参数梯度在何时完成累积并进入更新。
+1. whether the loss is connected to the target parameters;
+2. which branches the gradients pass through and where they merge;
+3. which forward states each local backward process needs;
+4. when the parameter gradients finish accumulating and enter the update.
 
-![一次训练更新中的依赖、状态与更新边界](../../docs/public/topic_discussion/backpropagation_training_mechanism/training_update_loop.svg)
+![Dependencies, state, and update boundaries within one training update](../../docs/public/topic_discussion/backpropagation_training_mechanism/training_update_loop.svg)
 
-## 验证与下一步
+## Verification and Next Steps
 
-沿损失回查参数时，先确认依赖仍在，再检查梯度是否产生并进入优化器。接下来在 [02 自动求导与 Transformer 反向传播](./02_autograd_and_transformer_backward.md)中拆开局部导数、梯度汇合和前向保存状态；保存多久、占用多少显存再进入 [04 训练状态生命周期](./04_training_state_lifecycle.md)。
+When tracing back from the loss to the parameters, first confirm the dependencies are still in place, then check whether gradients are produced and reach the optimizer. Next, [02 Autograd and Transformer Backward](./02_autograd_and_transformer_backward.md) breaks down local derivatives, gradient merging, and saved forward state; how long state is kept and how much memory it occupies is covered in [04 Training State Lifecycle](./04_training_state_lifecycle.md).
 
-## 相关阅读
+## Related Reading
 
-| 资料 | 用途 |
+| Material | Purpose |
 |:---|:---|
-| [Part 00 · 07 PyTorch 自动求导与反向传播](../../00_Prerequisites/07_PyTorch_Autograd_and_Backward.ipynb) | 核对叶子张量、计算图与梯度累积。 |
-| [Part 00 · 09 模块与参数](../../00_Prerequisites/09_PyTorch_nn_Module_Basics.ipynb) | 回看参数、缓冲区和训练/验证模式。 |
-| [Part 00 · 12 数据接口与训练生命周期](../../00_Prerequisites/12_PyTorch_Minimal_Training_Interface.ipynb) | 回看批次、更新和验证的最小接口。 |
-| [Automatic differentiation in machine learning: a survey](https://arxiv.org/abs/1502.05767) | 将链式法则、计算图与自动微分放在统一框架中理解。 |
-| [torch.autograd](https://docs.pytorch.org/docs/stable/autograd) | 核对 PyTorch 计算图与自动求导接口。 |
+| [Part 00 · 07 PyTorch Autograd and Backward](../../00_Prerequisites/07_PyTorch_Autograd_and_Backward.ipynb) | Check leaf tensors, the computation graph, and gradient accumulation. |
+| [Part 00 · 09 Modules and Parameters](../../00_Prerequisites/09_PyTorch_nn_Module_Basics.ipynb) | Review parameters, buffers, and training/validation modes. |
+| [Part 00 · 12 Data Interface and Training Lifecycle](../../00_Prerequisites/12_PyTorch_Minimal_Training_Interface.ipynb) | Review the minimal interface for batches, updates, and validation. |
+| [Automatic differentiation in machine learning: a survey](https://arxiv.org/abs/1502.05767) | Understand the chain rule, computation graphs, and automatic differentiation in a unified framework. |
+| [torch.autograd](https://docs.pytorch.org/docs/stable/autograd) | Check PyTorch's computation graph and Autograd interface. |

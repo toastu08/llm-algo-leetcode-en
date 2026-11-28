@@ -1,70 +1,70 @@
-# 反向传播与训练机制公式索引与符号约定
+# Backpropagation and Training Mechanics Formula Index and Symbol Conventions
 
-本页集中说明 2.3 与本专题共用的梯度、有效更新、状态生命周期和策略代价公式。每个正文页继续解释公式来源、成立条件和机制关系，Notebook 负责把公式映射到代码、TODO、测试与实验记录。
+This page consolidates the gradient, effective update, state lifecycle, and strategy cost formulas shared by 2.3 and this topic. Each body page continues to explain formula provenance, validity conditions, and mechanism relationships, while the notebooks map formulas to code, TODOs, tests, and experiment records.
 
-## 使用方法
+## How to use
 
-阅读公式时依次确认四件事：梯度相对于哪个目标求导；损失按样本、Token 还是累计窗口归约；参数是否真的完成一次更新；状态节省是否引入重算、搬运或等待。跨页对照以本页符号为准，局部推导与实现仍回到对应正文和机制 Notebook。
+When reading a formula, confirm four things in order: which objective the gradient is taken with respect to; whether the loss is reduced per sample, per Token, or over the accumulation window; whether the parameters really complete one update; and whether the state savings introduce recomputation, transfer, or waiting. Cross-page comparisons follow the symbols on this page; local derivations and implementations still return to the corresponding body text and mechanism notebook.
 
-## 共用符号
+## Shared symbols
 
-| 符号 | 含义 | 常见粒度 |
+| Symbol | Meaning | Common granularity |
 |:---|:---|:---|
-| $L$ | 当前训练目标或损失 | 样本、Token 或累计窗口 |
-| $x,y$ | 算子输入与输出；具体页面可继续写成 Q、K、V、logits 等对象 | 张量 |
-| $\bar y=\partial L/\partial y$ | 从输出接收到的上游梯度 | 张量 |
-| $J_f(x)$ | 函数 $f$ 在 $x$ 处的雅可比矩阵 | 局部算子 |
-| $g$ / $g_u$ | 参数梯度；$g_u$ 表示第 $u$ 次有效更新使用的梯度 | 参数或参数组 |
-| $m_{k,i}$ | 第 $k$ 个微批次中第 $i$ 个位置的有效监督掩码，取值为 0 或 1 | Token |
-| $N$ | 当前累计窗口内的有效监督位置总数 | 累计窗口 |
-| $s$ | 混合精度损失缩放因子 | 更新步 |
-| $\theta_u$ | 第 $u$ 次有效更新前的模型参数 | 参数 |
-| $\eta_u$ | 第 $u$ 次有效更新使用的学习率 | 更新步 |
-| $\mathcal U(g_u)$ | 优化器根据梯度和内部状态形成的更新方向 | 参数 |
-| $b_i$ | 去重后第 $i$ 块存储的字节数 | 独立存储 |
-| $a_i(t)$ | 状态 $i$ 在阶段 $t$ 是否驻留，驻留为 1，否则为 0 | 训练阶段 |
-| $B_{out},B_{in}$ | 搬出与搬回方向的有效带宽 | 传输链路 |
-| $T_{overlap}$ | 可由其他计算覆盖的传输时间 | 关键路径 |
+| $L$ | Current training objective or loss | Sample, Token, or accumulation window |
+| $x,y$ | Operator input and output; specific pages may further write them as objects such as Q, K, V, and logits | Tensor |
+| $\bar y=\partial L/\partial y$ | Upstream gradient received from the output | Tensor |
+| $J_f(x)$ | Jacobian matrix of function $f$ at $x$ | Local operator |
+| $g$ / $g_u$ | Parameter gradient; $g_u$ denotes the gradient used by the $u$-th effective update | Parameter or parameter group |
+| $m_{k,i}$ | Effective supervision mask of the $k$-th micro-batch at position $i$, taking the value 0 or 1 | Token |
+| $N$ | Total number of effective supervision positions in the current accumulation window | Accumulation window |
+| $s$ | Mixed-precision loss scaling factor | Update step |
+| $\theta_u$ | Model parameters before the $u$-th effective update | Parameter |
+| $\eta_u$ | Learning rate used by the $u$-th effective update | Update step |
+| $\mathcal U(g_u)$ | Update direction formed by the optimizer from the gradient and internal state | Parameter |
+| $b_i$ | Number of bytes in the $i$-th deduplicated storage block | Independent storage |
+| $a_i(t)$ | Whether state $i$ is resident in phase $t$; 1 if resident, otherwise 0 | Training phase |
+| $B_{out},B_{in}$ | Effective bandwidth of the move-out and move-back directions | Transfer link |
+| $T_{overlap}$ | Transfer time that can be covered by other computation | Critical path |
 
-## 局部反向与梯度汇合
+## Local backward passes and gradient accumulation at branches
 
-| 机制 | 规范表达 | 成立条件与观察量 | 正文与代码入口 |
+| Mechanism | Canonical expression | Validity conditions and observables | Body text and code entry points |
 |:---|:---|:---|:---|
-| 向量—雅可比积 | $\bar x=J_f(x)^\mathsf{T}\bar y$ | $y=f(x)$；检查输出梯度、输入梯度和形状 | [02 自动求导与 Transformer 反向](./02_autograd_and_transformer_backward.md)、[Part 00 · 07](../../00_Prerequisites/07_PyTorch_Autograd_and_Backward.md) |
-| 分支梯度汇合 | $y=f(x)+h(x)$，$\bar x=J_f(x)^\mathsf{T}\bar y+J_h(x)^\mathsf{T}\bar y$ | 同一输入或共享参数从所有使用位置累计贡献 | [02 自动求导与 Transformer 反向](./02_autograd_and_transformer_backward.md)、[Part 02 · 09](../../02_PyTorch_Algorithms/09_Activation_and_Loss_Backward.md) |
-| Attention 前向 | $S=QK^\mathsf{T}/\sqrt d$，$P=\operatorname{softmax}(S)$，$O=PV$ | $d$ 为每个 Attention Head 的维度；mask 在 Softmax 前作用于 $S$ | [Part 02 · 10 Attention 反向](../../02_PyTorch_Algorithms/10_Attention_Backward_and_Custom_Autograd.md) |
-| Attention 反向 | $dV=P^\mathsf{T}dO$，$dP=dOV^\mathsf{T}$<br>$dS=P\odot[dP-\operatorname{rowsum}(dP\odot P)]$<br>$dQ=dSK/\sqrt d$，$dK=dS^\mathsf{T}Q/\sqrt d$ | 每行 Softmax 独立求导；检查 mask、缩放、`dQ/dK/dV` 与 `gradcheck` | [02 自动求导与 Transformer 反向](./02_autograd_and_transformer_backward.md)、[Part 02 · 10](../../02_PyTorch_Algorithms/10_Attention_Backward_and_Custom_Autograd.md) |
+| Vector–Jacobian product | $\bar x=J_f(x)^\mathsf{T}\bar y$ | $y=f(x)$; check the output gradient, input gradient, and shapes | [02 Autograd and Transformer Backward](./02_autograd_and_transformer_backward.md), [Part 00 · 07](../../00_Prerequisites/07_PyTorch_Autograd_and_Backward.md) |
+| Gradient accumulation at branches | $y=f(x)+h(x)$, $\bar x=J_f(x)^\mathsf{T}\bar y+J_h(x)^\mathsf{T}\bar y$ | The same input or shared parameter accumulates contributions from every use site | [02 Autograd and Transformer Backward](./02_autograd_and_transformer_backward.md), [Part 02 · 09](../../02_PyTorch_Algorithms/09_Activation_and_Loss_Backward.md) |
+| Attention forward pass | $S=QK^\mathsf{T}/\sqrt d$, $P=\operatorname{softmax}(S)$, $O=PV$ | $d$ is the dimension of each Attention Head; the mask acts on $S$ before Softmax | [Part 02 · 10 Attention Backward](../../02_PyTorch_Algorithms/10_Attention_Backward_and_Custom_Autograd.md) |
+| Attention backward pass | $dV=P^\mathsf{T}dO$, $dP=dOV^\mathsf{T}$<br>$dS=P\odot[dP-\operatorname{rowsum}(dP\odot P)]$<br>$dQ=dSK/\sqrt d$, $dK=dS^\mathsf{T}Q/\sqrt d$ | Each Softmax row is differentiated independently; check the mask, scaling, `dQ/dK/dV`, and `gradcheck` | [02 Autograd and Transformer Backward](./02_autograd_and_transformer_backward.md), [Part 02 · 10](../../02_PyTorch_Algorithms/10_Attention_Backward_and_Custom_Autograd.md) |
 
-## 监督归约与有效更新
+## Supervision reduction and effective updates
 
-| 机制 | 规范表达 | 粒度与更新条件 | 正文与代码入口 |
+| Mechanism | Canonical expression | Granularity and update conditions | Body text and code entry points |
 |:---|:---|:---|:---|
-| 有效 Token 损失 | $L=\dfrac{1}{N}\sum_{k,i}m_{k,i}\ell_{k,i}$，$N=\sum_{k,i}m_{k,i}$ | 先累计损失分子和有效 Token 数，再做一次统一归约 | [03 损失归约、梯度累积与有效更新](./03_loss_reduction_gradient_accumulation_effective_update.md)、[Part 02 · 13 SFT](../../02_PyTorch_Algorithms/13_SFT_Training_Loop.md) |
-| 累计窗口梯度 | $g=\nabla_\theta L=\dfrac{1}{N}\sum_{k,i}m_{k,i}\nabla_\theta\ell_{k,i}$ | 不同长度微批次使用同一有效 Token 分母；窗口结束前不写回参数 | [Part 02 · 11 梯度累积](../../02_PyTorch_Algorithms/11_Gradient_Accumulation.md) |
-| 损失缩放与还原 | $\widetilde L=sL$，$\widetilde g=s g$，$g=\widetilde g/s$ | FP16 常用动态 $s$；有限值检查和裁剪作用于还原后的真实梯度 | [Part 02 · 混合精度反向](../../02_PyTorch_Algorithms/TRAIN-MIXED-PRECISION-BACKWARD_Mixed_Precision_Backward.md) |
-| 有效参数更新 | $\theta_{u+1}=\theta_u-\eta_u\mathcal U(g_u)$，条件为 $\operatorname{finite}(g_u)=1$ | 此处采用非有限梯度跳步、学习率按成功更新计数的约定；需要训练循环或 AMP 更新逻辑落实，并非所有优化器自动执行 | [Part 02 · 12 优化器与调度](../../02_PyTorch_Algorithms/12_Optimizer_Updates_and_Learning_Rate_Scheduling.md)、[Part 02 · 55 更新动力学](../../02_PyTorch_Algorithms/55_Training_Update_Dynamics.md) |
+| Effective Token loss | $L=\dfrac{1}{N}\sum_{k,i}m_{k,i}\ell_{k,i}$, $N=\sum_{k,i}m_{k,i}$ | Accumulate the loss numerator and the effective Token count first, then perform one unified reduction | [03 Loss Reduction, Gradient Accumulation, and Effective Updates](./03_loss_reduction_gradient_accumulation_effective_update.md), [Part 02 · 13 SFT](../../02_PyTorch_Algorithms/13_SFT_Training_Loop.md) |
+| Accumulation-window gradient | $g=\nabla_\theta L=\dfrac{1}{N}\sum_{k,i}m_{k,i}\nabla_\theta\ell_{k,i}$ | Micro-batches of different lengths use the same effective Token denominator; parameters are not written back before the window ends | [Part 02 · 11 Gradient Accumulation](../../02_PyTorch_Algorithms/11_Gradient_Accumulation.md) |
+| Loss scaling and restoration | $\widetilde L=sL$, $\widetilde g=s g$, $g=\widetilde g/s$ | FP16 commonly uses a dynamic $s$; finite-value checks and clipping act on the restored true gradient | [Part 02 · Mixed-Precision Backward](../../02_PyTorch_Algorithms/TRAIN-MIXED-PRECISION-BACKWARD_Mixed_Precision_Backward.md) |
+| Effective parameter update | $\theta_{u+1}=\theta_u-\eta_u\mathcal U(g_u)$, with the condition $\operatorname{finite}(g_u)=1$ | This page adopts the convention of skipping steps on non-finite gradients and counting the learning rate by successful updates; the training loop or the AMP update logic must implement it, and not all optimizers do so automatically | [Part 02 · 12 Optimizer and Scheduling](../../02_PyTorch_Algorithms/12_Optimizer_Updates_and_Learning_Rate_Scheduling.md), [Part 02 · 55 Update Dynamics](../../02_PyTorch_Algorithms/55_Training_Update_Dynamics.md) |
 
-## 训练状态生命周期与峰值
+## Training-state lifecycle and peaks
 
-| 机制 | 规范表达 | 粒度与观察量 | 正文与代码入口 |
+| Mechanism | Canonical expression | Granularity and observables | Body text and code entry points |
 |:---|:---|:---|:---|
-| 阶段驻留量 | $M_t=\sum_i a_i(t)b_i$ | $i$ 枚举去重后的存储，$a_i(t)$ 表示是否驻留；共享存储的激活与保存张量不重复相加 | [04 训练状态生命周期](./04_training_state_lifecycle.md)、[Part 02 · 43 内存账本](../../02_PyTorch_Algorithms/43_Unified_Training_Memory_Ledger.md) |
-| 理论峰值 | $M_{peak}=\max_t M_t$ | 与 CUDA allocated/reserved 分开记录；理论账本用于解释主导对象 | [04 训练状态生命周期](./04_training_state_lifecycle.md)、[Part 00 · 18 显存账本](../../00_Prerequisites/18_Memory_Profiling_and_Optimization.md) |
-| Checkpoint 节省量 | $\Delta M_{ckpt}=M_{saved,base}-M_{saved,ckpt}$ | 基线和候选使用同一模型、输入、累计窗口和测量边界 | [05 激活检查点与卸载](./05_checkpointing_and_offload.md)、[Part 02 · 19](../../02_PyTorch_Algorithms/19_Activation_Checkpointing.md) |
-| Checkpoint 新增时间 | $\Delta T_{ckpt}=T_{ckpt}-T_{base}$ | 新增时间主要来自反向重算和调度开销；同时检查输出与梯度一致 | [Part 02 · 19 激活检查点](../../02_PyTorch_Algorithms/19_Activation_Checkpointing.md) |
+| Phase residency volume | $M_t=\sum_i a_i(t)b_i$ | $i$ enumerates deduplicated storage, and $a_i(t)$ indicates whether it is resident; activations and saved tensors that share storage are not added twice | [04 Training-State Lifecycle](./04_training_state_lifecycle.md), [Part 02 · 43 Memory Ledger](../../02_PyTorch_Algorithms/43_Unified_Training_Memory_Ledger.md) |
+| Theoretical peak | $M_{peak}=\max_t M_t$ | Recorded separately from CUDA allocated/reserved; the theoretical ledger is used to explain the dominant objects | [04 Training-State Lifecycle](./04_training_state_lifecycle.md), [Part 00 · 18 Memory Ledger](../../00_Prerequisites/18_Memory_Profiling_and_Optimization.md) |
+| Checkpoint savings | $\Delta M_{ckpt}=M_{saved,base}-M_{saved,ckpt}$ | Baseline and candidate use the same model, inputs, accumulation window, and measurement boundary | [05 Activation Checkpointing and Offload](./05_checkpointing_and_offload.md), [Part 02 · 19](../../02_PyTorch_Algorithms/19_Activation_Checkpointing.md) |
+| Checkpoint added time | $\Delta T_{ckpt}=T_{ckpt}-T_{base}$ | The added time mainly comes from backward recomputation and scheduling overhead; also check that outputs and gradients agree | [Part 02 · 19 Activation Checkpointing](../../02_PyTorch_Algorithms/19_Activation_Checkpointing.md) |
 
-## Offload 搬运与暴露时间
+## Offload transfer and exposed time
 
-| 机制 | 规范表达 | 粒度与观察量 | 正文与代码入口 |
+| Mechanism | Canonical expression | Granularity and observables | Body text and code entry points |
 |:---|:---|:---|:---|
-| 理论往返时间 | $T_{roundtrip}\approx bytes/B_{out}+bytes/B_{in}$ | `bytes` 是实际搬出并在反向前搬回的状态量 | [05 激活检查点与卸载](./05_checkpointing_and_offload.md)、[Part 02 · 42](../../02_PyTorch_Algorithms/42_Activation_Offload.md) |
-| 暴露传输时间 | $T_{exposed}=\max(0,T_{roundtrip}-T_{overlap})$ | 只把未被计算覆盖的搬运计入关键路径；搬回必须早于消费点 | [Part 02 · 42 激活卸载](../../02_PyTorch_Algorithms/42_Activation_Offload.md)、[Part 02 · 76 策略对照](../../02_PyTorch_Algorithms/76_Activation_Checkpoint_Offload_Benchmark.md) |
+| Theoretical round-trip time | $T_{roundtrip}\approx bytes/B_{out}+bytes/B_{in}$ | `bytes` is the amount of state actually moved out and moved back before the backward pass | [05 Activation Checkpointing and Offload](./05_checkpointing_and_offload.md), [Part 02 · 42](../../02_PyTorch_Algorithms/42_Activation_Offload.md) |
+| Exposed transfer time | $T_{exposed}=\max(0,T_{roundtrip}-T_{overlap})$ | Only transfers not covered by computation count toward the critical path; the move-back must precede the consumption point | [Part 02 · 42 Activation Offload](../../02_PyTorch_Algorithms/42_Activation_Offload.md), [Part 02 · 76 Strategy Comparison](../../02_PyTorch_Algorithms/76_Activation_Checkpoint_Offload_Benchmark.md) |
 
-## 与其他专题的公式边界
+## Formula boundaries with other topics
 
-| 公式对象 | 归属位置 |
+| Formula object | Owning location |
 |:---|:---|
-| SFT、DPO、GRPO、PPO、奖励与优势 | [后训练优化公式索引](../post_training_optimization/formula_reference.md) |
-| All-Reduce、Reduce-Scatter、并行切分与扩展效率 | [通信与并行](../communication_parallelism/intro.md) |
-| 吞吐、延迟、分位数、Roofline 与回归阈值 | [性能分析](../performance_analysis/intro.md) |
-| 量化范围、缩放、校准误差与低比特表示 | [量化与压缩](../quantization_compression/intro.md) |
+| SFT, DPO, GRPO, PPO, rewards, and advantages | [Post-training optimization formula index](../post_training_optimization/formula_reference.md) |
+| All-Reduce, Reduce-Scatter, parallel partitioning, and scaling efficiency | [Communication and parallelism](../communication_parallelism/intro.md) |
+| Throughput, latency, quantiles, Roofline, and regression thresholds | [Performance analysis](../performance_analysis/intro.md) |
+| Quantization ranges, scaling, calibration error, and low-bit representation | [Quantization and compression](../quantization_compression/intro.md) |

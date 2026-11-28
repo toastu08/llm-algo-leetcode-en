@@ -1,91 +1,91 @@
-# 03. 损失归约、梯度累积与有效更新 | Loss Reduction, Gradient Accumulation, and Effective Updates
+# 03. Loss Reduction, Gradient Accumulation, and Effective Updates
 
-## 学习问题
+## Learning Questions
 
-同样处理两条序列，分别求平均损失再相加，为什么可能与整批训练得到不同梯度？每个预测目标的权重、微批次累积方式和优化器更新时刻，共同决定这一次参数更新代表什么训练目标。
+If you process two sequences in the same way, take the mean loss for each, and then add them, why can the resulting gradients differ from training on the whole batch? The weight of each prediction target, the way micro-batches are accumulated, and the timing of the optimizer update together determine what training objective one parameter update represents.
 
-## 核心机制
+## Core Mechanism
 
-自回归训练用当前位置的词表分数（logits）预测下一个词元，标签移位让预测与目标对齐。先确定哪些目标位置参与损失，这里也称为监督范围：预训练通常使用文本内所有有效预测位置，仅训练响应区间的监督微调（SFT）则排除提示词目标，补齐或其他不参与训练的位置也要按规则排除。损失掩码标记位置是否有效，`ignore_index` 则让损失函数忽略带有指定编号的目标。
+Autoregressive training uses the vocabulary scores (logits) at the current position to predict the next token, and label shifting aligns the predictions with the targets. First determine which target positions participate in the loss, also called the supervision scope here: pretraining usually uses all valid prediction positions in the text, while supervised fine-tuning (SFT) that trains only the response span excludes prompt targets, and padding or other positions that do not participate in training must also be excluded by rule. The loss mask marks whether a position is valid, and `ignore_index` makes the loss function ignore targets with the specified index.
 
-| 对象 | 决定的问题 | 错误后果 |
+| Object | Question it decides | Consequence of getting it wrong |
 |:---|:---|:---|
-| 标签移位 | 当前 logits 预测哪个 token | 预测目标错位 |
-| 损失掩码 | 哪些位置参与监督 | 提示词或无效位置污染梯度 |
-| `ignore_index` | 哪些目标不进入聚合 | 填充位置被计入损失 |
-| 有效 token 数 | 损失的实际分母 | 不同批次的梯度尺度不可比 |
-| 损失归约 | 逐项损失如何汇总 | `mean` 与 `sum` 产生不同梯度尺度 |
+| Label shifting | which token the current logits predict | misaligned prediction targets |
+| Loss mask | which positions participate in supervision | prompts or invalid positions contaminate the gradients |
+| `ignore_index` | which targets do not enter the aggregation | padding positions are counted in the loss |
+| Valid token count | the actual denominator of the loss | the gradient scales of different batches are not comparable |
+| Loss reduction | how per-item losses are aggregated | `mean` and `sum` produce different gradient scales |
 
-### 损失分母如何影响梯度尺度
+### How the loss denominator affects the gradient scale
 
-微批次是一次实际处理的部分数据，累计窗口把多个微批次合成一次逻辑更新。下面按每个有效目标词元等权计算，不另加类别或样本权重。设 $m_{k,i}\in\{0,1\}$ 表示第 $k$ 个微批次中位置 $i$ 是否参与损失，$\ell_{k,i}$ 是该位置的逐项损失，窗口的有效目标总数为 $N=\sum_{k,i}m_{k,i}>0$。损失归约将这些项合成一个标量：
+A micro-batch is the portion of data actually processed at one time, and an accumulation window combines multiple micro-batches into one logical update. The following computes each valid target token with equal weight and adds no class or sample weights. Let $m_{k,i}\in\{0,1\}$ indicate whether position $i$ in the $k$-th micro-batch participates in the loss, let $\ell_{k,i}$ be the per-item loss at that position, and let the total number of valid targets in the window be $N=\sum_{k,i}m_{k,i}>0$. Loss reduction combines these terms into one scalar:
 
 $$
 L=\frac{1}{N}\sum_{k,i}m_{k,i}\ell_{k,i}.
 $$
 
-例如，两个微批次有 2 个与 6 个有效目标，各自平均损失为 1 与 3，按词元等权得到 $(2\times1+6\times3)/8=2.5$；直接平均两个微批次则得到 2，短微批次获得了更大权重。序列存储长度相同，也可能因损失掩码不同而有不同的 $N$。没有有效目标的窗口不能代入该平均式并继续更新；完整符号约定见[公式索引](./formula_reference.md)。
+For example, if two micro-batches have 2 and 6 valid targets and their mean losses are 1 and 3, equal weighting per token gives $(2\times1+6\times3)/8=2.5$; averaging the two micro-batches directly gives 2, which gives the short micro-batch a larger weight. Sequences stored with the same length may still have different $N$ because their loss masks differ. A window with no valid targets cannot be substituted into this average formula and still produce an update; see the [formula index](./formula_reference.md) for the complete symbol conventions.
 
-### 多次反向传播如何形成一次更新
+### How multiple backward passes form one update
 
-保持参数 $\theta$ 与各逐项损失的定义不变，将上式分批求导再相加，可得到同一目标的梯度：
+Keeping the parameter $\theta$ and the definitions of the per-item losses unchanged, differentiating the expression above batch by batch and then summing gives the gradient of the same objective:
 
 $$
 g=\nabla_\theta L
 =\frac{1}{N}\sum_{k,i}m_{k,i}\nabla_\theta\ell_{k,i}.
 $$
 
-$g$ 是窗口结束时交给优化器的真实梯度；窗口中的每个微批次只贡献分子的一部分，参数在窗口结束前保持不变。
+$g$ is the real gradient handed to the optimizer at the end of the window; each micro-batch in the window contributes only part of the numerator, and the parameters stay unchanged until the window ends.
 
-| 层级 | 含义 | 需要保持的关系 |
+| Level | Meaning | Relation that must hold |
 |:---|:---|:---|
-| 微批次 | 一次前向传播和反向传播实际处理的数据 | 满足设备容量限制 |
-| 累计窗口 | 参数梯度持续累积的多个微批次 | 窗口结束前不执行参数更新 |
-| 有效批次 | 一次逻辑更新覆盖的全部样本或有效 token | 与基线采用相同统计口径 |
-| 优化器更新步 | 使用累计梯度更新参数与内部状态 | 完整窗口通过数值检查后执行；跳步另记 |
-| 调度器更新步 | 推进学习率状态 | 按事先选定的时钟；成功更新计数与微批次数分开 |
+| Micro-batch | the data actually processed by one forward pass and one backward pass | satisfies the device capacity limit |
+| Accumulation window | the multiple micro-batches over which parameter gradients keep accumulating | no parameter update before the window ends |
+| Effective batch | all samples or valid tokens covered by one logical update | uses the same statistical basis as the baseline |
+| Optimizer step | uses the accumulated gradients to update the parameters and internal state | performed after the complete window passes the numerical check; skipped steps are recorded separately |
+| Scheduler step | advances the learning-rate state | follows the clock chosen in advance; the successful-update count is tracked separately from the micro-batch count |
 
-只有各微批次有效目标数相同，逐批 `mean` 再除以累计次数才对应这里的等权目标。有效目标数不同时，应按各自计数占窗口总数的比例加权，或累加损失分子后使用统一分母。分批计算是否还改变随机行为或批次相关运算，则要在实际实现中另行核对。
+Only when every micro-batch has the same number of valid targets does taking `mean` per batch and then dividing by the number of accumulation steps correspond to the equal-weight objective here. When the valid target counts differ, weight each batch by its count's share of the window total, or accumulate the loss numerators and use a single denominator. Whether batch-wise computation also changes random behavior or batch-dependent operations must be checked separately in the actual implementation.
 
-### 更新前的梯度处理顺序
+### Order of gradient processing before the update
 
-混合精度让部分计算使用较低精度，梯度裁剪则限制整体梯度的大小。需要损失缩放时，设正缩放因子为 $s$，则 $\widetilde L=sL$、$\widetilde g=sg$，更新前通过 $g=\widetilde g/s$ 还原梯度。在一个累计窗口内保持缩放一致，完成累积后再还原和检查，避免把不同尺度的梯度混加。
+Mixed precision makes part of the computation use lower precision, and gradient clipping limits the magnitude of the overall gradient. When loss scaling is needed, let the positive scaling factor be $s$, so $\widetilde L=sL$ and $\widetilde g=sg$, and restore the gradient with $g=\widetilde g/s$ before the update. Keep the scaling consistent within one accumulation window, and restore and check only after accumulation is complete, so that gradients of different scales are not mixed.
 
-使用带非有限值检查的 `GradScaler` 路径时，发现 NaN 或无穷值可跳过本次优化器步；普通优化器调用并不因此自动获得同样保护。若学习率调度按成功更新计数，应在确认本次更新执行后推进，而不是每处理一个微批次就推进。具体顺序可对照 [PyTorch AMP 累积示例](https://docs.pytorch.org/docs/stable/notes/amp_examples.html)。
+On the `GradScaler` path, which includes a non-finite check, detecting NaN or infinite values can skip the current optimizer step; an ordinary optimizer call does not automatically gain the same protection. If the learning-rate schedule counts successful updates, advance it only after confirming that this update was executed, not once per micro-batch. The exact order can be compared with the [PyTorch AMP accumulation example](https://docs.pytorch.org/docs/stable/notes/amp_examples.html).
 
-它们与梯度累积的依赖关系可整理为：
+Their dependency relations with gradient accumulation can be summarized as:
 
 ```text
-混合精度前向传播
-→ 缩放损失并执行反向传播（FP16 需要时）
-→ 累积梯度
-→ 还原梯度尺度
-→ 有限值 / 溢出检查
-→ 梯度裁剪
-→ 优化器更新
-→ 学习率调度器更新
-→ 清理梯度
+mixed-precision forward pass
+→ scale the loss and run the backward pass (when FP16 requires it)
+→ accumulate gradients
+→ restore the gradient scale
+→ finite-value / overflow check
+→ gradient clipping
+→ optimizer update
+→ learning-rate scheduler update
+→ clear gradients
 ```
 
-BF16 通常不依赖 `GradScaler`；FP16 更需要缩放保护。无论使用哪种 dtype，梯度裁剪都应作用于即将用于更新的真实梯度，而不是每个微批次的局部片段。
+BF16 usually does not depend on `GradScaler`; FP16 needs scaling protection more. Whichever dtype is used, gradient clipping should act on the real gradient that is about to be used for the update, not on the local fragment of each micro-batch.
 
-![目标位置、损失归约与有效更新](../../docs/public/topic_discussion/backpropagation_training_mechanism/supervision_effective_update.svg)
+![Target positions, loss reduction, and the effective update](../../docs/public/topic_discussion/backpropagation_training_mechanism/supervision_effective_update.svg)
 
-## 验证与下一步
+## Verification and Next Steps
 
-核对两个微批次是否代表同一次逻辑更新时，同时比较目标位置、损失权重、参数梯度与成功更新数。随后在 [04 训练状态生命周期](./04_training_state_lifecycle.md)中，把参数、保存张量和累积梯度放回相应阶段，分析峰值来自哪些同时存在的对象。
+When checking whether two micro-batches represent the same logical update, compare target positions, loss weights, parameter gradients, and the successful-update count at the same time. Then, in [04 Training State Lifecycle](./04_training_state_lifecycle.md), place the parameters, saved tensors, and accumulated gradients back into their corresponding stages, and analyze which simultaneously existing objects the peak comes from.
 
-## 相关阅读
+## Related Reading
 
-| 资料 | 用途 |
+| Material | Purpose |
 |:---|:---|
-| [Part 00 · 11 优化器与损失函数](../../00_Prerequisites/11_PyTorch_Optimizers_and_Loss.ipynb) | 回看损失归约、优化器和调度器时钟。 |
-| [Part 00 · 12 数据接口与训练生命周期](../../00_Prerequisites/12_PyTorch_Minimal_Training_Interface.ipynb) | 回看标签、批次和最小训练循环。 |
-| [Part 02 · 13 SFT 监督边界与损失](../../02_PyTorch_Algorithms/13_SFT_Training_Loop.ipynb) | 对照 response-only 监督范围与有效 Token 损失。 |
-| [Part 02 · 12 优化器更新与学习率调度](../../02_PyTorch_Algorithms/12_Optimizer_Updates_and_Learning_Rate_Scheduling.ipynb) | 对照优化器和调度器更新次数。 |
-| [Part 02 · 11 梯度累积](../../02_PyTorch_Algorithms/11_Gradient_Accumulation.ipynb) | 对照完整批次与累计窗口。 |
-| [Part 02 · 09 激活与损失反向](../../02_PyTorch_Algorithms/09_Activation_and_Loss_Backward.ipynb) | 回看交叉熵、标签和局部梯度。 |
-| [Part 02 · TRAIN-MIXED-PRECISION-BACKWARD 混合精度反向](../../02_PyTorch_Algorithms/TRAIN-MIXED-PRECISION-BACKWARD_Mixed_Precision_Backward.ipynb) | 对照缩放、有限值检查和跳步语义。 |
-| [CrossEntropyLoss](https://docs.pytorch.org/docs/stable/generated/torch.nn.CrossEntropyLoss.html) | 核对 `ignore_index` 与损失归约。 |
-| [Automatic Mixed Precision](https://docs.pytorch.org/docs/stable/amp.html) | 核对 `autocast`、`GradScaler` 与梯度尺度还原。 |
-| [clip_grad_norm_](https://docs.pytorch.org/docs/stable/generated/torch.nn.utils.clip_grad_norm_.html) | 核对梯度裁剪的输入和调用位置。 |
+| [Part 00 · 11 Optimizers and Loss](../../00_Prerequisites/11_PyTorch_Optimizers_and_Loss.ipynb) | Review loss reduction, the optimizer, and the scheduler clock. |
+| [Part 00 · 12 Data Interface and Training Lifecycle](../../00_Prerequisites/12_PyTorch_Minimal_Training_Interface.ipynb) | Review labels, batches, and the minimal training loop. |
+| [Part 02 · 13 SFT Supervision and Loss](../../02_PyTorch_Algorithms/13_SFT_Training_Loop.ipynb) | Compare the response-only supervision scope with the valid-token loss. |
+| [Part 02 · 12 Optimizer Updates and Learning Rate Scheduling](../../02_PyTorch_Algorithms/12_Optimizer_Updates_and_Learning_Rate_Scheduling.ipynb) | Compare the optimizer and scheduler update counts. |
+| [Part 02 · 11 Gradient Accumulation](../../02_PyTorch_Algorithms/11_Gradient_Accumulation.ipynb) | Compare the full batch with the accumulation window. |
+| [Part 02 · 09 Activation and Loss Backward](../../02_PyTorch_Algorithms/09_Activation_and_Loss_Backward.ipynb) | Review cross-entropy, labels, and local gradients. |
+| [Part 02 · TRAIN-MIXED-PRECISION-BACKWARD Mixed-Precision Backward](../../02_PyTorch_Algorithms/TRAIN-MIXED-PRECISION-BACKWARD_Mixed_Precision_Backward.ipynb) | Compare scaling, the finite-value check, and skip semantics. |
+| [CrossEntropyLoss](https://docs.pytorch.org/docs/stable/generated/torch.nn.CrossEntropyLoss.html) | Check `ignore_index` and loss reduction. |
+| [Automatic Mixed Precision](https://docs.pytorch.org/docs/stable/amp.html) | Check `autocast`, `GradScaler`, and gradient-scale restoration. |
+| [clip_grad_norm_](https://docs.pytorch.org/docs/stable/generated/torch.nn.utils.clip_grad_norm_.html) | Check the input and call position of gradient clipping. |

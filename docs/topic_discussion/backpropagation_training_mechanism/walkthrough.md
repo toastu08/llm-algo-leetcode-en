@@ -1,49 +1,49 @@
-# 反向传播与训练机制问题链
+# Backpropagation and Training Mechanics Question Chain
 
-一次训练更新不是“调用一次 `backward()`”那么简单，而是一条连续依赖：
+A training update is not as simple as "calling `backward()` once"; it is a continuous chain of dependencies:
 
-`参数与输入 → 前向状态 → 监督损失 → 局部反向与梯度汇合 → 有效更新 → 状态释放与候选判断`
+`parameters and inputs → forward state → supervision loss → local backward and gradient accumulation at branches → effective update → state release and candidate judgment`
 
-## 从损失确认训练闭环
+## Confirm the training loop from the loss
 
-参数必须参与前向计算，损失必须依赖这些参数，反向传播才会把监督信号传到 `.grad`，优化器才能改变下一次前向使用的参数。先画出这条依赖，再检查训练/验证模式和参数是否可训练。
+The parameters must participate in the forward computation, and the loss must depend on those parameters, so that the backward pass propagates the supervision signal to `.grad` and the optimizer can change the parameters used by the next forward pass. First draw this dependency, then check the training/evaluation mode and whether the parameters are trainable.
 
-![一次训练更新中的依赖、状态与更新边界](../../public/topic_discussion/backpropagation_training_mechanism/training_update_loop.svg)
+![Dependencies, state, and update boundaries in one training update](../../public/topic_discussion/backpropagation_training_mechanism/training_update_loop.svg)
 
-[01 训练闭环与计算图](./01_training_loop_and_computation_graph.md) 将全局依赖拆成可以逐项核对的对象与阶段。
+[01 Training Loop and Computation Graph](./01_training_loop_and_computation_graph.md) breaks the global dependencies into objects and stages that can be checked item by item.
 
-## 从局部反向确认梯度来源
+## Confirm gradient sources from the local backward
 
-反向传播在每个局部算子处将上游梯度与局部导数结合。分支、残差路径和共享参数会让多条贡献在同一输入或参数处相加；局部反向需要的前向状态则必须保存到相应消费者完成计算。
+The backward pass combines the upstream gradient with the local derivative at each local operator. Branches, residual paths, and shared parameters cause multiple contributions to be summed at the same input or parameter; forward states needed by the local backward must remain saved until the corresponding consumer finishes its computation.
 
-[02 自动求导与 Transformer 反向传播](./02_autograd_and_transformer_backward.md) 解释 VJP、保存张量和 Transformer 局部梯度之间的关系。
+[02 Autograd and Transformer Backward Pass](./02_autograd_and_transformer_backward.md) explains the relationship between VJP, saved tensors, and Transformer local gradients.
 
-## 让损失权重对应一次有效更新
+## Make the loss weight correspond to one effective update
 
-标签移位、损失掩码和有效 token 数决定梯度代表什么；微批次、梯度累积、损失缩放和调度器时钟决定这份梯度何时真正写入参数。不同长度的微批次不能只按累计次数除损失，必须与有效 token 分母对齐。
+Label shifting, the loss mask, and the number of valid tokens determine what the gradient represents; micro-batches, gradient accumulation, loss scaling, and the scheduler clock determine when this gradient is actually written into the parameters. Micro-batches of different lengths cannot divide the loss only by the accumulation count; they must align with the effective-token denominator.
 
-![目标位置、损失归约与有效更新](../../public/topic_discussion/backpropagation_training_mechanism/supervision_effective_update.svg)
+![Target positions, loss reduction, and the effective update](../../public/topic_discussion/backpropagation_training_mechanism/supervision_effective_update.svg)
 
-[03 损失归约、梯度累积与有效更新](./03_loss_reduction_gradient_accumulation_effective_update.md) 将损失计算范围接到更新时钟。
+[03 Loss Reduction, Gradient Accumulation, and Effective Update](./03_loss_reduction_gradient_accumulation_effective_update.md) connects the loss computation scope to the update clock.
 
-## 找到峰值时仍然驻留的状态
+## Find the state still resident at the peak
 
-静态字节数不能说明运行时峰值。参数、激活、反向保存张量、梯度、优化器状态和工作区只有在同一阶段重叠时才共同形成容量压力。先标出创建、最后消费和释放时刻，再选择策略。
+Static byte counts cannot explain the runtime peak. Parameters, activations, saved tensors, gradients, optimizer state, and workspace form capacity pressure together only when they overlap in the same stage. First mark the creation, last-consumption, and release times, then choose a strategy.
 
-[04 训练状态生命周期](./04_training_state_lifecycle.md) 用阶段账本区分对象大小与峰值贡献。
+[04 Training State Lifecycle](./04_training_state_lifecycle.md) uses a stage ledger to distinguish object size from peak contribution.
 
-## 比较重算与搬运的代价
+## Compare the cost of recomputation and data movement
 
-激活检查点通过少保存、多重算降低长期驻留；卸载通过改变驻留位置换取搬运。两者都需要保持输出和梯度一致，且必须把节省的显存与新增的时间放在同一工作负载下比较。
+Activation checkpointing reduces long-term residency by saving less and recomputing more; offload trades data movement for a change in residency location. Both must keep outputs and gradients consistent, and the memory saved must be compared with the added time under the same workload.
 
-![激活检查点与卸载的容量—时间交换](../../public/topic_discussion/backpropagation_training_mechanism/checkpointing_offload_comparison.svg)
+![The capacity–time trade-off of activation checkpointing and offload](../../public/topic_discussion/backpropagation_training_mechanism/checkpointing_offload_comparison.svg)
 
-[05 激活检查点与卸载](./05_checkpointing_and_offload.md) 给出两条路径的选择条件。
+[05 Activation Checkpointing and Offload](./05_checkpointing_and_offload.md) gives the selection conditions for the two paths.
 
-## 用正确性证据约束性能判断
+## Constrain performance judgment with correctness evidence
 
-先检查输入与监督、梯度、更新语义、有限值和质量；这些条件成立后，峰值显存、单步时间和吞吐才可以用于判断候选。性能变好不能抵消错误梯度或质量退化。
+First check the inputs and supervision, gradients, update semantics, finite values, and quality; only after these conditions hold can peak memory, per-step time, and throughput be used to judge a candidate. Better performance cannot offset incorrect gradients or quality degradation.
 
-![训练候选从正确性到性能决策的证据门槛](../../public/topic_discussion/backpropagation_training_mechanism/training_evidence_gates.svg)
+![Evidence gates from correctness to the performance decision for training candidates](../../public/topic_discussion/backpropagation_training_mechanism/training_evidence_gates.svg)
 
-[06 正确性、数值稳定与性能证据](./06_correctness_and_performance_evidence.md) 把机制检查转成可复测的候选记录。
+[06 Correctness, Numerical Stability, and Performance Evidence](./06_correctness_and_performance_evidence.md) turns the mechanism checks into a re-measurable candidate record.

@@ -1,42 +1,42 @@
-# 02. 自动求导与 Transformer 反向传播 | Autograd and Transformer Backward
+# 02. Autograd and Transformer Backward
 
-## 学习问题
+## Learning Questions
 
-损失已经变化到某个中间结果，怎样继续求它对输入和参数的影响？自动求导（Autograd）沿前向依赖执行各操作的局部反向，把从后续计算收到的梯度传给当前输入。前向需要保存什么，取决于这一步求导还要用什么值。
+The loss has already propagated back to some intermediate result; how do you continue to derive its effect on the inputs and parameters? Autograd executes each operation's local backward along the forward dependencies, passing the gradient received from later computations to the current inputs. What the forward pass must save depends on which values this differentiation step still needs.
 
-## 核心机制
+## Core Mechanism
 
-先看标量例子：$y=x^2$，损失为 $L=3y$。在 $x=2$ 时，损失对 $y$ 的上游梯度为 3，当前操作的局部导数为 $2x=4$，于是 $\partial L/\partial x=12$。反向只传来 3 不够，还要知道当前操作怎样依赖 $x$；平方求导因此需要原输入。
+Start with a scalar example: $y=x^2$, and the loss is $L=3y$. At $x=2$, the upstream gradient of the loss with respect to $y$ is 3, the local derivative of the current operation is $2x=4$, so $\partial L/\partial x=12$. A backward pass that delivers only 3 is not enough; it must also know how the current operation depends on $x$, so differentiating the square needs the original input.
 
-| 对象 | 表达的含义 | 常见误解 |
+| Object | Meaning it expresses | Common misconception |
 |:---|:---|:---|
-| 叶子张量 | 没有由被追踪操作生成的图起点；要求梯度时通常在 `.grad` 累积结果 | 叶子身份本身不等于已经启用梯度 |
-| `grad_fn` | 当前张量的生成操作和反向入口 | 它不是梯度数值 |
-| 上游梯度 | 损失相对于当前算子输出的导数 | 它不是当前操作自身的局部导数 |
-| 局部导数 | 当前操作对输入的导数 | 需要与上游梯度组合成 VJP |
-| 反向保存张量 | 局部反向仍需读取的前向状态；API 中写作 `saved_tensors` | 保存越多，驻留成本越高 |
+| Leaf tensor | a graph starting point not produced by a tracked operation; when gradients are required, results usually accumulate in `.grad` | leaf identity alone does not mean gradients are already enabled |
+| `grad_fn` | the operation that produced the current tensor, and the backward entry point | it is not a gradient value |
+| Upstream gradient | the derivative of the loss with respect to the current operator's output | it is not the current operation's own local derivative |
+| Local derivative | the derivative of the current operation with respect to its input | it must be combined with the upstream gradient into a VJP |
+| Saved tensors | forward state that the local backward still needs to read; written as `saved_tensors` in the API | the more is saved, the higher the residency cost |
 
-输入输出是向量时，雅可比矩阵收集各输出分量相对各输入分量的局部导数。设局部算子为 $y=f(x)$，上游梯度记为 $\bar y=\partial L/\partial y$，雅可比为 $J_f(x)$。向量—雅可比积（VJP）将上游贡献合并为输入梯度；采用列向量记法时写为：
+When the inputs and outputs are vectors, the Jacobian matrix collects the local derivatives of each output component with respect to each input component. Let the local operator be $y=f(x)$, denote the upstream gradient by $\bar y=\partial L/\partial y$, and the Jacobian by $J_f(x)$. The vector-Jacobian product (VJP) combines the upstream contributions into the input gradient; with column-vector notation it is written as:
 
 $$
 \bar x=\frac{\partial L}{\partial x}=J_f(x)^\mathsf{T}\bar y.
 $$
 
-自定义 `autograd.Function` 将 `forward()` 和 `backward()` 显式配对：前向传播决定输出与保存状态，反向传播根据 $\bar y$ 返回 $\bar x$。解析梯度或 PyTorch 参考实现可以检查公式，`gradcheck` 可以用数值差分检查局部实现。
+A custom `autograd.Function` explicitly pairs `forward()` and `backward()`: the forward pass determines the outputs and the saved state, and the backward pass returns $\bar x$ from $\bar y$. Analytic gradients or a PyTorch reference implementation can check the formula, and `gradcheck` can check the local implementation with numerical differences.
 
-### 分支、残差路径与共享参数
+### Branches, residual paths, and shared parameters
 
-局部反向不是永远沿单链执行。若 $y=f(x)+h(x)$，两个分支共享输入 $x$，输入梯度就是两条 VJP 的和：
+The local backward does not always run along a single chain. If $y=f(x)+h(x)$, the two branches share the input $x$, and the input gradient is the sum of the two VJPs:
 
 $$
 \bar x=J_f(x)^\mathsf{T}\bar y+J_h(x)^\mathsf{T}\bar y.
 $$
 
-残差路径是其中一个分支为恒等映射的特殊情况；共享参数则要求同一参数从所有使用位置累计梯度。检查这些结构时，应比较汇合后的总梯度，而不是只观察任一局部分支。
+A residual path is the special case in which one of the branches is the identity mapping; shared parameters require the same parameter to accumulate gradients from all usage sites. When checking these structures, compare the total gradient after the merge rather than looking at any single local branch.
 
-### Transformer 中的局部反向
+### Local backward in the Transformer
 
-以单个 Attention Head 为例，$Q$、$K$、$V$ 是查询、键和值，$d$ 是 Head 维度，$S$、$P$、$O$ 分别表示缩放分数、Softmax 概率和输出：
+Taking a single Attention Head as an example, $Q$, $K$, and $V$ are the query, key, and value, $d$ is the Head dimension, and $S$, $P$, and $O$ denote the scaled scores, the Softmax probabilities, and the output, respectively:
 
 $$
 S=\frac{QK^\mathsf{T}}{\sqrt d},\qquad
@@ -44,7 +44,7 @@ P=\operatorname{softmax}(S),\qquad
 O=PV.
 $$
 
-给定输出梯度 $dO$，局部反向关系为：
+Given the output gradient $dO$, the local backward relations are:
 
 $$
 dV=P^\mathsf{T}dO,\qquad dP=dOV^\mathsf{T},
@@ -58,40 +58,40 @@ $$
 dQ=\frac{dSK}{\sqrt d},\qquad dK=\frac{dS^\mathsf{T}Q}{\sqrt d}.
 $$
 
-其中 $\odot$ 表示逐元素乘法，`rowsum` 在每个 Softmax 行内求和。上述关系描述无 Dropout 的注意力；使用掩码时先排除无效分数再计算 Softmax，并让被排除位置的分数梯度为零。融合与重算可以改变保存状态和内核边界，但最终梯度仍应与参考路径一致。跨页符号约定见[公式索引](./formula_reference.md)。
+Here $\odot$ denotes element-wise multiplication, and `rowsum` sums within each Softmax row. The relations above describe attention without Dropout; when a mask is used, exclude invalid scores before computing the Softmax, and make the score gradients at excluded positions zero. Fusion and recomputation can change the saved state and kernel boundaries, but the final gradients should still match the reference path. See the [formula index](./formula_reference.md) for the cross-page symbol conventions.
 
-| 局部机制 | 主要反向关系 | 常见保存状态 | 首要验证 |
+| Local mechanism | Main backward relation | Common saved state | Primary check |
 |:---|:---|:---|:---|
-| 激活函数 | 上游梯度乘局部门控或导数 | 输入或输出 | 门控位置与有限值 |
-| 交叉熵 | 损失经 Softmax / LogSoftmax 回到 logits | logits、目标和归约信息 | 标签对齐、归约与数值稳定性 |
-| Attention | `dO → dV` 与 `dO → dP → dS → dQ/dK` 两条反向分支 | Q、K、V、概率或等价统计量 | 形状、掩码、缩放与 `gradcheck` |
-| 残差路径 / 归一化 | 恒等路径与变换分支汇合 | 分支输入、归一化统计量 | 梯度汇合和统计轴 |
+| Activation function | upstream gradient multiplied by the local gate or derivative | input or output | gating positions and finite values |
+| Cross-entropy | the loss returns to the logits through Softmax / LogSoftmax | logits, targets, and reduction information | label alignment, reduction, and numerical stability |
+| Attention | two backward branches: `dO → dV` and `dO → dP → dS → dQ/dK` | Q, K, V, probabilities, or equivalent statistics | shapes, masks, scaling, and `gradcheck` |
+| Residual path / normalization | the identity path and the transformation branch merge | branch inputs, normalization statistics | gradient merging and the statistics axis |
 
-### Attention 反向传播的保存与执行路径
+### Saved state and execution path of the Attention backward pass
 
-显式 Attention 往往需要 Q、K、V 以及 Softmax 相关状态；概率矩阵含两个序列维度，长序列会放大保存和 I/O 成本。FlashAttention 风格实现通过分块、在线 Softmax 和局部重算改变状态访问方式，而不是改变梯度定义。
+Explicit Attention usually needs Q, K, V, and the Softmax-related state; the probability matrix contains two sequence dimensions, so long sequences amplify the saving and I/O costs. FlashAttention-style implementations change how state is accessed through tiling, online Softmax, and local recomputation, rather than changing the gradient definition.
 
-| 实现选择 | 完整概率矩阵 | 主要收益 | 需要保留的验证 |
+| Implementation choice | Full probability matrix | Main benefit | Verification to keep |
 |:---|:---|:---|:---|
-| 直接实现 | 通常显式保存 | 实现直观 | 输出与 `dQ/dK/dV` |
-| 融合反向实现 | 尽量减少中间写回 | 降低内核边界与 HBM 往返 | 与参考实现的梯度一致性 |
-| 重算 | 反向传播时重建部分状态 | 减少长期驻留 | 重算前后输出与梯度一致 |
-| FlashAttention 风格 | 不物化完整概率矩阵 | 降低 I/O 与保存成本 | mask、缩放、统计量和数值误差 |
+| Direct implementation | usually saved explicitly | intuitive to implement | outputs and `dQ/dK/dV` |
+| Fused backward implementation | minimize intermediate write-backs | fewer kernel boundaries and HBM round trips | gradient consistency with the reference implementation |
+| Recomputation | rebuild part of the state during the backward pass | less long-term residency | outputs and gradients match before and after recomputation |
+| FlashAttention style | does not materialize the full probability matrix | lower I/O and saving costs | mask, scaling, statistics, and numerical error |
 
-![直接实现与 FlashAttention 风格反向传播的状态和 I/O 对照](../../public/topic_discussion/backpropagation_training_mechanism/attention_backward_impl_compare.svg)
+![State and I/O comparison between a direct implementation and a FlashAttention-style backward pass](../../public/topic_discussion/backpropagation_training_mechanism/attention_backward_impl_compare.svg)
 
-## 验证与下一步
+## Verification and Next Steps
 
-局部公式说明怎样求梯度，保存状态说明反向从哪里取数；参数 `.grad` 则累积最终传到参数的贡献。把这些梯度接到多个微批次与优化器时，还要确定损失权重和更新次数，继续见 [03 损失归约、梯度累积与有效更新](./03_loss_reduction_gradient_accumulation_effective_update.md)。
+The local formulas explain how to compute gradients, and the saved state explains where the backward pass reads its data; the parameter `.grad` then accumulates the contributions that finally reach the parameters. To connect these gradients to multiple micro-batches and the optimizer, you also need to determine the loss weights and the number of updates; continue with [03 Loss Reduction, Gradient Accumulation, and Effective Updates](./03_loss_reduction_gradient_accumulation_effective_update.md).
 
-## 相关阅读
+## Related Reading
 
-| 资料 | 用途 |
+| Material | Purpose |
 |:---|:---|
-| [Part 00 · 07 PyTorch 自动求导与反向传播](../../00_Prerequisites/07_PyTorch_Autograd_and_Backward.md) | 核对 VJP、叶子张量和梯度累积。 |
-| [Part 00 · 08 梯度边界与状态控制](../../00_Prerequisites/08_PyTorch_Grad_Hygiene_and_No_Grad.md) | 核对 `detach()`、`no_grad()` 和冻结边界。 |
-| [Part 02 · 09 激活与损失反向](../../02_PyTorch_Algorithms/09_Activation_and_Loss_Backward.md) | 对照局部梯度与 Autograd。 |
-| [Part 02 · 10 Attention 反向传播与自定义 Autograd](../../02_PyTorch_Algorithms/10_Attention_Backward_and_Custom_Autograd.md) | 对照 Q/K/V 梯度和保存状态。 |
-| [Attention Is All You Need](https://arxiv.org/abs/1706.03762) | 回看 Attention 的前向结构和 causal mask。 |
-| [FlashAttention](https://arxiv.org/abs/2205.14135) | 理解分块与 I/O 感知如何改变前向传播和反向传播的执行路径。 |
-| [FlashAttention-2](https://arxiv.org/abs/2307.08691) | 继续理解并行划分与内核组织。 |
+| [Part 00 · 07 PyTorch Autograd and Backward](../../00_Prerequisites/07_PyTorch_Autograd_and_Backward.md) | Check the VJP, leaf tensors, and gradient accumulation. |
+| [Part 00 · 08 Gradient Boundaries and State Control](../../00_Prerequisites/08_PyTorch_Grad_Hygiene_and_No_Grad.md) | Check `detach()`, `no_grad()`, and freezing boundaries. |
+| [Part 02 · 09 Activation and Loss Backward](../../02_PyTorch_Algorithms/09_Activation_and_Loss_Backward.md) | Compare local gradients with Autograd. |
+| [Part 02 · 10 Attention Backward and Custom Autograd](../../02_PyTorch_Algorithms/10_Attention_Backward_and_Custom_Autograd.md) | Compare Q/K/V gradients and saved state. |
+| [Attention Is All You Need](https://arxiv.org/abs/1706.03762) | Review the forward structure of Attention and the causal mask. |
+| [FlashAttention](https://arxiv.org/abs/2205.14135) | Understand how tiling and I/O awareness change the execution paths of the forward and backward passes. |
+| [FlashAttention-2](https://arxiv.org/abs/2307.08691) | Continue to understand parallel partitioning and kernel organization. |
