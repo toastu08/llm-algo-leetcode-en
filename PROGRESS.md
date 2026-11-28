@@ -1,8 +1,8 @@
 # PROGRESS.md — English Translation Progress
 
 > **Last updated:** 2026-11-28  
-> **Overall:** 302 / 472 source files translated (64.0%)  
-> **Current focus:** M7 — Topic discussions — `07-0`…`07-03` are complete (35/35). Next: `07-04` (topic: data_engineering, 12 files)
+> **Overall:** 314 / 472 source files translated (66.5%)  
+> **Current focus:** M7 — Topic discussions — `07-0`…`07-04` are complete (47/47). Next: `07-05` (topic: deployment_heterogeneous, 14 files)
 
 This file is the single source of truth for translation status. Update it
 after every file and every batch. Do not delete completed rows.
@@ -29,12 +29,12 @@ after every file and every batch. Do not delete completed rows.
 | M4 | Part 03 — Triton Kernels | 26 | 26 | 0 | 0 | 0 | 100% |
 | M5 | Part 04 — CUDA and System Optimization | 25 | 25 | 0 | 0 | 0 | 100% |
 | M6 | Part 05 — Integrated Projects and Decisions | 13 | 13 | 0 | 0 | 0 | 100% |
-| M7 | Topic discussions | 180 | 35 | 0 | 0 | 145 | 19% |
+| M7 | Topic discussions | 180 | 47 | 0 | 0 | 133 | 26% |
 | M8 | Team study | 6 | 0 | 0 | 0 | 6 | 0% |
 | M9 | Docs-only pages | 14 | 0 | 0 | 0 | 14 | 0% |
 | M10 | Ancillary development and environment docs (optional) | 5 | 0 | 0 | 0 | 5 | 0% |
 | M11 | Regeneration and final QA | 0 | 0 | 0 | 0 | 0 | — |
-| **Total** | | **472** | **302** | **0** | **0** | **170** | **64.0%** |
+| **Total** | | **472** | **314** | **0** | **0** | **158** | **66.5%** |
 
 Update the counts as you go. A file counts as “Translated” only when it
 meets the definition of done in `AGENTS.md` §13. “Reviewed” means a second
@@ -42,11 +42,11 @@ agent checked it and confirmed the same criteria.
 
 ## Current focus
 
-**M4 — Part 03 — is complete (26/26).** **M5 — Part 04 — is complete (25/25).** **M6 — Part 05 — is complete (13/13).** **M7 — Topic discussions — `07-0`…`07-03` are complete (35/35).**
+**M4 — Part 03 — is complete (26/26).** **M5 — Part 04 — is complete (25/25).** **M6 — Part 05 — is complete (13/13).** **M7 — Topic discussions — `07-0`…`07-04` are complete (47/47).**
 
 Next focus:
 
-- Translate **M7 `07-04`** (topic: data_engineering, 12 files), then continue through `07-05`…`07-15`.
+- Translate **M7 `07-05`** (topic: deployment_heterogeneous, 14 files), then continue through `07-06`…`07-15`.
 - Part 05 sub-page `index.md` and notebook mirrors remain deferred to final QA (`SPEC.md` §6.2); only `intro.md` and the two summary pages are synced this phase.
 
 ### M0 dry-run notes
@@ -475,18 +475,18 @@ notes. Append `· reviewed`, `· blocked: reason`, or a short note as needed.
 
 #### 07-04 — Topic: data_engineering (12 files, 9,598 CJK)
 
-- [ ] `topic_discussion/data_engineering/00_data_lifecycle_and_contract.md`
-- [ ] `topic_discussion/data_engineering/01_collection_parsing_contract.md`
-- [ ] `topic_discussion/data_engineering/02_cleaning_quality_chain.md`
-- [ ] `topic_discussion/data_engineering/03_data_mixture_and_curriculum.md`
-- [ ] `topic_discussion/data_engineering/04_synthetic_data_and_trajectory_validation.md`
-- [ ] `topic_discussion/data_engineering/05_post_training_data_interfaces.md`
-- [ ] `topic_discussion/data_engineering/06_pipeline_lineage_and_downstream_validation.md`
-- [ ] `topic_discussion/data_engineering/casebook.md`
-- [ ] `topic_discussion/data_engineering/experiment_assets.md`
-- [ ] `topic_discussion/data_engineering/glossary.md`
-- [ ] `topic_discussion/data_engineering/intro.md`
-- [ ] `topic_discussion/data_engineering/walkthrough.md`
+- [x] `topic_discussion/data_engineering/00_data_lifecycle_and_contract.md`
+- [x] `topic_discussion/data_engineering/01_collection_parsing_contract.md`
+- [x] `topic_discussion/data_engineering/02_cleaning_quality_chain.md`
+- [x] `topic_discussion/data_engineering/03_data_mixture_and_curriculum.md`
+- [x] `topic_discussion/data_engineering/04_synthetic_data_and_trajectory_validation.md`
+- [x] `topic_discussion/data_engineering/05_post_training_data_interfaces.md`
+- [x] `topic_discussion/data_engineering/06_pipeline_lineage_and_downstream_validation.md`
+- [x] `topic_discussion/data_engineering/casebook.md`
+- [x] `topic_discussion/data_engineering/experiment_assets.md`
+- [x] `topic_discussion/data_engineering/glossary.md`
+- [x] `topic_discussion/data_engineering/intro.md`
+- [x] `topic_discussion/data_engineering/walkthrough.md`
 
 #### 07-05 — Topic: deployment_heterogeneous (14 files, 12,822 CJK)
 
@@ -731,6 +731,7 @@ notes. Append `· reviewed`, `· blocked: reason`, or a short note as needed.
 | 2026-11-28 | OpenCode | M7 `07-01` (topic: agent, 8 prose pages) | 8 | Structure diff vs HEAD (heading levels, table shapes, link/image targets, `<a id>` sets, fences, `---`, line/blank counts, trailing newline), residual-CJK scan in sources and mirrors, cross-file anchor resolution, mirror check, chapter links, topic sync with `--topic agent --prune` | 0 CJK in `casebook`, `experiment_assets` (outside the preserved link fragment), and all five explanatory pages; `glossary.md` intentionally keeps the Chinese primary-term column (36 chars) and the `#小模型-agentic-rl-扩展` link fragment as a bilingual terminology mapping, analogous to `docs/terminology.md`; added four compatibility anchors in `walkthrough.md` (`#多步任务怎样调度和恢复`, `#怎样同时评估质量可靠性和成本`, `#什么时候需要改变协议或编排框架`, `#什么时候才进入-agentic-rl`) because `intro.md` links to those Chinese headings, and all four targets now resolve; heading levels, table shapes, link targets, and line counts otherwise match the baseline; all 8 mirrors regenerated with `sync_docs_navigation.py --topic agent --prune` (4 new mirror files added, 0 stale pruned); `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by three parallel subagents and independently re-validated |
 | 2026-11-28 | OpenCode | M7 `07-02` (topic: backpropagation_training_mechanism, 13 prose pages) | 13 | Structure diff vs HEAD (heading levels, table shapes, link/image targets, `<a id>` sets, fences, `---`, line/blank counts, trailing newline), residue scan in sources and mirrors, math-token comparison, local-link/anchor resolution, mirror check, chapter links, topic sync with `--prune` | 0 CJK in prose, mirrors, and fenced-code comments/commands; `glossary.md` intentionally keeps its Chinese primary-term column (108 chars) as a bilingual mapping; both `quickstart.md` anchors (`#train-cpu-quickstart`, `#train-cuda-mechanism-quickstart`) are byte-identical and inbound links from Part 02 still resolve; notebook H1s `01`–`06` keep their numbers and drop the Chinese half; all table shapes, headings, links, and line counts match baseline except two benign inline-math order swaps in 02 (`$\bar x$`/`$\bar y$`) and 03 (`$i$`/`$k$`) caused by English clause order, with identical formulas and meaning; all 13 mirrors regenerated with `sync_docs_navigation.py --topic backpropagation_training_mechanism --prune`; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by five parallel subagents and independently re-validated |
 | 2026-11-28 | OpenCode | M7 `07-03` (topic: communication_parallelism, 13 prose pages) | 13 | Structure diff vs HEAD (heading levels, table shapes, link/image targets, `<a id>` sets, fences, `---`, line/blank counts, trailing newline), residue scan in sources and mirrors, math-token comparison, local-link/anchor resolution, mirror check, chapter links, topic sync with `--prune` | 0 CJK in prose, mirrors, and fenced blocks; `glossary.md` keeps its Chinese primary-term column (129 chars) as a bilingual mapping; both `quickstart.md` anchors (`#par-cpu-quickstart`, `#par-cuda-mechanism-quickstart`) are byte-identical and Part 04/operator-topic inbound links still resolve; H1s `01`–`07` keep their numbers and drop the Chinese half; all 13 mirrors regenerated with `sync_docs_navigation.py --topic communication_parallelism --prune`; the only broken links are the pre-existing `87_Model_Internal_Parallel_Benchmark.ipynb` targets in 04/07/intro (already recorded for notebook 2_9); `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by five parallel subagents and independently re-validated |
+| 2026-11-28 | OpenCode | M7 `07-04` (topic: data_engineering, 12 prose pages) | 12 | Structure diff vs HEAD (heading levels, table shapes, link/image targets, `<a id>` sets, fences, `---`, line/blank counts, trailing newline), residue scan in sources and mirrors, local-link resolution, mirror check, chapter links, topic sync with `--prune` | 0 CJK in prose and mirrors; `glossary.md` keeps its Chinese term column (50 chars) as a bilingual mapping; H1s `00`–`06` keep their numeric prefixes, while casebook/assets/glossary/intro/walkthrough use natural English titles; all 12 mirrors regenerated with `sync_docs_navigation.py --topic data_engineering --prune`; the regenerated `casebook.md` mirror replaced the older Chinese-mirror drift; all table shapes, links, and line counts match baseline; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by four parallel subagents and independently re-validated |
 
 ## Roadblocks and quirks
 
@@ -1021,6 +1022,11 @@ Add new terms discovered during translation. Later, merge them into
 | 放置组 | placement group | `topic_discussion/communication_parallelism` | Grouping of ranks or resources for coordinated placement |
 | 链路域 | link domain | `topic_discussion/communication_parallelism` | Scope of devices sharing a communication link or fabric |
 | 扩展效率 | scaling efficiency | `topic_discussion/communication_parallelism` | Achieved multi-device gain relative to the single-device baseline |
+| 运行身份 | run identity | `topic_discussion/data_engineering` | Identity recorded for one pipeline execution and its outputs |
+| 失败切片 | failure slice | `topic_discussion/data_engineering` | Subset of failed examples retained for diagnosis |
+| 消费者清单 | consumer manifest | `topic_discussion/data_engineering` | Registered consumers and the fields they require from a dataset |
+| 主机—设备搬运 | host–device transfer | `topic_discussion/data_engineering` | Data movement between host memory and device memory |
+| 数据配方 | data recipe | `topic_discussion/data_engineering/03` | Source/length/difficulty composition proposed for ablation |
 
 ## Content issues
 
@@ -1188,6 +1194,9 @@ Translate it faithfully anyway; do not fix it.
 | `topic_discussion/backpropagation_training_mechanism/glossary.md` | Usage rules describe Chinese-first writing conventions, which read oddly on an English page; the Chinese term column is retained as a bilingual mapping | Translated literally; term column preserved intentionally |
 | `topic_discussion/communication_parallelism/experiment_assets.md` | Says two RTX 3080s cover “the two-GPU baselines of the three projects”, while the topic registers four project interfaces (79, 87, 80, 81) | Translated as written; count left unfixed |
 | `topic_discussion/communication_parallelism/glossary.md` | Uses `进程总数` for “world size”, while `docs/terminology.md` uses `全局进程数`; the closing line describes the Chinese-first writing convention | Chinese term column preserved verbatim; English column kept as `world size` |
+| `topic_discussion/data_engineering/intro.md`, `00`–`05` | Link labels are shorter than the target notebook titles and inconsistent across pages: Part 00 · 04 appears as “Configuration and Data Entry” here and “Configuration and I/O” in the agent topic; Part 02 · 32 appears as “SFT Data Admission” while its H1 is “SFT Dataset Contract and Leakage Audit” | Labels translated as written; targets unchanged |
+| `topic_discussion/data_engineering/05_post_training_data_interfaces.md` | Two different link labels point to the same evaluation/adoption target; “fake learning” has no standard English term | Translated as written; “Fake Learning” kept in quotes |
+| `topic_discussion/data_engineering/experiment_assets.md` | “GPU 训练结果也不能反向证明解析和去污染正确” reads awkwardly as a reverse-proof claim | Translated literally rather than smoothed |
 
 ## How to update this file
 

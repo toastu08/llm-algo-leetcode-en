@@ -1,37 +1,51 @@
-# 02 清洗、去重与质量证据链
+# 02 Cleaning, Deduplication, and Quality Evidence Chain
 
-## 页面目标
+## Learning Questions
 
-清洗不是把文本变短，而是用可复查规则去除无法服务下游任务的内容，并保留“为什么删掉或保留”的证据。质量规则只有在独立评测或下游训练/RAG 结果中得到验证，才值得继续使用。
+Cleaning is not about making text shorter, but about using reviewable rules to remove content that cannot serve downstream tasks while preserving the evidence of "why it was removed or kept." A quality rule is worth continuing to use only after it has been validated on an independent evaluation or in downstream training/RAG results.
 
-## 核心机制：逐层缩小风险，而非只做一次过滤
+## What Risk Each Processing Layer Reduces
 
-| 层 | 要处理的风险 | 常见方法 | 必须保存的证据 |
+| Layer | Risk to handle | Common method | Evidence that must be saved |
 |:---|:---|:---|:---|
-| 规范化 | 空值、乱码、HTML 残留、编码或格式异常 | 解码修复、正文抽取、长度与字符规则 | 原始状态、规则版本与变更原因 |
-| 精确与近似去重 | 完全重复、模板重复、轻微改写 | hash、指纹、相似度阈值 | duplicate group、代表样本与阈值 |
-| 质量过滤 | 垃圾内容、低信息密度、格式错误 | 启发式、分类器、抽样复核 | score、阈值、过滤理由与抽样结果 |
-| 去污染与切分 | 评测泄漏、同源近重复与未来信息 | 与 eval 集匹配、来源/时间隔离 | split、匹配规则、例外处理 |
+| Normalization | null values, garbled text, residual HTML, encoding or format anomalies | decoding repair, body extraction, length and character rules | original state, rule version, and reason for change |
+| Exact and approximate deduplication | exact duplicates, template duplicates, minor rewrites | hashing, fingerprints, similarity thresholds | duplicate groups, representative samples, and thresholds |
+| Quality filtering | junk content, low information density, format errors | heuristics, classifiers, sampling review | quality scores, thresholds, filter reasons, and sampling results |
+| Decontamination and splitting | evaluation leakage, near-duplicates from the same source, and future information | matching against the evaluation set, source or time isolation | data splits, matching rules, and exception handling |
 
-![清洗、去重、质量过滤与评测隔离形成证据链](../../public/topic_discussion/data_engineering/data_quality_chain.svg)
+![Cleaning, deduplication, quality filtering, and evaluation isolation form an evidence chain](../../public/topic_discussion/data_engineering/data_quality_chain.svg)
 
-## 质量判断契约
+## Quality Judgment Contract
 
-| 问题 | 不能只看什么 | 还要检查什么 |
+| Question | What not to rely on alone | What else to check |
 |:---|:---|:---|
-| 样本是否干净 | 是否通过单一正则 | 解析状态、语言、长度、格式与人工抽样 |
-| 去重是否有效 | 删除比例 | 重复组、语义近似、长尾样本是否被误删 |
-| 质量分数是否可信 | 分类器分数或困惑度 | 下游质量、误删率与跨来源稳定性 |
-| 评测是否可信 | 测试集准确率 | 训练/评测隔离、泄漏检查与版本记录 |
+| Whether a sample is clean | whether it passes a single regular expression | parsing status, language, length, format, and manual sampling |
+| Whether deduplication is effective | the deletion ratio | duplicate groups, semantic near-duplicates, and whether long-tail samples were mistakenly deleted |
+| Whether the quality score is credible | classifier scores or perplexity | downstream quality, false-deletion rate, and stability across sources |
+| Whether the evaluation is credible | test-set accuracy | training/evaluation isolation, leakage checks, and version records |
 
-## 连接到现有专题
+## How Evaluation Data Stays Independent
 
-| 需要补的能力 | 入口 | 本页如何使用 |
+Before an evaluation set enters model comparison, it must also pass identity, contamination, and slicing checks. What is fixed here is "which samples are used for comparison," not "which metric is adopted": whether the scorer is reliable, whether quality improves, and whether a candidate is adopted are still decided by the downstream evaluation protocol.
+
+| Object of check | Content that must be fixed | Failure evidence and handling |
 |:---|:---|:---|
-| SFT 数据与质量项目 | [32 SFT 数据准入与长度审计](../../02_PyTorch_Algorithms/32_Data_Engineering_for_SFT.md)、[64 数据质量项目](../../02_PyTorch_Algorithms/64_SFT_Data_Quality_Project.md) | 将质量规则连接到训练样本与独立验证 |
-| 偏好数据与评测隔离 | [50 偏好数据与评测](../../02_PyTorch_Algorithms/50_Preference_Data_and_Evaluation.md) | 处理 chosen/rejected 质量、标注一致性与评测泄漏 |
-| 后训练项目 | [后训练优化](../post_training_optimization/intro.md) | 用下游质量与失败案例验证过滤规则 |
+| Data identity | dataset ID, version, source, freeze time, and sample fingerprint | stop cross-run comparison when identity is missing |
+| Split relationships | training set, validation set, test set, external benchmarks, and online feedback pool | record exact duplicates, near-duplicates, same-source hits, and temporal leakage hits |
+| Input protocol | prompt template, tokenizer, context concatenation, and maximum length | create a new evaluation snapshot when the protocol changes, instead of reusing old scores |
+| Evaluation slices | task, domain, language, length, difficulty, and safety category | save the sample IDs, counts, and coverage gaps for each slice |
+| Failed samples | unparseable, truncated, scoring failures, conflicting annotations, and undecidable cases | register the failure state separately; do not silently discard it or record it as a zero score |
 
-## 交付物
+Baseline and candidate must read the same evaluation snapshot. If any of the samples, splits, templates, or filter rules change, a new version must be generated and both sides' results recomputed; otherwise, score changes cannot be attributed to model changes.
 
-完成本页后，应能给出一条质量证据链：清洗规则、重复关系、质量分数、抽样复核、评测隔离和下游验证各自可追溯。下一步 Task3 才能讨论数据配比，而不是把被污染或不稳定的数据直接混入训练。
+## How Quality Rules Receive Downstream Validation
+
+| Capability to supplement | Entry point | Role in this page |
+|:---|:---|:---|
+| SFT data and quality projects | [Part 02 · 32 SFT Data Admission and Length Audit](../../02_PyTorch_Algorithms/32_Data_Engineering_for_SFT.md), [Part 02 · 64 Data Quality Project](../../02_PyTorch_Algorithms/64_SFT_Data_Quality_Project.md) | Connect quality rules to training samples and independent validation |
+| Preference data and evaluation isolation | [Part 02 · 50 Preference Data and Evaluation](../../02_PyTorch_Algorithms/50_Preference_Data_and_Evaluation.md) | Handle chosen/rejected answer quality, annotation consistency, evaluation snapshots, and leakage |
+| Post-training projects | [Post-Training Optimization](../post_training_optimization/intro.md) | Validate filter rules with downstream quality and failure cases |
+
+## When Can a Quality Rule Be Accepted
+
+A quality rule is eligible for adoption only when the cleaning rules, duplicate relations, quality scores, sampling review, evaluation snapshot, contamination hits, and downstream results can all be traced back to the same data version. Data that is contaminated or whose processing results are unstable must not enter mixture experiments.

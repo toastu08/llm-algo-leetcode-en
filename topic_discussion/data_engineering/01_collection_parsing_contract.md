@@ -1,38 +1,38 @@
-# 01 采集、解析与来源契约
+# 01 Collection, Parsing, and Source Contract
 
-## 学习问题
+## Learning Questions
 
-数据处理的第一步不是直接调用某个解析器，而是识别内容类型、选择解析路径，并保存来源和失败信息。扩展名相同的文件可能包含不同内容；能解析为文本也不代表结构、表格或图片中的信息已经被可靠保留。
+The first step in data processing is not to call a parser directly, but to identify the content type, choose a parsing path, and save the source and failure information. Files with the same extension may contain different content; being parseable as text does not mean that the information in structure, tables, or images has been reliably preserved.
 
-## 内容怎样经过检测、路由和解析
+## How Content Passes Through Detection, Routing, and Parsing
 
-| 环节 | 输入 | 输出 | 需要检查 |
+| Stage | Input | Output | What to check |
 |:---|:---|:---|:---|
-| 内容检测 | 文件、网页、数据库/API 或媒体对象 | content type、编码、语言、大小 | 不只依赖文件扩展名 |
-| 路由 | 内容类型与可提取性 | parser / OCR / 表格 / 媒体处理器 | 解析器版本与降级路径 |
-| 结构化解析 | 原始内容 | 文本、段落、表格、元数据与错误 | 结构和顺序是否丢失 |
-| 来源记录 | 原始对象与处理过程 | source、许可、时间、hash、日志 | 是否可追溯和重跑 |
+| Content detection | files, web pages, databases/APIs, or media objects | content type, encoding, language, size | do not rely only on the file extension |
+| Routing | content type and extractability | parser / OCR / table / media handler | parser version and fallback path |
+| Structured parsing | raw content | text, paragraphs, tables, metadata, and errors | whether structure and order are lost |
+| Source recording | raw object and processing process | source, license, time, hash, logs | whether it is traceable and rerunnable |
 
-![异构来源经检测和路由后形成结构化数据](../../docs/public/topic_discussion/data_engineering/data_parsing_routing.svg)
+![Heterogeneous sources form structured data after detection and routing](../../docs/public/topic_discussion/data_engineering/data_parsing_routing.svg)
 
-## 哪些字段能够回放解析过程
+## Which Fields Allow the Parsing Process to Be Replayed
 
-| 字段 | 示例含义 | 用于后续什么判断 |
+| Field | Example meaning | Used for which later judgment |
 |:---|:---|:---|
-| `source_id` / `source_uri` | 数据来自哪里 | 血缘、许可与增量更新 |
-| `content_type` / `language` | 内容与语言识别结果 | 选择解析与质量规则 |
-| `parser_version` / `route` | 使用了哪个处理分支 | 回放或比较解析结果 |
-| `text` / `structure` | 可消费正文与结构信息 | 训练样本、chunk 或评测对象 |
-| `parse_status` / `error` | 成功、降级或失败原因 | 防止静默丢失内容 |
+| `source_id` / `source_uri` | where the data comes from | lineage, license, and incremental updates |
+| `content_type` / `language` | content and language identification result | choose parsing and quality rules |
+| `parser_version` / `route` | which processing branch was used | replay or compare parsing results |
+| `text` / `structure` | consumable body text and structure information | training samples, chunks, or evaluation objects |
+| `parse_status` / `error` | success, fallback, or failure reason | prevent silent content loss |
 
-## 解析结果怎样进入不同数据路径
+## How Parsing Results Enter Different Data Paths
 
-| 需要补的能力 | 入口 | 本页如何使用 |
+| Capability to supplement | Entry point | Role in this page |
 |:---|:---|:---|
-| 配置、路径与资源释放 | [Part 00 · 04 配置与 I/O](../../00_Prerequisites/04_Python_Config_and_Data_Entry.ipynb) | 管理输入位置、临时文件与配置契约 |
-| 训练数据接口 | [Part 02 · 32 SFT 数据准入与长度审计](../../02_PyTorch_Algorithms/32_Data_Engineering_for_SFT.ipynb) | 将结构化内容转换为训练样本前先保留来源与解析状态 |
-| 媒体输入与部署 | [多模态推理](../multimodal/intro.md)、[部署与异构](../deployment_heterogeneous/intro.md) | 处理图像、PDF/OCR 等输入时记录处理路径与设备依赖 |
+| Configuration, paths, and resource release | [Part 00 · 04 Configuration and I/O](../../00_Prerequisites/04_Python_Config_and_Data_Entry.ipynb) | Manage input locations, temporary files, and configuration contracts |
+| Training data interface | [Part 02 · 32 SFT Data Admission and Length Audit](../../02_PyTorch_Algorithms/32_Data_Engineering_for_SFT.ipynb) | Preserve source and parsing status before converting structured content into training samples |
+| Media input and deployment | [Multimodal Inference](../multimodal/intro.md), [Deployment and Heterogeneous](../deployment_heterogeneous/intro.md) | Record the processing path and device dependencies when handling inputs such as images and PDF/OCR |
 
-## 什么结果算作解析完成
+## What Result Counts as Parsing Complete
 
-解析结果需要同时包含结构化内容和失败样本清单。每个样本都应说明来源、解析路径、结构保留情况，以及失败时采用重试、降级还是人工处理；只有正文文本而没有这些记录，不能支持后续质量判断。
+A parsing result must contain both structured content and a list of failed samples. Each sample should state its source, parsing path, and structure preservation, and whether retry, fallback, or manual handling was used on failure; body text alone without these records cannot support subsequent quality judgment.

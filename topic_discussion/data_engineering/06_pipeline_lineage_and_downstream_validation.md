@@ -1,36 +1,36 @@
-# 06 流水线血缘与下游验证
+# 06 Pipeline Lineage and Downstream Validation
 
-数据流水线的交付物不是一份最新文件，而是一次可重放的变更：输入版本、处理规则、输出分片、失败记录和下游比较必须能够对应到同一运行身份。
+The deliverable of a data pipeline is not a latest file but a replayable change: the input version, processing rules, output shards, failure records, and downstream comparison must all be traceable to the same run identity.
 
-![数据变更从输入快照流向下游采用判断](../../docs/public/topic_discussion/data_engineering/pipeline_lineage_flow.svg)
+![Data changes flow from the input snapshot to the downstream adoption decision](../../docs/public/topic_discussion/data_engineering/pipeline_lineage_flow.svg)
 
-## 运行身份怎样连接输入、规则和输出
+## How the Run Identity Links Inputs, Rules, and Outputs
 
-每次运行固定输入快照、代码或规则版本、配置摘要和随机种子，并为输出分片记录校验和。增量运行还要保存新增、更新、删除和未处理对象的清单，避免“只处理了部分数据”被误认为完整版本。
+Each run fixes the input snapshot, the code or rule version, the configuration digest, and the random seed, and records checksums for output shards. An incremental run must also save a manifest of added, updated, deleted, and unprocessed objects, so that "only part of the data was processed" is not mistaken for a complete version.
 
-| 记录对象 | 最小字段 | 用途 |
+| Recorded object | Minimum fields | Purpose |
 |:---|:---|:---|
-| 输入快照 | 来源版本、对象数量、校验和 | 确认比较从哪批数据开始 |
-| 处理规则 | 规则版本、参数、依赖环境 | 重放解析、过滤和配比决策 |
-| 输出产物 | 分片、样本数、校验和、消费者 | 确认训练或检索实际读取的版本 |
-| 失败记录 | 对象身份、阶段、原因、重试状态 | 区分数据缺失与规则拒绝 |
+| Input snapshot | Source version, object count, checksum | Confirm which batch of data the comparison starts from |
+| Processing rules | Rule version, parameters, dependency environment | Replay parsing, filtering, and mixture decisions |
+| Output artifact | Shards, sample count, checksum, consumers | Confirm the version that training or retrieval actually read |
+| Failure record | Object identity, stage, reason, retry status | Distinguish missing data from rule rejection |
 
-## 增量执行怎样保持结果一致
+## How Incremental Execution Keeps Results Consistent
 
-增量执行只跳过输入和规则均未变化的对象。解析器、去重阈值、模板或切分规则改变时，受影响对象必须重新计算；失败重试不能覆盖原始错误。通过输入—规则—输出三元组判断缓存命中，比只看文件名或修改时间更可靠。
+Incremental execution skips only objects whose inputs and rules are both unchanged. When the parser, deduplication threshold, template, or split rule changes, the affected objects must be recomputed; a failed retry must not overwrite the original error. Deciding cache hits from the input—rule—output triple is more reliable than looking only at the file name or modification time.
 
-## 下游对照怎样决定采用或回滚
+## How Downstream Comparison Decides Adoption or Rollback
 
-数据版本必须进入至少一个真实消费者对照：训练数据看独立质量和能力回归，检索数据看召回、回答质量和失败文档，输入流水线看吞吐与等待。只通过结构校验的版本可以继续验证，但不能直接采用。
+A data version must enter at least one real-consumer comparison: training data is checked for independent quality and capability regression, retrieval data for recall, answer quality, and failing documents, and the input pipeline for throughput and wait time. A version that passes only structural validation can continue to be validated but cannot be adopted directly.
 
-![结构、质量与运行成本共同决定数据版本去留](../../docs/public/topic_discussion/data_engineering/downstream_data_gate.svg)
+![Structure, quality, and run cost jointly determine whether a data version stays or goes](../../docs/public/topic_discussion/data_engineering/downstream_data_gate.svg)
 
-| 判断 | 必须满足的条件 | 动作 |
+| Decision | Conditions that must be met | Action |
 |:---|:---|:---|
-| 采用 | 身份完整、规则通过、下游质量达标且成本可接受 | 发布数据版本和消费者清单 |
-| 调整 | 方向有效，但失败切片、配比或运行成本仍超出目标 | 保留证据并生成新候选版本 |
-| 拒绝 | 污染、质量退化、不可重放或消费者契约不兼容 | 回滚到上一版本并冻结失败记录 |
+| Adopt | Identity complete, rules pass, downstream quality meets the target, and cost is acceptable | Publish the data version and the consumer manifest |
+| Adjust | The direction is valid, but the failure slice, mixture, or run cost still exceeds the target | Keep the evidence and produce a new candidate version |
+| Reject | Contamination, quality regression, non-replayability, or an incompatible consumer contract | Roll back to the previous version and freeze the failure records |
 
-## 从数据版本进入项目交付
+## From a Data Version to Project Delivery
 
-[Part 02 · 64 SFT 数据质量项目](../../02_PyTorch_Algorithms/64_SFT_Data_Quality_Project.ipynb)验证训练数据准入；[Part 05 · 后训练交付综合项目](../../05_Integrated_Projects_and_Decisions/02_Post_Training_Delivery_Project.md)消费固定数据版本并给出候选采用判断。检索或性能消费者使用同一运行身份，但采用各自的质量和成本指标。
+[Part 02 · 64 SFT Data Quality Project](../../02_PyTorch_Algorithms/64_SFT_Data_Quality_Project.ipynb) validates training-data admission; [Part 05 · Post-Training Delivery Integrated Project](../../05_Integrated_Projects_and_Decisions/02_Post_Training_Delivery_Project.md) consumes a fixed data version and gives a candidate adoption decision. Retrieval or performance consumers use the same run identity but apply their own quality and cost metrics.

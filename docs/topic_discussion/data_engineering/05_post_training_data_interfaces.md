@@ -1,42 +1,54 @@
-# 05 后训练数据接口与诊断
+# 05 Post-Training Data Interfaces and Diagnostics
 
-## 页面目标
+## Learning Questions
 
-后训练数据不是“文本拼成 JSONL”即可使用。SFT、偏好和推理数据共享来源、版本、去污染与评测隔离，但监督信号、格式契约和失败模式不同。本页将上游数据处理连接到训练可消费的接口与独立质量验证。
+Post-training data is not usable just by “pasting text together into JSONL”. SFT, preference, and reasoning data share source, version, decontamination, and evaluation isolation, but their supervision signals, format contracts, and failure modes differ. This page connects upstream data processing to interfaces that training can consume and to independent quality validation.
 
-## 三类训练接口
+## What Data Interfaces Do the Three Types of Supervision Signals Need
 
-| 数据类型 | 最小对象 | 核心契约 | 主要风险 |
+| Data type | Minimum object | Core contract | Main risk |
 |:---|:---|:---|:---|
-| SFT | prompt / messages、response、labels | chat template 与 label mask 对齐；不训练无关 token | 模板错位、答案截断、重复指令 |
-| 偏好 | prompt、chosen、rejected | 同一上下文下的可比较候选；偏好来源可追溯 | 候选质量接近、标注不一致、泄漏 |
-| 推理 / CoT | 问题、过程、答案、验证信号 | 过程粒度可解释，结果可由规则或独立评测核验 | 过程伪造、答案泄漏、只拟合表面格式 |
+| SFT | `prompt` / `messages`, `response`, `labels` | The chat template aligns with the label mask; irrelevant tokens are not trained | Template misalignment, answer truncation, repeated instructions |
+| Preference | `prompt`, `chosen`, `rejected` | Comparable candidates under the same context; the preference source is traceable | Candidates are close in quality, label inconsistency, leakage |
+| Reasoning process | Question, process, answer, validation signal | The process granularity is explainable, and the result can be checked by rules or independent evaluation | Forged process, answer leakage, fitting only the surface format |
 
-## 训练前的最小检查
+![The same data identity is routed into three post-training interfaces](../../public/topic_discussion/data_engineering/post_training_data_interfaces.svg)
 
-| 检查 | 需要确认 | 失败时的处理 |
+## Minimum Checks Before Training
+
+| Check | What to confirm | Handling on failure |
 |:---|:---|:---|
-| schema | 必填字段、类型、消息顺序与 template | 拒绝写入训练集，保留失败原因 |
-| tokenizer / labels | 截断、特殊 token、loss mask 与目标 token | 用小批样本逐项检查 label 对齐 |
-| split / 去污染 | 训练、验证、测试与外部 benchmark 隔离 | 记录匹配规则、重复组和例外 |
-| 数据分布 | 领域、长度、语言、难度与安全类别 | 回到 Task3 调整配比或补样本 |
-| 下游质量 | 独立任务、行为回归与人工失败样本 | 不以训练 loss 单独接受数据版本 |
+| Field structure | Required fields, types, message order, and template | Reject writing to the training set, and retain the failure reason |
+| Tokenizer and labels | Truncation, special tokens, loss mask, and target tokens | Check label alignment item by item with a small batch of samples |
+| Data splits and decontamination | Isolation among training, validation, test, and external benchmarks | Record matching rules, duplicate groups, and exceptions |
+| Data distribution | Domain, length, language, difficulty, and safety category | Adjust the mixture or supplement missing samples |
+| Downstream quality | Independent tasks, behavior regression, and human failure samples | Do not accept a data version based on training loss alone |
 
-## “假学会”如何诊断
+## How Evaluation Data Is Handed to Post-Training Decisions
 
-训练 loss 下降只说明模型更能拟合当前 labels。若独立任务没有提升、输出模板看似正确但事实或工具结果错误，先检查数据泄漏、template、标签范围、重复样本和评测覆盖，而不是先提高训练步数。
+A post-training project cannot receive only a test file path. The data side needs to deliver a frozen snapshot, input protocol, slices, and failure samples, so that SFT, DPO, PPO, or GRPO candidates can be re-tested under the same input conditions.
 
-| 观察到的现象 | 数据工程优先检查 | 后训练侧继续验证 |
+| Deliverable | What data engineering must provide | How the post-training side uses it to decide |
 |:---|:---|:---|
-| loss 很低、验证无提升 | 重复、污染、切分与标签对齐 | 独立评测与行为回归 |
-| 格式正确、内容质量差 | 指令/答案质量与任务配比 | SFT 配置与模型能力边界 |
-| 偏好训练不稳定 | chosen/rejected 可比性与标注一致性 | β、reference 与目标函数 |
-| 推理过程冗长但答案错误 | 过程验证、结果验证与长度偏差 | reward / evaluator 设计 |
+| Frozen evaluation snapshot | Data version, freeze time, sample ID, and content fingerprint | Whether baseline and candidate compare the same batch of samples |
+| Contamination report | Exact / near hits against training, preference, trajectory, and tuning samples | Whether the current evaluation can still serve as independent evidence |
+| Input protocol | Prompt or chat template, tokenizer, context and truncation rules | Whether input changes are mistaken for model changes |
+| Slice inventory | Task, language, length, difficulty, safety category, and sample count | Whether the overall mean masks local regressions |
+| Failure sample set | Parse failures, truncation, scoring conflicts, timeouts, and undecidable states | Whether failures trigger data supplementation, re-evaluation, or candidate rejection |
 
-## 连接到现有路线
+Quality metrics, judge agreement, safety gates, and `accept / tune / reject` are handled by [Post-Training Independent Evaluation and Adoption Decisions](../post_training_optimization/10_evaluation_and_adoption_decision.md); the data interface ensures that these judgments read the same uncontaminated and traceable input.
 
-[后训练优化](../post_training_optimization/intro.md)负责 SFT、偏好优化、RL 与评测决策；Part02 · 09、13、32、50、62、64、84–86 承担训练与项目验证。本页只定义数据接口、隔离与诊断证据，不替代训练算法或奖励设计。
+## How to Diagnose “Fake Learning”
 
-## 交付物
+A drop in training loss only shows that the model fits the current labels better. If independent tasks do not improve, or the output template looks correct but facts or tool results are wrong, first check data leakage, templates, label scope, duplicate samples, and evaluation coverage, rather than first increasing the number of training steps.
 
-完成本页后，应能为一份 SFT、偏好或推理数据集给出 schema、样本版本、污染检查、labels 检查、分布摘要、独立评测和失败样本记录。
+| Observed phenomenon | What data engineering checks first | What the post-training side verifies next |
+|:---|:---|:---|
+| Very low training loss, no validation gain | Duplication, contamination, splits, and label alignment | Independent evaluation and behavior regression |
+| Correct format, poor content quality | Instruction/answer quality and task mixture | SFT configuration and the model's capability boundary |
+| Unstable preference training | Comparability of chosen and rejected answers and label consistency | β, reference model, and objective function |
+| Long reasoning process but wrong answer | Process validation, result validation, and length bias | Reward and judge design |
+
+## When a Data Version Can Enter Training Comparison
+
+An SFT, preference, or reasoning dataset must provide field structure, sample version, contamination checks, label checks, distribution summary, frozen evaluation snapshot, and failure sample records at the same time. [Post-training optimization](../post_training_optimization/intro.md) compares training candidates after these inputs are fixed; quality metrics, judge agreement, and adoption gates are checked uniformly by [Independent Evaluation and Adoption Decisions](../post_training_optimization/10_evaluation_and_adoption_decision.md).

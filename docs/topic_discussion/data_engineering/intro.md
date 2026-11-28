@@ -1,65 +1,58 @@
-# 数据工程（Data Engineering）
+# Data Engineering
 
-> 专题类型：横向工程专题（建设中）　主服务目标：把可追溯的数据生命周期接到训练、RAG 与性能证据
+> Topic type: horizontal engineering topic　Primary goal: let training, retrieval, and evaluation use traceable, reviewable data.
 
-## 页面导语
+Data engineering is not a subsidiary step of post-training. Training data, retrieval-augmented generation (RAG) corpora, and online knowledge bases all go through collection, parsing, cleaning, deduplication, quality assessment, version governance, and format conversion; they enter different paths only at the consumption stage: fine-tuning cares about sample format and mixture, retrieval cares about chunking, enrichment, and indexing, and performance engineering cares about length distribution, data loading, and I/O waits.
 
-数据工程不是后训练的附属步骤。训练数据、RAG 语料与线上知识库都需要经历采集、解析、清洗、去重、质量评估、版本治理和格式化；它们只在尾部进入不同消费者：微调进入样本配比与训练，RAG 进入切块、富化与向量索引，性能工程则观察数据加载、token 长度和 I/O 对训练吞吐的影响。
+This topic owns data identity, processing rules, lineage, and quality evidence. Post-training optimization chooses the training route based on these inputs, performance optimization judges whether the data path has become a bottleneck, and inference optimization verifies the impact of retrieval data on request quality and serving cost.
 
-本专题把这些共用环节组织成一条横向能力线。后训练优化、性能优化和推理优化分别负责其领域的训练决策、测量证据和服务决策；数据工程负责保证输入数据、血缘与质量判断可复查。
+## Learning Path
 
-## 如何开始
+First establish the data identity of “source—version—processing—split—consumer”, then enter cleaning, mixture, synthesis, or post-training interfaces according to the problem. Evaluation-set isolation and downstream re-testing run through the entire path and cannot be patched in after training ends.
 
-按知识顺序学习时，从 Task0 开始，先建立数据对象、版本和消费者的共同口径；再按目标进入对应分支。
+| Task / Topic | Question to answer at this stage | Learning entry and verification exit | Learning order | Main text entry |
+|:---|:---|:---|:---|:---|
+| Task0 · Data lifecycle and consumers | How does a piece of data flow from source, version, and processing rules to pre-training, post-training, and retrieval? | Core: [Part 00 · 04 Configuration and Data Entry](../../00_Prerequisites/04_Python_Config_and_Data_Entry.md), [Part 02 · 32 SFT Data Admission](../../02_PyTorch_Algorithms/32_Data_Engineering_for_SFT.md) | Source identity → data version → consumer contract | [00 Data Lifecycle and Consumer Contract](./00_data_lifecycle_and_contract.md) |
+| Task1 · Collection, parsing, and source contract | How do heterogeneous files become unified records that retain source and failure state? | Core: [Part 00 · 04 Configuration and Data Entry](../../00_Prerequisites/04_Python_Config_and_Data_Entry.md) | Content detection → parsing routing → failure retention | [01 Collection, Parsing, and Source Contract](./01_collection_parsing_contract.md) |
+| Task2 · Cleaning, deduplication, and quality filtering | How do samples pass quality admission without contaminating an independent evaluation? | Core: [Part 02 · 32 SFT Data Admission](../../02_PyTorch_Algorithms/32_Data_Engineering_for_SFT.md), [Part 02 · 50 Preference Data and Evaluation](../../02_PyTorch_Algorithms/50_Preference_Data_and_Evaluation.md) | Cleaning → deduplication → decontamination → evaluation snapshot | [02 Cleaning, Deduplication, and Quality Evidence Chain](./02_cleaning_quality_chain.md) |
+| Task3 · Data mixture and difficulty progression | How do source, length, difficulty, and long-tail samples form an ablative data recipe? | Core: [Part 02 · 30 Long-Context Fine-Tuning](../../02_PyTorch_Algorithms/30_Long_Context_Fine_Tuning.md), [Part 02 · 33 Fine-Tuning Admission](../../02_PyTorch_Algorithms/33_Fine_Tuning_Readiness.md) | Fixed data pool → mixture candidates → downstream ablation | [03 Data Mixture and Difficulty Progression](./03_data_mixture_and_curriculum.md) |
+| Task4 · Synthetic data and trajectory validation | How do generated samples enter the data pool after passing rules, execution results, and independent review? | Core: [Part 02 · 50 Preference Data and Evaluation](../../02_PyTorch_Algorithms/50_Preference_Data_and_Evaluation.md); Extension: [Agent · 01 Trajectory Data and Validation](../agent/01_agent_trajectory_data.md) | Task blueprint → candidate generation → validation triage → version freeze | [04 Synthetic Data and Trajectory Validation](./04_synthetic_data_and_trajectory_validation.md) |
+| Task5 · Post-training data interfaces | How is the same source converted into SFT, preference, and reinforcement learning data without losing identity? | Core: [Part 02 · 13 SFT Training Loop](../../02_PyTorch_Algorithms/13_SFT_Training_Loop.md), [Part 02 · 15 End-to-End Fine-Tuning](../../02_PyTorch_Algorithms/15_End_to_End_Fine_Tuning_Experiment.md) | Qualified samples → supervision interface → preference/trajectory interface → failure slices | [05 Post-Training Data Interfaces and Diagnosis](./05_post_training_data_interfaces.md) |
+| Task6 · Pipeline and downstream validation | How can data changes be replayed, audited, and adopted based on downstream comparison? | Project: [Part 02 · 64 SFT Data Quality Project](../../02_PyTorch_Algorithms/64_SFT_Data_Quality_Project.md), [Part 05 · Post-Training Delivery Integrated Project](../../05_Integrated_Projects_and_Decisions/02_Post_Training_Delivery_Project.md) | Change list → incremental execution → downstream re-test → adopt or roll back | [06 Pipeline Lineage and Downstream Validation](./06_pipeline_lineage_and_downstream_validation.md) |
 
-- **建设 SFT 或偏好数据：** Task0 → Task2 → Task3 → Task5 → Task6。
-- **建设 RAG 语料：** Task0 → Task1 → Task2；完成 chunk、富化与索引后转入[推理优化](../inference_optimization/intro.md)。
-- **排查训练吞吐或长序列预算：** Task0 → Task2 → Task3，并将长度、packing、预处理和 I/O 记录带入[性能优化](../performance_optimization/intro.md)。
-- **建设合成或 Agent 轨迹数据：** Task0 → Task4 → Task6；任务级执行反馈再进入[Agent Infra](../agent/intro.md)。
+![Data engineering learning path: from source identity to downstream adoption](../../public/topic_discussion/data_engineering/data_engineering_roadmap.svg)
 
-## 主学习路线与验证出口
+![Data engineering knowledge map: objects, rules, consumers, and evidence](../../public/topic_discussion/data_engineering/data_engineering_knowledge_map.svg)
 
-下表按“要回答的问题 → 学习入口 → 验证出口”组织。现有 Notebook 优先承担可运行的机制和项目验证；尚未建设的解析、合成与编排内容先由专题正文明确问题、数据契约和交付物，避免把规划误写成已有实验结论。
+## Extension and Cross-Topic Entries
 
-| Task / 主题 | 本阶段要回答的问题 | 学习入口与验证出口 | 学习顺序与正文入口 |
+| Usage scenario | Suggested path | Evidence provided by data engineering | Judgment made by the downstream topic |
 |:---|:---|:---|:---|
-| Task0 · 数据生命周期与消费者 | 一份数据如何从来源、版本、处理规则流向预训练、中期训练、后训练和 RAG？ | 共享前置：[Part00 · 04 配置与数据入口](../../00_Prerequisites/04_Python_Config_and_Data_Entry.md)；核心：[32 SFT 数据准入与长度审计](../../02_PyTorch_Algorithms/32_Data_Engineering_for_SFT.md)；正文：[00 数据生命周期与消费者契约](./00_data_lifecycle_and_contract.md) | 先建立数据来源—处理—消费者地图，再确定数据契约 |
-| Task1 · 采集、解析与数据契约 | 异构文件如何按内容检测、解析和路由，并保留来源、许可和处理记录？ | 共享前置：[Part00 · 04](../../00_Prerequisites/04_Python_Config_and_Data_Entry.md)；关联：[部署与异构](../deployment_heterogeneous/intro.md)；正文：[01 采集、解析与来源契约](./01_collection_parsing_contract.md) | 先完成统一结构化文本，再进入清洗 |
-| Task2 · 清洗、去重与质量过滤 | 如何识别空值、乱码、重复、污染与低质量文本，并用下游证据验证规则？ | [32 数据工程](../../02_PyTorch_Algorithms/32_Data_Engineering_for_SFT.md) → [50 偏好数据与评测](../../02_PyTorch_Algorithms/50_Preference_Data_and_Evaluation.md) → [64 数据质量项目](../../02_PyTorch_Algorithms/64_SFT_Data_Quality_Project.md)；正文：[02 清洗、去重与质量证据链](./02_cleaning_quality_chain.md) | 字段契约 → 精确/近似去重 → 质量与污染检查 → 数据准入 |
-| Task3 · 数据配比与课程学习 | 来源、长度、难度与长尾样本如何配比，并用消融确认收益？ | [30 长上下文微调机制](../../02_PyTorch_Algorithms/30_Long_Context_Fine_Tuning.md) → [32 数据准入与长度审计](../../02_PyTorch_Algorithms/32_Data_Engineering_for_SFT.md) → [33 微调准入与最小干预](../../02_PyTorch_Algorithms/33_Fine_Tuning_Readiness.md)；正文：[03 数据配比与课程学习](./03_data_mixture_and_curriculum.md) | 先看长度与预算，再设计来源/难度配比，最后进入训练复测 |
-| Task4 · 合成数据与验证 | 如何生成稀缺场景样本，并验证任务、回答或执行轨迹质量？ | [50 偏好数据与评测](../../02_PyTorch_Algorithms/50_Preference_Data_and_Evaluation.md) → [51 在线反馈](../../02_PyTorch_Algorithms/51_Online_DPO.md)；关联：[后训练优化](../post_training_optimization/intro.md)、[Agent Infra](../agent/intro.md) | 任务蓝图 → 多候选生成 → 规则/模型/执行验证 → 数据版本；正文待建：合成数据与验证 |
-| Task5 · 后训练数据工程 | SFT、偏好与 CoT 数据如何格式化、去污染、接入训练框架并诊断“假学会”？ | [13 SFT 训练循环](../../02_PyTorch_Algorithms/13_SFT_Training_Loop.md) → [15 端到端微调](../../02_PyTorch_Algorithms/15_End_to_End_Fine_Tuning_Experiment.md) → [32 数据工程](../../02_PyTorch_Algorithms/32_Data_Engineering_for_SFT.md) → [50 偏好数据与评测](../../02_PyTorch_Algorithms/50_Preference_Data_and_Evaluation.md)；项目：[62](../../02_PyTorch_Algorithms/62_Instruction_Fine_Tuning_Project.md)、[64](../../02_PyTorch_Algorithms/64_SFT_Data_Quality_Project.md)、[84–86](../../02_PyTorch_Algorithms/84_DPO_Preference_Project.md)；正文：[05 后训练数据接口与诊断](./05_post_training_data_interfaces.md) | SFT 数据契约 → 偏好/CoT 数据 → 切分与评测 → 训练产物 |
-| Task6 · 流水线工程化与综合项目 | 如何让处理过程可复现、可增量运行、可审计，并验证数据改变的下游影响？ | [64 数据质量项目](../../02_PyTorch_Algorithms/64_SFT_Data_Quality_Project.md) → [Part05 综合项目](../../05_Integrated_Projects_and_Decisions/intro.md)；后续接入 DVC / Dagster / OpenLineage | 固定版本与规则 → 编排处理 → 记录血缘 → 下游训练/RAG 验证；正文待建：流水线工程化与项目决策 |
+| SFT or preference data | Task0 → Task2 → Task3 → Task5 → Task6 | Sample identity, splits, contamination checks, mixture, and data version | [Post-Training Optimization](../post_training_optimization/intro.md) judges whether training, alignment, and delivery are trustworthy |
+| RAG corpus | Task0 → Task1 → Task2 | Parsing results, chunking inputs, source and quality records | [Inference Optimization](../inference_optimization/intro.md) judges retrieval quality, latency, and serving cost |
+| Training input performance | Task0 → Task2 → Task3 | Token length, packing, preprocessing, and I/O records | [Performance Optimization](../performance_optimization/intro.md) judges whether the wait is on the critical path |
+| Synthetic or tool trajectory data | Task0 → Task4 → Task6 | Task blueprints, candidate trajectories, execution feedback, and validation status | [Agent Infrastructure](../agent/intro.md) judges whether tool use and task closure are effective |
 
-## 按需回补与跨专题出口
+Model evaluation and data engineering share evaluation samples, but their responsibilities differ. Data engineering guarantees that sample identity, split isolation, decontamination checks, slice fields, and failed samples are traceable; model evaluation computes quality, safety, and robustness metrics and compares baselines with candidates. Passing data quality cannot replace a model adoption judgment, and a change in model score cannot in turn prove that data processing was correct.
 
-| 主线 | 数据工程提供的输入与证据 | 专题侧的最终判断 |
-|:---|:---|:---|
-| 后训练优化 | SFT / 偏好数据契约、去重、污染检查、配比与数据版本 | 模型质量、对齐和训练交付是否可信 |
-| 性能优化 | token 长度、packing、数据加载与预处理时间、I/O 等待 | 训练吞吐或端到端成本的瓶颈归因 |
-| 推理优化 | 文档解析、清洗、切块、富化与索引输入 | RAG 请求质量、检索成本与服务质量 |
+Supplementary entry points as needed:
 
-| 需要补的能力 | 当前入口 | 建议时机 |
-|:---|:---|:---|
-| 配置、路径与临时文件 | [Part00 · 04](../../00_Prerequisites/04_Python_Config_and_Data_Entry.md) | Task0 / Task1 前 | 
-| tokenizer、labels 与训练接口 | [13 SFT 训练循环](../../02_PyTorch_Algorithms/13_SFT_Training_Loop.md) → [15 端到端微调](../../02_PyTorch_Algorithms/15_End_to_End_Fine_Tuning_Experiment.md) | Task5 前 |
-| 长度、packing 与训练预算 | [30 长上下文微调机制](../../02_PyTorch_Algorithms/30_Long_Context_Fine_Tuning.md) → [33 微调准入与最小干预](../../02_PyTorch_Algorithms/33_Fine_Tuning_Readiness.md) | Task3 / Task5 |
-| 数据质量与评测隔离 | [50 偏好数据与评测](../../02_PyTorch_Algorithms/50_Preference_Data_and_Evaluation.md) → [64 数据质量项目](../../02_PyTorch_Algorithms/64_SFT_Data_Quality_Project.md) | Task2、Task5、Task6 |
-| 训练侧数据加载与 I/O 证据 | [性能优化](../performance_optimization/intro.md) | 发现吞吐或等待异常时 |
-| RAG 消费者与服务证据 | [推理优化](../inference_optimization/intro.md) | Task1 / Task2 完成后 |
+- Configuration, paths, and run manifests: [Part 00 · 04](../../00_Prerequisites/04_Python_Config_and_Data_Entry.md);
+- Tokenizer, labels, and training interfaces: [Part 02 · 13](../../02_PyTorch_Algorithms/13_SFT_Training_Loop.md) and [Part 02 · 15](../../02_PyTorch_Algorithms/15_End_to_End_Fine_Tuning_Experiment.md);
+- Length, packing, and training budget: [Part 02 · 30](../../02_PyTorch_Algorithms/30_Long_Context_Fine_Tuning.md) and [Part 02 · 33](../../02_PyTorch_Algorithms/33_Fine_Tuning_Readiness.md);
+- Data quality and evaluation isolation: [Part 02 · 50](../../02_PyTorch_Algorithms/50_Preference_Data_and_Evaluation.md) and [Part 02 · 64](../../02_PyTorch_Algorithms/64_SFT_Data_Quality_Project.md).
 
-## 连续阅读与问题判断
+## Experiments and Project Exit Points
 
-- 想沿一份真实数据连续推进：阅读[数据工程问题链](./walkthrough.md)。
-- 已有数据集、训练结果或 RAG 失败样本：阅读[数据工程判断手册](./casebook.md)。
+| Verification level | Run conditions | Conclusions that can be confirmed | Evidence that cannot be replaced |
+|:---|:---|:---|:---|
+| CPU mechanism | Python, PyTorch, or a tokenizer stand-in | Fields, parsing routing, deduplication, splitting, length, and rule logic | Real training gains and serving quality |
+| Single-GPU training | Transformers, Datasets, PEFT | Packing, data loading, training format, and local quality changes | Multi-GPU throughput and production stability |
+| Retrieval and serving | Retrieval components and an inference backend | The impact of document processing on recall, latency, cost, and failed samples | The adoption judgment for a training candidate |
+| Engineering project | Data version store, orchestrator, and observability tools | Data lineage, incremental runs, failure recovery, and reproducible delivery | Cross-run comparison when the data version is not fixed |
 
-## 环境、证据与建设顺序
+- To advance continuously along one piece of data: read the [data engineering question chain](./walkthrough.md);
+- For an existing dataset, training result, or failed retrieval sample: read the [data engineering judgment manual](./casebook.md);
+- To deliver a post-training candidate: enter the [Part 05 · Post-Training Delivery Integrated Project](../../05_Integrated_Projects_and_Decisions/02_Post_Training_Delivery_Project.md).
 
-| 实验类型 | 环境 | 可以确认的结论 |
-|:---|:---|:---|
-| CPU 机制 | Python / PyTorch / tokenizer mock | 字段、解析路由、去重、切分、长度与规则逻辑 |
-| 单卡训练 | Transformers / Datasets / PEFT | packing、DataLoader、训练数据格式与下游质量变化 |
-| RAG / Serving | 检索组件 + 推理 backend | 文档处理对召回、延迟、成本和失败样本的影响 |
-| 工程化项目 | 版本库 + 编排器 + 观测工具 | 数据版本、血缘、增量运行、告警与可复现交付 |
-
-Task0–3、Task5 已把 32、50、64 收束为可复用的数据契约、质量证据、数据配方与后训练接口；下一阶段建设 Task4、Task6 的合成与编排项目。没有固定数据版本、评测集隔离和下游验证时，任何“数据更好”的结论都只能视为候选，不应当作训练或 RAG 的最终结论。
+Any conclusion that “the data is better” must correspond to a fixed data version, an independent evaluation set, and downstream re-testing. If any one of these is missing, it can only remain a candidate pending verification.

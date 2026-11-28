@@ -1,15 +1,15 @@
-# 数据工程判断手册
+# Data Engineering Judgment Handbook
 
-先固定数据版本、消费者和异常样本，再沿表格定位首个需要检查的对象。最小证据必须来自同一次数据运行；没有下游对照时，只能判断结构或规则是否通过，不能宣称模型或检索质量提高。
+First fix the data version, consumers, and anomalous samples, then use the table to locate the first object that needs checking. The minimum evidence must come from the same data run; without a downstream comparison, you can only judge whether the structure or rules pass, and cannot claim that model or retrieval quality has improved.
 
-| 现象或目标 | 先检查什么 | 最小证据 | 机制入口 | 验证或转交入口 |
+| Symptom or goal | What to check first | Minimum evidence | Mechanism entry point | Verification or handoff entry point |
 |:---|:---|:---|:---|:---|
-| 文件可读取但训练或检索结果异常 | 内容类型与解析状态 | 来源身份、解析器版本、结构化输出、失败样本 | [01 采集、解析与来源契约](./01_collection_parsing_contract.md) | 用人工抽样或下游失败文档复核解析结果 |
-| 去重后数据显著变少 | 重复组与相似阈值 | 被合并样本、组大小分布、误删抽样 | [02 清洗、去重与质量证据链](./02_cleaning_quality_chain.md) | 调整阈值后重跑独立质量集 |
-| 训练结果很好但独立评测失真 | 切分来源与跨集合相似样本 | 数据版本、评测快照、污染报告 | [02 清洗、去重与质量证据链](./02_cleaning_quality_chain.md) | [Part 02 · 64 SFT 数据质量项目](../../02_PyTorch_Algorithms/64_SFT_Data_Quality_Project.ipynb) |
-| 领域能力提高、通用能力回退 | 来源、长度和难度配比 | 配方版本、各桶样本数、能力切片结果 | [03 数据配比与难度递进](./03_data_mixture_and_curriculum.md) | 固定训练配置后做配方消融 |
-| 合成样本流畅但无法确认正确 | 成功条件与验证路径 | 生成身份、规则或执行日志、拒绝原因 | [04 合成数据与轨迹验证](./04_synthetic_data_and_trajectory_validation.md) | 工具轨迹转交[智能体轨迹数据与验证](../agent/01_agent_trajectory_data.md) |
-| 训练损失下降但目标能力没有提升 | 标签范围与监督接口 | 输入字段、有效监督词元、失败切片 | [05 后训练数据接口与诊断](./05_post_training_data_interfaces.md) | [后训练优化](../post_training_optimization/intro.md)复测候选能力 |
-| RAG 回答不可靠 | 文档结构、切块与知识版本 | 解析记录、切块身份、检索失败样本 | [00 数据生命周期与消费者契约](./00_data_lifecycle_and_contract.md) | [推理优化](../inference_optimization/intro.md)验证召回、延迟和回答质量 |
-| 训练吞吐不稳定 | 长度分布、打包和数据就绪时间 | 批次长度、等待时间、主机—设备搬运记录 | [03 数据配比与难度递进](./03_data_mixture_and_curriculum.md) | [性能优化](../performance_optimization/intro.md)定位关键路径 |
-| 增量运行后结果无法复现 | 输入—规则—输出三元组 | 输入快照、规则版本、输出校验和、失败记录 | [06 流水线血缘与下游验证](./06_pipeline_lineage_and_downstream_validation.md) | 重放受影响对象，并与上一数据版本做下游对照 |
+| The file can be read, but training or retrieval results are abnormal | Content type and parse status | Source identity, parser version, structured output, failing samples | [01 Collection, Parsing, and Source Contract](./01_collection_parsing_contract.md) | Recheck the parse result with manual sampling or downstream failing documents |
+| The data shrinks noticeably after deduplication | Duplicate groups and similarity threshold | Merged samples, group-size distribution, sample of wrongly deleted items | [02 Cleaning, Deduplication, and Quality Evidence Chain](./02_cleaning_quality_chain.md) | Rerun the independent quality set after adjusting the threshold |
+| Training results look good, but the independent evaluation is distorted | Split provenance and similar samples across sets | Data version, evaluation snapshot, contamination report | [02 Cleaning, Deduplication, and Quality Evidence Chain](./02_cleaning_quality_chain.md) | [Part 02 · 64 SFT Data Quality Project](../../02_PyTorch_Algorithms/64_SFT_Data_Quality_Project.ipynb) |
+| Domain capability improves while general capability regresses | Source, length, and difficulty mixture | Recipe version, sample count per bucket, capability-slice results | [03 Data Mixture and Difficulty Progression](./03_data_mixture_and_curriculum.md) | Run a recipe ablation with the training configuration fixed |
+| Synthetic samples are fluent, but correctness cannot be confirmed | Success conditions and verification path | Generation identity, rule or execution log, rejection reasons | [04 Synthetic Data and Trajectory Validation](./04_synthetic_data_and_trajectory_validation.md) | Hand tool trajectories to [Agent Trajectory Data and Validation](../agent/01_agent_trajectory_data.md) |
+| Training loss decreases, but the target capability does not improve | Label range and supervision interface | Input fields, effective supervision tokens, failure slice | [05 Post-Training Data Interfaces and Diagnosis](./05_post_training_data_interfaces.md) | [Post-Training Optimization](../post_training_optimization/intro.md) re-measures the candidate capability |
+| RAG answers are unreliable | Document structure, chunking, and knowledge version | Parse records, chunk identity, retrieval failure samples | [00 Data Lifecycle and Consumer Contract](./00_data_lifecycle_and_contract.md) | [Inference Optimization](../inference_optimization/intro.md) validates recall, latency, and answer quality |
+| Training throughput is unstable | Length distribution, packing, and data-ready time | Batch length, wait time, host—device transfer records | [03 Data Mixture and Difficulty Progression](./03_data_mixture_and_curriculum.md) | [Performance Optimization](../performance_optimization/intro.md) locates the critical path |
+| Results cannot be reproduced after an incremental run | Input—rule—output triple | Input snapshot, rule version, output checksums, failure records | [06 Pipeline Lineage and Downstream Validation](./06_pipeline_lineage_and_downstream_validation.md) | Replay the affected objects and compare them downstream against the previous data version |

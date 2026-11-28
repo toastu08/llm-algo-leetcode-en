@@ -1,28 +1,28 @@
-# 数据工程实验资产
+# Data Engineering Experiment Assets
 
-数据工程实验首先验证身份、规则和血缘；只有涉及训练吞吐、模型质量或检索服务时，才进入 GPU 或服务环境。CPU 规则测试不能替代下游效果，GPU 训练结果也不能反向证明解析和去污染正确。
+A data engineering experiment validates identity, rules, and lineage first; it enters a GPU or serving environment only when training throughput, model quality, or retrieval service is involved. A CPU rule test cannot replace downstream effects, nor can a GPU training result prove in reverse that parsing and decontamination are correct.
 
-## 环境与证据职责
+## Environment and Evidence Responsibilities
 
-| 环境 | 主要任务 | 可以确认 | 不能确认 |
+| Environment | Main task | Can confirm | Cannot confirm |
 |:---|:---|:---|:---|
-| Python CPU 环境 | 解析路由、字段校验、去重、切分、血缘重放 | 规则实现和运行身份 | 模型能力提升 |
-| PT-SFT-CUDA | 打包、标签、训练数据准入和数据版本对照 | 当前训练工作负载的质量与资源变化 | 检索服务质量和多卡扩展 |
-| 检索/服务环境 | 切块、召回、回答质量和请求成本 | 当前知识版本的服务影响 | 训练候选是否应采用 |
+| Python CPU environment | Parse routing, field validation, deduplication, splitting, lineage replay | Rule implementation and run identity | Model capability improvement |
+| PT-SFT-CUDA | Packing, labels, training-data admission, and data-version comparison | Quality and resource changes of the current training workload | Retrieval service quality and multi-GPU scaling |
+| Retrieval/serving environment | Chunking, recall, answer quality, and request cost | Serving impact of the current knowledge version | Whether a training candidate should be adopted |
 
-## 现有验证入口
+## Existing Verification Entry Points
 
-| 数据阶段 | 入口 | 主要结果 | 当前边界 |
+| Data stage | Entry point | Main result | Current boundary |
 |:---|:---|:---|:---|
-| SFT 数据准入 | [Part 02 · 32](../../02_PyTorch_Algorithms/32_Data_Engineering_for_SFT.ipynb)、[Part 02 · 64](../../02_PyTorch_Algorithms/64_SFT_Data_Quality_Project.ipynb) | 样本身份、污染、长度和准入结果 | 只覆盖后训练数据分支 |
-| 偏好与独立评测 | [Part 02 · 50](../../02_PyTorch_Algorithms/50_Preference_Data_and_Evaluation.ipynb) | 偏好对、切分和评测隔离 | 不覆盖通用解析器 |
-| 输入性能 | [PERF-INPUT](../../02_PyTorch_Algorithms/PERF-INPUT_Training_Input_Pipeline_Performance.ipynb) | 数据加载、打包和搬运是否位于关键路径 | 不判断数据语义质量 |
-| 综合采用 | [Part 05 · 后训练交付综合项目](../../05_Integrated_Projects_and_Decisions/02_Post_Training_Delivery_Project.md) | 数据版本对候选交付的影响 | 其他消费者需独立协议 |
+| SFT data admission | [Part 02 · 32](../../02_PyTorch_Algorithms/32_Data_Engineering_for_SFT.ipynb), [Part 02 · 64](../../02_PyTorch_Algorithms/64_SFT_Data_Quality_Project.ipynb) | Sample identity, contamination, length, and admission results | Covers only the post-training data branch |
+| Preference and independent evaluation | [Part 02 · 50](../../02_PyTorch_Algorithms/50_Preference_Data_and_Evaluation.ipynb) | Preference pairs, splits, and evaluation isolation | Does not cover general parsers |
+| Input performance | [PERF-INPUT](../../02_PyTorch_Algorithms/PERF-INPUT_Training_Input_Pipeline_Performance.ipynb) | Whether data loading, packing, and transfers sit on the critical path | Does not judge data semantic quality |
+| Integrated adoption | [Part 05 · Post-Training Delivery Integrated Project](../../05_Integrated_Projects_and_Decisions/02_Post_Training_Delivery_Project.md) | Impact of the data version on candidate delivery | Other consumers need independent protocols |
 
-## 推荐验证顺序
+## Recommended Verification Order
 
-1. 固定来源、许可、输入快照和消费者契约。
-2. 用 CPU 测试解析、去重、去污染和增量重放不变量。
-3. 冻结独立评测快照与失败切片。
-4. 只改变数据版本，运行训练、检索或输入性能对照。
-5. 保存质量、失败、资源成本和回滚版本，再决定采用、调整或拒绝。
+1. Fix the source, license, input snapshot, and consumer contract.
+2. Test parsing, deduplication, decontamination, and incremental-replay invariants on the CPU.
+3. Freeze the independent evaluation snapshot and failure slices.
+4. Change only the data version and run the training, retrieval, or input-performance comparison.
+5. Save the quality, failure, and resource-cost records along with the rollback version, then decide to adopt, adjust, or reject.

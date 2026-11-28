@@ -1,41 +1,57 @@
-# 数据工程问题链：从原始数据到训练与 RAG 证据
+# Data Engineering Question Chain: From Raw Data to Training and RAG Evidence
 
-假设团队拿到一批网页、PDF、表格和历史对话：一部分要转成 SFT 数据，一部分要进入 RAG 知识库。真正的问题不是“能否读出文本”，而是每个下游结果能否追溯到来源、处理规则、数据版本和失败样本。
+Suppose a team receives a batch of web pages, PDFs, tables, and historical conversations: part of it is to be converted into SFT data, and part is to enter a RAG knowledge base. The real question is not “whether text can be read out”, but whether every downstream result can be traced back to the source, processing rules, data version, and failed samples.
 
-![一条数据生命周期分流到训练、RAG、评测与性能证据](../../public/topic_discussion/data_engineering/data_lifecycle_consumers.svg)
+![One data lifecycle branches into training, RAG, evaluation, and performance evidence](../../public/topic_discussion/data_engineering/data_lifecycle_consumers.svg)
 
-## 第一段：先定义数据的消费者与契约
+## Why the consumer of the data must be determined first
 
-先区分数据最终交给谁。训练需要样本、labels、template、split 与评测隔离；RAG 需要保留文档结构、chunk、元数据和索引输入；性能分析需要长度、packing 与 batch 就绪时间。它们可以共享来源和清洗链，但不能共用最后的消费 schema。
+First distinguish to whom the data will ultimately be delivered. Training needs samples, labels, template, split, and evaluation isolation; RAG needs to preserve document structure, chunk, metadata, and index input; performance analysis needs length, packing, and batch ready time. They can share the source and the cleaning chain, but they cannot share the final consumption schema.
 
-这一段对应[00 数据生命周期与消费者契约](./00_data_lifecycle_and_contract.md)。先填写来源、许可、版本和消费者字段，再决定后续处理规则。
+First fill in source, license, version, and consumer fields, then use [00 Data Lifecycle and Consumer Contract](./00_data_lifecycle_and_contract.md) to decide the subsequent processing rules.
 
-## 第二段：让异构来源变成可复查的结构化内容
+## How heterogeneous sources become reviewable structured content
 
-文件扩展名不能决定解析路径。应先检测内容类型、编码、语言与可提取性，再路由到文本、表格、OCR 或媒体解析器；同时保存 parser 版本、降级路径和失败状态。否则“解析成功”可能掩盖表格、顺序或图像文字的丢失。
+A file extension cannot determine the parsing path. First detect content type, encoding, language, and extractability, then route to a text, table, OCR, or media parser; at the same time save the parser version, fallback path, and failure state. Otherwise “parsing succeeded” may mask the loss of tables, order, or text in images.
 
-这一段对应[01 采集、解析与来源契约](./01_collection_parsing_contract.md)。输出不是一段裸文本，而是一份带来源与解析状态的结构化记录。
+The output is not a bare piece of text but a structured record with source and parsing status; see [01 Collection, Parsing, and Source Contract](./01_collection_parsing_contract.md) for the specific fields.
 
-## 第三段：再缩小重复、污染与低质量风险
+## How duplication, contamination, and low-quality risk are narrowed layer by layer
 
-清洗、去重、质量过滤和去污染分别处理不同问题。删除比例很高不代表质量更好；过滤器必须留下重复组、阈值、抽样复核和独立评测证据，才能判断长尾样本是否被误删、训练集是否泄漏到评测集。
+Cleaning, deduplication, quality filtering, and decontamination each address different problems. A high deletion ratio does not mean better quality; a filter must retain duplicate groups, thresholds, sampling review, and independent evaluation evidence before one can judge whether long-tail samples were deleted by mistake and whether the training set leaked into the evaluation set.
 
-这一段对应[02 清洗、去重与质量证据链](./02_cleaning_quality_chain.md)。完成后才能讨论样本配比，而不是把不稳定的数据直接混入训练。
+Only after completing [02 Cleaning, Deduplication, and Quality Evidence Chain](./02_cleaning_quality_chain.md) can sample mixture be discussed, rather than mixing unstable data directly into training.
 
-## 第四段：按目标设计配比与数据呈现顺序
+## How data mixture and presentation order undergo ablation
 
-当数据可用后，训练侧仍要决定来源、领域、长度、难度与长尾样本的比例，以及是否随训练阶段调整。这里的输出不是唯一“最佳配方”，而是一份可消融的数据配方：每个候选配比都有固定版本、对照组、质量门槛和成本记录。
+Once the data is usable, the training side still has to decide the proportions of source, domain, length, difficulty, and long-tail samples, and whether to adjust them with the training stage. The output here is not a single “best recipe” but an ablative data recipe: every candidate mixture has a fixed version, a control group, a quality gate, and a cost record.
 
-这一段对应[03 数据配比与课程学习](./03_data_mixture_and_curriculum.md)。长度和 packing 会同时影响训练样本覆盖与训练吞吐，应把这两类证据分别交给后训练与性能优化解释。
+![A data recipe moves from a fixed data pool into downstream ablation](../../public/topic_discussion/data_engineering/data_mixture_validation.svg)
 
-## 第五段：把合格数据转成后训练接口
+Length and sample packing affect both training sample coverage and training throughput. [03 Data Mixture and Difficulty Progression](./03_data_mixture_and_curriculum.md) hands the two kinds of evidence to post-training and performance optimization respectively for interpretation.
 
-SFT、偏好与推理数据的共同前提是可追溯、去污染和独立评测；它们的差异在于监督信号。SFT 需要 prompt/response 与 labels，偏好数据需要 chosen/rejected，推理数据还需说明过程与结果的验证方式。
+## How generated samples obtain usable evidence
 
-这一段对应[05 后训练数据接口与诊断](./05_post_training_data_interfaces.md)。训练 loss 下降只能说明优化目标被拟合；是否真正获得目标能力，仍要回到独立评测和失败样本。
+Scarce capabilities can be supplemented through rule-based tasks, model generation, or tool execution, but candidate samples must undergo validation that matches the task. Standard answers, unit tests, tool returns, and human preference solve different problems; validation failures must also retain the reason, to prevent observing only successful samples.
 
-## 第六段：把处理记录带到下游结论
+![Synthetic data enters validation triage from the task blueprint](../../public/topic_discussion/data_engineering/synthetic_data_validation_flow.svg)
 
-最后按消费者验证数据是否真的改善结果：训练看独立质量与行为回归，RAG 看检索/回答质量与失败文档，性能看长度、packing、CPU 准备和 H2D 是否拖慢关键路径。任一结论都要能回查数据版本、处理规则和输入分布。
+![Rules, execution, and human review form different validation paths](../../public/topic_discussion/data_engineering/trajectory_validation_routes.svg)
 
-合成数据与流水线编排将在 Task4、Task6 建设后接入这条链；当前不要把“生成过样本”或“脚本能运行”写成数据质量结论。
+Answers, preference pairs, and execution trajectories that pass [04 Synthetic Data and Trajectory Validation](./04_synthetic_data_and_trajectory_validation.md) still need deduplication, decontamination, and version freezing before they can enter the training interface.
+
+## How qualified data is converted into post-training interfaces
+
+SFT, preference, and reasoning data share the preconditions of traceability, decontamination, and independent evaluation; they differ in the supervision signal. SFT needs prompt/response and labels, preference data needs chosen/rejected, and reasoning data must additionally state how the process and the result are validated.
+
+![The same data identity branches into three types of post-training interfaces](../../public/topic_discussion/data_engineering/post_training_data_interfaces.svg)
+
+[05 Post-Training Data Interfaces and Diagnosis](./05_post_training_data_interfaces.md) converts qualified data into different supervision interfaces. A drop in training loss only shows that the optimization objective has been fitted; whether the target capability is actually acquired still has to go back to independent evaluation and failed samples.
+
+## How processing records enter downstream conclusions
+
+Finally, verify by consumer whether the data actually improves results: training looks at independent quality and behavior regressions, RAG looks at retrieval/answer quality and failed documents, and performance looks at whether length, packing, CPU preparation, and H2D slow down the critical path. Any conclusion must be able to trace back the data version, processing rules, and input distribution.
+
+![A data change flows from an input snapshot to a downstream adoption judgment](../../public/topic_discussion/data_engineering/pipeline_lineage_flow.svg)
+
+[06 Pipeline Lineage and Downstream Validation](./06_pipeline_lineage_and_downstream_validation.md) binds structural checks, quality checks, and downstream comparison to the same run identity. Only when the three kinds of evidence can be traced back together does the data version meet the conditions for adoption or rollback.
