@@ -52,7 +52,7 @@ M11 is complete:
 - Residual-CJK scan: 0 CJK in code comments/docstrings and 0 in prose-page code fences. The only non-H1 prose CJK is the intentionally preserved `docs/terminology.md` Chinese canonical-term column, the topic `glossary.md` Chinese primary-term columns, and `team_study/part2_l1_202606/intro.md` community handles/squad names.
 - `check_docs_links.py` reports 76 broken local targets; every one traces to the same target string in the pre-translation HEAD source and is a pre-existing missing asset/link (see “Content issues”), not a translation defect.
 - CPU-safe unit tests: 76 run, 8 skipped (“requires the CPU PyTorch foundation environment”), 3 failures all in `tools/tests/test_performance_analysis_docs.py`, which hard-codes Chinese headings — the same known false-positive class as §12.5.
-- Spot review by second agents: one sample file per milestone M1–M10.
+- Spot review by second agents: one sample file per milestone M1–M10 — M1 `00_Prerequisites/05_PyTorch_Tensor_Fundamentals.ipynb`, M2 `1B.md`, M3 `09_Activation_and_Loss_Backward.ipynb`, M4 `11_Triton_Flash_Attention.ipynb`, M5 `19_TCO_and_Hardware_Selection.ipynb`, M6 `01_Inference_Service/index.md`, M7 `inference_optimization/05_serving_scheduling_and_pd.md`, M8 `team_study/part2_l1_202606/group_topic_1.md`, M9 `docs/guide.md`, M10 `tools/README.md`. All were PASS or PASS WITH NOTES: no untranslated prose, dropped/added sentences, structural drift, code-logic change, or CJK in comments/docstrings; the sampled notebook code cells are AST-equal to the pre-translation baseline.
 
 No remaining translation work is known. Note that `README.md` / `docs/index.md` remain Chinese by decision (§3.2), and the SVGs under `docs/public/` keep Chinese diagram labels (accepted, §8.4).
 
@@ -1530,6 +1530,10 @@ Translate it faithfully anyway; do not fix it.
 | `02_PyTorch_Algorithms/INF-PARALLEL-DRAFTING_DFlash_and_DSpark.ipynb` | Links to `INF-PROPOSAL_Dynamic_Proposal_Budget.ipynb`, while the file is `INF-PROPOSAL_Dynamic_Proposal_and_Verification_Budget.ipynb` | Target preserved; pre-existing broken link |
 | `02_PyTorch_Algorithms/68_Speculative_Decoding_Benchmark.ipynb` | Related links point to five `benchmarks/results/68_*` JSON/log files that are absent from the repository | Targets preserved; pre-existing missing assets recorded by the M11 link scan |
 | `tools/diagram_style_guide.md`, `tools/README.md`, `cnb/README.md`, `tools/tests/README.md`, `tools/_scratch/README.md` | M10 pages have no generated docs mirror and are not part of the VitePress navigation | Translated in place; no regeneration run |
+| `05_Integrated_Projects_and_Decisions/01_Inference_Service/index.md` | The metadata line keeps the source's ideographic space U+3000 between project type and environment | Preserved byte-for-byte; the only non-ASCII character in the page |
+| `03_Triton_Kernels/11_Triton_Flash_Attention.ipynb` | Display tag value reads `online Softmax` (from `` `在线 Softmax` ``) while body prose uses `Online Softmax` | Tag kept as translated; capitalization drift left as written |
+| `team_study/part2_l1_202606/group_topic_1.md` | H1 reads “Top 10 Core Fundamentals of LLM Algorithm Systems”, while the link label in `team_study/part2_l1_202606/intro.md` reads “Large-Model Algorithm Systems” | Both translated as written; cross-file label drift preserved |
+| `04_CUDA_and_System_Optimization/19_TCO_and_Hardware_Selection.ipynb` | Environment display value is `[CPU-first](#runtime-environment)` for `CPU 主线`, while Parts 00–02 prose uses `CPU mainline` | Intentional per the glossary (`CPU-first` is kept as a display metadata value); no change |
 
 ## How to update this file
 
