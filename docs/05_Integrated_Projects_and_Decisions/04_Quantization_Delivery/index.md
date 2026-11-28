@@ -1,39 +1,39 @@
-# 04 · 量化交付综合项目
+# 04 · Quantization Delivery Project
 
-## 项目目标
+## Project Goal
 
-本项目固定小模型、校准与留出数据、GPTQ 配置和服务负载，从浮点基线生成量化产物，再完成质量检查、真实加载和服务配对。它检验这套固定方案能否满足目标负载下的质量、延迟、吞吐与显存要求，不比较量化算法的普遍优劣。数据身份、产物哈希、后端加载、请求输出和资源指标均由本项目记录；Part 02 的 40、67、82、83 节仅供方法参考，不是运行输入，也不替代本项目测量。
+This project fixes a small model, calibration and holdout data, a GPTQ configuration, and a serving workload; it generates a quantized artifact from the floating-point baseline and then completes the quality check, real loading, and serving pairing. It tests whether this fixed scheme meets the quality, latency, throughput, and memory requirements under the target workload, and does not compare the general merits of quantization algorithms. Data identity, artifact hashes, backend loading, request outputs, and resource metrics are all recorded by this project; Part 02's 40, 67, 82, and 83 sections serve only as method references, are not run inputs, and do not replace this project's measurements.
 
-## 项目流程
+## Project Workflow
 
-| 阶段 | 输入 | 本项目核对 | 输出 |
+| Phase | Input | Verified by this project | Output |
 |:---|:---|:---|:---|
-| 固定输入 | 本项目固定的模型、校准集、留出集和请求负载 | 核验数据切分、模型版本与运行预算 | 可复现实验身份 |
-| 量化与准入 | 浮点基线及 GPTQ W4A16 候选 | 评估留出集 NLL、产物文件、配置和哈希 | 可进入服务测试的候选 |
-| 服务配对 | 本项目量化产物与浮点基线 | 固定后端、硬件、请求负载和生成参数，测任务正确率、延迟、吞吐与显存 | 配对服务证据 |
-| 综合决策 | 本项目全部阶段记录 | 核验量化执行路径、质量守护值、服务门槛和回退条件 | `accept / tune / reject` 交付结论 |
+| Fixed inputs | The model, calibration set, holdout set, and request workload fixed by this project | Verify the data split, model version, and run budget | Reproducible experiment identity |
+| Quantization and admission | The floating-point baseline and the GPTQ W4A16 candidate | Evaluate the holdout NLL, artifact files, configuration, and hashes | A candidate that can enter serving tests |
+| Serving pairing | This project's quantized artifact and the floating-point baseline | Fix the backend, hardware, request workload, and generation parameters, and measure task accuracy, latency, throughput, and memory | Paired serving evidence |
+| Overall decision | All stage records of this project | Verify the quantization execution path, quality guard values, serving thresholds, and fallback conditions | `accept / tune / reject` delivery conclusion |
 
-量化与服务分两个阶段运行：先生成量化产物并测留出集 NLL，再加载同一产物完成浮点—量化服务配对。两阶段通过本项目的 `RUN_LABEL`、模型版本、产物清单和文件哈希关联；离线 NLL 不能代替真实请求质量或服务测量。
+Quantization and serving run as two separate stages: first generate the quantized artifact and measure the holdout NLL, then load the same artifact to complete the floating-point–quantized serving pairing. The two stages are linked by this project's `RUN_LABEL`, model version, artifact manifest, and file hashes; offline NLL cannot replace real request quality or serving measurements.
 
-固定请求集位于 `benchmarks/workloads/part05_quantization_delivery.jsonl`，每条包含请求 ID、提示词和标准答案。标准答案只用于本地评分，不发送给服务模型；该小型算术负载用于检查配对回归，不代表通用能力评测。
+The fixed request set is located at `benchmarks/workloads/part05_quantization_delivery.jsonl`, and each entry contains a request ID, a prompt, and a reference answer. The reference answer is used only for local scoring and is not sent to the serving model; this small arithmetic workload is used to check paired regression and does not represent a general capability evaluation.
 
-## 环境与运行
+## Environment and Running
 
-按量化阶段使用 `Q-CUDA-MECHANISM`，按部署阶段使用 `INF-VLLM-011-CU128`。两环境分别禁止安装对方的核心依赖，因此不合并成一个环境。Notebook 首个配置单元只设置本次 `RUN_LABEL` 和阶段；本项目自行生成并传递产物，不要求先运行 Part 02 的量化项目。
+Use `Q-CUDA-MECHANISM` for the quantization stage and `INF-VLLM-011-CU128` for the deployment stage. Each environment forbids installing the other's core dependencies, so they are not merged into one environment. The notebook's first configuration cell sets only this run's `RUN_LABEL` and stage; this project generates and passes its own artifacts and does not require running Part 02's quantization project first.
 
-## 预注册判断
+## Pre-registered Criteria
 
-| 判断项 | 通过条件 |
+| Criterion | Pass condition |
 |:---|:---|
-| 量化质量 | 本项目留出集 NLL 相对 BF16 不超过 1.10；校准集与评测集样本摘要不同 |
-| 产物准入 | 产物文件、量化配置和 SHA256 清单齐全；vLLM 真实加载成功 |
-| 服务配对 | 浮点与量化运行使用同一模型、请求集、后端、硬件和生成参数；确认量化路径且无回退 |
-| 服务目标 | 20 条固定请求完整正确率至少 80%，相对 BF16 基线下降不超过 10 个百分点；TTFT、TPOT、吞吐和显存满足配置门槛 |
-| 来源完整性 | 本项目各阶段文件存在、解析成功，产物哈希复核一致 |
+| Quantization quality | This project's holdout NLL relative to BF16 does not exceed 1.10; the calibration set and evaluation set have different sample digests |
+| Artifact admission | Artifact files, quantization configuration, and the SHA256 manifest are complete; real loading in vLLM succeeds |
+| Serving pairing | The floating-point and quantized runs use the same model, request set, backend, hardware, and generation parameters; the quantized path is confirmed with no fallback |
+| Serving targets | Full correctness on the 20 fixed requests is at least 80%, and the drop relative to the BF16 baseline is at most 10 percentage points; TTFT, TPOT, throughput, and memory meet the configuration thresholds |
+| Source integrity | The stage files of this project exist and parse successfully, and the artifact hash re-check matches |
 
-缺少必需证据时为 `pending`；产物身份、执行路径或配对条件错误时为 `reject`；证据有效但门槛未达时为 `tune`。全部阶段证据完整且候选通过所有门槛，才判为 `accept`。
+When required evidence is missing, the result is `pending`; when the artifact identity, execution path, or pairing conditions are wrong, it is `reject`; when the evidence is valid but a threshold is not met, it is `tune`. Only when all stage evidence is complete and the candidate passes all thresholds is it judged `accept`.
 
-## 相关阅读
+## Related Reading
 
-- [40 · GPTQ 与 AWQ 权重量化](../../02_PyTorch_Algorithms/40_GPTQ_and_AWQ_Weight_Quantization.md)：参考 GPTQ 配置与校准评测方法。
-- [67 · 量化推理与部署](../../02_PyTorch_Algorithms/67_Quantized_Inference_and_Deployment.md)：参考浮点与量化后端的配对证据。
+- [40 · GPTQ and AWQ Weight Quantization](../../02_PyTorch_Algorithms/40_GPTQ_and_AWQ_Weight_Quantization.md): reference for the GPTQ configuration and calibration evaluation methods.
+- [67 · Quantized Inference and Deployment](../../02_PyTorch_Algorithms/67_Quantized_Inference_and_Deployment.md): reference for paired evidence of the floating-point and quantized backends.

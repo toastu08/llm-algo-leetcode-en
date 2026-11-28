@@ -1,4 +1,4 @@
-# Quantization. Delivery Project | 量化交付综合项目
+# Quantization Delivery Project
 
 > 🚀 **云端运行环境**
 >
@@ -8,23 +8,23 @@
 > [![Open In Studio](https://img.shields.io/badge/Open%20In-ModelScope-blueviolet?logo=alibabacloud)](https://modelscope.cn/my/mynotebook) *(国内推荐：魔搭社区免费实例)*
 
 
-## 本节导读
+## Section Guide
 
-本项目用固定校准集生成 GPTQ W4A16 模型，再与 BF16 基线使用同一 vLLM 服务配置和请求负载配对。项目检查留出集 NLL、请求正确率、服务延迟、吞吐和显存，最后判断量化产物是否适合这组部署条件。
-## 项目执行
+This project uses a fixed calibration set to generate a GPTQ W4A16 model and then pairs it with the BF16 baseline under the same vLLM serving configuration and request workload. The project checks the holdout NLL, request correctness, serving latency, throughput, and memory, and finally decides whether the quantized artifact suits this set of deployment conditions.
+## Project Execution
 
-### 1. 配置本次运行
+### 1. Configure this run
 
-所有阶段使用同一 `RUN_LABEL`。依次运行 `contract_check`、`prepare`、`quantize`、`serve`、`close`；每个阶段都只执行本项目对应的工作。
+All stages use the same `RUN_LABEL`. Run `contract_check`, `prepare`, `quantize`, `serve`, and `close` in order; each stage performs only the work that corresponds to this project.
 
 ```python
-RUN_LABEL = 'replace_with_unique_label'  # 本轮项目证据的唯一标签
-RUN_STAGE = 'contract_check'  # contract_check、prepare、quantize、serve 或 close
+RUN_LABEL = 'replace_with_unique_label'  # The unique label for this round's project evidence
+RUN_STAGE = 'contract_check'  # contract_check, prepare, quantize, serve, or close
 ```
 
-### 2. 检查环境与输入
+### 2. Check the environment and inputs
 
-`prepare`、`quantize` 使用 `Q-CUDA-MECHANISM`；`serve` 使用隔离的 `INF-VLLM-011-CU128`。环境安装见[量化环境说明](../../gpu_environment_assets.md#q-cuda-mechanism)与[推理服务环境说明](../../gpu_environment_assets.md#inf-vllm-011-cu128)。`prepare` 会下载配置中固定版本的模型与数据；其余检查不自动换用其他版本。
+`prepare` and `quantize` use `Q-CUDA-MECHANISM`; `serve` uses the isolated `INF-VLLM-011-CU128`. For environment installation, see the [quantization environment notes](../../gpu_environment_assets.md#q-cuda-mechanism) and the [inference serving environment notes](../../gpu_environment_assets.md#inf-vllm-011-cu128). `prepare` downloads the model and data at the versions fixed in the configuration; the remaining checks do not automatically switch to other versions.
 
 ```python
 from pathlib import Path
@@ -60,17 +60,17 @@ else:
 print({'protocol': 'passed', 'stage': RUN_STAGE, 'profile': PROFILE if ENVIRONMENT_REPORT else None})
 ```
 
-### 3. 确认候选与比较条件
+### 3. Confirm candidates and comparison conditions
 
-基线和候选使用相同模型快照、vLLM 版本、生成参数与 20 条固定请求。量化阶段的留出集与校准集分开；服务阶段会核对候选模型路径和量化后端日志。
+The baseline and the candidate use the same model snapshot, vLLM version, generation parameters, and 20 fixed requests. In the quantization stage, the holdout set and the calibration set are kept separate; the serving stage checks the candidate model path and the quantization backend logs.
 
 ```python
 print(json.dumps({'model': PROTOCOL['model'], 'quantization': PROTOCOL['quantization'], 'serving': PROTOCOL['serving']}, ensure_ascii=False, indent=2))
 ```
 
-### 4. 执行项目并保存证据
+### 4. Run the project and save evidence
 
-各阶段按第 2 步所列环境运行。切换环境或重启内核后保留同一个 `RUN_LABEL`；阶段产物用文件清单和 SHA256 校验。
+Each stage runs in the environment listed in Step 2. Keep the same `RUN_LABEL` after switching environments or restarting the kernel; stage artifacts are verified with the file manifest and SHA256.
 
 ```python
 if RUN_STAGE == 'prepare':
@@ -95,9 +95,9 @@ else:
     print('当前阶段不生成或测量量化产物。')
 ```
 
-### 5. 读取并核对结果
+### 5. Read and review the results
 
-检查输入清单、量化记录、服务配对文件是否齐全；`close` 会再次校验产物哈希、请求 ID 与服务模型路径。缺少证据时不生成交付结论。
+Check whether the input manifest, quantization records, and serving pairing files are complete; `close` verifies the artifact hashes, request IDs, and serving model path again. When evidence is missing, no delivery conclusion is generated.
 
 ```python
 RUN_DIR = PROJECT_ROOT / PROTOCOL['outputs']['directory'] / RUN_LABEL
@@ -108,9 +108,9 @@ if RUN_STAGE == 'close' and not all(EVIDENCE_STATUS.values()):
 print(EVIDENCE_STATUS)
 ```
 
-### 6. 形成决策并登记
+### 6. Form the decision and register it
 
-只有质量、固定请求、量化执行路径与服务门槛全部通过才判 `accept`；有效证据未达到目标判 `tune`，身份或执行路径错误判 `reject`。
+The result is judged `accept` only when quality, the fixed requests, the quantization execution path, and the serving thresholds all pass; valid evidence that does not reach the targets is judged `tune`, and wrong identity or execution path is judged `reject`.
 
 ```python
 if RUN_STAGE == 'close':
@@ -121,7 +121,7 @@ else:
     print('完成 prepare、quantize、serve 后，将 RUN_STAGE 设为 close。')
 ```
 
-## 相关阅读
+## Related Reading
 
-- [40 · GPTQ 与 AWQ 权重量化](../../02_PyTorch_Algorithms/40_GPTQ_and_AWQ_Weight_Quantization.md)：了解 GPTQ 校准与留出集评测。
-- [67 · 量化推理与部署](../../02_PyTorch_Algorithms/67_Quantized_Inference_and_Deployment.md)：了解量化产物的 vLLM 加载与服务对照。
+- [40 · GPTQ and AWQ Weight Quantization](../../02_PyTorch_Algorithms/40_GPTQ_and_AWQ_Weight_Quantization.md): Understand GPTQ calibration and holdout evaluation.
+- [67 · Quantized Inference and Deployment](../../02_PyTorch_Algorithms/67_Quantized_Inference_and_Deployment.md): Understand vLLM loading and the serving comparison of quantized artifacts.

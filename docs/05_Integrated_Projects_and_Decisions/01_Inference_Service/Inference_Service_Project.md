@@ -1,4 +1,4 @@
-# Inference. Service Project | 推理服务交付综合项目
+# Inference Service Delivery Project
 
 > 🚀 **云端运行环境**
 >
@@ -8,24 +8,24 @@
 > [![Open In Studio](https://img.shields.io/badge/Open%20In-ModelScope-blueviolet?logo=alibabacloud)](https://modelscope.cn/my/mynotebook) *(国内推荐：魔搭社区免费实例)*
 
 
-## 本节导读
+## Section Guide
 
-本项目固定模型和短算术请求，在同一单卡环境下比较两套组合配置：基线关闭前缀缓存并设 `max_num_seqs=4`，候选开启缓存并设为 8。除延迟、吞吐和显存外，还核对答案正确率、回答完整度及文本变化；Part 02 · 72 的交接清单只补充来源信息，不作为运行前提。
-## 项目执行
-### 1. 配置本次运行
+This project fixes the model and short arithmetic requests, and compares two combined configurations in the same single-GPU environment: the baseline disables prefix caching and sets `max_num_seqs=4`, while the candidate enables caching and sets it to 8. In addition to latency, throughput, and memory, it also checks answer accuracy, response completeness, and text changes; the handoff checklist from Part 02 · 72 only adds source information and is not a runtime prerequisite.
+## Project Execution
+### 1. Configure This Run
 
-按需修改下方配置项；仓库内路径由项目自动解析。
+Modify the configuration items below as needed; in-repository paths are resolved automatically by the project.
 
 ```python
-RUN_LABEL = 'replace_with_unique_label'  # 本轮实验唯一标签；每轮使用新值
-RUN_STAGE = 'contract_check'  # contract_check 只检查；measure 才启动服务并测量
-ACTIVE_CANDIDATE = 'candidate'  # baseline 或 candidate；每次只测一个候选
-DEPLOYMENT_HANDOFF = None  # 可选：72 的仓库相对 JSON 路径；不使用时保持 None
+RUN_LABEL = 'replace_with_unique_label'  # Unique label for this round of experiments; use a new value each round
+RUN_STAGE = 'contract_check'  # contract_check only checks; measure starts the service and measures
+ACTIVE_CANDIDATE = 'candidate'  # baseline or candidate; measure only one candidate at a time
+DEPLOYMENT_HANDOFF = None  # Optional: repository-relative JSON path for 72; keep None when unused
 ```
 
-### 2. 检查环境、模型与可选来源
+### 2. Check the Environment, Model, and Optional Source
 
-本项目使用本机缓存的固定模型目录并独立执行测量。若提供 72 交接清单，只记录其路径与哈希，作为候选来源线索；其中的性能数字不代替本项目测量。
+This project uses a fixed model directory cached on the local machine and performs measurements independently. If a 72 handoff checklist is provided, only its path and hash are recorded as a clue to the candidate source; the performance numbers in it do not replace this project's measurements.
 
 ```python
 from pathlib import Path
@@ -89,25 +89,25 @@ if RUN_STAGE == 'measure':
     print({'environment': 'passed', 'local_models': resolved_models, 'download_attempted': False})
 ```
 
-### 3. 确认候选与比较条件
+### 3. Confirm the Candidates and Comparison Conditions
 
-两套配置使用同一模型快照、vLLM 版本、请求集和生成参数；基线关闭缓存并限制并发序列数，候选开启缓存并提高并发序列上限。固定负载包含重复共享前缀，请求并发固定为 4。
+Both configurations use the same model snapshot, vLLM version, request set, and generation parameters; the baseline disables caching and limits the number of concurrent sequences, while the candidate enables caching and raises the concurrent sequence limit. The fixed workload contains repeated shared prefixes, and the request concurrency is fixed at 4.
 
-| 指标 | 预先设定的检查 |
+| Metric | Predefined Check |
 |:---|:---|
-| 请求成功率 | 必须为 100% |
-| 答案正确率、完整正确率 | 标准答案全部正确，且响应以正常停止结束 |
-| 格式有效率、截断率 | `Answer: <integer>` 格式有效率为 100%；截断率为 0 |
-| 同题答案重复一致率 | 同一算术题的重复请求都解析为相同整数；作为稳定性证据 |
-| 精确文本一致率 | 记录基线与候选文本差异，仅作描述；不单独判定答案质量 |
-| TTFT P95、TPOT P95 | 共享前缀下预期不明显回退；同时检查绝对 SLO 与相对基线门槛 |
-| 输出吞吐 | 不低于配置门槛 |
-| GPU 峰值占用 | 不超过配置上限；记录包含同卡其他进程的占用 |
+| Request success rate | Must be 100% |
+| Answer accuracy, complete correctness rate | All standard answers are correct, and responses end with a normal stop |
+| Format validity rate, truncation rate | `Answer: <integer>` format validity rate is 100%; truncation rate is 0 |
+| Same-question answer repeat consistency | Repeated requests for the same arithmetic problem all parse to the same integer; used as stability evidence |
+| Exact text match rate | Record text differences between baseline and candidate, descriptive only; does not determine answer quality on its own |
+| TTFT P95, TPOT P95 | Expected not to regress noticeably under shared prefixes; also check the absolute SLO and the relative baseline threshold |
+| Output throughput | Not below the configured threshold |
+| GPU peak usage | Does not exceed the configuration limit; the record includes usage by other processes on the same GPU |
 
-这是缓存与并发上限的联合配置对比，不拆分两项设置各自的收益。
-### 4. 运行候选并保存结果
+This is a comparison of the joint configuration of caching and the concurrency limit, and does not separate the respective benefit of the two settings.
+### 4. Run a Candidate and Save the Results
 
-每次只启动一个候选服务。运行后自动采集请求级输出和 GPU 显存读数，随后关闭服务；切换 `active_candidate` 后再测另一个候选。
+Start only one candidate service at a time. After running, request-level outputs and GPU memory readings are collected automatically, and then the service is shut down; switch `active_candidate` before measuring the other candidate.
 
 ```python
 active_name = config['active_candidate']
@@ -155,9 +155,9 @@ else:
     print({'active_candidate': active_name, 'cache_policy': active['cache_policy'], 'output': str(active_output)})
 ```
 
-### 5. 读取证据并检查候选
+### 5. Read the Evidence and Check the Candidates
 
-所有候选必须使用同一冻结请求协议。服务失败、模型快照不一致或基线不可用时直接拒绝；答案、完整性、显存或 SLO 证据缺失时保持 `tune`。精确文本差异单独报告，不替代标准答案核对。
+All candidates must use the same frozen request protocol. Reject directly if the service fails, the model snapshot is inconsistent, or the baseline is unavailable; remain in `tune` when answer, completeness, memory, or SLO evidence is missing. Exact text differences are reported separately and do not replace the standard-answer check.
 
 ```python
 results = {}
@@ -205,9 +205,9 @@ if baseline_name in results:
 print({'candidate_decisions': decisions, 'selection': selection})
 ```
 
-### 6. 登记交付决策
+### 6. Register the Delivery Decision
 
-只有全部候选都有结果时才写最终记录。报告保留答案与完成度指标、精确文本一致率、延迟/吞吐/显存、实际服务设置、日志位置及可选的 72 来源哈希。
+Write the final record only when all candidates have results. The report retains answer and completeness metrics, exact text match rate, latency/throughput/memory, actual service settings, log locations, and the optional 72 source hash.
 
 ```python
 if RUN_STAGE == 'measure':
@@ -226,6 +226,6 @@ else:
     print('contract_check 完成；填写配置并启动一个候选服务后再切换 measure。')
 ```
 
-## 相关阅读
+## Related Reading
 
-- [69 · Prefix Caching Benchmark](../../02_PyTorch_Algorithms/69_Prefix_Caching_Benchmark.md)：了解本项目缓存候选所依据的局部测量。
+- [69 · Prefix Caching Benchmark](../../02_PyTorch_Algorithms/69_Prefix_Caching_Benchmark.md): understand the local measurement on which this project's caching candidate is based.

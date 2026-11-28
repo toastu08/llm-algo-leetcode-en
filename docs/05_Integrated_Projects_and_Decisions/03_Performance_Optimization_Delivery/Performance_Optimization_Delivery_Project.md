@@ -1,4 +1,4 @@
-# Performance. Optimization Delivery Project | 端到端性能优化与回归交付项目
+# End-to-End Performance Optimization and Regression Delivery Project
 
 > 🚀 **云端运行环境**
 >
@@ -8,24 +8,24 @@
 > [![Open In Studio](https://img.shields.io/badge/Open%20In-ModelScope-blueviolet?logo=alibabacloud)](https://modelscope.cn/my/mynotebook) *(国内推荐：魔搭社区免费实例)*
 
 
-## 本节导读
+## Section Guide
 
-本项目围绕固定的单卡训练负载测量基线、优化候选和组合，并检查回归风险。73–76 的结果只作背景参考，不是准入条件。
-## 项目执行
+This project measures a baseline, optimization candidates, and combinations around a fixed single-GPU training workload, and checks regression risk. The results of 73–76 serve only as background reference and are not admission conditions.
+## Project Execution
 
-### 1. 配置本次运行
+### 1. Configure this run
 
-本项目固定模型快照、输入形状、候选矩阵和判断门槛。四个阶段都使用 `PERF-CUDA-MECHANISM`；依次运行 `contract_check`、`prepare`、`measure`、`close`，只有 `measure` 会加载模型并训练。
+This project fixes the model snapshot, input shape, candidate matrix, and decision thresholds. All four stages use `PERF-CUDA-MECHANISM`; run `contract_check`, `prepare`, `measure`, and `close` in order, and only `measure` loads the model and trains.
 
 ```python
-RUN_LABEL = "replace_with_unique_label"  # 每轮填写新的结果标签
-RUN_STAGE = "contract_check"  # contract_check、prepare、measure、close
+RUN_LABEL = "replace_with_unique_label"  # Fill in a new result label for each round
+RUN_STAGE = "contract_check"  # contract_check, prepare, measure, close
 
 ```
 
-### 2. 检查环境与输入
+### 2. Check the environment and inputs
 
-`prepare` 检查本机模型快照、CUDA、BF16 与显存余量，并运行小型设备探测；模型只从仓库缓存读取，缺少文件时停止，不下载。
+`prepare` checks the local model snapshot, CUDA, BF16, and memory headroom, and runs a small device probe; the model is read only from the repository cache, and when files are missing it stops and does not download.
 
 ```python
 from pathlib import Path
@@ -62,19 +62,19 @@ elif RUN_STAGE == 'contract_check':
     print({'protocol': 'passed', 'candidate_matrix': ['baseline', 'fused_adamw', 'activation_checkpoint', 'fused_checkpoint'], 'gpu_measurement_started': False})
 ```
 
-### 3. 确认候选与比较条件
+### 3. Confirm candidates and comparison conditions
 
-基线、fused AdamW、激活检查点和两者组合使用相同模型快照及配对输入。实验前固定最低完整步收益、显存增幅上限、损失差和重复数；组合条件单独测量，不预设收益可相加。
+The baseline, fused AdamW, activation checkpointing, and the combination of the two use the same model snapshot and paired inputs. Before the experiment, fix the minimum full-step benefit, memory growth ceiling, loss difference, and repeat count; the combination condition is measured separately, and no assumption is made that benefits can be added.
 
-| 指标 | 通过条件 | 解释范围 |
+| Metric | Pass condition | Interpretation scope |
 |:---|:---|:---|
-| 完整训练步耗时 | 配对收益至少 5% | 不用优化器单步耗时替代完整训练步 |
-| 峰值显存 | 相对基线增幅不超过 1% | 守护资源成本 |
-| 损失差 | 回归不超过 2%，且无非有限值 | 守护数值质量 |
-| 重复与组合 | 每条件 3 组配对重复；组合独立实测 | 结论仅适用于固定模型、输入与设备 |
-### 4. 执行测量并保存证据
+| Full training step time | Paired benefit of at least 5% | Do not substitute optimizer single-step time for the full training step |
+| Peak memory | Growth relative to the baseline of at most 1% | Guards resource cost |
+| Loss difference | Regression of at most 2%, with no non-finite values | Guards numerical quality |
+| Repeats and combination | 3 paired repeats per condition; the combination is measured independently | The conclusion applies only to the fixed model, inputs, and device |
+### 4. Run the measurement and save evidence
 
-`measure` 运行完整训练步并保存配对测量记录；通过 `prepare` 后再测量，结束后进入 `close`。
+`measure` runs the full training step and saves the paired measurement records; measure only after `prepare` passes, and enter `close` after it finishes.
 
 ```python
 if RUN_STAGE == 'measure':
@@ -87,9 +87,9 @@ else:
     print({'measurement_started': False, 'stage': RUN_STAGE})
 ```
 
-### 5. 读取并核对结果
+### 5. Read and review the results
 
-决策仅比较本项目配对测量。性能收益、峰值显存、损失、剖析记录和配置回退路径均须有证据；缺项保留 `tune`，工作负载或执行正确性不匹配则拒绝该候选。
+The decision compares only this project's paired measurements. The performance benefit, peak memory, loss, profiling records, and configuration fallback path must all have evidence; when an item is missing, keep `tune`, and when the workload or execution correctness does not match, reject the candidate.
 
 ```python
 if RUN_STAGE == 'close':
@@ -101,9 +101,9 @@ else:
     print('尚未进入 close 阶段。')
 ```
 
-### 6. 形成决策并登记
+### 6. Form the decision and register it
 
-在 `PERF-CUDA-MECHANISM` 内核中依次运行四个阶段，每次改动 `RUN_STAGE` 后从头运行单元格。测量目录不可覆盖，重测请换新标签。`close` 不执行 GPU 运算。
+Run the four stages in order inside the `PERF-CUDA-MECHANISM` kernel, and run the cells from the top each time `RUN_STAGE` changes. The measurement directory cannot be overwritten; to re-measure, use a new label. `close` performs no GPU computation.
 
 ```python
 if RUN_STAGE == 'close':
@@ -115,7 +115,7 @@ else:
     print('本阶段未生成最终决策文件。')
 ```
 
-## 相关阅读
+## Related Reading
 
-- [75 · 优化器执行路径基准](../../02_PyTorch_Algorithms/75_Optimizer_Execution_Path_Benchmark.md)：理解融合优化器候选的执行路径。
-- [76 · 激活检查点与卸载基准](../../02_PyTorch_Algorithms/76_Activation_Checkpoint_Offload_Benchmark.md)：理解激活检查点候选的显存与吞吐权衡。
+- [75 · Optimizer Execution Path Benchmark](../../02_PyTorch_Algorithms/75_Optimizer_Execution_Path_Benchmark.md): Understand the execution path of the fused optimizer candidate.
+- [76 · Activation Checkpoint Offload Benchmark](../../02_PyTorch_Algorithms/76_Activation_Checkpoint_Offload_Benchmark.md): Understand the memory and throughput trade-off of the activation checkpointing candidate.

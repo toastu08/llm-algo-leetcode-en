@@ -1,4 +1,4 @@
-# Post. Training Delivery Project | MiniMind 后训练项目
+# MiniMind Post-Training Project
 
 > 🚀 **云端运行环境**
 >
@@ -8,25 +8,25 @@
 > [![Open In Studio](https://img.shields.io/badge/Open%20In-ModelScope-blueviolet?logo=alibabacloud)](https://modelscope.cn/my/mynotebook) *(国内推荐：魔搭社区免费实例)*
 
 
-## 本节导读
+## Section Guide
 
-从 MiniMind 64M 预训练权重出发，用固定的小型本地数据对照全参数 SFT 与原生 LoRA，再从全参数 SFT 分支继续 DPO 并独立评测。结果只说明这组任务和训练预算，不代表通用能力或生产发布结论。
-## 项目执行
-### 1. 配置本次运行
+Starting from the MiniMind 64M pretrained weights, use fixed small-scale local data to compare full-parameter SFT with native LoRA, then continue DPO from the full-parameter SFT branch and evaluate it independently. The results describe only this task set and training budget; they do not represent general capability or a production release conclusion.
+## Project Execution
+### 1. Configure this run
 
-只改上方 `RUN_LABEL`、`RUN_STAGE`。依次运行 `contract_check`、`prepare`、`probe`、`train`、`close`。`probe` 用一小步全参数 SFT、LoRA 和 DPO 检查训练路径的显存峰值；探测未通过就不要开始完整训练。
+Only change `RUN_LABEL` and `RUN_STAGE` above. Run `contract_check`, `prepare`, `probe`, `train`, and `close` in order. `probe` uses a short step of full-parameter SFT, LoRA, and DPO to check the peak memory of the training paths; if the probe does not pass, do not start full training.
 
 ```python
-RUN_LABEL = "replace_with_unique_label"  # 每轮填写新的结果标签
-RUN_STAGE = "contract_check"  # contract_check、prepare、probe、train、close
+RUN_LABEL = "replace_with_unique_label"  # Fill in a new result label for each run
+RUN_STAGE = "contract_check"  # contract_check, prepare, probe, train, close
 
 ```
 
-### 2. 检查环境与输入
+### 2. Check the environment and inputs
 
-`prepare`、`probe` 与 `train` 会核对 `PT-SFT-CUDA` Profile；预检失败时不要继续。MiniMind 的依赖使用当前 Profile，不再安装上游整份 requirements。
+`prepare`, `probe`, and `train` check the `PT-SFT-CUDA` profile; if the preflight fails, do not continue. MiniMind dependencies use the current profile; do not install the upstream full requirements again.
 
-`prepare` 会把固定版本源码克隆到 `~/minimind-part05`，从 Hugging Face 缓存复用或下载 `pretrain_768.pth`，并在仓库内生成带哈希的练习数据；它不启动训练。已有源码目录版本不匹配时会停止，不覆盖目录内容。
+`prepare` clones the fixed-version source to `~/minimind-part05`, reuses from the Hugging Face cache or downloads `pretrain_768.pth`, and generates hashed exercise data inside the repository; it does not start training. If an existing source directory has a mismatched version, it stops and does not overwrite the directory contents.
 
 ```python
 from pathlib import Path
@@ -61,16 +61,16 @@ if RUN_STAGE in {"prepare", "probe", "train"}:
 print({"config_valid": True, "stage": RUN_STAGE})
 ```
 
-### 3. 确认训练分支与比较条件
+### 3. Confirm the training branches and comparison conditions
 
-全参数 SFT 与原生 LoRA 使用同一基座和训练预算；DPO 从全参数 SFT 分支继续。训练集与评测集分开，三条路径都使用第 2 步准备的固定输入。
+Full-parameter SFT and native LoRA use the same base model and training budget; DPO continues from the full-parameter SFT branch. The training set and evaluation set are separate, and all three paths use the fixed inputs prepared in Step 2.
 
-| 指标 | 比较目的 | 预期解释 |
+| Metric | Comparison purpose | Expected interpretation |
 |:---|:---|:---|
-| 留出集损失、任务正确率、偏好胜率 | 比较各训练分支的输出质量 | 不预设 LoRA 或 DPO 必然胜出；报告样本数与差异 |
-| 峰值显存、阶段耗时 | 判断训练链是否可在目标设备完成 | LoRA 预计减少可训练参数；实际显存和耗时仍以测量为准 |
-| 参数量、产物大小、SHA256 | 确认分支产物及来源 | 三条训练路径分别登记，不用训练损失代替交付证据 |
-| 数据摘要、切分与重复信息 | 排除评测泄漏和输入漂移 | 任一来源身份不一致时不作配对比较 |
+| Held-out loss, task accuracy, preference win rate | Compare output quality across training branches | Do not assume LoRA or DPO must win; report sample counts and differences |
+| Peak memory, stage duration | Determine whether the training chain can complete on the target device | LoRA is expected to reduce trainable parameters; actual memory and duration still depend on measurement |
+| Parameter count, artifact size, SHA256 | Confirm branch artifacts and their provenance | Record the three training paths separately; do not substitute training loss for delivery evidence |
+| Data digest, split, and duplicate information | Rule out evaluation leakage and input drift | Do not make paired comparisons when any source identity is inconsistent |
 
 ```python
 if RUN_STAGE == "contract_check":
@@ -83,9 +83,9 @@ elif RUN_STAGE in {"probe", "train", "close"}:
     print({"prepared": True, "data_counts": prepared["data_counts"], "split_disjoint": prepared["split_disjoint"]})
 ```
 
-### 4. 执行训练并评测
+### 4. Run training and evaluation
 
-`train` 要求同标签的全参数 SFT、LoRA、DPO 短步显存探测通过，再检查当前可用显存并依次执行 MiniMind 原生训练脚本。全参数 SFT 与秩 16 的 LoRA 使用相同数据、轮数、批量和学习率；DPO 从全参数 SFT 权重开始。随后在独立样本上测留出损失和偏好胜率，并记录模型/adapter 哈希、参数量、产物大小及阶段耗时。出现显存不足时停止，不自动缩小配置或重试。
+`train` requires the short-step memory probe for full-parameter SFT, LoRA, and DPO under the same label to pass, then checks the currently available memory and runs the native MiniMind training scripts in order. Full-parameter SFT and rank-16 LoRA use the same data, epochs, batch size, and learning rate; DPO starts from the full-parameter SFT weights. It then measures held-out loss and preference win rate on independent samples and records model/adapter hashes, parameter counts, artifact sizes, and stage durations. If memory runs out, it stops and does not automatically shrink the configuration or retry.
 
 ```python
 if RUN_STAGE == "probe":
@@ -96,9 +96,9 @@ else:
     print("此阶段不运行训练或评测")
 ```
 
-### 5. 读取并核对实验记录
+### 5. Read and verify the experiment record
 
-训练结束后，检查原始记录中的固定源码和权重版本、训练/评测切分、三阶段日志、逐模型指标与峰值显存。缺少任一模型或 adapter 产物及其哈希时，不进入收口。
+After training ends, check the fixed source and weight versions, the training/evaluation split, the three-stage logs, per-model metrics, and peak memory in the raw record. If any model or adapter artifact and its hash are missing, do not proceed to close-out.
 
 ```python
 run_dir = PROJECT_ROOT / config["outputs"]["directory"] / RUN_LABEL
@@ -115,9 +115,9 @@ else:
     print({"evidence_status": "not_run", "next": "train"})
 ```
 
-### 6. 形成决策并登记结果
+### 6. Form the decision and register the result
 
-`close` 只读取本次原始记录，核对数据隔离、模型/adapter 哈希、全参数 SFT 与 LoRA 的留出损失差、DPO 偏好胜率和实测显存，生成 `accept / tune / reject` 报告。这里的 `accept` 仅表示本项目固定小任务通过预设门槛。
+`close` reads only the current raw record, verifies data isolation, model/adapter hashes, the held-out loss difference between full-parameter SFT and LoRA, the DPO preference win rate, and measured memory, and generates an `accept / tune / reject` report. Here, `accept` means only that this project's fixed small task passes the preset thresholds.
 
 ```python
 if RUN_STAGE == "close":
@@ -126,8 +126,8 @@ else:
     print("将 RUN_STAGE 设为 close 后生成报告")
 ```
 
-## 相关阅读
+## Related Reading
 
-- [13 · SFT 训练循环](../../02_PyTorch_Algorithms/13_SFT_Training_Loop.md)：理解监督样本如何参与参数更新。
-- [14 · LoRA](../../02_PyTorch_Algorithms/14_LoRA_Tutorial.md)：理解本项目全参数与 adapter 分支的差异。
-- [17 · DPO](../../02_PyTorch_Algorithms/17_DPO_Loss_Tutorial.md)：理解偏好对如何形成离线策略更新。
+- [13 · SFT Training Loop](../../02_PyTorch_Algorithms/13_SFT_Training_Loop.md): Understand how supervised samples participate in parameter updates.
+- [14 · LoRA](../../02_PyTorch_Algorithms/14_LoRA_Tutorial.md): Understand the difference between the full-parameter and adapter branches in this project.
+- [17 · DPO](../../02_PyTorch_Algorithms/17_DPO_Loss_Tutorial.md): Understand how preference pairs form offline policy updates.

@@ -1,54 +1,54 @@
-# 01 · 推理服务交付综合项目
+# 01 · Inference Service Delivery Project
 
-> 项目类型：综合交付　环境：`INF-VLLM-011-CU128`
+> Project type: integrated delivery　Environment: `INF-VLLM-011-CU128`
 
-## 项目目标
+## Project Goal
 
-本项目独立固定模型、请求负载和服务门槛，在同一单卡环境下比较基线（关闭缓存、`max_num_seqs=4`）与候选（开启缓存、`max_num_seqs=8`）两套组合配置。项目依据答案正确率、回答完整度、延迟、吞吐、显存和基线可恢复性形成 `accept / tune / reject` 决策；文本一致率只作辅助信息。Part 02 · 72 的交接清单可选，仅记录候选来源；本项目重新测量两个候选。
+This project independently fixes the model, request workload, and service threshold, and compares two combined configurations in the same single-GPU environment: the baseline (caching disabled, `max_num_seqs=4`) and the candidate (caching enabled, `max_num_seqs=8`). Based on answer accuracy, response completeness, latency, throughput, memory, and baseline recoverability, the project forms an `accept / tune / reject` decision; exact text match rate serves only as auxiliary information. The handoff checklist from Part 02 · 72 is optional and only records the candidate source; this project re-measures both candidates.
 
-69、70 分别测量局部机制；本项目只判断缓存与并发上限组成的服务配置是否适合交付，不拆分两项设置的单独收益。
+69 and 70 measure local mechanisms respectively; this project only determines whether the service configuration composed of caching and the concurrency limit is suitable for delivery, and does not separate the individual benefit of the two settings.
 
-## 输入与输出
+## Inputs and Outputs
 
-| 项目阶段 | 必需输入 | 主要动作 | 输出 |
+| Project Stage | Required Inputs | Main Actions | Output |
 |:---|:---|:---|:---|
-| 独立准入 | 固定模型缓存、服务环境和冻结请求集 | 核对资产可用性；可选读取 72 交接清单作为来源 | 本次实验的输入身份 |
-| 配对复测 | 同一模型、生成参数、请求集和到达方式 | 自动启动基线与候选；保存答案核对、停止原因、请求输出和 GPU 读数 | 正确率、完整率、延迟、吞吐、成功率与显存 |
-| 交付判断 | 配对结果、服务配置、基线配置与门槛 | 检查服务失败、输出变化、SLO 和资源约束 | `accept / tune / reject` 决策记录 |
+| Independent admission | Fixed model cache, serving environment, and frozen request set | Check asset availability; optionally read the 72 handoff checklist as a source | Input identity for this experiment |
+| Paired re-measurement | The same model, generation parameters, request set, and arrival pattern | Automatically start the baseline and candidate; save answer checks, stop reasons, request outputs, and GPU readings | Accuracy, completeness rate, latency, throughput, success rate, and memory |
+| Delivery judgment | Paired results, service configuration, baseline configuration, and threshold | Check service failures, output changes, SLO, and resource constraints | `accept / tune / reject` decision record |
 
-## 运行方式
+## How to Run
 
-项目只使用 `INF-VLLM-011-CU128` 一个环境；Notebook 会按候选启动服务、发请求并关闭服务：
+The project uses only one environment, `INF-VLLM-011-CU128`; the notebook starts the service per candidate, sends requests, and shuts down the service:
 
-1. 按[推理优化 Quickstart](../../topic_discussion/inference_optimization/quickstart.md#inf-vllm-quickstart)创建 `INF-VLLM-011-CU128`。
-2. 打开 [`Inference_Service_Project.ipynb`](./Inference_Service_Project.md)，在第 1 层设置唯一 `RUN_LABEL`；每轮只改 `ACTIVE_CANDIDATE` 选择基线或候选。模型检查只读取本地缓存，不会下载。
-3. 默认 `RUN_STAGE` 为 `contract_check`；完成检查并设置唯一标签后，再切换到 `measure`。Notebook 按当前候选启动并关闭 vLLM。
-4. 使用同一标签依次测完基线和候选，再运行结果核对与收口单元，生成完整交付记录。
+1. Create `INF-VLLM-011-CU128` according to the [Inference Optimization Quickstart](../../topic_discussion/inference_optimization/quickstart.md#inf-vllm-quickstart).
+2. Open [`Inference_Service_Project.ipynb`](./Inference_Service_Project.md) and set a unique `RUN_LABEL` in layer 1; in each round only change `ACTIVE_CANDIDATE` to select the baseline or the candidate. The model check only reads the local cache and does not download.
+3. The default `RUN_STAGE` is `contract_check`; after completing the check and setting a unique label, switch to `measure`. The notebook starts and shuts down vLLM for the current candidate.
+4. Using the same label, measure the baseline and the candidate in sequence, then run the result-check and close-out cells to generate a complete delivery record.
 
-## 项目范围
+## Project Scope
 
-本项目比较缓存与并发上限的联合配置，不拆分单项收益；单卡结果不代表多卡、分离式部署或故障切换表现。
+This project compares the joint configuration of caching and the concurrency limit and does not separate the individual benefits; single-GPU results do not represent multi-GPU, disaggregated deployment, or failover behavior.
 
-## 预注册指标
+## Preregistered Metrics
 
-这些是实验前的判断指标和方向假设，不是结果承诺；本机实测前不填写性能数值。
+These are the pre-experiment judgment metrics and directional hypotheses, not result commitments; do not fill in performance numbers before local measurement.
 
-| 指标 | 比较用途 | 预期方向或门槛 |
+| Metric | Comparison Purpose | Expected Direction or Threshold |
 |:---|:---|:---|
-| 请求成功率 | 检查服务可用性 | 目标 100%；任何请求失败都不能通过 |
-| 标准答案正确率 | 核对 5 道固定算术请求的最终整数 | 目标 100%；5 个任务各重复 4 次，每组复测 3 轮 |
-| 完整正确率、正常停止率 | 同时检查答案正确与 `finish_reason=stop` | 目标 100%；`length` 记为截断，不能算完整正确 |
-| 答案格式有效率 | 核对是否输出 `Answer: <integer>` | 目标 100%；未按格式输出不计为可核验答案 |
-| 同题答案重复一致率 | 检查同一算术题的重复请求是否得到同一数值答案 | 记录稳定性，辅助解释不同文本是否只是表述变化 |
-| 精确文本一致率 | 比较基线和候选的同请求完整文本 | 记录差异作诊断，不代替答案正确性，也不单独拦截候选 |
-| TTFT P95 | 衡量首词元等待 | 共享前缀负载下预期不升；须低于配置门槛 |
-| TPOT P95、输出吞吐 | 检查生成阶段是否回退 | TPOT 不超过门槛，吞吐不低于门槛 |
-| GPU 峰值占用 | 观察服务配置调整后的显存变化 | 不超过配置上限；记录读数包含同卡其他进程 |
+| Request success rate | Check service availability | Target 100%; any request failure cannot pass |
+| Standard-answer accuracy | Check the final integer of 5 fixed arithmetic requests | Target 100%; repeat each of the 5 tasks 4 times, 3 rounds per group |
+| Complete correct rate, normal stop rate | Check both answer correctness and `finish_reason=stop` | Target 100%; `length` counts as truncation and cannot be counted as complete correct |
+| Answer format validity rate | Check whether `Answer: <integer>` is output | Target 100%; output not in the format does not count as a verifiable answer |
+| Same-question answer repeat consistency | Check whether repeated requests for the same arithmetic problem obtain the same numeric answer | Record stability, and help explain whether different text is merely a wording change |
+| Exact text match rate | Compare the complete text of the same request between baseline and candidate | Record differences as diagnostics; it does not replace answer correctness and does not block the candidate on its own |
+| TTFT P95 | Measure the first-token wait | Expected not to rise under the shared-prefix workload; must be below the configured threshold |
+| TPOT P95, output throughput | Check whether the generation phase regresses | TPOT does not exceed the threshold, and throughput is not below the threshold |
+| GPU peak usage | Observe memory changes after adjusting the service configuration | Does not exceed the configuration limit; recorded readings include other processes on the same GPU |
 
-缓存主要复用重复前缀的预填充计算，因此重点看 TTFT；短实验结果不代表生产流量。
+Caching mainly reuses the prefill computation of repeated prefixes, so focus on TTFT; results from short experiments do not represent production traffic.
 
-多个候选同时通过时，项目默认依次比较 TPOT P95、TTFT P95 和吞吐；实际项目应在配置中预先确定排序目标。
+When multiple candidates pass at the same time, the project by default compares TPOT P95, TTFT P95, and throughput in that order; an actual project should predefine the ranking objective in the configuration.
 
-## 后续扩展
+## Follow-up Extensions
 
-Part 02 · 81 完成多卡验证后，可以增加分布式服务候选，但仍需使用相同请求与质量协议。多机故障注入、弹性扩缩容和生产流量回放应作为后续综合项目扩展，不由当前单卡证据代替。
+After Part 02 · 81 completes multi-GPU validation, a distributed service candidate can be added, but the same request and quality protocol is still required. Multi-machine fault injection, elastic scaling, and production traffic replay should be extensions of subsequent integrated projects, and are not replaced by the current single-GPU evidence.

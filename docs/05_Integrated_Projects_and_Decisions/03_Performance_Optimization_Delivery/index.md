@@ -1,56 +1,56 @@
-# 03 · 端到端性能优化与回归交付项目
+# 03 · End-to-End Performance Optimization and Regression Delivery Project
 
-> 项目类型：单机训练性能交付　实验环境：`PERF-CUDA-MECHANISM`
+> Project type: single-machine training performance delivery　Experiment environment: `PERF-CUDA-MECHANISM`
 
-## 项目目标
+## Project Goal
 
-围绕固定的单卡训练负载，测量基线、两项优化和组合。本项目生成自己的工作负载身份与配对记录；73–76 的结果只作背景参考，不作为准入条件。
+Around a fixed single-GPU training workload, measure the baseline, the two optimizations, and their combination. This project generates its own workload identity and paired records; the results of 73–76 serve only as background reference and are not admission conditions.
 
-负载固定为缓存中的 Qwen2.5-0.5B-Instruct 快照 `7ae557604adf67be50417f59c2c2f167def9a775`、batch 1、序列长 768、FP32 参数与 BF16 计算；输入是固定种子生成的 token ID，不下载模型或数据集。每个条件以 3 个配对种子各重复一次，比较完整训练步耗时、峰值显存和损失。每次训练包含 1 步预热和 3 步计时，运行顺序按重复轮换。
+The workload is fixed to the cached Qwen2.5-0.5B-Instruct snapshot `7ae557604adf67be50417f59c2c2f167def9a775`, batch 1, sequence length 768, FP32 parameters, and BF16 compute; the inputs are token IDs generated from a fixed seed, and no model or dataset is downloaded. Each condition is repeated once on each of 3 paired seeds, comparing full training step time, peak memory, and loss. Each training run includes 1 warm-up step and 3 timed steps, and the run order rotates with each repeat.
 
-| 条件 | AdamW fused | 激活检查点 |
+| Condition | AdamW fused | Activation checkpointing |
 |:---|:---:|:---:|
-| 基线 | 关 | 关 |
-| 单项 A | 开 | 关 |
-| 单项 B | 关 | 开 |
-| 组合 | 开 | 开 |
+| Baseline | Off | Off |
+| Single optimization A | On | Off |
+| Single optimization B | Off | On |
+| Combination | On | On |
 
-融合版 AdamW 使用 PyTorch 的融合执行路径；激活检查点在反向传播时重算选定激活。项目比较完整训练步，组合条件单独测量。
+Fused AdamW uses PyTorch's fused execution path; activation checkpointing recomputes selected activations during the backward pass. The project compares full training steps, and the combination condition is measured separately.
 
-项目单独判断每个单项和组合；最终可以选择通过门槛的单项，也可以选择通过门槛的组合。结论只适用于该模型快照、输入、硬件和软件版本。
+The project judges each single optimization and the combination separately; in the end you may choose a single optimization that passes the threshold or a combination that passes the threshold. The conclusion applies only to this model snapshot, inputs, hardware, and software version.
 
-## 项目阶段
+## Project Phases
 
-| 阶段 | 本项目完成的工作 | 形成的记录 |
+| Phase | Work completed in this project | Record produced |
 |:---|:---|:---|
-| 工作负载与基线 | 检查缓存模型、CUDA、BF16 与显存余量；测量基线 | 工作负载身份、基线样本 |
-| 单项与组合 | 轮换测量两项优化及其组合；检查实际执行开关、配对损失和计时 | 单项及组合样本、Profiler 轨迹 |
-| 回归与交付 | CPU 环境核对样本、门槛、Profiler 来源和配置回退记录 | `accept / tune / reject` 决策与 SHA256 来源清单 |
+| Workload and baseline | Check the cached model, CUDA, BF16, and memory headroom; measure the baseline | Workload identity, baseline samples |
+| Single optimizations and combination | Rotate through measurements of the two optimizations and their combination; check the actual execution switches, paired loss, and timing | Single-optimization and combination samples, profiler traces |
+| Regression and delivery | In the CPU environment, verify the samples, thresholds, profiler sources, and configuration fallback record | `accept / tune / reject` decision and the SHA256 source manifest |
 
-## 运行方式
+## How to Run
 
-1. 使用[性能分析单卡环境](../../topic_discussion/performance_analysis/quickstart.md#perf-cuda-mechanism-quickstart) `llm_perf_cu128`，打开 [`Performance_Optimization_Delivery_Project.ipynb`](./Performance_Optimization_Delivery_Project.md)，设置 `RUN_LABEL` 与 `RUN_STAGE`。
-2. 依次运行 `contract_check`、`prepare`、`measure`、`close`；切换阶段后从头运行单元格。`prepare` 检查缓存、CUDA、BF16 和显存余量，并执行小型设备探测；失败即停止。`measure` 才加载模型，不自动下载。
-3. `close` 只核对本项目记录，不运行 GPU。证据缺失或未达门槛时保留 `tune`；身份、配对或正确性错误时拒绝对应候选。
+1. Use the [performance analysis single-GPU environment](../../topic_discussion/performance_analysis/quickstart.md#perf-cuda-mechanism-quickstart) `llm_perf_cu128`, open [`Performance_Optimization_Delivery_Project.ipynb`](./Performance_Optimization_Delivery_Project.md), and set `RUN_LABEL` and `RUN_STAGE`.
+2. Run `contract_check`, `prepare`, `measure`, and `close` in order; after switching stages, run the cells from the top. `prepare` checks the cache, CUDA, BF16, and memory headroom and runs a small device probe; it stops on failure. Only `measure` loads the model, and it does not download automatically.
+3. `close` verifies only this project's records and does not run the GPU. When evidence is missing or a threshold is not met, keep `tune`; when identity, pairing, or correctness is wrong, reject the corresponding candidate.
 
-## 证据规则
+## Evidence Rules
 
-测量记录使用 `performance-delivery-measurement/v1`。每条记录包含工作负载身份、配对样本、实际执行开关、损失差异和测量值；组合记录单独采样。目标指标与守护指标固定在示例协议中，CPU 阶段会核对配对、样本数量、门槛、剖析文件和来源 SHA256；CPU 核对不产生性能结论。
+Measurement records use `performance-delivery-measurement/v1`. Each record contains the workload identity, paired samples, actual execution switches, loss difference, and measured values; combination records are sampled separately. Target metrics and guard metrics are fixed in the example protocol, and the CPU stage verifies pairing, sample counts, thresholds, profiling files, and source SHA256; the CPU review produces no performance conclusion.
 
-73–76 的既有结果可以登记为 `context_sources`，用于说明候选从何而来；它们不决定本项目候选是否准入，也不与本项目收益合并。不同工作负载上的结果分别保留结论，不能跨负载相加。
+The existing results of 73–76 can be registered as `context_sources` to explain where the candidates come from; they do not decide whether this project's candidates are admitted, and they are not merged with this project's benefit. Results on different workloads keep their conclusions separately and cannot be added across workloads.
 
-回退记录说明如何重新加载固定基线并关闭优化开关，不代表执行过生产回滚。`PERF-DELIVERY` 可选用于不安装 CUDA 的结果复核。
+The fallback record explains how to reload the fixed baseline and turn off the optimization switches; it does not mean that a production rollback was performed. `PERF-DELIVERY` is optional for reviewing results without installing CUDA.
 
-## 预注册指标
+## Pre-registered Metrics
 
-实验前的指标和门槛用于筛选候选，不预言实测收益；不同候选的数值必须来自相同输入形状和配对种子。
+The metrics and thresholds fixed before the experiment are used to screen candidates and do not predict the measured benefit; values for different candidates must come from the same input shapes and paired seeds.
 
-| 指标 | 比较用途 | 通过条件 |
+| Metric | Comparison purpose | Pass condition |
 |:---|:---|:---|
-| 完整训练步耗时与配对加速比 | 判断融合版 AdamW、激活检查点及组合是否加快端到端训练 | 候选达到协议中的最低收益比例；组合独立测量 |
-| 峰值分配显存 | 检查资源代价 | 不超过协议中的显存增幅上限 |
-| 损失差与有限值检查 | 检查数值正确性 | 损失差不越界且无 NaN/Inf |
-| 执行开关与剖析来源 | 确认测到的是目标路径 | 运行配置、轨迹和来源哈希齐全 |
-| 配对样本数、波动范围 | 判断测量稳定性 | 达到最低重复数；样本不足或波动过大时保留 `tune` |
+| Full training step time and paired speedup | Decide whether fused AdamW, activation checkpointing, and the combination speed up end-to-end training | The candidate reaches the minimum benefit ratio in the protocol; the combination is measured independently |
+| Peak allocated memory | Check the resource cost | Does not exceed the memory growth ceiling in the protocol |
+| Loss difference and finite-value check | Check numerical correctness | The loss difference stays within bounds and there are no NaN/Inf values |
+| Execution switches and profiling sources | Confirm that the target path was measured | Run configuration, traces, and source hashes are complete |
+| Paired sample count and fluctuation range | Judge measurement stability | The minimum repeat count is met; keep `tune` when samples are insufficient or fluctuation is too large |
 
-`accept` 还要求保留可核验的回退配置；组合收益必须来自组合条件的独立测量。
+`accept` also requires a verifiable fallback configuration to be kept; a combination benefit must come from an independent measurement of the combination condition.
