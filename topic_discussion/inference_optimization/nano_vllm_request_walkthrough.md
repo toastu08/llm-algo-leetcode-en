@@ -1,50 +1,50 @@
-# nano-vLLM 请求跟踪实践
+# nano-vLLM Request Tracing Walkthrough
 
-输入两条提示词之后，引擎为什么不能只调用一次模型就返回？自回归生成每次只得到下一步结果，还要把生成进度与历史状态保留下来。沿着一条请求追踪，先看输入怎样进入、结果怎样返回，再逐步观察模型执行、缓存和调度。
+After two prompts are submitted, why can't the engine call the model once and return? Autoregressive generation only produces the next step at a time, and it must also retain the generation progress and historical state. Trace one request: first see how the input enters and how the result is returned, then observe model execution, caching, and scheduling step by step.
 
-Task0 从请求入口开始；模型前向与生成循环分别在 Task1、2 简短对照，块管理和轮次选择在 Task3、4 继续阅读。安装见 [Quickstart](./quickstart.md)，固定代码版本、模型与运行准备见[教学引擎资产](./experiment_assets.md#teaching-engine)；下面的观察顺序不表示已完成本机实验。
+Task0 starts at the request entry point; the model forward pass and the generation loop are briefly compared in Task1 and Task2, and block management and iteration selection continue in Task3 and Task4. For installation, see [Quickstart](./quickstart.md); for the pinned code version, model, and run preparation, see the [teaching engine assets](./experiment_assets.md#teaching-engine); the observation order below does not mean the experiments have been completed on this machine.
 
 <a id="request-entry"></a>
 
-## 从两条输入跟到正常结束
+## Following two inputs through to normal completion
 
-先读[请求链路与指标](./01_request_path_and_metrics.md)，区分请求、序列和批次：请求是一次生成任务，序列保存它当前的输入与输出词元，批次则是某一轮一起执行的序列集合。以 [nano-vLLM 示例](https://github.com/GeeeekExplorer/nano-vllm/blob/main/example.py)为起点，观察提示词如何经过对话模板变成模型输入，采样参数如何传入生成调用，返回结果怎样对应原输入。
+First read [request path and metrics](./01_request_path_and_metrics.md) and distinguish request, sequence, and batch: a request is one generation task, a sequence holds its current input and output tokens, and a batch is the set of sequences executed together in one iteration. Starting from the [nano-vLLM example](https://github.com/GeeeekExplorer/nano-vllm/blob/main/example.py), observe how the prompt becomes model input through the chat template, how sampling parameters are passed into the generation call, and how the returned result corresponds to the original input.
 
-阅读时先只保留一条短输入，再观察两条输入。记录输入词元、生成上限、返回词元和停止条件，确认“传入两条提示词”不等于“所有请求始终占用同一个固定批次”。首轮读到能够指出输入、生成循环和结束位置即可；具体排序与补位在轮次调度部分继续。离线调用的整批耗时不能直接当作首 token 延迟（TTFT）或后续 token 平均耗时（TPOT）：这两个指标需要对应的输出事件，请求测量由 [Part 02 · 66 单卡推理测量基线](../../02_PyTorch_Algorithms/66_Inference_Performance_Comparison.ipynb)展开。
+While reading, keep only one short input first, then observe two inputs. Record the input tokens, generation limit, returned tokens, and stop conditions, and confirm that “passing two prompts” does not mean “all requests always occupy the same fixed batch”. In the first pass it is enough to be able to point out the input, the generation loop, and the ending position; the specific ordering and slot filling continue in the iteration scheduling section. The whole-batch time of an offline call cannot be taken directly as time to first token (TTFT) or average time per output token (TPOT): these two metrics need the corresponding output events, and request measurement is developed in [Part 02 · 66 Inference Measurement Baseline](../../02_PyTorch_Algorithms/66_Inference_Performance_Comparison.ipynb).
 
-| 调用方式 | 谁接收请求并交还结果 | 能从哪些事件开始观察 |
+| Call mode | Who receives the request and returns the result | Which events to start observing from |
 | --- | --- | --- |
-| 示例中的离线生成 | 当前 Python 程序调用引擎，生成调用返回后读取结果 | 调用开始、内部生成步与整批返回 |
-| 在线推理服务 | 长驻服务接收客户端请求，可能逐段发送生成结果 | 客户端提交、首 token 到达、后续输出与请求完成 |
+| Offline generation in the example | The current Python program calls the engine and reads the result after the generation call returns | Call start, internal generation steps, and whole-batch return |
+| Online inference service | A long-running service receives client requests and may stream generation results in segments | Client submission, first-token arrival, subsequent output, and request completion |
 
 <a id="model-forward"></a>
 
-## 看一次前向接收了什么
+## Seeing what one forward pass receives
 
-结合[模型前向与计算执行](./02_prefill_and_attention_kernel.md)，阅读[模型执行器](https://github.com/GeeeekExplorer/nano-vllm/blob/main/nanovllm/engine/model_runner.py)：被选中的序列怎样整理为输入词元、位置和缓存信息，再送入模型？预填充处理尚未计算的输入，解码则利用历史 KV 推进生成，输入规模和历史读取量不同。
+Together with [model forward and computation execution](./02_prefill_and_attention_kernel.md), read the [model runner](https://github.com/GeeeekExplorer/nano-vllm/blob/main/nanovllm/engine/model_runner.py): how are the selected sequences organized into input tokens, positions, and cache information before being fed to the model? Prefill processes input that has not yet been computed, while decode uses the historical KV to advance generation, so the input size and the amount of historical reading differ.
 
-只对照两阶段传入模型的信息与输出用途。需要解释 CUDA Graph 时，再读 [Part 04 · 11 CUDA Graph 与 JIT 编译](../../04_CUDA_and_System_Optimization/11_CUDA_Graph_and_JIT_Compile.ipynb)，区分准备、捕获与重放；首次初始化不能混入稳态前向耗时。
+Compare only the information passed to the model and the purpose of the output in the two phases. When CUDA Graph needs explaining, read [Part 04 · 11 CUDA Graph and JIT Compilation](../../04_CUDA_and_System_Optimization/11_CUDA_Graph_and_JIT_Compile.ipynb), and distinguish preparation, capture, and replay; first-time initialization cannot be mixed into steady-state forward-pass time.
 
 <a id="generation-loop"></a>
 
-## 看序列怎样更新与停止
+## Seeing how a sequence is updated and stopped
 
-沿[生成循环](https://github.com/GeeeekExplorer/nano-vllm/blob/main/nanovllm/engine/llm_engine.py)检查：一次模型调用后怎样选择下一个词元、把它追加到序列，遇到结束词元（EOS）或长度上限后怎样完成请求。已输出词元与已写入 KV 的位置需要分别跟踪；刚选出的词元是否已经参与模型计算，要根据它所在的生成步判断。
+Following the [generation loop](https://github.com/GeeeekExplorer/nano-vllm/blob/main/nanovllm/engine/llm_engine.py), check: after one model call, how is the next token chosen and appended to the sequence, and how is the request completed after an end-of-sequence token (EOS) or the length limit is reached? The emitted tokens and the positions written to the KV must be tracked separately; whether the token just selected has already taken part in model computation depends on the generation step it belongs to.
 
-这条普通生成循环是[自回归生成与投机验证](./03_decoding_strategies.md)的参照。投机方法一次提出多个候选，还需要接受、修正和回退，不能仅把普通循环的每步输出数增大就视为完成投机解码。
+This ordinary generation loop is the reference for [autoregressive generation and speculative verification](./03_decoding_strategies.md). A speculative method proposes multiple candidates at once and still requires acceptance, correction, and rollback; simply increasing the number of outputs per step in the ordinary loop does not count as completing speculative decoding.
 
 <a id="cache-blocks"></a>
 
-## 看缓存块怎样申请、共享与释放
+## Seeing how cache blocks are allocated, shared, and released
 
-理解[KV 状态、分页与复用](./04_kv_cache_lifecycle_and_reuse.md)后，再读[块管理器](https://github.com/GeeeekExplorer/nano-vllm/blob/main/nanovllm/engine/block_manager.py)。块表把序列中的逻辑位置映射到物理存储；重点跟踪新请求的分配、序列增长、已有块的复用，以及请求结束时引用怎样变化。
+After understanding [KV state, paging, and reuse](./04_kv_cache_lifecycle_and_reuse.md), read the [block manager](https://github.com/GeeeekExplorer/nano-vllm/blob/main/nanovllm/engine/block_manager.py). The block table maps logical positions in a sequence to physical storage; focus on the allocation for a new request, sequence growth, reuse of existing blocks, and how references change when a request ends.
 
-不要把“请求结束”“引用归零”和“状态被覆盖”画成同一个事件。将这些状态变化与 [Mini-SGLang 前缀索引](./mini_sglang_cache_scheduling.md#prefix-cache)并排观察：前缀索引回答已有内容能匹配到哪里，分配器回答状态存在哪里、哪些空间可以再次使用。两者并非互相替代的缓存方案。
+Do not draw “request ends”, “reference count reaches zero”, and “state is overwritten” as the same event. Observe these state changes side by side with the [Mini-SGLang prefix index](./mini_sglang_cache_scheduling.md#prefix-cache): the prefix index answers how far existing content can match, and the allocator answers where state lives and which space can be used again. The two are not mutually substitutable caching schemes.
 
 <a id="iteration-scheduling"></a>
 
-## 看下一轮怎样选择请求
+## Seeing how the next iteration selects requests
 
-沿[调度器](https://github.com/GeeeekExplorer/nano-vllm/blob/main/nanovllm/engine/scheduler.py)找出等待与运行集合，观察请求进入运行集合、生成一步和完成退出的时点。使用[服务调度正文](./05_serving_scheduling_and_pd.md)中的“三个解码请求加一个新长输入”情景，记录每轮成员、输入推进量与容量条件，而不是先比较总吞吐。
+Following the [scheduler](https://github.com/GeeeekExplorer/nano-vllm/blob/main/nanovllm/engine/scheduler.py), identify the waiting and running sets, and observe the points at which a request enters the running set, generates one step, and exits on completion. Use the “three decode requests plus one new long input” scenario from [serving scheduling](./05_serving_scheduling_and_pd.md), and record the members, input advance amount, and capacity conditions of each iteration, rather than comparing total throughput first.
 
-再进入 [Mini-SGLang 阶段调度对照](./mini_sglang_cache_scheduling.md#phase-scheduling)，区分选择谁、每轮处理多少输入、哪些准备可与 GPU 计算重叠。源码说明实现怎样安排工作，性能结论仍需要同一后端、同一负载下的受控比较。
+Then move on to the [Mini-SGLang phase scheduling comparison](./mini_sglang_cache_scheduling.md#phase-scheduling) and distinguish who is selected, how much input each iteration processes, and which preparation can overlap with GPU computation. The source code explains how the implementation arranges the work; a performance conclusion still requires a controlled comparison on the same backend under the same workload.

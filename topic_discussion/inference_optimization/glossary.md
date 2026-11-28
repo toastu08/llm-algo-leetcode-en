@@ -1,44 +1,44 @@
-# 推理优化专题术语表
+# Inference Optimization Topic Glossary
 
-全教程写作遵循[术语表与中英文写作规范](../../docs/terminology.md)。本表只解释推理语境中容易混淆的对象；代码标识符、配置键、模型名和结果 JSON 字段保留原始英文。
+The whole tutorial follows the [Terminology and Bilingual Writing Conventions](../../docs/terminology.md). This table explains only the objects that are easily confused in an inference context; code identifiers, configuration keys, model names, and result JSON fields keep their original English.
 
-| 中文主称 | 英文 / 缩写 | 本专题含义 | 容易混淆之处 |
+| Chinese primary term | English or abbreviation | Meaning in this topic | Easily confused boundaries |
 |:---|:---|:---|:---|
-| 首词元延迟 | TTFT | 从请求到达到客户端接收首个输出词元的时间 | 包含排队、预填充与首次返回；不等于预填充计算时间 |
-| 每输出词元时间 | TPOT | 首个输出之后，到最后一个输出的时间除以后续词元数 | 只有一个输出时不适用；客户端口径可能包含调度、传输与缓冲 |
-| 端到端延迟 | E2E latency | 从请求到达到完成或失败的总时间 | 必须结合输入、输出长度和终止状态解释 |
-| 服务等级目标 | SLO | 为延迟、吞吐、可用性、超时率或拒绝率设定的可测目标，必须注明指标、分位数和统计窗口 | 不是单个性能指标；也不等同于包含责任条款的对外服务等级协议（SLA） |
-| 预填充 | Prefill | 处理输入词元或输入分块，并建立初始 KV 状态 | 不等同于请求到达后的全部 TTFT |
-| 解码 | Decode | 基于已有状态逐轮生成后续词元 | 与“有推理能力的模型”无关 |
-| 本轮词元预算 | iteration token budget | 当前迭代允许处理的预填充与解码词元总量 | 不等同静态批量或活跃请求数 |
-| 执行槽位 | batch slot | 当前迭代中可容纳一个活跃请求的位置 | 有空槽位不代表 KV 或 Token 预算足够 |
-| 迭代边界 | iteration boundary | 一轮前向结束后释放终止请求、接纳新请求并更新批次的时点 | 不等同请求级优先级排序 |
-| 连续批处理 | continuous batching | 在迭代边界移出完成请求并接纳新请求 | 请求优先级由请求级调度决定，批次成员由迭代级调度决定 |
-| KV 生命周期 | KV lifecycle | KV 物理块的分配、追加、共享、引用、驱逐和回收 | 与请求公平性和优先级是不同问题 |
-| 前缀缓存 | prefix cache | 复用相同前缀已计算的 KV 状态 | 命中率不能仅由 TTFT 变化反推 |
-| 预填充—解码分离 | PD disaggregation | 将 Prefill 与 Decode 放到不同执行资源或服务层 | 分离后仍需处理 KV 交接和排队 |
-| 暴露传输时间 | exposed transfer time | 无法被计算或准备工作隐藏的传输时间 | 传输总时间下降不代表暴露时间必然下降 |
-| 执行分派 | backend dispatch | 根据能力门槛选择 eager、compile 或专用后端路径 | API 可调用不证明命中目标 Kernel |
-| 回退 | fallback | 候选路径不满足能力或稳定性条件时使用保守路径 | 回退必须记录原因，不能静默并入候选结果 |
-| 模型产物 | model artifact | 权重、配置、分词器、量化元数据和文件哈希组成的可加载交付物 | 量化算法名称不等于可被目标后端加载的产物格式 |
-| 加载器 | loader | 将模型产物解析为目标执行后端可运行状态的组件 | 成功加载不证明目标低精度计算内核已经执行 |
-| 计算内核路径 | kernel path | 请求实际经过的浮点、低精度或融合计算实现 | 配置中的目标数据类型不等于运行时真实路径 |
-| 草稿模型 | draft / assistant model | 在目标模型验证前生成候选 Token 的轻量模型或附加模块 | 草稿输出不能绕过目标模型验证直接提交 |
-| 目标模型 | target / verifier model | 验证草稿候选并决定接受、拒绝与修正的主模型 | 与奖励模型或评测模型不是同一角色 |
-| 连续接受长度 | accepted prefix length | 从候选首位开始连续通过目标验证的 Token 数 | 后部命中不能跨过前部拒绝位置 |
-| 候选预算 | proposal budget / speculation lookahead | 每轮允许草稿器提出并送入验证的最大候选数 | 越大不一定越快，还会增加草稿与修正成本 |
-| 拒绝修正分布 | residual distribution | 标准随机投机采样在拒绝位置使用的归一化正残差分布，质量来自目标概率减草稿概率的正部分 | 不能直接替换为目标分布重采样；贪心验证另用确定性规则 |
-| 追加词元 | bonus token | 整段草稿全部接受后，从接受前缀后的目标分布生成的额外词元 | 与拒绝位置的修正词元属于不同分支 |
-| 有效推进量 | effective tokens per verification round | 最终提交词元总数除以目标验证轮数 | 包含实际提交的修正或追加词元；不等于候选数量或接受率 |
-| 专家分配 | token-to-expert assignment | 一个词元进入一个选中专家的一次计算；每词元选择 K 个专家时，共有 T×K 次分配 | 分配数不等于原始词元数，也不等于活跃专家数 |
-| 专家分组执行 | expert-batched execution | 把同专家的分配排列成行批次，完成计算后按原词元位置加权合并 | 按专家调用矩阵乘法不自动代表使用专用 grouped GEMM 内核 |
-| 加权恢复 | weighted combine | 把各专家输出乘对应路由权重，再累加到原词元位置 | 多路输出需要相加；仅恢复排序或覆盖写入会丢失贡献 |
-| 专家负载偏斜 | expert load imbalance | 专家接收的分配数不均；可用最大负载与全体专家平均负载之比描述 | 该比值不是延迟预测；单卡矩阵效率与多卡最慢执行者还需分别测量 |
-| 逻辑填充 | logical padding | 在假定行块宽下，为专家批次补齐的额外行数；有效行比例另以有效行数除以填充后的总行数 | 是块宽模型中的账本，不证明实际内核采用相同填充 |
-| 模型路由 | model routing | 模型路由器决定每个词元的专家编号与权重 | 与服务端选择请求、批次或副本不同，性能优化不能随意改变其语义 |
-| 专家放置 | expert placement | 将专家参数分配到执行设备或专家副本 | 改变执行位置，不应改变词元原先选择的专家身份与加权语义 |
-| 单项机制归因 | controlled mechanism comparison | 保持其余条件一致，比较一个明确机制变化 | 用于解释该变化；量化或后端本身是变量时不强制两侧相同 |
-| 组合方案比较 | configuration comparison | 预先声明多项配置差异，用共同请求与质量协议比较整体表现 | 不能把组合收益拆分成某个单项机制的收益 |
-| 启动与稳态 | startup / steady state | 启动包含当前调用触发的加载、编译等准备；稳态比较准备后的重复执行 | 缓存实验仍需声明冷请求和热请求，预热不能替代本应测量的状态建立 |
+| 首词元延迟 | TTFT | The time from request arrival until the client receives the first output token | Includes queueing, prefill, and the first return; it is not equal to the prefill compute time |
+| 每输出词元时间 | TPOT | The time from after the first output to the last output, divided by the number of subsequent tokens | Not applicable when there is only one output; the client-side measure may include scheduling, transfer, and buffering |
+| 端到端延迟 | E2E latency | The total time from request arrival to completion or failure | Must be explained together with the input and output lengths and the termination state |
+| 服务等级目标 | SLO | A measurable target set for latency, throughput, availability, timeout rate, or rejection rate, with the metric, percentile, and statistical window stated | Not a single performance metric; also not the same as an external service-level agreement (SLA) that includes liability terms |
+| 预填充 | Prefill | Process input tokens or input chunks and establish the initial KV state | Not equal to the entire TTFT after request arrival |
+| 解码 | Decode | Generate subsequent tokens round by round based on the existing state | Unrelated to “a model with inference capability” |
+| 本轮词元预算 | iteration token budget | The total number of prefill and decode tokens allowed in the current iteration | Not equal to a static batch size or the number of active requests |
+| 执行槽位 | batch slot | A position in the current iteration that can hold one active request | A free slot does not mean the KV or token budget is sufficient |
+| 迭代边界 | iteration boundary | The point after a forward round ends when terminated requests are released, new requests are admitted, and the batch is updated | Not equal to request-level priority ordering |
+| 连续批处理 | continuous batching | Remove completed requests and admit new requests at the iteration boundary | Request priority is decided by request-level scheduling, while batch membership is decided by iteration-level scheduling |
+| KV 生命周期 | KV lifecycle | The allocation, append, sharing, referencing, eviction, and reclamation of physical KV blocks | A different problem from request fairness and priority |
+| 前缀缓存 | prefix cache | Reuse the already computed KV state of the same prefix | The hit rate cannot be inferred from the TTFT change alone |
+| 预填充—解码分离 | PD disaggregation | Place Prefill and Decode on different execution resources or serving tiers | After disaggregation, KV handoff and queueing still have to be handled |
+| 暴露传输时间 | exposed transfer time | Transfer time that cannot be hidden by computation or preparation work | A drop in total transfer time does not mean exposed time necessarily drops |
+| 执行分派 | backend dispatch | Select the eager, compile, or dedicated backend path according to the capability gates | An API being callable does not prove the target kernel is hit |
+| 回退 | fallback | Use a conservative path when the candidate path does not meet capability or stability conditions | The reason for a fallback must be recorded; it cannot be silently merged into the candidate result |
+| 模型产物 | model artifact | A loadable deliverable consisting of weights, configuration, tokenizer, quantization metadata, and file hashes | A quantization algorithm name is not the same as an artifact format the target backend can load |
+| 加载器 | loader | A component that parses a model artifact into a state runnable by the target execution backend | A successful load does not prove the target low-precision compute kernel has executed |
+| 计算内核路径 | kernel path | The floating-point, low-precision, or fused compute implementation that a request actually goes through | The target data type in the configuration is not the actual runtime path |
+| 草稿模型 | draft / assistant model | A lightweight model or add-on module that generates candidate tokens before target-model verification | Draft output cannot bypass target-model verification and be submitted directly |
+| 目标模型 | target / verifier model | The main model that verifies draft candidates and decides acceptance, rejection, and correction | Not the same role as a reward model or an evaluation model |
+| 连续接受长度 | accepted prefix length | The number of tokens, starting from the first candidate position, that pass target verification consecutively | A hit in a later position cannot skip over a rejection position earlier in the sequence |
+| 候选预算 | proposal budget / speculation lookahead | The maximum number of candidates the drafter may propose and send to verification in each round | Larger is not necessarily faster, and it also increases drafting and correction costs |
+| 拒绝修正分布 | residual distribution | The normalized positive residual distribution used at the rejection position by standard stochastic speculative sampling; its mass comes from the positive part of the target probability minus the draft probability | It cannot simply be replaced by resampling from the target distribution; greedy verification uses a separate deterministic rule |
+| 追加词元 | bonus token | An extra token generated from the target distribution after the accepted prefix when the whole draft is accepted | Belongs to a different branch from the correction token at a rejection position |
+| 有效推进量 | effective tokens per verification round | The total number of tokens finally committed divided by the number of target verification rounds | Includes the correction or bonus tokens actually committed; not equal to the number of candidates or the acceptance rate |
+| 专家分配 | token-to-expert assignment | One computation of one token entering one selected expert; when each token selects K experts, there are T×K assignments in total | The number of assignments is not the number of original tokens, nor the number of active experts |
+| 专家分组执行 | expert-batched execution | Arrange the assignments for the same expert into a row batch, and after computation merge them by weight at the original token positions | Calling matrix multiplication per expert does not automatically mean a dedicated grouped GEMM kernel is used |
+| 加权恢复 | weighted combine | Multiply each expert output by the corresponding routing weight and then accumulate it at the original token position | Multiple outputs must be added; restoring only the order or overwriting loses contributions |
+| 专家负载偏斜 | expert load imbalance | The number of assignments received by experts is uneven; it can be described by the ratio of the maximum load to the average load across all experts | That ratio is not a latency prediction; single-card matrix efficiency and the slowest executor on multiple cards must still be measured separately |
+| 逻辑填充 | logical padding | The extra rows added to an expert batch under an assumed row-block width; the effective row ratio is the number of effective rows divided by the total rows after padding | It is a ledger in the block-width model and does not prove the actual kernel uses the same padding |
+| 模型路由 | model routing | The model router decides the expert index and weight for each token | Different from server-side selection of requests, batches, or replicas; performance optimization cannot arbitrarily change its semantics |
+| 专家放置 | expert placement | Assign expert parameters to execution devices or expert replicas | Changing the execution location should not change the expert identity originally selected for a token or its weighting semantics |
+| 单项机制归因 | controlled mechanism comparison | Compare one explicit mechanism change while keeping the remaining conditions consistent | Used to explain that change; when quantization or the backend itself is the variable, the two sides are not required to be identical |
+| 组合方案比较 | configuration comparison | Declare several configuration differences in advance and compare overall behavior with common requests and a quality protocol | The combined benefit cannot be split into the benefit of some single mechanism |
+| 启动与稳态 | startup / steady state | Startup includes preparation such as loading and compilation triggered by the current call; steady state compares repeated execution after preparation | Cache experiments still need to declare cold and warm requests; warm-up cannot replace the state establishment that should be measured |
 
-首次出现使用“中文主称（English）”，后续使用中文主称或表中通用缩写。普通叙述优先使用“工作负载、执行后端、候选、回退”；模型名、API、配置键和 JSON 字段保持原文。
+On first occurrence, use “Chinese primary term (English)”; afterward, use the Chinese primary term or the common abbreviation in the table. Ordinary narrative prefers “workload, execution backend, candidate, fallback”; model names, APIs, configuration keys, and JSON fields keep their original form.

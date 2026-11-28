@@ -1,8 +1,8 @@
 # PROGRESS.md — English Translation Progress
 
 > **Last updated:** 2026-11-28  
-> **Overall:** 328 / 472 source files translated (69.5%)  
-> **Current focus:** M7 — Topic discussions — `07-0`…`07-05` are complete (61/61). Next: `07-06` (topic: inference_optimization, 17 files)
+> **Overall:** 345 / 472 source files translated (73.1%)  
+> **Current focus:** M7 — Topic discussions — `07-0`…`07-06` are complete (78/78). Next: `07-07` (topic: llm_architecture_evolution, 16 files)
 
 This file is the single source of truth for translation status. Update it
 after every file and every batch. Do not delete completed rows.
@@ -29,12 +29,12 @@ after every file and every batch. Do not delete completed rows.
 | M4 | Part 03 — Triton Kernels | 26 | 26 | 0 | 0 | 0 | 100% |
 | M5 | Part 04 — CUDA and System Optimization | 25 | 25 | 0 | 0 | 0 | 100% |
 | M6 | Part 05 — Integrated Projects and Decisions | 13 | 13 | 0 | 0 | 0 | 100% |
-| M7 | Topic discussions | 180 | 61 | 0 | 0 | 119 | 34% |
+| M7 | Topic discussions | 180 | 78 | 0 | 0 | 102 | 43% |
 | M8 | Team study | 6 | 0 | 0 | 0 | 6 | 0% |
 | M9 | Docs-only pages | 14 | 0 | 0 | 0 | 14 | 0% |
 | M10 | Ancillary development and environment docs (optional) | 5 | 0 | 0 | 0 | 5 | 0% |
 | M11 | Regeneration and final QA | 0 | 0 | 0 | 0 | 0 | — |
-| **Total** | | **472** | **328** | **0** | **0** | **144** | **69.5%** |
+| **Total** | | **472** | **345** | **0** | **0** | **127** | **73.1%** |
 
 Update the counts as you go. A file counts as “Translated” only when it
 meets the definition of done in `AGENTS.md` §13. “Reviewed” means a second
@@ -42,11 +42,11 @@ agent checked it and confirmed the same criteria.
 
 ## Current focus
 
-**M4 — Part 03 — is complete (26/26).** **M5 — Part 04 — is complete (25/25).** **M6 — Part 05 — is complete (13/13).** **M7 — Topic discussions — `07-0`…`07-05` are complete (61/61).**
+**M4 — Part 03 — is complete (26/26).** **M5 — Part 04 — is complete (25/25).** **M6 — Part 05 — is complete (13/13).** **M7 — Topic discussions — `07-0`…`07-06` are complete (78/78).**
 
 Next focus:
 
-- Translate **M7 `07-06`** (topic: inference_optimization, 17 files), then continue through `07-07`…`07-15`.
+- Translate **M7 `07-07`** (topic: llm_architecture_evolution, 16 files), then continue through `07-08`…`07-15`.
 - Part 05 sub-page `index.md` and notebook mirrors remain deferred to final QA (`SPEC.md` §6.2); only `intro.md` and the two summary pages are synced this phase.
 
 ### M0 dry-run notes
@@ -507,23 +507,23 @@ notes. Append `· reviewed`, `· blocked: reason`, or a short note as needed.
 
 #### 07-06 — Topic: inference_optimization (17 files, 35,435 CJK)
 
-- [ ] `topic_discussion/inference_optimization/01_request_path_and_metrics.md`
-- [ ] `topic_discussion/inference_optimization/02_prefill_and_attention_kernel.md`
-- [ ] `topic_discussion/inference_optimization/03_decoding_strategies.md`
-- [ ] `topic_discussion/inference_optimization/04_kv_cache_lifecycle_and_reuse.md`
-- [ ] `topic_discussion/inference_optimization/05_serving_scheduling_and_pd.md`
-- [ ] `topic_discussion/inference_optimization/06_quantized_inference_and_deployment.md`
-- [ ] `topic_discussion/inference_optimization/07_benchmark_and_decision.md`
-- [ ] `topic_discussion/inference_optimization/08_distributed_inference_and_parallelism.md`
-- [ ] `topic_discussion/inference_optimization/casebook.md`
-- [ ] `topic_discussion/inference_optimization/experiment_assets.md`
-- [ ] `topic_discussion/inference_optimization/glossary.md`
-- [ ] `topic_discussion/inference_optimization/intro.md`
-- [ ] `topic_discussion/inference_optimization/mini_sglang_cache_scheduling.md`
-- [ ] `topic_discussion/inference_optimization/nano_vllm_request_walkthrough.md`
-- [ ] `topic_discussion/inference_optimization/quickstart.md`
-- [ ] `topic_discussion/inference_optimization/teaching_engines.md`
-- [ ] `topic_discussion/inference_optimization/walkthrough.md`
+- [x] `topic_discussion/inference_optimization/01_request_path_and_metrics.md`
+- [x] `topic_discussion/inference_optimization/02_prefill_and_attention_kernel.md`
+- [x] `topic_discussion/inference_optimization/03_decoding_strategies.md`
+- [x] `topic_discussion/inference_optimization/04_kv_cache_lifecycle_and_reuse.md`
+- [x] `topic_discussion/inference_optimization/05_serving_scheduling_and_pd.md`
+- [x] `topic_discussion/inference_optimization/06_quantized_inference_and_deployment.md`
+- [x] `topic_discussion/inference_optimization/07_benchmark_and_decision.md`
+- [x] `topic_discussion/inference_optimization/08_distributed_inference_and_parallelism.md`
+- [x] `topic_discussion/inference_optimization/casebook.md`
+- [x] `topic_discussion/inference_optimization/experiment_assets.md`
+- [x] `topic_discussion/inference_optimization/glossary.md`
+- [x] `topic_discussion/inference_optimization/intro.md`
+- [x] `topic_discussion/inference_optimization/mini_sglang_cache_scheduling.md`
+- [x] `topic_discussion/inference_optimization/nano_vllm_request_walkthrough.md`
+- [x] `topic_discussion/inference_optimization/quickstart.md`
+- [x] `topic_discussion/inference_optimization/teaching_engines.md`
+- [x] `topic_discussion/inference_optimization/walkthrough.md`
 
 #### 07-07 — Topic: llm_architecture_evolution (16 files, 17,158 CJK)
 
@@ -733,6 +733,7 @@ notes. Append `· reviewed`, `· blocked: reason`, or a short note as needed.
 | 2026-11-28 | OpenCode | M7 `07-03` (topic: communication_parallelism, 13 prose pages) | 13 | Structure diff vs HEAD (heading levels, table shapes, link/image targets, `<a id>` sets, fences, `---`, line/blank counts, trailing newline), residue scan in sources and mirrors, math-token comparison, local-link/anchor resolution, mirror check, chapter links, topic sync with `--prune` | 0 CJK in prose, mirrors, and fenced blocks; `glossary.md` keeps its Chinese primary-term column (129 chars) as a bilingual mapping; both `quickstart.md` anchors (`#par-cpu-quickstart`, `#par-cuda-mechanism-quickstart`) are byte-identical and Part 04/operator-topic inbound links still resolve; H1s `01`–`07` keep their numbers and drop the Chinese half; all 13 mirrors regenerated with `sync_docs_navigation.py --topic communication_parallelism --prune`; the only broken links are the pre-existing `87_Model_Internal_Parallel_Benchmark.ipynb` targets in 04/07/intro (already recorded for notebook 2_9); `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by five parallel subagents and independently re-validated |
 | 2026-11-28 | OpenCode | M7 `07-04` (topic: data_engineering, 12 prose pages) | 12 | Structure diff vs HEAD (heading levels, table shapes, link/image targets, `<a id>` sets, fences, `---`, line/blank counts, trailing newline), residue scan in sources and mirrors, local-link resolution, mirror check, chapter links, topic sync with `--prune` | 0 CJK in prose and mirrors; `glossary.md` keeps its Chinese term column (50 chars) as a bilingual mapping; H1s `00`–`06` keep their numeric prefixes, while casebook/assets/glossary/intro/walkthrough use natural English titles; all 12 mirrors regenerated with `sync_docs_navigation.py --topic data_engineering --prune`; the regenerated `casebook.md` mirror replaced the older Chinese-mirror drift; all table shapes, links, and line counts match baseline; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by four parallel subagents and independently re-validated |
 | 2026-11-28 | OpenCode | M7 `07-05` (topic: deployment_heterogeneous, 14 prose pages) | 14 | Structure diff vs HEAD (heading levels, table shapes, link/image targets, `<a id>` sets, fences, `---`, line/blank counts, trailing newline), residue scan in sources and mirrors, local-link resolution, mirror check, chapter links, topic sync with `--prune` | 0 CJK in prose and mirrors; `glossary.md` keeps its Chinese primary-term column (70 chars) as a bilingual mapping; H1s `01`–`08` keep numeric prefixes and drop the Chinese half, other pages use natural English titles; standardized the placement term as `device–edge–cloud placement` in the topic pages and the 07-0 overview, changing the 08 H1 to `Device–Edge–Cloud Placement and State Handoff`; all 14 mirrors regenerated with `sync_docs_navigation.py --topic deployment_heterogeneous --prune`, and the one-word 07-0 change was mirrored by re-running the navigation sync and reverting its out-of-scope topic mirrors; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by five parallel subagents and independently re-validated |
+| 2026-11-28 | OpenCode | M7 `07-06` (topic: inference_optimization, 17 prose pages) | 17 | Structure diff vs HEAD (heading levels, table shapes, link/image targets, `<a id>` sets, fences, `---`, line/blank counts, trailing newline), residual-CJK scan in sources and mirrors, math-token comparison, in-page/cross-file anchor resolution, mirror check, chapter links, topic sync with `--prune` | 0 CJK in prose and mirrors except the topic glossary's Chinese primary-term column (169 chars) and preserved Chinese anchors/link fragments (`环境角色`, `环境与实验入口`, `单卡机制验证顺序`, `机制实验注册表`, `项目出口`, `公共结果字段`, `外部服务准备`, `低精度执行分支`, `常见异常`); added two compatibility anchors (`#环境与实验入口`, `#低精度执行分支`) in `experiment_assets.md` so inbound links from `quickstart.md` and `mini_sglang_cache_scheduling.md` keep resolving; standardized `Part02·NN`/`Part05·NN` labels to `Part 01/02/05 · NN`; normalized “accepted prefix length” across `03`/`casebook` and “operating knee” in `experiment_assets`; all heading levels, table shapes, link/image targets, fences, and line counts match the baseline except the two intentional anchors (+4 lines); all 17 mirrors regenerated with `sync_docs_navigation.py --topic inference_optimization --prune`; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by six parallel subagents and independently re-validated; pre-existing missing benchmark JSON targets in `experiment_assets` and the `87_Model_Internal_Parallel_Benchmark.ipynb` target in `08` recorded, not fixed |
 
 ## Roadblocks and quirks
 
@@ -1034,6 +1035,33 @@ Add new terms discovered during translation. Later, merge them into
 | 路径回退 | path fallback | `topic_discussion/deployment_heterogeneous` | Alternate execution path taken when the preferred kernel or backend is unavailable |
 | 放置层 | placement layer | `topic_discussion/deployment_heterogeneous` | Device, edge, or cloud tier where an object or stage runs |
 | 上行输入 | input uplink | `topic_discussion/deployment_heterogeneous` | Path that carries input data from the edge toward the serving tier |
+| 首内容延迟 | first-content latency | `topic_discussion/inference_optimization/01` | Client-observed time until the first non-empty content block |
+| 结束尾部 | end tail | `topic_discussion/inference_optimization/01` | Interval between the last output token and request termination |
+| 内容块 | content block | `topic_discussion/inference_optimization/01` | Unit of streamed output returned by the client interface |
+| 统计窗口 | statistics window | `topic_discussion/inference_optimization/01` | Fixed interval over which one metric is aggregated |
+| 层内计算 | in-layer computation | `topic_discussion/inference_optimization/01` | Work inside a model layer, distinguished from queueing and scheduling |
+| 执行工作区 | execution workspace | `topic_discussion/inference_optimization/01`, `04` | Temporary buffers allocated by the execution backend |
+| 迭代边界 | iteration boundary | `topic_discussion/inference_optimization/05` | Point after one forward round where finished requests leave and new ones enter |
+| 执行槽位 | batch slot | `topic_discussion/inference_optimization/05` | Per-iteration position occupied by one active request |
+| 暴露传输时间 | exposed transfer time | `topic_discussion/inference_optimization/05` | Transfer time left on the critical path and not hidden by computation |
+| 计算内核路径 | kernel path | `topic_discussion/inference_optimization/06` | Actual floating-point, low-precision, or fused implementation a request takes |
+| 候选预算 | proposal budget / speculation lookahead | `topic_discussion/inference_optimization/03` | Maximum candidates a drafter may propose per round |
+| 拒绝修正分布 | residual distribution | `topic_discussion/inference_optimization/03` | Normalized positive residual used to correct the first rejection |
+| 追加词元 | bonus token | `topic_discussion/inference_optimization/03` | Extra target-distribution token generated after full draft acceptance |
+| 有效推进量 | effective tokens per verification round | `topic_discussion/inference_optimization/03` | Committed tokens divided by target verification rounds |
+| 专家分配 | token-to-expert assignment | `topic_discussion/inference_optimization/glossary` | One token entering one selected expert's computation |
+| 加权恢复 | weighted combine | `topic_discussion/inference_optimization/glossary` | Multiplying expert outputs by routing weights and summing at the original positions |
+| 逻辑填充 | logical padding | `topic_discussion/inference_optimization/glossary` | Extra rows added to an expert batch under an assumed row-block width |
+| 滚动补位 | rolling refill | `topic_discussion/inference_optimization/05`, `experiment_assets` | Replacing finished requests between iterations instead of waiting for the whole batch |
+| 门禁 | gate | `topic_discussion/inference_optimization/experiment_assets` | Precondition a Profile, driver, or asset must pass before use |
+| 同源 | same-source | `topic_discussion/inference_optimization/experiment_assets` | Target and draft or quantized assets sharing one model lineage |
+| 回执 | receipt | `topic_discussion/inference_optimization/experiment_assets` | Recorded accept/tune/reject result for one registered run |
+| 故障域 | failure domain | `topic_discussion/inference_optimization/08` | Set of components that fail together |
+| 教学引擎 | teaching engine | `topic_discussion/inference_optimization/teaching_engines` | nano-vLLM and Mini-SGLang source-reading practice engines |
+| 状态回退 | state rollback | `topic_discussion/inference_optimization/03` | Revoking uncommitted speculative state; distinct from fallback (回退) |
+| 单项机制归因 | controlled mechanism comparison | `topic_discussion/inference_optimization/glossary` | Comparing one declared mechanism change with all other conditions fixed |
+| 组合方案比较 | configuration comparison | `topic_discussion/inference_optimization/glossary` | Comparing a declared set of configuration differences as a whole |
+| 启动与稳态 | startup / steady state | `topic_discussion/inference_optimization/glossary` | Preparation-inclusive runs versus repeated post-preparation runs |
 
 ## Content issues
 
@@ -1207,6 +1235,15 @@ Translate it faithfully anyway; do not fix it.
 | `topic_discussion/deployment_heterogeneous/03_device_coordination_and_data_path.md` | The first table has four columns but its separator row contains only three cells | Preserved byte-identically; renderer may show a missing divider |
 | `topic_discussion/deployment_heterogeneous/05_observability_regression_and_release.md` | The “From paired regression to release validation” section forwards readers to 06 selection/cost rather than release validation | Heading/body mismatch preserved |
 | `topic_discussion/deployment_heterogeneous/01`–`02`, `casebook.md` | Link labels abbreviate target notebooks differently from their English H1s (e.g. “Single-Card Deployment Comparison” vs “Multi-Model Deployment Comparison”, “Quantized Artifact Admission” vs “Quantization Artifact Evaluation Project”) | Labels translated as written; targets unchanged |
+| `topic_discussion/inference_optimization/experiment_assets.md` | Links to 15 benchmark result JSONs under `benchmarks/results/` that are absent from the repository (`inf_execution_dispatch_compile_…`, `inf_iteration_budget/…`, `inf_continuous_batching/…` ×2, `inf_proposal_…`, `inf_eagle_…`, `inf_parallel_drafting_…`, `inf_chunked_prefill/…` ×2, `inf_serving_overlap_…`, `part05_inference_service/…`, `inf_mtp_…` ×5) | Targets preserved; pre-existing missing assets, not fixed |
+| `topic_discussion/inference_optimization/08_distributed_inference_and_parallelism.md` | Links to `87_Model_Internal_Parallel_Benchmark.ipynb`, but the repository contains `87_Reserved_87.ipynb` | Target preserved; pre-existing broken link (also recorded for notebooks 2_8/2_9/2_10) |
+| `topic_discussion/inference_optimization/intro.md` | Labels the Part 05 exit “Inference Service Delivery Integrated Project” while the target `01_Inference_Service/index.md` H1 is “01 · Inference Service Delivery Project” and the summary page is titled differently | Label translated as written; naming inconsistency preserved |
+| `topic_discussion/inference_optimization/01_request_path_and_metrics.md` | Related-reading label for notebook 66 says “Single-Card Inference Measurement Baseline” while the notebook H1 is “Inference Measurement Baseline” | Label translated faithfully; mismatch preserved |
+| `topic_discussion/inference_optimization/experiment_assets.md` | The Attention row's “1/32 Token” unit is ambiguous (tokens per batch or batch size), and the root-path MoE result directory differs from the directory-style paths used by sibling experiments | Translated literally; ambiguity preserved |
+| `topic_discussion/inference_optimization/glossary.md` | Maps 连续接受长度 to `accepted prefix length`, while the Part 02 glossary addition records `consecutive acceptance length`; the page also describes the Chinese-first writing convention | Used `accepted prefix length` consistently within this topic (including `03` and `casebook`); Chinese term column preserved; cross-topic alias recorded here |
+| `topic_discussion/inference_optimization/experiment_assets.md` | The outbound `../quantization_compression/experiment_assets.md#机制实验注册表` link currently has no explicit `<a id>` in that untranslated page and resolves only through its Chinese heading slug | Target preserved; `07-15` will add the compatibility anchor when that page is translated |
+| `topic_discussion/inference_optimization/quickstart.md` | The `#常见异常` anchor has no inbound link anywhere in the repository | Preserved as written for compatibility |
+| `topic_discussion/inference_optimization/04_kv_cache_lifecycle_and_reuse.md` | The source glosses 块表 with the identical English term “block table” | Rendered once as “block table”; redundant gloss not repeated |
 
 ## How to update this file
 

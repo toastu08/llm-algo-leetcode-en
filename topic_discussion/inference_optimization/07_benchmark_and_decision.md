@@ -1,53 +1,53 @@
-# 07 端到端基准与决策（Benchmark and Decision）
+# 07 End-to-End Benchmark and Decision
 
-## 学习问题
+## Learning Questions
 
-开启缓存的候选首词元更快，却可能占用更多常驻显存；提高并发上限的候选吞吐更高，也可能让少数请求等待更久。比较需要回答目标负载中的取舍，而不是找一个最大的加速比。
+A candidate with caching enabled returns the first token faster but may occupy more resident memory; a candidate with a higher concurrency limit has higher throughput but may also make a few requests wait longer. A comparison needs to answer the trade-offs in the target workload, not to find the largest speedup.
 
-先声明候选改变什么，再共用请求、质量与测量协议。比较一次缓存开关时和比较整套配置时，可以共用测量方法，但两者能解释的原因不同。
+First declare what the candidate changes, then share the requests, quality, and measurement protocol. Comparing a single cache switch and comparing a whole configuration can share the measurement method, but the causes the two can explain are different.
 
-## 单项归因与组合比较
+## Single-Mechanism Attribution and Combined Comparison
 
-前缀缓存单项实验可以保持模型、并发上限和请求流不变，只切换缓存；组合比较则可以同时改变缓存与并发上限，回答整套配置是否适用。后者不能把吞吐变化全部归功于缓存。
+A single-mechanism prefix cache experiment can keep the model, the concurrency limit, and the request stream unchanged and switch only caching; a combined comparison can change caching and the concurrency limit at the same time and answer whether the whole configuration is applicable. The latter cannot credit the entire throughput change to caching.
 
-量化、后端或精度本身是候选变量时，应记录两侧实际取值，共用模型语义、任务质量和请求协议。固定其余条件，而不是强制固定正在比较的变量。配对比较是让同一请求或同一请求集合分别在基线和候选下执行，并对应保留结果；它不要求两侧同时运行，也不要求两侧的执行批次完全相同。下图按这一含义组织比较。
+When quantization, the backend, or precision itself is the candidate variable, record the actual values on both sides and share the model semantics, task quality, and request protocol. Fix the remaining conditions, rather than forcing the variable under comparison to be fixed. A paired comparison runs the same request or the same request set under the baseline and the candidate respectively and keeps the results in correspondence; it does not require both sides to run at the same time, nor the execution batches on both sides to be exactly the same. The figure below organizes the comparison according to this meaning.
 
-![请求协议、配对测量与采用判断](../../docs/public/topic_discussion/inference_optimization/benchmark_decision_zh.svg)
+![Request protocol, paired measurement, and adoption judgment](../../docs/public/topic_discussion/inference_optimization/benchmark_decision_zh.svg)
 
-## 分开启动、缓存状态与稳态
+## Separating Startup, Cache State, and Steady State
 
-首次调用可能包含加载、编译、内核选择和缓存准备。长驻服务的稳态比较可以在准备后测量，但一次性任务还需要报告启动成本。预热不能悄悄替候选预先建立应当计费的前缀缓存。
+The first call may include loading, compilation, kernel selection, and cache preparation. A steady-state comparison of a long-running service can be measured after preparation, but a one-off task still needs to report the startup cost. Warm-up must not quietly pre-establish, on the candidate's behalf, a prefix cache whose establishment should be counted in the cost.
 
-缓存实验应明确冷请求与热复用请求：分别记录状态建立、复用范围和请求顺序。调度实验则保留到达协议与请求事件，比较相同的请求集合，而不是只比较同一时刻的活跃数量。
+A cache experiment should distinguish cold requests from warm reuse requests: record state establishment, reuse scope, and request order separately. A scheduling experiment, by contrast, keeps the arrival protocol and request events and compares the same request set, rather than comparing only the number of active requests at the same instant.
 
-多轮交替测量可以降低顺序与设备状态的影响；汇总保留各轮样本、失败和超时。样本不足时，尾部分位数只是当前小样本描述，不足以代表生产尾延迟。
+Alternating measurements over multiple rounds can reduce the influence of order and device state; the summary keeps the samples, failures, and timeouts of each round. When samples are insufficient, a tail percentile is only a description of the current small sample and is not enough to represent production tail latency.
 
-## 同一组结果为何有不同选择
+## Why the Same Set of Results Leads to Different Choices
 
-设一组构造结果中，候选将吞吐从每秒 100 个词元提高到 130 个，却让首词元 P95 从 200 ms 升到 350 ms。若交互服务要求首词元 P95 不超过 300 ms，它不满足门槛；若离线任务允许等待且质量与成本通过，整套候选仍可能可用。这里的数值仅说明决策方法。
+Suppose that in a set of constructed results, a candidate raises throughput from 100 tokens per second to 130 but raises first-token P95 from 200 ms to 350 ms. If an interactive service requires first-token P95 to be no more than 300 ms, it does not meet the gate; if an offline task allows waiting and quality and cost pass, the whole candidate may still be usable. The numbers here only illustrate the decision method.
 
-质量、失败和资源预算先构成可接受范围，再在通过门槛的方案间排序。更短但错误或截断的回答，不算有效产出。长度桶是按事先约定的输入长度或目标输出预算，将请求分组统计，例如短、中、长输入分别计算延迟；两侧保持相同分组，避免平均值掩盖长请求退化，也避免候选提前结束后被重新划入更短的一组。
+Quality, failure, and resource budgets first form the acceptable range, and then plans that pass the gates are ranked. A shorter but wrong or truncated answer does not count as effective output. Length buckets group requests for statistics according to the input length or target output budget agreed in advance, for example computing latency separately for short, medium, and long inputs; both sides keep the same grouping, so that averages do not hide long-request degradation, and a candidate that terminates early is not reclassified into a shorter group.
 
-| 比较对象 | 保留的证据 | 决策用途 |
+| Object of comparison | Evidence retained | Use in the decision |
 | --- | --- | --- |
-| 输入与候选身份 | 模型、请求、到达、采样、配置差异和版本 | 确认比较范围与归因边界 |
-| 请求结果 | TTFT、TPOT、总时间、实际长度、停止与失败 | 判断等待与有效产出 |
-| 资源与路径 | 显存、执行后端、内核、缓存或通信事件 | 解释资源代价与实际命中 |
-| 多轮与分桶 | 原始样本、轮次、长度桶和统计口径 | 观察波动、尾部和适用范围 |
-| 质量与成本 | 独立任务质量、资源时间、重试与有效输出 | 判断收益是否覆盖代价 |
+| Input and candidate identity | Model, requests, arrival, sampling, configuration differences, and versions | Confirm the comparison scope and attribution boundary |
+| Request results | TTFT, TPOT, total time, actual length, stopping, and failures | Judge waiting and effective output |
+| Resources and path | Memory, execution backend, kernels, cache or communication events | Explain the resource cost and the actual hit |
+| Multiple rounds and bucketing | Raw samples, rounds, length buckets, and the statistical basis | Observe variation, tails, and the applicable scope |
+| Quality and cost | Independent task quality, resource time, retries, and effective output | Judge whether the benefit covers the cost |
 
-## 从专项比较到综合复测
+## From Dedicated Comparison to Integrated Re-Test
 
-局部机制实验固定一个主要变化，专项服务实验验证真实请求路径，综合项目则独立固定服务负载与配置组合并重新测量。已有结果可以提供候选来源，不能替代新负载下的计时与质量检查。
+A local mechanism experiment fixes one main change, a dedicated serving experiment verifies the real request path, and an integrated project independently fixes the serving workload and configuration combination and measures again. Existing results can provide candidate sources but cannot replace timing and quality checks under a new workload.
 
-单卡候选可以直接完成采用判断。只有目标容量、吞吐或可靠性仍不满足时，再比较副本或模型内部并行；进入[分布式推理](./08_distributed_inference_and_parallelism.md)后，额外记录设备数量、通信、最慢参与者和恢复代价。
+A single-card candidate can complete the adoption decision directly. Only when the target capacity, throughput, or reliability is still not met should replicas or model-internal parallelism be compared; after entering [Distributed Inference](./08_distributed_inference_and_parallelism.md), additionally record the device count, communication, the slowest participant, and the recovery cost.
 
-采用判断需要区分“尚未证明满足要求”和“已经确认违反门槛”。例如，性能改善但独立质量尚未评估时，只能保留为待核验候选；输出等价性核对失败后，还要按事先声明的比较要求判断是否直接拒绝，或先定位差异再复测。缺少质量证据与已确认质量不合格不能混写为同一种原因，二者都不能直接采用。
+An adoption decision needs to distinguish “not yet proven to meet the requirements” from “confirmed to violate a gate”. For example, when performance improves but independent quality has not yet been evaluated, the candidate can only be kept as a candidate pending verification; after an output-equivalence check fails, the comparison requirements declared in advance must still determine whether to reject it directly or to localize the difference first and then re-test. Missing quality evidence and confirmed quality failure cannot be conflated into the same cause, and neither can be adopted directly.
 
-读取已有报告时，`accept`、`tune`、`reject` 按该报告的比较协议解释，并同时查看各项检查结果；`tune` 本身不证明数值、执行或质量已经通过。比较条件不成立时，应先修复测量，不能用无效比较给候选作性能排序。
+When reading an existing report, interpret `accept`, `tune`, and `reject` according to that report's comparison protocol, and look at the results of each check at the same time; `tune` by itself does not prove that the numerical, execution, or quality checks have passed. When the comparison conditions do not hold, fix the measurement first; an invalid comparison cannot be used to rank candidates by performance.
 
-| 采用判断 | 判断依据 | 下一动作 |
+| Adoption decision | Basis for the decision | Next action |
 | --- | --- | --- |
-| 采用 | 当前负载的质量、性能、失败与资源门槛均通过 | 保留配置、来源与可恢复基线 |
-| 调整或补证 | 尚不足以支持采用，需定位数值、执行或质量差异，补充评估，或改善性能与波动 | 逐项注明已通过、未通过和未评估的检查；保留基线，修复或补证后重新判断 |
-| 拒绝 | 有效比较已确认违反事先声明的硬性门槛，如必须满足的输出正确性或资源预算 | 保留失败原因与原基线；候选修复后使用新标签复测 |
+| Adopt | The quality, performance, failure, and resource gates all pass under the current workload | Keep the configuration, the sources, and a recoverable baseline |
+| Tune or add evidence | Not yet sufficient to support adoption; the numerical, execution, or quality difference needs to be localized, the evaluation needs to be supplemented, or performance and variation need to be improved | Note item by item which checks passed, failed, or were not evaluated; keep the baseline and make a new decision after fixing or adding evidence |
+| Reject | A valid comparison has confirmed a violation of a hard gate declared in advance, such as output correctness that must be met or a resource budget | Keep the failure reason and the original baseline; after the candidate is fixed, re-test with a new label |

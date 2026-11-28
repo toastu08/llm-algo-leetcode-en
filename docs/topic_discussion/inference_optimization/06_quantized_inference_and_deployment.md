@@ -1,61 +1,61 @@
-# 06 量化推理与部署（Quantized Inference and Deployment）
+# 06 Quantized Inference and Deployment
 
-## 学习问题
+## Learning Questions
 
-模型已经装入显存，长上下文和并发请求却仍可能耗尽 KV 容量；另一个模型可能在请求开始前就被权重驻留限制。两种情况需要降低的字节不同，量化后的执行和质量代价也不同。
+The model has already been loaded into GPU memory, yet long contexts and concurrent requests may still exhaust KV capacity; another model may be limited by weight residency before a request even starts. The two cases need different bytes reduced, and quantized execution and quality costs also differ.
 
-先区分权重、计算张量和请求状态，再跟踪对应的产物或运行配置怎样影响执行。比较以同一模型与请求协议的浮点路径为起点，性能和任务质量分别检查。
+First distinguish weights, compute tensors, and request state, then trace how the corresponding artifact or runtime configuration affects execution. Comparison starts from the floating-point path of the same model and request protocol, and performance and task quality are checked separately.
 
-## 先找到需要减少的驻留或读写
+## First Find the Residency or Read/Write to Reduce
 
-权重量化改变模型参数的表示，激活或计算格式改变运行中的张量和矩阵路径，KV 量化改变生成期间持续保存的历史状态。位宽是存储一个数值使用的位数，降低位宽可以减少部分字节，但额外缩放、反量化、布局转换和硬件支持会影响实际时间。常见名称中的 W 表示权重、A 表示激活，例如 W8A8 指两者均采用 8 位表示；FP8 指 8 位浮点格式，不等同于 8 位整数。
+Weight quantization changes the representation of model parameters, activation or compute formats change the tensors and matrix paths during execution, and KV quantization changes the historical state kept continuously during generation. Bit width is the number of bits used to store one value; lowering the bit width can reduce some bytes, but extra scaling, dequantization, layout conversion, and hardware support affect the actual time. In common names, W denotes weights and A denotes activations, for example W8A8 means both use an 8-bit representation; FP8 denotes an 8-bit floating-point format and is not the same as 8-bit integer.
 
-例如，在一个构造的容量账本中，权重占 8 GiB，KV 和工作区共占 3 GiB，可用预算为 10 GiB。若权重压缩后连同元数据占 5 GiB，总量可降至 8 GiB，从而容纳原本无法运行的请求。但当上下文继续增长、KV 再增加 3 GiB 时，总量又达到 11 GiB；权重压缩没有改变每个新词元的缓存增长量。
+For example, in a constructed capacity ledger, weights occupy 8 GiB, KV and workspace together occupy 3 GiB, and the available budget is 10 GiB. If the weights plus metadata occupy 5 GiB after compression, the total can drop to 8 GiB, thus accommodating requests that could not run before. But when the context keeps growing and KV increases by another 3 GiB, the total reaches 11 GiB again; weight compression did not change the cache growth per new token.
 
-| 主要约束 | 优先对象 | 同时观察的代价 |
+| Main constraint | Priority object | Cost observed at the same time |
 | --- | --- | --- |
-| 权重驻留或参数读取 | 权重表示与对应线性层 | 格式、反量化、矩阵路径与任务质量 |
-| 计算或激活读写 | 激活及计算格式 | 缩放、溢出、内核支持与数值误差 |
-| 上下文与并发容量 | KV 状态 | 状态恢复、读取成本与长上下文质量 |
+| Weight residency or parameter reads | Weight representation and the corresponding linear layers | Format, dequantization, matrix path, and task quality |
+| Compute or activation reads and writes | Activations and the compute format | Scaling, overflow, kernel support, and numerical error |
+| Context and concurrency capacity | KV state | State restoration, read cost, and long-context quality |
 
-## 三类对象进入不同的执行检查
+## The Three Object Classes Enter Different Execution Checks
 
-选择分支后，先确认低精度数值怎样通过缩放表示和恢复；需要回补时可读 [Part 02 · 25 W8A16 量化](../../02_PyTorch_Algorithms/25_Quantization_W8A16.md)。若方案依赖校准样本确定范围或裁剪阈值，再进入 [Part 02 · 52 量化校准范围与裁剪](../../02_PyTorch_Algorithms/52_Quantization_Calibration_and_Error.md)。已有产物先读取保存的缩放信息；动态方案在运行中获取统计量；KV 方案还需准备追加和恢复所用的状态。
+After choosing a branch, first confirm how low-precision values are represented and restored through scaling; when a refresher is needed, read [Part 02 · 25 W8A16 Quantization](../../02_PyTorch_Algorithms/25_Quantization_W8A16.md). If the scheme relies on calibration samples to determine ranges or clipping thresholds, continue to [Part 02 · 52 Quantization Calibration Range and Clipping](../../02_PyTorch_Algorithms/52_Quantization_Calibration_and_Error.md). For an existing artifact, first read the saved scaling information; a dynamic scheme obtains statistics at runtime; a KV scheme also needs to prepare the state used for append and restore.
 
-权重分支从保存的参数与缩放信息开始，先确认产物可以被目标加载器识别，再看线性层怎样计算。激活与计算分支还需要观察运行中的缩放统计、输入与累加精度；累加精度指矩阵乘加中保存部分和所用的数值格式，可以高于输入精度。静态校准、动态缩放和内核融合会产生不同成本，不一定另存一份低比特权重文件。整数 W8A8 的范围迁移可从 [SmoothQuant](../../02_PyTorch_Algorithms/53_Activation_Quantization_and_SmoothQuant.md) 进入，低精度浮点路径可从 [FP8](../../02_PyTorch_Algorithms/41_FP8_Runtime_Low_Precision_Paths.md) 进入。
+The weight branch starts from the saved parameters and scaling information: first confirm that the artifact can be recognized by the target loader, then look at how the linear layers compute. The activation and compute branch also needs to observe runtime scaling statistics and input and accumulation precision; accumulation precision is the numerical format used to hold partial sums in matrix multiply-add and may be higher than the input precision. Static calibration, dynamic scaling, and kernel fusion incur different costs, and do not necessarily store another low-bit weight file. Range migration for integer W8A8 can be entered from [SmoothQuant](../../02_PyTorch_Algorithms/53_Activation_Quantization_and_SmoothQuant.md), and the low-precision floating-point path from [FP8](../../02_PyTorch_Algorithms/41_FP8_Runtime_Low_Precision_Paths.md).
 
-KV 分支随请求追加历史状态，要同时保存量化状态、缩放元数据和可能保留的高精度窗口。高精度窗口指暂不量化的一段历史状态，例如某些方案保留最近若干位置，较旧位置再压缩；它的容量也要计入总驻留。每步读取还可能需要恢复旧状态；缓存变小却恢复更慢时，容量收益与生成延迟会朝不同方向变化。[KV 量化](../../02_PyTorch_Algorithms/54_KV_Cache_Quantization_Strategies.md)据此比较追加、恢复与残留窗口，而不是要求先生成量化权重文件。
+The KV branch appends historical state as requests proceed, and must store the quantized state, scaling metadata, and possibly a retained high-precision window at the same time. A high-precision window is a stretch of historical state not yet quantized; for example, some schemes keep the most recent positions and compress older ones; its capacity must also be counted in total residency. Each step's read may also require restoring old state; when the cache gets smaller but restoration gets slower, the capacity benefit and generation latency move in different directions. [KV quantization](../../02_PyTorch_Algorithms/54_KV_Cache_Quantization_Strategies.md) accordingly compares append, restore, and the residual window, rather than requiring a quantized weight file to be generated first.
 
-沿用 Task1 的完整调用成本，假设浮点矩阵片段耗时 1 ms，低精度矩阵计算降为 0.6 ms，但缩放与格式转换新增 0.5 ms，完整调用反而成为 1.1 ms。若通过融合把这部分开销降至 0.1 ms，完整调用才降为 0.7 ms。这里使用构造值，比较范围包含输入转换、矩阵计算和输出处理。
+Following the full call cost of Task1, suppose a floating-point matrix fragment takes 1 ms, low-precision matrix computation drops to 0.6 ms, but scaling and format conversion add 0.5 ms, so the full call instead becomes 1.1 ms. If this part of the overhead is reduced to 0.1 ms through fusion, the full call drops to 0.7 ms. Constructed values are used here; the comparison scope includes input conversion, matrix computation, and output processing.
 
-再看 Task3 的缓存账本：假设某组历史状态的浮点载荷为 4 GiB，量化载荷为 1 GiB，缩放元数据与高精度残留窗口另占 0.2 GiB，总驻留为 1.2 GiB。若每步历史读取与注意力原需 2 ms，量化后读取与计算为 1.2 ms、状态恢复另需 1 ms，总计仍增至 2.2 ms。容量可以改善而单步延迟退化；只有在新增容量能支持目标上下文或并发、且任务质量满足要求时，才有理由继续比较整体请求收益。这里同样使用构造值，实际缓存格式和恢复是否融合由后端决定。
+Now look at the cache ledger of Task3: suppose the floating-point payload of a set of historical state is 4 GiB, the quantized payload is 1 GiB, and scaling metadata plus the high-precision residual window occupy another 0.2 GiB, for a total residency of 1.2 GiB. If each step's history read and attention originally required 2 ms, after quantization the read and computation take 1.2 ms and state restoration requires another 1 ms, for a total that still rises to 2.2 ms. Capacity can improve while per-step latency degrades; only when the added capacity can support the target context or concurrency and task quality meets the requirement is there reason to continue comparing overall request benefit. Constructed values are likewise used here; the actual cache format and whether restoration is fused are decided by the backend.
 
-量化算法、文件格式与执行后端处于不同位置。GPTQ／AWQ 根据数据与权重生成量化表示；GGUF 是承载权重与元数据的格式；加载器解释产物，后端再选择支持的计算。文件更小与设备使用低比特内核是两个需要分别确认的事实。
+Quantization algorithms, file formats, and execution backends sit at different positions. GPTQ/AWQ generate quantized representations from data and weights; GGUF is a format that carries weights and metadata; the loader interprets the artifact, and the backend then selects the supported computation. A smaller file and the device actually using a low-bit kernel are two facts that must be confirmed separately.
 
-如果比较对象是一份量化权重目录，先经 [Part 02 · 82 量化产物评估](../../02_PyTorch_Algorithms/82_Quantization_Artifact_Evaluation_Project.md)检查身份、质量与目标加载，再进入 [Part 02 · 67 量化推理与部署](../../02_PyTorch_Algorithms/67_Quantized_Inference_and_Deployment.md)比较浮点与量化执行，最后由 [Part 02 · 83 量化服务 Profile 基准](../../02_PyTorch_Algorithms/83_Quantized_Serving_Profile_Benchmark.md)扩大请求压力。若改变的是运行时精度或 KV 配置，则在支持相应路径的后端下固定浮点基线和目标配置进行比较，不额外要求生成权重文件；这两支仍需分别核对质量、实际执行与请求收益。
+If the comparison object is a quantized weight directory, first go through [Part 02 · 82 Quantized Artifact Evaluation](../../02_PyTorch_Algorithms/82_Quantization_Artifact_Evaluation_Project.md) to check identity, quality, and target loading, then enter [Part 02 · 67 Quantized Inference and Deployment](../../02_PyTorch_Algorithms/67_Quantized_Inference_and_Deployment.md) to compare floating-point and quantized execution, and finally have [Part 02 · 83 Quantized Serving Profile Benchmark](../../02_PyTorch_Algorithms/83_Quantized_Serving_Profile_Benchmark.md) increase request pressure. If what changes is runtime precision or KV configuration, fix the floating-point baseline and the target configuration under a backend that supports the corresponding path and compare, without additionally requiring a generated weight file; these two branches still need to check quality, actual execution, and request benefit separately.
 
-上述权重即使只占 5 GiB，执行时也可能先恢复成浮点张量，再调用普通矩阵乘法，省下文件或常驻容量却增加转换成本。直接在支持格式上计算的内核，也可能因小矩阵效率不足而没有延迟收益。下图分别检查三类对象，再汇合到相同任务与请求协议的复测。
+Even if the above weights occupy only 5 GiB, execution may first restore them to floating-point tensors and then call ordinary matrix multiplication, saving file or resident capacity while adding conversion cost. A kernel that computes directly on the supported format may also show no latency benefit because of insufficient efficiency on small matrices. The figure below checks the three object classes separately and then converges on a re-measurement with the same task and request protocol.
 
-![权重、激活与计算、KV 状态经过各自检查后进入共同复测](../../public/topic_discussion/inference_optimization/quantized_deployment_zh.svg)
+![Weights, activations and computation, and KV state go through their own checks and then enter a common re-measurement](../../public/topic_discussion/inference_optimization/quantized_deployment_zh.svg)
 
-## 误差接近与任务可用分别检查
+## Numerical Closeness and Task Usability Are Checked Separately
 
-用相同输入检查 logits（词表上各词元的未归一化预测分数）或输出张量，可以定位严重数值回归。长上下文还要检查远处信息能否被正确使用，结构化输出要检查字段与格式，工具调用要检查参数；这些任务检查分别记录正确性、终止和重复情况。
+Checking logits (the unnormalized prediction scores for each token over the vocabulary) or output tensors with the same input can locate severe numerical regressions. Long contexts also need checking whether distant information can be used correctly, structured output needs checking fields and format, and tool calls need checking arguments; these task checks record correctness, termination, and repetition separately.
 
-量化可能改变某个位置的词元选择，随后生成序列和停止时刻也会变化。若回答因此提前结束，总时间下降可能来自少生成了内容；将实际长度、停止原因与任务检查一起读取，才能解释这部分变化。
+Quantization may change the token choice at some position, and the subsequently generated sequence and stopping time also change. If the answer ends early because of this, a drop in total time may come from generating less content; only by reading actual length, stop reason, and task checks together can this part of the change be explained.
 
-| 验证层 | 观察 | 不满足时的动作 |
+| Verification layer | Observation | Action when not satisfied |
 | --- | --- | --- |
-| 表示与输入 | 权重核对模型版本、格式和文件身份；运行配置核对精度与缩放；KV 核对状态格式与元数据 | 先修复兼容或来源问题 |
-| 设备执行 | 张量精度、内核名称、回退日志与转换耗时 | 定位发生转换或回退的层，按实际调用计算收益 |
-| 数值与生成 | 有限性、误差、实际长度与停止原因 | 定位误差，调整校准或表示 |
-| 任务与服务 | 独立质量、延迟、吞吐、尾部与显存 | 在预先声明门槛下采用、调整或拒绝 |
+| Representation and input | Weights: check model version, format, and file identity; runtime configuration: check precision and scaling; KV: check state format and metadata | First fix compatibility or provenance issues |
+| Device execution | Tensor precision, kernel name, fallback log, and conversion time | Locate the layer where conversion or fallback occurs, and compute the benefit by actual call |
+| Numerics and generation | Finiteness, error, actual length, and stop reason | Locate the error, adjust calibration or representation |
+| Task and serving | Independent quality, latency, throughput, tail latency, and GPU memory | Adopt, adjust, or reject under pre-declared gates |
 
-需要选择校准方法与位宽时，进入[量化与压缩](../quantization_compression/intro.md)；目标后端的浮点／低精度配对与采用判断见[基准与决策](./07_benchmark_and_decision.md)。
+When you need to choose a calibration method and bit width, go to [Quantization and Compression](../quantization_compression/intro.md); for the floating-point/low-precision pairing of the target backend and the adoption decision, see [Benchmark and Decision](./07_benchmark_and_decision.md).
 
-## 相关阅读
+## Related Reading
 
-- [量化校准与误差](../../02_PyTorch_Algorithms/52_Quantization_Calibration_and_Error.md)
-- [KV Cache 量化](../../02_PyTorch_Algorithms/54_KV_Cache_Quantization_Strategies.md)
-- [GPTQ 论文](https://arxiv.org/abs/2210.17323)
-- [AWQ 论文](https://arxiv.org/abs/2306.00978)
+- [Quantization calibration and error](../../02_PyTorch_Algorithms/52_Quantization_Calibration_and_Error.md)
+- [KV Cache quantization](../../02_PyTorch_Algorithms/54_KV_Cache_Quantization_Strategies.md)
+- [GPTQ paper](https://arxiv.org/abs/2210.17323)
+- [AWQ paper](https://arxiv.org/abs/2306.00978)

@@ -1,103 +1,103 @@
-# 推理优化问题链：跟踪一组请求的等待、状态与执行
+# Inference Optimization Question Chain: Tracing the Wait, State, and Execution of a Group of Requests
 
-同一个服务中，三个请求正在生成，一个长输入请求随后到达。长请求可能迟迟得不到首词元，已有请求也可能出现生成停顿。下面持续跟踪这组请求，区分层内计算、历史状态和共享资源，再选择需要比较的候选。
+In the same service, three requests are generating, and a long-input request arrives afterward. The long request may wait a long time for its first token, and the existing requests may also experience generation pauses. The following traces this group of requests continuously, distinguishing intra-layer computation, historical state, and shared resources, and then selects the candidates that need to be compared.
 
-先记录请求时间与质量要求，按观测进入相应分支；每次改动后都回到同一请求协议重新测量。理解指标可先读[请求链路](./01_request_path_and_metrics.md)，具体机制与实验入口由各段链接提供。
+First record the request timing and quality requirements, and enter the corresponding branch according to the observation; after every change, return to the same request protocol and re-measure. To understand the metrics, read [request path](./01_request_path_and_metrics.md) first; the specific mechanisms and experiment entry points are provided by the links in each section.
 
-![从请求观察选择机制并回到配对复测](../../docs/public/topic_discussion/inference_optimization/inference_optimization_story.svg)
+![Choosing a mechanism from request observations and returning to paired re-measurement](../../docs/public/topic_discussion/inference_optimization/inference_optimization_story.svg)
 
-## 首词元等待发生在哪一段
+## Which segment the first-token wait occurs in
 
-长请求从到达到首次输出，要经过排队、接纳、预填充和返回。若大部分时间在排队，即使缩短注意力计算也可能没有明显改善；若接纳后仍花很久，才继续查看层内前向。客户端首词元时间与设备阶段时间因此需要分别记录。
+From arrival to first output, a long request goes through queuing, admission, prefill, and return. If most of the time is spent queuing, even shortening the attention computation may produce no obvious improvement; only if it still takes long after admission should you look further into the intra-layer forward pass. The client-side first-token time and the device phase time therefore need to be recorded separately.
 
-预填充建立初始 KV，解码继续读取和追加。已有请求的状态占用，还会影响长请求能否被接纳。下图把计算阶段和贯穿生成的状态分开。
+Prefill establishes the initial KV, and decode continues to read and append. The state occupancy of existing requests also affects whether the long request can be admitted. The figure below separates the computation phases from the state that runs through generation.
 
-![请求生命周期与状态、阶段指标](../../docs/public/topic_discussion/inference_optimization/request_lifecycle_zh.svg)
+![Request lifecycle with state and phase metrics](../../docs/public/topic_discussion/inference_optimization/request_lifecycle_zh.svg)
 
-## 已经接纳，为什么预填充仍然很长
+## Why prefill is still long after admission
 
-沿同一解码器层读取注意力、投影、前馈和归一化时间。显式注意力的中间矩阵可能增加读写；稠密前馈包含门控与多个投影，很多短计算也可能消耗在提交与中间值写回上。先用[模型前向与执行](./02_prefill_and_attention_kernel.md)区分这些成本，再选择编译、融合或内核候选。
+Read the attention, projection, feed-forward, and normalization time along the same decoder layer. The intermediate matrices of explicit attention may increase reads and writes; the dense feed-forward contains gating and multiple projections, and many short computations may also be spent on submission and write-back of intermediate values. First use [model forward and execution](./02_prefill_and_attention_kernel.md) to distinguish these costs, then choose a compilation, fusion, or kernel candidate.
 
-下图沿一个 LLaMA 类层展开注意力、两次残差与前馈计算，再区分内核读写、矩阵形状和计算提交。这里的 FFN 是前馈网络，Pre-Norm 表示子层计算前归一化，Graph 重放则重复提交已捕获的设备工作。
+The figure below unfolds attention, two residual paths, and the feed-forward computation along a LLaMA-style layer, then distinguishes kernel reads/writes, matrix shapes, and computation submission. Here FFN means feed-forward network, Pre-Norm means normalization before the sublayer computation, and Graph replay means re-submitting captured device work.
 
-![完整前向的层内数据流与三类执行成本](../../docs/public/topic_discussion/inference_optimization/prefill_attention_zh.svg)
+![Intra-layer data flow of a complete forward pass and three kinds of execution cost](../../docs/public/topic_discussion/inference_optimization/prefill_attention_zh.svg)
 
-## 模型使用专家时，词元怎样重新组成批次
+## How tokens are regrouped into batches when the model uses experts
 
-把这个服务换成 MoE 模型后，同一轮词元会被模型路由器分给不同专家。路由决定算哪些专家，执行器再按专家重排输入，计算后恢复原词元顺序并加权合并。偏斜可能形成少数较大矩阵，也可能造成跨卡等待，实际时间需要结合执行方式解释。
+After replacing this service with an MoE model, the tokens of the same iteration are assigned to different experts by the model router. Routing decides which experts are computed, the executor then reorders the input by expert, and after computation restores the original token order and performs weighted combination. Imbalance may form a few larger matrices, or cause cross-card waiting; the actual time needs to be explained together with the execution mode.
 
-[MoE 专家执行](../../02_PyTorch_Algorithms/INF-MOE-EXECUTION_MoE_Inference_Dispatch_and_Expert_Execution.ipynb)保持专家选择和权重不变，比较逐词元与按专家执行。固定路由计划复用的结果，仍需另外计算动态计划构造成本，才能放回真实模型。
+[MoE expert execution](../../02_PyTorch_Algorithms/INF-MOE-EXECUTION_MoE_Inference_Dispatch_and_Expert_Execution.ipynb) keeps the expert selection and weights unchanged and compares per-token execution with expert-batched execution. Results reused from a fixed routing plan still require separately accounting for the cost of constructing a dynamic plan before they can be put back into a real model.
 
-![专家分组改变执行排列，原词元身份与权重保持对应](../../docs/public/02_PyTorch_Algorithms/inf_moe_execution_flow.svg)
+![Expert grouping changes the execution arrangement while original token identity and weights stay aligned](../../docs/public/02_PyTorch_Algorithms/inf_moe_execution_flow.svg)
 
-## 首词元返回后，后续生成为什么还会停顿
+## Why subsequent generation still pauses after the first token returns
 
-已有请求需要反复前向、读取历史 KV，并等待下一轮获得资源。先对照单轮计算与轮次间等待；前者进入执行与缓存分析，后者进入批次和阶段配额。普通采样与投机生成也有不同的工作组成。
+Existing requests need repeated forward passes, reads of historical KV, and waits for resources in the next iteration. First compare the single-iteration computation with the wait between iterations; the former leads into execution and cache analysis, and the latter into batching and phase quotas. Ordinary sampling and speculative generation also have different work compositions.
 
-若选择投机生成，草稿要经过连续接受与拒绝修正，整段接受后还可能追加目标词元。接受率高但草稿、验证和修正成本更高时，完整请求仍可能变慢；[解码策略](./03_decoding_strategies.md)通过最终提交量与总成本解释这个取舍。
+If speculative generation is chosen, the draft goes through consecutive acceptance and rejection correction, and a fully accepted segment may also append a target token. When the acceptance rate is high but the draft, verification, and correction costs are higher, the complete request may still become slower; [decoding strategies](./03_decoding_strategies.md) explain this trade-off through the final committed amount and the total cost.
 
-![普通生成与线性投机的接受、修正和状态回退](../../docs/public/topic_discussion/inference_optimization/decode_strategies_zh.svg)
+![Acceptance, correction, and state rollback in ordinary generation and linear speculation](../../docs/public/topic_discussion/inference_optimization/decode_strategies_zh.svg)
 
 <a id="generation-cache-scheduling"></a>
 
-## 生成、缓存与调度怎样相互限制
+## How generation, cache, and scheduling constrain each other
 
-三个解码请求继续生成时，候选预算决定本轮可能验证多少位置、申请多少临时状态；实际接受量又决定哪些状态保留、哪些回退。缓存池提供可用块、共享引用和恢复代价，调度器据此选择本轮成员与工作量。即使某条请求用更长候选能少调用几次目标模型，也可能因占用更多缓存和验证时间而推迟其他请求。
+While three decode requests keep generating, the candidate budget determines how many positions can be verified in this iteration and how much temporary state is requested; the actual accepted amount in turn determines which state is kept and which is rolled back. The cache pool provides available blocks, shared references, and restore costs, and the scheduler selects this iteration's members and workload accordingly. Even if a request with longer candidates can call the target model fewer times, it may delay other requests by occupying more cache and verification time.
 
-图中实线表示需求、状态反馈或动作，虚线表示容量与预算约束。每条边都参与后续迭代，Task 编号表示学习入口，而不是请求依次通过的三个模块；抢占和释放必须通过缓存管理接口执行。
+In the figure, solid lines represent demand, state feedback, or actions, and dashed lines represent capacity and budget constraints. Every edge participates in subsequent iterations; the Task numbers indicate learning entry points, not three modules that a request passes through in order; preemption and release must be performed through the cache management interface.
 
-![生成需求、缓存容量和调度预算构成双向约束](../../docs/public/topic_discussion/inference_optimization/generation_cache_scheduling_constraints.svg)
+![Generation demand, cache capacity, and scheduling budget form bidirectional constraints](../../docs/public/topic_discussion/inference_optimization/generation_cache_scheduling_constraints.svg)
 
-## 缓存增加怎样改变可接纳请求
+## How growing cache changes which requests can be admitted
 
-三个解码请求继续增长历史状态，长请求预填充又要申请新块。逻辑缓存随词元增长，物理块在跨页时申请；请求结束后，仍被共享引用的块不能立即回收。空闲槽位和可用缓存因此是不同条件。
+The three decode requests keep growing their historical state, and the long request's prefill needs to request new blocks. The logical cache grows with tokens, and physical blocks are requested when crossing pages; after a request ends, blocks still referenced by shares cannot be reclaimed immediately. Free slots and available cache are therefore different conditions.
 
-先根据层数、KV 头数、长度与精度估算逻辑容量，再对照块表、引用和实际分配。状态异常先修复分配与回收，容量确实不足时再比较抢占、重算或更紧凑的表示。
+First estimate the logical capacity from the number of layers, KV heads, length, and precision, then compare it with the block table, references, and actual allocation. For state anomalies, fix allocation and reclamation first; only when capacity is genuinely insufficient should you compare preemption, recomputation, or a more compact representation.
 
-![KV 建立、分页、共享与容量动作](../../docs/public/topic_discussion/inference_optimization/kv_cache_lifecycle_zh.svg)
+![KV establishment, paging, sharing, and capacity actions](../../docs/public/topic_discussion/inference_optimization/kv_cache_lifecycle_zh.svg)
 
-## 长请求带着重复前缀时能跳过多少计算
+## How much computation can be skipped when a long request carries a repeated prefix
 
-如果长请求与已有缓存共享连续前缀，可以只处理未命中后缀。复用前需核对词元序列、模型权重、位置、适配器和缓存表示，并确认访问权限；匹配成功后还要增加引用，保护正在使用的块。索引找到节点后，设备是否少处理了这些前缀位置，可以由实际复用词元数核对。
+If the long request shares a contiguous prefix with the existing cache, only the unmatched suffix needs processing. Before reuse, check the token sequence, model weights, positions, adapters, and cache representation, and confirm access permissions; after a successful match, the reference must also be incremented to protect the blocks in use. After the index finds a node, whether the device actually processed fewer of these prefix positions can be checked by the number of tokens actually reused.
 
-分页决定逻辑位置对应哪个物理块，前缀索引决定哪些已计算状态可被共享；两者可以组合。[缓存正文](./04_kv_cache_lifecycle_and_reuse.md)将命中词元、未命中后缀、容量占用与 TTFT 联系起来。
+Paging determines which physical block a logical position corresponds to, and the prefix index determines which computed state can be shared; the two can be combined. [The cache chapter](./04_kv_cache_lifecycle_and_reuse.md) links hit tokens, the unmatched suffix, capacity occupancy, and TTFT.
 
-![物理分页与前缀索引分别解决什么问题](../../docs/public/topic_discussion/inference_optimization/kv_cache_backend_mechanisms_zh.svg)
+![What physical paging and prefix indexing each solve](../../docs/public/topic_discussion/inference_optimization/kv_cache_backend_mechanisms_zh.svg)
 
-## 长输入怎样与已有解码分享下一轮
+## How a long input shares the next iteration with existing decoding
 
-假设一轮最多处理八个词元，三个解码请求各占一个。缓存允许新请求进入时，长请求本轮可以先处理五个输入词元，再等待后续轮次。已有请求较早重新获得生成机会，长请求却需要更多轮才能完成预填充，二者的等待要一起比较。
+Suppose one iteration processes at most eight tokens, and the three decode requests each take one. When the cache allows a new request to enter, the long request can process five input tokens in this iteration and then wait for subsequent iterations. The existing requests regain generation opportunities earlier, while the long request needs more iterations to finish prefill; the waits of both must be compared together.
 
-完成请求退出后，连续批处理利用释放的槽位补入等待者；队列优先级、缓存和词元预算共同限制成员。下图从缓存、批次与阶段竞争分类，[服务调度](./05_serving_scheduling_and_pd.md)再展开具体轮次。
+After completed requests exit, continuous batching uses the released slots to admit waiting requests; queue priority, cache, and the token budget jointly constrain the members. The figure below classifies the competition among cache, batch, and phase, and [serving scheduling](./05_serving_scheduling_and_pd.md) then unfolds the specific iterations.
 
-![缓存容量、组批与阶段竞争共同约束服务](../../docs/public/topic_discussion/inference_optimization/vllm_sglang_serving_zh.svg)
+![Cache capacity, batching, and phase competition jointly constrain serving](../../docs/public/topic_discussion/inference_optimization/vllm_sglang_serving_zh.svg)
 
-## 下一轮准备能否提前完成
+## Whether the next iteration's preparation can finish early
 
-选定成员后，CPU 准备、设备传输和计算还有各自依赖。后批输入可以在前批计算时搬运，但本批计算必须等自己的输入就绪，缓冲区也要等使用结束后才能覆盖。新增流或线程，需要时间线确认它真正减少了暴露等待。
+After the members are selected, CPU preparation, device transfer, and computation still have their own dependencies. The next batch's input can be transferred while the previous batch computes, but this batch's computation must wait for its own input to be ready, and a buffer can be overwritten only after its use ends. When adding a stream or thread, use a timeline to confirm that it actually reduces exposed waiting.
 
-下图是两个批次的构造例子：后批传输与前批计算重叠，后批仍要等 GPU 可用。实际实验分别记录总时间、传输与空闲，不把传输总量减少当作已经缩短请求等待。
+The figure below is a constructed example with two batches: the next batch's transfer overlaps with the previous batch's computation, and the next batch still has to wait for the GPU to become available. A real experiment records total time, transfer, and idle time separately, and does not treat a reduction in total transfer volume as already shortening request waiting.
 
-![两个批次的准备、传输与计算时间](../../docs/public/topic_discussion/inference_optimization/07_execution_overlap_timeline.svg)
+![Preparation, transfer, and computation time for two batches](../../docs/public/topic_discussion/inference_optimization/07_execution_overlap_timeline.svg)
 
-## 容量仍然受限时，低比特改变了什么
+## What low bits change when capacity is still constrained
 
-权重驻留挤占缓存时，可以评估权重表示；计算或激活读写成本突出时，比较激活缩放与低精度计算；历史状态随上下文增长时，则观察 KV 表示。权重候选需要核对产物与加载器，运行配置需要确认实际内核，缓存候选还要检查每步追加与恢复。转换、缩放或反量化都可能增加执行成本。
+When weight residency crowds out cache, evaluate the weight representation; when computation or activation read/write cost stands out, compare activation scaling with low-precision computation; when historical state grows with context, observe the KV representation. A weight candidate requires checking the artifact and the loader, a runtime configuration requires confirming the actual kernel, and a cache candidate also requires checking per-step append and restore. Conversion, scaling, or dequantization may all increase execution cost.
 
-使用相同任务与请求规则，分别检查输出长度、终止、质量、资源和延迟。[量化部署](./06_quantized_inference_and_deployment.md)关注既有候选在目标后端的表现，校准与位宽选择进入量化专题。
+Using the same tasks and request rules, check output length, termination, quality, resources, and latency separately. [Quantized deployment](./06_quantized_inference_and_deployment.md) focuses on how existing candidates perform on the target backend; calibration and bit-width selection belong to the quantization topic.
 
-![按量化对象进入加载、执行与结果比较](../../docs/public/topic_discussion/inference_optimization/quantized_deployment_zh.svg)
+![Entering loading, execution, and result comparison according to the quantization target](../../docs/public/topic_discussion/inference_optimization/quantized_deployment_zh.svg)
 
-## 哪个候选适合保留
+## Which candidate is worth keeping
 
-回到同一组请求，读取长请求首词元、已有请求生成间隔、有效吞吐、峰值与失败。单项开关解释机制，组合配置只说明整套方案的收益；首次准备、冷缓存和热复用也要分开。候选更快但回答不完整时，不能把减少的输出计成同工作量加速。
+Return to the same group of requests and read the long request's first token, the existing requests' generation intervals, effective throughput, peaks, and failures. A single switch explains a mechanism, while a combined configuration only shows the gain of the whole scheme; first-time preparation, cold cache, and hot reuse must also be separated. When a candidate is faster but its answers are incomplete, the reduced output cannot be counted as a speedup at the same workload.
 
-[基准与决策](./07_benchmark_and_decision.md)把质量、SLO 和资源门槛放在排序之前。专项结果可提供候选来源；独立综合项目自行固定模型与请求并重新测量，单卡也可以完成采用判断。容量或吞吐仍不足时，再按[分布式推理](./08_distributed_inference_and_parallelism.md)比较副本或模型内部切分，额外测量通信、负载与恢复代价。
+[Benchmarking and decisions](./07_benchmark_and_decision.md) place quality, SLO, and resource gates before ranking. Topic-specific results can provide candidate sources; an independent integrated project fixes the model and requests on its own and re-measures, and a single GPU can also complete the adoption judgment. When capacity or throughput is still insufficient, compare replicas or intra-model partitioning according to [distributed inference](./08_distributed_inference_and_parallelism.md), and additionally measure communication, load, and recovery costs.
 
-![共同请求与质量协议下的比较和决策](../../docs/public/topic_discussion/inference_optimization/benchmark_decision_zh.svg)
+![Comparison and decision under a common request and quality protocol](../../docs/public/topic_discussion/inference_optimization/benchmark_decision_zh.svg)
 
-## 单实例不足后，增加的是副本还是模型分片
+## After a single instance is insufficient, is a replica or a model shard added
 
-模型能够完整驻留而请求排队时，副本可以分别处理不同请求；权重与状态超出单卡预算时，则需要拆分模型或上下文。下图用按层切分说明后一种路径：同一请求跨设备推进，还要等待层间激活传输。两种扩展分别比较路由与缓存局部性、切分后的通信与容量，具体取舍见[分布式推理](./08_distributed_inference_and_parallelism.md)。
+When the model can reside fully but requests are queued, replicas can handle different requests separately; when weights and state exceed the single-GPU budget, the model or the context must be split. The figure below uses layer-wise partitioning to illustrate the latter path: the same request advances across devices and must also wait for inter-layer activation transfer. The two kinds of scaling compare routing and cache locality, and post-partition communication and capacity, respectively; for the specific trade-off, see [distributed inference](./08_distributed_inference_and_parallelism.md).
 
-![副本分别接纳请求，按层切分通过激活连接同一请求](../../docs/public/topic_discussion/inference_optimization/distributed_request_paths.svg)
+![Replicas admit requests separately, while layer-wise partitioning connects the same request through activations](../../docs/public/topic_discussion/inference_optimization/distributed_request_paths.svg)

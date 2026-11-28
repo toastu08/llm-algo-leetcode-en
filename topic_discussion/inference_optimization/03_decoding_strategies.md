@@ -1,99 +1,99 @@
-# 03 解码策略（Decoding Strategies）
+# 03 Decoding Strategies
 
-## 学习问题
+## Learning Questions
 
-首个词元产生后，模型如何反复读取历史状态、选择下一个词元并判断停止？引入草稿候选后，怎样在保持目标模型分布的前提下提高每轮有效推进量？
+After the first token has been produced, how does the model repeatedly read historical state, select the next token, and decide when to stop? Once draft candidates are introduced, how can the effective tokens per verification round be increased while preserving the target model's distribution?
 
-## 核心机制
+## Core Mechanism
 
-### 单步解码、停止与输出检查
+### Single-step decoding, stopping, and output checking
 
-带 KV 缓存的普通解码每轮把尚未处理的新词元作为输入，读取此前缓存，计算该输入位置的 K/V 并追加。模型输出词表上各词元的未归一化预测分数（logits），经采样规则处理并归一化后得到预测分布。随后选出的词元立即加入输出序列；它自身的 K/V 通常要等下一次前向处理它时才产生。预填充也遵循这个时序：处理完提示词后可以采出首个输出词元，此时缓存主要对应已经处理的提示词位置。
+Ordinary decoding with a KV Cache takes the not-yet-processed new token as input each round, reads the cache built so far, and computes and appends the K/V for that input position. The model outputs unnormalized prediction scores (logits) for each token in the vocabulary; these are processed by the sampling rule and normalized to obtain the prediction distribution. The token selected afterward is added to the output sequence immediately; its own K/V is usually produced only when the next forward pass processes it. Prefill follows the same ordering: after the prompt has been processed, the first output token can be sampled, and at that point the cache mainly corresponds to the prompt positions already processed.
 
-贪心解码选择概率最大的词元，适合作为确定性基线。随机采样中，温度调节概率分布的集中程度；Top-k 只保留分数最高的 k 个候选，Top-p 按概率从高到低保留累计概率达到阈值的候选集合，再从保留集合中采样。不同生成比较需要记录这些参数与随机种子，才能解释词元选择的差异。
+Greedy decoding selects the token with the highest probability and is suitable as a deterministic baseline. In random sampling, temperature adjusts how concentrated the probability distribution is; Top-k keeps only the k candidates with the highest scores, while Top-p keeps, from highest to lowest probability, the candidate set whose cumulative probability reaches the threshold, and then samples from the retained set. Comparisons across different generations need to record these parameters and the random seed in order to explain differences in token selection.
 
-当前词元的选择决定下一次前向的输入，因此一条请求的普通自回归生成具有串行依赖。降低单次前向成本可以缩短每一步，但生成较长回答时仍需逐步推进。投机方案先提供一段候选输入，让目标模型在一次前向中评估多个位置；能提交多少位置，再由验证规则决定。
+The choice of the current token determines the input of the next forward pass, so ordinary autoregressive generation for one request has a serial dependency. Reducing the cost of a single forward pass can shorten each step, but generating a longer answer still requires advancing step by step. A speculative scheme first supplies a segment of candidate input, letting the target model evaluate multiple positions in one forward pass; how many positions can be committed is then decided by the verification rule.
 
-每次选择后还要判断是否继续：遇到协议指定的终止词元（EOS）可以正常停止，达到最大新增词元数则因长度预算停止。两种情况都结束本次生成，却不能都解释为回答已经完整。多请求批次中，一个请求先结束，其余请求仍可继续；单步选择、单请求停止与批次成员更新因此需要分别观察。词元选择见[解码与采样](../../02_PyTorch_Algorithms/21_Decoding_Strategies.ipynb)，输出长度和停止原因随请求记录保存。
+After each selection, it must also be decided whether to continue: reaching the protocol-specified end-of-sequence token (EOS) allows a normal stop, while reaching the maximum number of new tokens stops because of the length budget. Both cases end the current generation, but they cannot both be interpreted as the answer already being complete. In a multi-request batch, one request may finish first while the remaining requests can still continue; single-step selection, single-request stopping, and batch-member updates therefore need to be observed separately. For token selection, see [Decoding and Sampling](../../02_PyTorch_Algorithms/21_Decoding_Strategies.ipynb); output length and stop reason are saved with the request record.
 
-比较时，确定性生成可以逐项核对提交词元；随机生成则需要检查采样规则及分布正确性，相同种子也不保证不同执行路径得到相同序列。任务答案是否正确、格式是否合规还需单独评价：分布保持、输出复现与任务质量回答的是不同问题。
+When comparing, deterministic generation allows committed tokens to be checked item by item; random generation instead requires checking the sampling rule and distribution correctness, and the same seed does not guarantee that different execution paths produce the same sequence. Whether the task answer is correct and whether the format complies must be evaluated separately: distribution preservation, output reproducibility, and task quality answer different questions.
 
-| 生成环节 | 核心问题 | 需要固定或记录的证据 |
+| Generation stage | Core question | Evidence to fix or record |
 |:---|:---|:---|
-| 读取历史状态 | 本轮访问了多长的 KV Cache？ | 上下文长度、缓存表示、单轮延迟 |
-| 计算与选择 | 使用贪心还是随机采样？ | 随机种子、温度、Top-k、Top-p |
-| 停止 | 是否遇到终止词元或长度上限？ | 生成词元数、停止原因 |
-| 质量检查 | 更快的路径是否改变输出分布或任务质量？ | 固定输入、独立质量；输出散列仅辅助复现 |
+| Reading historical state | How much KV Cache did this round access? | Context length, cache representation, per-round latency |
+| Computation and selection | Greedy or random sampling? | Random seed, temperature, Top-k, Top-p |
+| Stopping | Did it reach the end-of-sequence token or the length limit? | Number of generated tokens, stop reason |
+| Quality check | Does the faster path change the output distribution or task quality? | Fixed input, independent quality; the output hash only aids reproducibility |
 
-### 草稿、验证与校正
+### Drafting, verification, and correction
 
-投机解码先用较低成本的路径提出一段候选，再由目标模型验证多个位置。设当前上下文下目标分布为 $p$、草稿分布为 $q$，草稿词元为 $x$。标准随机投机采样以 $\min(1,p(x)/q(x))$ 接受候选；候选从 $q$ 采出，因此其草稿概率为正。验证从左到右保留连续接受前缀，第一次拒绝时，从归一化的正残差分布采样修正词元：
+Speculative decoding first uses a lower-cost path to propose a segment of candidates, and then the target model verifies multiple positions. Let the target distribution under the current context be $p$, the draft distribution be $q$, and the draft token be $x$. Standard random speculative sampling accepts a candidate with probability $\min(1,p(x)/q(x))$; the candidate is sampled from $q$, so its draft probability is positive. Verification proceeds from left to right, retaining the consecutive accepted prefix; at the first rejection, a corrected token is sampled from the normalized positive residual distribution:
 
 $$
 r(v)=\frac{\max(p(v)-q(v),0)}{\sum_{u\in\mathcal V}\max(p(u)-q(u),0)}.
 $$
 
-其中 $\mathcal V$ 是词表，$v$ 是待采样词元，$u$ 是求和索引。这个修正分布补偿接受步骤造成的概率偏差，不能替换为直接从 $p$ 重采样。修正后丢弃后续草稿及其未提交状态；如果整段草稿全部接受，则从接受前缀后的目标分布再生成一个词元。上述接受与修正规则共同保持目标采样分布，贪心验证使用对应的确定性规则。
+Here $\mathcal V$ is the vocabulary, $v$ is the token to be sampled, and $u$ is the summation index. This corrected distribution compensates for the probability bias introduced by the acceptance step and cannot be replaced by resampling directly from $p$. After correction, the subsequent drafts and their uncommitted state are discarded; if the entire draft is accepted, one more token is generated from the target distribution after the accepted prefix. Together, the acceptance and correction rules above preserve the target sampling distribution, and greedy verification uses the corresponding deterministic rule.
 
-以两个词元 A、B 为例，草稿概率为 $(0.8,0.2)$，目标概率为 $(0.4,0.6)$。A 的接受概率是 0.5，B 的接受概率是 1；拒绝 A 后，正残差只在 B 上有质量，因此修正词元必为 B。最终 A 的概率为 $0.8\times0.5=0.4$，B 的概率为 $0.2+0.8\times0.5=0.6$，恢复了目标分布。若拒绝后直接从目标分布再采样，A 又会获得额外概率。逐步实现接受、修正和状态回退见 [Part 02 · 23 投机解码](../../02_PyTorch_Algorithms/23_Speculative_Decoding.ipynb)，再用下面的提交量和时间判断收益。
+Take two tokens A and B as an example, with draft probabilities $(0.8,0.2)$ and target probabilities $(0.4,0.6)$. The acceptance probability of A is 0.5 and that of B is 1; after A is rejected, the positive residual has mass only on B, so the corrected token must be B. The final probability of A is $0.8\times0.5=0.4$ and that of B is $0.2+0.8\times0.5=0.6$, restoring the target distribution. If resampling were done directly from the target distribution after rejection, A would gain extra probability again. For a step-by-step implementation of acceptance, correction, and state rollback, see [Part 02 · 23 Speculative Decoding](../../02_PyTorch_Algorithms/23_Speculative_Decoding.ipynb), then use the commit count and timing below to judge the gain.
 
-真正的收益来自“每轮提交更多有效词元”，而不是候选数量本身。候选过长会增加草稿和验证成本；候选过短则不足以摊薄目标模型调用。因此需要同时观察：
+The real gain comes from “committing more effective tokens per round”, not from the number of candidates itself. An overly long candidate increases drafting and verification cost; an overly short one cannot amortize the target model call. The following therefore need to be observed together:
 
 $$
-\text{有效推进量}=\frac{\text{最终提交词元数}}{\text{目标模型验证轮数}}
+\text{effective tokens per verification round}=\frac{\text{final committed tokens}}{\text{target verification rounds}}
 $$
 
-这里的提交词元包括接受的草稿，以及按协议产生的修正或全接受后的追加词元，并受 EOS 与剩余长度预算限制。连续接受长度只计草稿前缀，两者需要分别记录；每轮推进量还要与该轮实际耗时一起观察。
+The committed tokens here include the accepted drafts, plus the corrected token produced per protocol or the bonus token after full acceptance, and are limited by EOS and the remaining length budget. The accepted prefix length counts only the draft prefix, so the two must be recorded separately; tokens advanced per round must also be observed together with the actual time that round took.
 
-| 证据 | 回答的问题 |
+| Evidence | Question it answers |
 |:---|:---|
-| 连续接受长度与总提交量 | 草稿前缀接受了多少，加上修正或追加后实际推进多少？ |
-| 接受率与首个拒绝位置 | 草稿从哪里开始偏离目标模型？ |
-| 草稿与验证耗时 | 接受收益是否覆盖额外计算？ |
-| 回退次数 | 校正路径被触发得多频繁？ |
-| 端到端延迟与输出质量 | 局部接受率是否转化为真实收益？ |
+| Accepted prefix length and total committed count | How much of the draft prefix was accepted, and how much is actually advanced after adding the correction or bonus token? |
+| Acceptance rate and first rejection position | Where does the draft start to deviate from the target model? |
+| Drafting and verification time | Does the acceptance gain cover the extra computation? |
+| Rollback count | How often is the correction path triggered? |
+| End-to-end latency and output quality | Does the local acceptance rate translate into a real gain? |
 
-### 从双模型草稿到内置、特征与块草稿
+### From two-model drafting to built-in, feature, and block drafts
 
-经典双模型方案用一个较小的自回归模型逐词元生成草稿，再由目标模型验证。草稿还可以来自内置预测头、外置特征草稿器或并行块草稿。它们都需要说明候选怎样被目标模型验证、拒绝后怎样处理状态；具体接受协议取决于候选结构、采样方式和后端实现，不能把上面的线性随机采样公式直接当作所有候选树或块草稿的实现。
+The classic two-model scheme uses a smaller autoregressive model to generate drafts token by token, which the target model then verifies. Drafts can also come from a built-in prediction head, an external feature drafter, or a parallel block draft. All of them must state how candidates are verified by the target model and how state is handled after a rejection; the specific acceptance protocol depends on the candidate structure, sampling method, and backend implementation, and the linear random-sampling formula above cannot be taken directly as the implementation for every candidate tree or block draft.
 
-| 候选来源 | 候选如何产生 | 主要收益 | 主要约束 |
+| Candidate source | How candidates are produced | Main gain | Main constraint |
 |:---|:---|:---|:---|
-| 经典双模型草稿 | 较小的自回归模型逐词元提出候选 | 草稿计算通常低于目标模型单独推进 | 两个模型的分词与生成协议需要匹配，并计入草稿成本 |
-| 原生多词元预测（MTP） | 目标模型内部的预测层提出后续词元 | 不需要加载独立草稿模型 | 模型必须包含对应预测层，后端必须支持 |
-| EAGLE | 外置轻量草稿器读取目标模型隐藏表示并扩展候选树 | 候选与目标模型特征更一致 | 草稿权重必须与目标模型版本配对 |
-| DFlash / DSpark | 块扩散并行提出候选；DSpark 再加入块内依赖与置信度控制 | 降低逐词元草稿的串行成本 | 需要专用草稿资产和执行后端 |
+| Classic two-model draft | A smaller autoregressive model proposes candidates token by token | Draft computation is usually cheaper than advancing the target model alone | The tokenization and generation protocols of the two models must match, and the draft cost must be counted |
+| Native multi-token prediction (MTP) | A prediction layer inside the target model proposes subsequent tokens | No separate draft model needs to be loaded | The model must include the corresponding prediction layer, and the backend must support it |
+| EAGLE | An external lightweight drafter reads the target model's hidden representations and expands the candidate tree | Candidates are more consistent with the target model's features | The draft weights must be paired with the target model version |
+| DFlash / DSpark | Block diffusion proposes candidates in parallel; DSpark additionally adds intra-block dependency and confidence control | Reduces the serial cost of token-by-token drafting | Requires dedicated draft assets and an execution backend |
 
-DFlash 关注一次提出一个候选块；DSpark 在并行主干之外加入轻量顺序依赖和置信度估计，动态决定候选前缀。它们不是经典双模型投机解码的必经步骤，而是候选生成的扩展分支。
+DFlash focuses on proposing one candidate block at a time; DSpark adds a lightweight sequential dependency and confidence estimation alongside the parallel backbone to decide the candidate prefix dynamically. They are not mandatory steps of classic two-model speculative decoding but rather extension branches of candidate generation.
 
-### 动态候选预算与净收益
+### Dynamic candidate budget and net gain
 
-固定候选长度无法适应所有输入：草稿置信度高时可以增加候选，偏离风险升高时应尽早停止。动态预算依据置信度、历史接受情况或服务负载调整本轮候选长度，但不能改变首个拒绝位置之后全部回退的正确性规则。
+A fixed candidate length cannot adapt to all inputs: when draft confidence is high, more candidates can be added, and when the risk of deviation rises, drafting should stop earlier. A dynamic budget adjusts the candidate length for the current round based on confidence, historical acceptance, or serving load, but it cannot change the correctness rule that everything after the first rejection position is rolled back.
 
-用一组构造时间说明取舍：普通解码每提交一个词元耗时 10 ms；某候选方案一轮草稿耗时 4 ms、验证耗时 12 ms、采样与回退等其余处理耗时 2 ms，串行总计 18 ms。若平均提交三个词元，成本为每词元 6 ms；若只提交一个，则为 18 ms。两种情况下都执行了候选验证，只有前者比普通解码更省时间。这里假定没有重叠与排队，数值用于解释成本，不是实测结果。
+A set of constructed timings illustrates the trade-off: ordinary decoding takes 10 ms per committed token; one candidate scheme takes 4 ms of drafting, 12 ms of verification, and 2 ms of remaining processing such as sampling and rollback for one round, for a serial total of 18 ms. If three tokens are committed on average, the cost is 6 ms per token; if only one is committed, it is 18 ms. Candidate verification is performed in both cases, and only the former saves time over ordinary decoding. This assumes no overlap and no queueing; the numbers are used to explain cost, not as measured results.
 
-实际比较应在相同输出与停止协议下，用累计生成耗时除以累计提交词元数，避免将不同推进量的轮次直接平均。候选变长后，接受量与总耗时都会改变；根据置信度与历史接受情况调整长度，需要同时解释两者。引入服务负载后，还要观察较长验证是否占用更多批次与缓存预算、推迟其他请求，结合[服务调度](./05_serving_scheduling_and_pd.md)再比较尾延迟。
+A real comparison should use the cumulative generation time divided by the cumulative number of committed tokens under the same output and stopping protocol, avoiding directly averaging rounds with different advancement. Once candidates become variable-length, both the accepted amount and the total time change; adjusting the length based on confidence and historical acceptance requires explaining both at once. After serving load is introduced, it must also be observed whether longer verification occupies more batch and cache budget and delays other requests; combine this with [Serving Scheduling](./05_serving_scheduling_and_pd.md) before comparing tail latency.
 
-候选还会带来临时状态：例如提出四个候选，只接受前两个后发生拒绝，目标模型验证产生的后续候选 KV 就不能作为已提交历史继续读取。实现需要保留有效前缀、撤销未提交部分，并让修正词元与下一轮输入的缓存进度一致。普通生成的持续追加、投机生成的状态回退，以及跨请求的前缀共享，都依赖逻辑位置与物理块的正确映射；[缓存管理](./04_kv_cache_lifecycle_and_reuse.md)进一步解释这些状态怎样驻留与回收。
+Candidates also bring temporary state: for example, if four candidates are proposed and a rejection occurs after only the first two are accepted, the KV produced for the subsequent candidates during target-model verification cannot continue to be read as committed history. The implementation must retain the valid prefix, revoke the uncommitted part, and keep the cache progress of the corrected token consistent with the next round's input. The continuous appending of ordinary generation, the state rollback of speculative generation, and cross-request prefix sharing all depend on a correct mapping between logical positions and physical blocks; [Cache Management](./04_kv_cache_lifecycle_and_reuse.md) further explains how this state resides and is reclaimed.
 
-下图对照普通解码与标准线性投机：拒绝分支提交接受前缀和修正词元，全接受分支再追加目标词元；两者都在提交时检查停止条件。
+The figure below contrasts ordinary decoding with standard linear speculation: the rejection branch commits the accepted prefix and the corrected token, while the all-accepted branch appends an additional target token; both check the stopping condition at commit time.
 
-![普通解码循环与线性投机的验证、修正和状态回退](../../docs/public/topic_discussion/inference_optimization/decode_strategies_zh.svg)
+![Ordinary decoding loop and the verification, correction, and state rollback of linear speculation](../../docs/public/topic_discussion/inference_optimization/decode_strategies_zh.svg)
 
-## 选择条件与验证证据
+## Selection Conditions and Verification Evidence
 
-| 现象 | 优先检查 | 动作 |
+| Symptom | Check first | Action |
 |:---|:---|:---|
-| 接受率高但端到端延迟没有下降 | 草稿器和验证器额外开销 | 缩短候选或换用更轻的草稿路径 |
-| 首个拒绝位置长期靠前 | 草稿与目标模型不匹配 | 检查模型版本、分词器和采样配置 |
-| 短候选稳定、长候选退化 | 候选预算过大 | 使用置信度或历史接受长度收缩预算 |
-| 单请求加速但高负载尾延迟变差 | 候选占用挤压批处理或缓存预算 | 进入服务调度实验复测 |
+| High acceptance rate but no drop in end-to-end latency | Extra overhead of the drafter and verifier | Shorten candidates or switch to a lighter draft path |
+| First rejection position stays early | Draft and target model do not match | Check model versions, tokenizer, and sampling configuration |
+| Short candidates are stable while long candidates degrade | Candidate budget is too large | Shrink the budget using confidence or historical acceptance length |
+| Single-request speedup but worse tail latency under high load | Candidate occupancy squeezes the batching or cache budget | Move to the serving scheduling experiment and re-measure |
 
-普通解码与投机候选的比较，重点保留连续接受长度、最终提交量以及草稿、验证和回退耗时。请求配对、质量门槛与多轮统计使用[基准与决策](./07_benchmark_and_decision.md)的方法。
+When comparing ordinary decoding with speculative candidates, focus on retaining the accepted prefix length, the final committed count, and the drafting, verification, and rollback time. Request pairing, quality gates, and multi-round statistics use the methods in [Benchmark and Decision](./07_benchmark_and_decision.md).
 
-## 相关阅读
+## Related Reading
 
-- [投机解码论文](https://arxiv.org/abs/2211.17192)
-- [EAGLE-3 论文](https://arxiv.org/abs/2503.01840)
-- [DFlash 论文](https://arxiv.org/abs/2602.06036)
-- [vLLM Speculators 算法指南](https://docs.vllm.ai/projects/speculators/en/latest/user_guide/algorithms/decision_guide/)
+- [Speculative decoding paper](https://arxiv.org/abs/2211.17192)
+- [EAGLE-3 paper](https://arxiv.org/abs/2503.01840)
+- [DFlash paper](https://arxiv.org/abs/2602.06036)
+- [vLLM Speculators algorithm guide](https://docs.vllm.ai/projects/speculators/en/latest/user_guide/algorithms/decision_guide/)

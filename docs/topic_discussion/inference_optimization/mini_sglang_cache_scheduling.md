@@ -1,45 +1,45 @@
-# Mini-SGLang 缓存与执行对照
+# Mini-SGLang Cache and Execution Comparison
 
-两条请求共用一段输入时，第二条请求能少算多少？长输入加入后，已有解码请求又会等多久？这些问题分别涉及前缀索引、轮次预算与执行顺序。先沿共享状态的变化阅读，再观察调度和低精度执行，避免把不同优化都归结成“框架更快”。
+When two requests share a stretch of input, how much less computation does the second request need? After a long input joins, how long will the existing decode requests wait? These questions involve prefix indexing, iteration budgets, and execution order respectively. Read along the changes in shared state first, then observe scheduling and low-precision execution, so that different optimizations are not all reduced to “the framework is faster”.
 
-从 Task3 开始使用这份对照：先理解[缓存状态与复用](./04_kv_cache_lifecycle_and_reuse.md)，或已有同等基础，再阅读下列情景。安装见 [Quickstart](./quickstart.md)，代码分支、固定版本和运行准备见[教学引擎资产](./experiment_assets.md#teaching-engine)。
+Start using this comparison at Task3: understand [cache state and reuse](./04_kv_cache_lifecycle_and_reuse.md) first, or already have equivalent grounding, before reading the scenarios below. For installation, see [Quickstart](./quickstart.md); for the code branch, pinned version, and run preparation, see the [teaching engine assets](./experiment_assets.md#teaching-engine).
 
 <a id="prefix-cache"></a>
 
-## 同一前缀怎样变成可复用状态
+## How the same prefix becomes reusable state
 
-前缀缓存（prefix cache）复用的是相同输入前缀已经算出的 KV 状态，而不是相似问题的答案。先从 [Mini-SGLang 功能说明](https://github.com/sgl-project/mini-sglang/blob/main/docs/features.md)找到基数树缓存（Radix Cache）入口：树状索引定位可匹配的前缀，底层存储保存对应 KV。与 [nano-vLLM 块管理](./nano_vllm_request_walkthrough.md#cache-blocks)比较时，要分别观察匹配长度、物理分配和引用变化。
+The prefix cache reuses the KV state already computed for the same input prefix, not the answer to a similar question. First find the radix cache entry point in the [Mini-SGLang feature description](https://github.com/sgl-project/mini-sglang/blob/main/docs/features.md): the tree index locates the matchable prefix, and the underlying storage holds the corresponding KV. When comparing with [nano-vLLM block management](./nano_vllm_request_walkthrough.md#cache-blocks), observe the match length, physical allocation, and reference changes separately.
 
-构造三条示意输入：A 为“公共前缀 P＋问题一”，B 为“P＋问题二”，C 使用不同前缀。先处理 A，再处理 B，观察匹配到多少输入、剩余后缀还要计算多少；C 用于检查不匹配时的行为。比较对象应是应用对话模板后实际送入模型的词元序列，文字看起来相同不一定意味着词元前缀相同，匹配也可能受存储粒度限制。
+Construct three illustrative inputs: A is “shared prefix P + question one”, B is “P + question two”, and C uses a different prefix. Process A first, then B, and observe how much input matches and how much of the remaining suffix still needs computation; C checks the behavior on a mismatch. The comparison target should be the token sequence actually fed to the model after the chat template is applied; text that looks identical does not necessarily mean identical token prefixes, and matching may also be limited by storage granularity.
 
-观察请求结束时，先区分“释放活动引用”和“删除可复用缓存”：已经没有活动请求使用的前缀仍可能保留，直到容量压力要求回收；仍被其他请求使用的状态则不能直接覆盖。详细的匹配与引用练习见 [Part 02 · 24 Prefix Cache 匹配与复用](../../02_PyTorch_Algorithms/24_Prefix_Cache_Matching_and_Reuse.md)与 [Part 02 · 34 SGLang 基数注意力](../../02_PyTorch_Algorithms/34_SGLang_RadixAttention.md)。
+When observing the end of a request, first distinguish “releasing an active reference” from “deleting reusable cache”: a prefix that no active request uses may still be retained until capacity pressure requires reclamation; state still used by other requests cannot be overwritten directly. For detailed matching and reference exercises, see [Part 02 · 24 Prefix Cache Matching and Reuse](../../02_PyTorch_Algorithms/24_Prefix_Cache_Matching_and_Reuse.md) and [Part 02 · 34 SGLang RadixAttention](../../02_PyTorch_Algorithms/34_SGLang_RadixAttention.md).
 
-## 怎样判断减少的是重复计算
+## How to tell that the reduction is in duplicate computation
 
-把首次填充、热前缀访问与不匹配输入分开记录。固定模型、分词器、模板、请求顺序和生成上限，先确认是否真正匹配及减少后缀工作，再比较首 token 延迟；模型加载、编译和首次分配会改变冷启动耗时，不能把它们都计成缓存收益。
+Record the first fill, hot prefix access, and mismatched input separately. Fix the model, tokenizer, template, request order, and generation limit; first confirm whether a real match occurs and the suffix work is reduced, then compare the first-token latency. Model loading, compilation, and initial allocation change cold-start time, and they cannot all be counted as cache gains.
 
-做开关对照时，在同一版本的 Mini-SGLang 内只改变缓存策略，并保持预填充分块、执行重叠和 Graph 设置一致。两套引擎默认配置不同，整套默认吞吐之差不能证明前缀索引更优。正式的服务证据进入 [Part 02 · 69 前缀缓存基准](../../02_PyTorch_Algorithms/69_Prefix_Caching_Benchmark.md)。
+For an on/off comparison, change only the cache policy within the same version of Mini-SGLang, and keep the prefill chunking, execution overlap, and Graph settings consistent. The two engines have different default configurations, so a difference in whole-stack default throughput cannot prove that prefix indexing is better. Formal serving evidence goes into [Part 02 · 69 Prefix Caching Benchmark](../../02_PyTorch_Algorithms/69_Prefix_Caching_Benchmark.md).
 
 <a id="phase-scheduling"></a>
 
-## 长输入加入后怎样继续推进解码
+## How decoding continues after a long input joins
 
-Task4 沿用同一引擎，再查看[分块预填充与执行重叠说明](https://github.com/sgl-project/mini-sglang/blob/main/docs/features.md)。分块预填充把长输入拆成可分轮处理的部分，为其他请求留下调度机会；执行重叠则让独立的 CPU 准备与 GPU 计算同时进行。前者改变每轮推进量，后者改变准备和计算的时间安排，两者需要分别观察。
+Task4 continues with the same engine and then looks at the [chunked prefill and execution overlap description](https://github.com/sgl-project/mini-sglang/blob/main/docs/features.md). Chunked prefill splits a long input into parts that can be processed across iterations, leaving scheduling opportunities for other requests; execution overlap lets independent CPU preparation and GPU computation proceed at the same time. The former changes the amount advanced per iteration, and the latter changes the timing of preparation and computation; the two must be observed separately.
 
-使用三个活跃解码请求与一个新长输入，逐轮记录成员、预填充量、解码量和完成事件；例子见[服务预算、连续批处理与阶段调度](./05_serving_scheduling_and_pd.md)。先解释长输入怎样插入，再根据固定版本实际提供的开关分别比较，避免同时改变分块与重叠后无法判断收益来源。
+Use three active decode requests and one new long input, and record the members, prefill amount, decode amount, and completion events iteration by iteration; for an example, see [serving budgets, continuous batching, and phase scheduling](./05_serving_scheduling_and_pd.md). Explain how the long input is inserted first, then compare the switches actually provided by the pinned version separately, so that changing chunking and overlap at the same time does not make the source of the gain undecidable.
 
 <a id="quantized-execution"></a>
 
-## 低精度改变了哪类数据和计算
+## Which kind of data and computation low precision changes
 
-Task5 可以继续以 Mini-SGLang 为源码对照，但要先确认阅读的是已合并实现还是实验分支。例如上游有 [INT8 输出投影提案](https://github.com/sgl-project/mini-sglang/pull/169)，针对的是把隐藏状态映射到词表分数的输出层（lm_head）；提案代码可以用于理解局部量化，不等于所选主线版本已经支持，也不能据此推定整个模型或 KV 缓存都被量化。
+Task5 can continue using Mini-SGLang as the source comparison, but first confirm whether you are reading the merged implementation or an experimental branch. For example, upstream has an [INT8 output projection proposal](https://github.com/sgl-project/mini-sglang/pull/169) that targets the output layer (lm_head) mapping hidden states to vocabulary scores; the proposal code can be used to understand local quantization, but it does not mean the selected mainline version already supports it, nor can it be used to infer that the entire model or the KV cache is quantized.
 
-先结合[低精度正文](./06_quantized_inference_and_deployment.md)确定量化对象，再跟踪加载、缩放、计算与输出四个环节：权重如何保存，输入是否转换精度，矩阵计算实际采用什么类型，输出如何恢复到后续运算需要的表示。权重字节数减少，不保证激活或 KV 同时变小；临时转换、额外副本和高精度修正也可能增加耗时与峰值显存。
+First determine the quantization target with the [low-precision chapter](./06_quantized_inference_and_deployment.md), then trace the four stages of loading, scaling, computation, and output: how the weights are stored, whether the input precision is converted, what type the matrix computation actually uses, and how the output is restored to the representation the subsequent operations need. Fewer weight bytes do not guarantee that activations or KV shrink at the same time; temporary conversions, extra copies, and high-precision correction may also increase time and peak memory.
 
-某一分支没有对应实现时，仍可沿用前面的请求观察，量化比较转到支持该分支的[机制与服务实验](./experiment_assets.md#低精度执行分支)。完成路径核对后，再按[统一比较方法](./07_benchmark_and_decision.md)固定输入与生成规则，判断减少的读写或计算是否抵消转换代价；具体开关与运行结果以固定代码版本为准。
+When a branch has no corresponding implementation, the earlier request observations still apply, and the quantization comparison moves to the [mechanism and serving experiments](./experiment_assets.md#低精度执行分支) that support that branch. After verifying the path, fix the inputs and generation rules following the [unified comparison method](./07_benchmark_and_decision.md) and judge whether the reduced reads/writes or computation offset the conversion cost; the specific switches and run results are governed by the pinned code version.
 
-| 对照对象 | 要在所选版本中找到什么 | 继续验证什么 |
+| Comparison target | What to find in the selected version | What to verify next |
 | --- | --- | --- |
-| 权重 | 量化参数、缩放元数据、加载或转换入口 | 权重与额外副本的驻留字节、转换成本和输出质量 |
-| 激活与计算 | 输入精度转换和实际矩阵计算调用 | 计算类型、缩放开销、数值误差与是否回退 |
-| KV 状态 | 写入格式、读取与恢复路径 | 状态容量、位置与追加语义、恢复开销和生成质量 |
+| Weights | Quantization parameters, scale metadata, loading or conversion entry points | Resident bytes of the weights and extra copies, conversion cost, and output quality |
+| Activations and computation | Input precision conversion and the actual matrix computation call | Computation type, scaling overhead, numerical error, and whether it falls back |
+| KV state | Write format, read and restore paths | State capacity, position and append semantics, restore overhead, and generation quality |
