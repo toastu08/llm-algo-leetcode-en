@@ -1,28 +1,28 @@
-# Part 2 L2 202607 | 组队学习周期
+# Part 2 L2 202607 Group Study Cycle
 
-## 1. 概览
-本周期面向 Part 2 的 L2 学习内容，用于记录这一次组队学习的计划、Task 笔记、助教出题和讨论复盘。
+## 1. Overview
+This cycle covers the L2 learning content of Part 2 and records the plan, Task notes, teaching assistant questions, and discussion retrospectives of this group study.
 
 
-## 2. 学习主线
-#### 按下面这条 Part 2 主线推进：
-- 从 系统与 profiling 底座 到 推理核心链路， 从 推理核心链路 到 高级推理与压缩，从 高级推理与压缩 到 并行策略与项目收口
-##### Task1：系统与 profiling 底座 - [1B GPU 与显存模型](../../01_Hardware_Math_and_Systems/1B.md) - [13 Profiling and Bottleneck Analysis](../../01_Hardware_Math_and_Systems/13_Profiling_and_Bottleneck_Analysis.md)
+## 2. Learning Mainline
+#### Advance along the following Part 2 mainline:
+- From the Systems and profiling Foundation to the Core Inference Chain, from the Core Inference Chain to Advanced Inference and Compression, from Advanced Inference and Compression to Parallelism Strategy and Project Closure
+##### Task1: Systems and profiling Foundation - [1B GPU and Memory Model](../../01_Hardware_Math_and_Systems/1B.md) - [13 Profiling and Bottleneck Analysis](../../01_Hardware_Math_and_Systems/13_Profiling_and_Bottleneck_Analysis.md)
 
-##### Task2：推理核心链路 - [2.6 核心推理优化](../../02_PyTorch_Algorithms/2_6.md)
-##### Task3：高级推理与压缩 - [2.7 高级推理与压缩优化](../../02_PyTorch_Algorithms/2_7.md)
-##### Task4：并行策略与项目收口 - [2.8 分布式并行策略](../../02_PyTorch_Algorithms/2_8.md) -> [2.9 项目实战](../../02_PyTorch_Algorithms/2_9.md)
+##### Task2: Core Inference Chain - [2.6 Core Inference Optimization](../../02_PyTorch_Algorithms/2_6.md)
+##### Task3: Advanced Inference and Compression - [2.7 Advanced Inference and Compression Optimization](../../02_PyTorch_Algorithms/2_7.md)
+##### Task4: Parallelism Strategy and Project Closure - [2.8 Distributed Parallelism Strategy](../../02_PyTorch_Algorithms/2_8.md) -> [2.9 Project Practice](../../02_PyTorch_Algorithms/2_9.md)
 
-##### 收尾项目：`31 Inference Performance Comparison` - [31 Inference Performance Comparison](../../02_PyTorch_Algorithms/66_Inference_Performance_Comparison.md)
+##### Closing Project: `31 Inference Performance Comparison` - [31 Inference Performance Comparison](../../02_PyTorch_Algorithms/66_Inference_Performance_Comparison.md)
 
-## 3. 群内讨论
-后续按本周期实际讨论材料补充。
+## 3. Group Discussion
+To be added later according to the actual discussion materials of this cycle.
 
-## 4. 助教出题
-后续按本周期实际题目补充。
+## 4. Teaching Assistant Questions
+To be added later according to the actual questions of this cycle.
 
-## 5. 优秀笔记
-后续按本周期实际优秀笔记补充。
+## 5. Outstanding Notes
+To be added later according to the actual outstanding notes of this cycle.
 
-## 6. 状态
-当前为占位入口，后续会逐步补充本周期的具体资料。
+## 6. Status
+This is currently a placeholder entry, and the specific materials of this cycle will be added progressively.

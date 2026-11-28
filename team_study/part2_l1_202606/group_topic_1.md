@@ -1,94 +1,94 @@
-# Top 10 大模型算法系统核心基础知识
+# Top 10 Core Fundamentals of LLM Algorithm Systems
 
-## 1. Transformer Decoder骨架（Pre-Norm + RMSNorm + SwiGLU FFN）
+## 1. The Transformer Decoder Skeleton (Pre-Norm + RMSNorm + SwiGLU FFN)
 
-不只是读论文，要看现代大模型（Llama/Qwen）的实际代码实现。重点理解：
+Don't just read the papers; look at the actual code implementations of modern large models (Llama/Qwen). Focus on understanding:
 
-· Pre-Norm结构（先归一化再Attention/FFN）对训练稳定性的影响，以及推理时归一化层的计算量占比。
-· SwiGLU相比ReLU多了一个线性层，直接拉高了FFN部分的参数量和FLOPs。
-  系统视角：FFN通常占模型总参数量的2/3，它的计算密度（算术强度）决定了推理时是算力瓶颈还是带宽瓶颈。
+· How the Pre-Norm structure (normalize first, then Attention/FFN) affects training stability, and what share of the computation the normalization layer accounts for at inference time.
+· Compared with ReLU, SwiGLU adds one more linear layer, which directly raises the parameter count and FLOPs of the FFN part.
+  Systems lens: FFN usually accounts for 2/3 of the model's total parameter count, and its compute density (arithmetic intensity) determines whether inference is compute-bound or bandwidth-bound.
 
-## 2. 旋转位置编码（RoPE）及其外推机制
+## 2. Rotary Position Embedding (RoPE) and Its Extrapolation Mechanisms
 
-RoPE是当前所有主流大模型的位置编码方案。重点看：
+RoPE is the position encoding scheme used by all current mainstream large models. Focus on:
 
-· 它如何通过旋转矩阵将位置信息"注入"Q和K，以及高频/低频维度对长文本外推的影响。
-· YaRN等外推方法的原理。
-  系统视角：长上下文（128K+）下，RoPE的向量计算本身是轻量的，但它通过影响注意力分布，直接决定了KV Cache的大小和有效利用率。
+· How it “injects” position information into Q and K through rotation matrices, and how high-frequency/low-frequency dimensions affect extrapolation to long texts.
+· The principles of extrapolation methods such as YaRN.
+  Systems lens: at long context (128K+), RoPE's vector computation is itself lightweight, but by influencing the attention distribution it directly determines the size and effective utilization of the KV Cache.
 
-## 3. 多头注意力（MHA）与分组查询注意力（GQA）
+## 3. Multi-Head Attention (MHA) and Grouped-Query Attention (GQA)
 
-GQA是Llama 3/Qwen 2.5选择的核心优化。重点对比：
+GQA is the core optimization chosen by Llama 3/Qwen 2.5. Focus on comparing:
 
-· MHA（每头独立KV）→ MQA（共享KV）→ GQA（分组共享KV）的演进。
-· 手算GQA如何将KV Cache从 num_heads * head_dim 缩减到 num_kv_heads * head_dim。
-  系统视角：Decode阶段是访存密集型的，GQA直接减少了从HBM读取KV Cache的数据量，这是vLLM等框架做Prefill/Decode分离优化的理论基础。
+· The evolution from MHA (independent KV per head) → MQA (shared KV) → GQA (KV shared within groups).
+· Working out by hand how GQA shrinks the KV Cache from num_heads * head_dim to num_kv_heads * head_dim.
+  Systems lens: the decode phase is memory-bound, and GQA directly reduces the volume of KV Cache data read from HBM, which is the theoretical basis for the Prefill/Decode disaggregation optimizations done by frameworks such as vLLM.
 
-## 4. FlashAttention的IO感知（Tiling + 重计算）
+## 4. FlashAttention's IO Awareness (Tiling + Recomputation)
 
-不只是"快"，要理解它为什么快：
+Don't just take it as “fast”; understand why it is fast:
 
-· 分块（Tiling）把Q/K/V切成小块，利用SRAM做高速缓存。
-· 在线Softmax + 重计算，避免存储S/P中间矩阵，减少HBM访问。
-  系统视角：FlashAttention是算术强度（Arithmetic Intensity） 的教科书案例——它不减少FLOPs，而是通过减少HBM读写次数来提速，这是算法与硬件协同设计的典范。
+· Tiling cuts Q/K/V into small blocks and uses SRAM as a high-speed cache.
+· Online Softmax + recomputation avoids storing the S/P intermediate matrix and reduces HBM accesses.
+  Systems lens: FlashAttention is the textbook case of arithmetic intensity—it does not reduce FLOPs, but speeds things up by reducing the number of HBM reads and writes, and it is a model of algorithm-hardware co-design.
 
-## 5. PagedAttention与KV Cache管理
+## 5. PagedAttention and KV Cache Management
 
-这是vLLM的"灵魂"。重点：
+This is the “soul” of vLLM. Focus on:
 
-· 将KV Cache分页存储，用block_table做逻辑块到物理块的映射（借鉴OS的分页管理）。
-· 理解显存碎片和共享前缀（如P-MoE） 带来的优化空间。
-  系统视角：PagedAttention是推理引擎调度器（Scheduler） 的核心数据结构，它决定了Continuous Batching能否高效运行。
+· Storing the KV Cache in pages and using block_table to map logical blocks to physical blocks (borrowing from the OS's paging management).
+· Understanding the optimization headroom brought by memory fragmentation and shared prefixes (such as P-MoE).
+  Systems lens: PagedAttention is the core data structure of the inference engine scheduler, and it determines whether Continuous Batching can run efficiently.
 
-## 6. Continuous Batching（连续批处理）
+## 6. Continuous Batching
 
-对比传统的Static Batching（等所有请求完成才释放）：
+Compare it with traditional Static Batching (where release happens only after all requests finish):
 
-· Continuous Batching允许逐Token动态增删请求，让GPU永不空闲。
-· 调度器在每步（Step）决策：把哪些Waiting请求加入Running队列，把哪些Running请求抢占（Preempt）换出。
-  系统视角：这是推理框架从"批处理"走向"流式处理"的关键转变，直接决定了高并发下的吞吐量。
+· Continuous Batching allows requests to be added and removed dynamically token by token, so the GPU never goes idle.
+· At each step, the scheduler decides which Waiting requests to add to the Running queue and which Running requests to preempt and swap out.
+  Systems lens: this is the key shift of inference frameworks from “batch processing” to “streaming processing”, and it directly determines throughput under high concurrency.
 
-## 7. 训练后量化（GPTQ vs AWQ）
+## 7. Post-Training Quantization (GPTQ vs AWQ)
 
-这是你之前深入问过的方向：
+This is the direction you asked about in depth earlier:
 
-· GPTQ：基于海森矩阵（输入协方差）逐层量化，在4-bit下精度稳定。
-· AWQ：基于激活值分布，识别并保护1%的关键权重。
-  系统视角：量化是"计算量不变，但访存量减半/减75%"的技术。它的收益完全体现在HBM带宽瓶颈的缓解上——当你用vLLM部署AWQ模型时，吞吐量的提升比精度损失更直观。
+· GPTQ: layer-by-layer quantization based on the Hessian matrix (input covariance), with stable accuracy at 4-bit.
+· AWQ: identifies and protects the critical 1% of weights based on the activation distribution.
+  Systems lens: quantization is a technique where “the amount of computation stays the same, but memory traffic is halved/reduced by 75%”. Its payoff shows up entirely in relieving the HBM bandwidth bottleneck—when you deploy an AWQ model with vLLM, the throughput gain is more tangible than the accuracy loss.
 
-## 8. MoE（混合专家）的路由与负载均衡
+## 8. MoE (Mixture of Experts) Routing and Load Balancing
 
-MoE是DeepSeek等模型的核心架构。重点：
+MoE is the core architecture of models such as DeepSeek. Focus on:
 
-· 路由网络（Router）如何将Token分配给专家（Expert）。
-· 负载均衡损失（Load Balance Loss）——防止Token全涌向同一个专家导致GPU闲置。
-  系统视角：MoE在推理时只激活部分专家，总参数量大但活跃参数量小。但其专家并行（Expert Parallelism）引入的All-to-All通信开销巨大，需要NVLink等高速互联支撑。
+· How the router network assigns tokens to experts.
+· Load balance loss—preventing all tokens from flooding to the same expert and leaving GPUs idle.
+  Systems lens: at inference, MoE activates only part of the experts, so the total parameter count is large but the active parameter count is small. But the All-to-All communication overhead introduced by expert parallelism is enormous, and it needs high-speed interconnects such as NVLink for support.
 
-## 9. 分布式通信原语（All-Reduce / All-Gather）与并行策略
+## 9. Distributed Communication Primitives (All-Reduce / All-Gather) and Parallelism Strategies
 
-不深究NCCL源码，但要理解：
+You don't need to dig into the NCCL source code, but you should understand:
 
-· All-Reduce：数据并行（DP）中同步梯度的核心操作。
-· All-Gather：张量并行（TP）中聚合注意力头输出的核心操作。
-· 通信/计算比：判断哪种并行策略更适合当前硬件（TP通信量大，适合NVLink；DP通信量小，适合跨机）。
-  系统视角：大模型从单卡走向多卡，通信调度就成了新的"瓶颈调度"问题。
+· All-Reduce: the core operation for synchronizing gradients in data parallelism (DP).
+· All-Gather: the core operation for aggregating attention head outputs in tensor parallelism (TP).
+· Communication/compute ratio: judging which parallelism strategy better suits the current hardware (TP has a large communication volume and suits NVLink; DP has a small communication volume and suits cross-machine setups).
+  Systems lens: as large models move from a single card to multiple cards, communication scheduling becomes the new “bottleneck scheduling” problem.
 
-## 10. DPO（直接偏好优化）——对齐的"轻量级"方案
+## 10. DPO (Direct Preference Optimization)—the “Lightweight” Approach to Alignment
 
-对比RLHF的奖励模型+PPO训练，DPO用闭式解一步到位优化偏好对数据。重点：
+Compared with RLHF's reward model + PPO training, DPO optimizes preference-pair data in one step with a closed-form solution. Focus on:
 
-· DPO的损失函数如何将"偏好排序"转化为可微分的训练目标。
-· 它不需要单独的奖励模型，显存占用比RLHF低得多。
-  系统视角：DPO虽然轻量，但它引入了隐式奖励，训练时对梯度稳定性要求极高，实践中Loss飞涨是常见问题——这是算法稳定性与工程调参的博弈。
+· How DPO's loss function turns “preference ranking” into a differentiable training objective.
+· It does not need a separate reward model, and its memory footprint is far lower than RLHF's.
+  Systems lens: although DPO is lightweight, it introduces an implicit reward and places extremely high demands on gradient stability during training; in practice, exploding loss is a common problem—this is the tug-of-war between algorithm stability and engineering hyperparameter tuning.
 
-## 经典应用（带着系统视角看）
+## Classic Applications (Viewed Through a Systems Lens)
 
-RAG（检索增强生成）：作为P0级应用场景，它的系统痛点不是检索算法，而是长上下文的KV Cache显存爆炸。学RAG时，重点看上下文压缩和Rerank策略如何减少送入模型的数据量。
+RAG (retrieval-augmented generation): as a P0-level application scenario, its systemic pain point is not the retrieval algorithm but the memory blow-up of the long-context KV Cache. When studying RAG, focus on how context compression and Rerank strategies reduce the amount of data fed into the model.
 
-Agent（工具调用）：作为P1级场景，Agent反复调用工具意味着大量的短序列生成请求，这对推理调度器的低延迟调度（Low-latency Scheduling） 是个极大考验——Continuous Batching在这里的价值就体现在"快速响应新请求"上。
+Agent (tool calling): as a P1-level scenario, an Agent repeatedly calling tools means a large number of short-sequence generation requests, which is a tremendous test of the inference scheduler's low-latency scheduling—here the value of Continuous Batching shows up precisely in “responding quickly to new requests”.
 
-一句话串起来
+One Sentence to Tie It Together
 
-这10个点，学透GQA、FlashAttention、PagedAttention，你就能看懂推理引擎（vLLM）的优化基本盘；学透量化（GPTQ/AWQ）和MoE，你就能看懂部署降本的核心思路；再补上分布式通信和DPO，你就有了理解"训练-对齐-部署"全链路的雏形。
+Of these 10 points, once you learn GQA, FlashAttention, and PagedAttention thoroughly, you can see the basic optimization playbook of an inference engine (vLLM); once you learn quantization (GPTQ/AWQ) and MoE thoroughly, you can see the core ideas for reducing deployment costs; add distributed communication and DPO, and you have the rudiments of understanding the full chain of “training-alignment-deployment”.
 
-RAG和Agent不用当作独立领域去学，而是作为"需求源"——反问自己：这个应用场景下，上述10个知识点中哪些在解决它的性能瓶颈？这个思维方式，就是你想要的"重算法系统，轻应用"的本质。
+RAG and Agent don't need to be studied as independent domains; treat them as a “source of requirements”—ask yourself in return: in this application scenario, which of the 10 knowledge points above are solving its performance bottleneck? This way of thinking is exactly the essence of what you want: “heavy on algorithm systems, light on applications”.

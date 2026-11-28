@@ -1,28 +1,28 @@
-# Part 2 L1 202607 | 组队学习周期
+# Part 2 L1 202607 Group Study Cycle
 
-## 1. 概览
-本周期面向 Part 2 的 L1 学习内容，用于记录这一次组队学习的计划、Task 笔记、助教出题和讨论复盘。
+## 1. Overview
+This cycle covers the L1 learning content of Part 2 and records the plan, Task notes, teaching assistant questions, and discussion retrospectives of this group study.
 
 
-## 2. 学习主线
-#### 按下面这条 Part 2 主线推进：
-- 从 基础算子 到 模型组装， 从 模型组装 到 训练与微调，从 训练与微调 到 项目收口
-##### Task1：基础算子与模型组装 - [2.1 基础算子](../../02_PyTorch_Algorithms/2_1.md) - [2.2 模型块组装](../../02_PyTorch_Algorithms/2_2.md)
+## 2. Learning Mainline
+#### Advance along the following Part 2 mainline:
+- From Basic Operators to Model Assembly, from Model Assembly to Training and Fine-Tuning, from Training and Fine-Tuning to Project Closure
+##### Task1: Basic Operators and Model Assembly - [2.1 Basic Operators](../../02_PyTorch_Algorithms/2_1.md) - [2.2 Model Block Assembly](../../02_PyTorch_Algorithms/2_2.md)
 
-##### Task2：训练、微调与学习率策略 - [2.3 训练、微调与学习率策略](../../02_PyTorch_Algorithms/2_3.md)
-##### Task3：反向传播与显存优化 - [2.5 反向传播与显存优化](../../02_PyTorch_Algorithms/2_5.md)
-##### Task4：项目收口 - [2.9 项目实战](../../02_PyTorch_Algorithms/2_9.md)
+##### Task2: Training, Fine-Tuning, and Learning Rate Strategy - [2.3 Training, Fine-Tuning, and Learning Rate Strategy](../../02_PyTorch_Algorithms/2_3.md)
+##### Task3: Backpropagation and Memory Optimization - [2.5 Backpropagation and Memory Optimization](../../02_PyTorch_Algorithms/2_5.md)
+##### Task4: Project Closure - [2.9 Project Practice](../../02_PyTorch_Algorithms/2_9.md)
 
-##### 收尾项目：`62 Instruction Fine-Tuning Project` - [62 Instruction Fine-Tuning Project](../../02_PyTorch_Algorithms/62_Instruction_Fine_Tuning_Project.md)
+##### Closing Project: `62 Instruction Fine-Tuning Project` - [62 Instruction Fine-Tuning Project](../../02_PyTorch_Algorithms/62_Instruction_Fine_Tuning_Project.md)
 
-## 3. 群内讨论
-后续按本周期实际讨论材料补充。
+## 3. Group Discussion
+To be added later according to the actual discussion materials of this cycle.
 
-## 4. 助教出题
-后续按本周期实际题目补充。
+## 4. Teaching Assistant Questions
+To be added later according to the actual questions of this cycle.
 
-## 5. 优秀笔记
-后续按本周期实际优秀笔记补充。
+## 5. Outstanding Notes
+To be added later according to the actual outstanding notes of this cycle.
 
-## 6. 状态
-当前为占位入口，后续会逐步补充本周期的具体资料。
+## 6. Status
+This is currently a placeholder entry, and the specific materials of this cycle will be added progressively.

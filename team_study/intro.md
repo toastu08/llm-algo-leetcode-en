@@ -1,21 +1,21 @@
-# 组队学习专题
+# Team Study Topic
 
-## 专题概览
-`team_study` 用于沉淀每一次组队学习的完整资料。一次组队学习对应一个独立文件夹，通常围绕某个 Part 或某组任务展开。
+## Topic Overview
+`team_study` is where the complete materials of each group study session accumulate. One group study session corresponds to a standalone folder, usually centered on a certain Part or a group of tasks.
 
-## 一次组队学习包含什么
-- 学习计划
-- 每个 Task 对应的优秀学习笔记
-- 助教出题与题目整理
-- 组队讨论、复盘与补充记录
+## What a Group Study Session Includes
+- The study plan
+- The outstanding study notes for each Task
+- Teaching assistant questions and question organization
+- Group discussion, retrospectives, and supplementary records
 
-## 当前学习周期
+## Current Study Cycles
 - [part2_l1_202606](./part2_l1_202606/intro.md)
 - [part2_l1_202607](./part2_l1_202607/intro.md)
 - [part2_l2_202607](./part2_l2_202607/intro.md)
 
-## 目录约定
-建议每一次组队学习都放在 `team_study/<study-name>/` 下，并在目录内继续拆分计划、Task、笔记、出题和讨论材料。
+## Directory Conventions
+It is recommended to place each group study session under `team_study/<study-name>/`, and to keep splitting it into the plan, Tasks, notes, questions, and discussion materials inside that directory.
 
-## 当前状态
-当前主要对应 Part 2，后续每次学习按计划继续新增独立目录。
+## Current Status
+The current work mainly corresponds to Part 2; subsequent sessions will keep adding standalone directories as planned.
