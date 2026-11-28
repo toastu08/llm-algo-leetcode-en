@@ -1,81 +1,91 @@
-# 05 测量归因与自动调优（Measurement, Profiling and Autotuning）
+# 05 Measurement, Profiling and Autotuning
 
-## 学习问题
+## Learning Questions
 
-矩阵乘法换了更大的分块，第一次运行反而变慢，后面几次却更快。这个现象可能同时包含新配置的编译时间和计算加速；只比较两次调用的总时间，会把不同原因混在一起。
+After switching matrix multiplication to a larger tile, the first run is instead slower, while the following runs are faster. This phenomenon may combine the compile time of the new configuration and the computational speedup; comparing only the total time of two calls conflates different causes.
 
-以下用同一组矩阵比较两个候选：A 使用 $16\times16$ 输出块，B 使用 $32\times32$ 输出块。先看 B 多保存了哪些数据，再分开首次准备与后续执行。自动调优按给定输入测量候选配置并选择较快者；执行轨迹则帮助解释这个选择为什么有效。
+Below, the same set of matrices is used to compare two candidates: A uses a $16\times16$ output tile, and B uses a $32\times32$ output tile. First look at what extra data B keeps, then separate the first-time preparation from subsequent execution. Autotuning measures candidate configurations on the given input and selects the faster one; the execution trace then helps explain why this choice is effective.
 
-![同一输入首次编译与配置搜索、缓存命中后稳态执行的对照](../../docs/public/topic_discussion/operator_optimization/operator_autotune_evidence.svg)
+![Comparison of first-time compilation and configuration search against steady-state execution after a cache hit on the same input](../../docs/public/topic_discussion/operator_optimization/operator_autotune_evidence.svg)
 
-## 更大的分块省了读取，也增加了什么
+## What a Larger Tile Saves in Reads and What It Adds
 
-矩阵乘法中，一个输出块可以复用加载的输入子块。从 A 换成 B，程序负责的输出从 256 个增加到 1024 个，逻辑上需要同时保存的累积结果增至四倍；实际寄存器分配还取决于线程映射和编译。寄存器保存线程的局部值，容量不足时，部分值会转存到局部内存，这称为寄存器溢出。B 可能减少相邻程序重复读取的数据，也可能因溢出访问增加读写，抵消复用收益。
+In matrix multiplication, one output tile can reuse the loaded input sub-blocks. Switching from A to B increases the outputs a program is responsible for from 256 to 1024, and logically quadruples the accumulation results that must be kept at the same time; the actual register allocation also depends on the thread mapping and compilation. Registers hold a thread's local values, and when capacity is insufficient, some values are spilled to local memory, which is called register spilling. B may reduce the data that adjacent programs read repeatedly, and may also increase reads and writes due to spill accesses, offsetting the reuse benefit.
 
-若同口径观测到重复读取减少且耗时下降，数据复用改善可以作为加速原因之一；若耗时上升，同时出现更多寄存器溢出访问，则需要考虑寄存器压力。源码里推导的逻辑读取量不等于设备实际流量，仅凭分块大小或一次计时，无法区分这些原因。
+If repeated reads decrease and elapsed time drops under the same measurement setup, improved data reuse can be one of the reasons for the speedup; if elapsed time rises along with more register spill accesses, register pressure must be considered. The logical read volume derived from the source code is not equal to the actual device traffic; tile size or a single timing alone cannot distinguish these causes.
 
-下图每格代表4×4个输出，用相同格尺度比较两种tile。条形只表示逻辑部分和数量；实际寄存器分配与溢出需要编译资源及执行观测。
+In the figure below, each cell represents 4×4 outputs, and the two tiles are compared on the same cell scale. The bars indicate only the number of logical partial sums; actual register allocation and spilling require compilation resources and execution observation.
 
-![较大输出块增加复用范围，也将逻辑部分和由256增加到1024](../../docs/public/topic_discussion/operator_optimization/operator_tile_resource_tradeoff.svg)
+![A larger output tile increases the reuse range and also raises the logical partial sums from 256 to 1024](../../docs/public/topic_discussion/operator_optimization/operator_tile_resource_tradeoff.svg)
 
-## 每块资源怎样限制同时驻留的任务
+<a id="每块资源怎样限制同时驻留的任务"></a>
 
-SM（流式多处理器）是 GPU 执行线程块并提供片上资源的硬件单元；NVIDIA 的一个 Warp 包含 32 个线程。同一个 SM 上可以驻留多个 Warp，当部分 Warp 等待数据时，调度器有机会执行其他已就绪 Warp。能同时容纳多少线程块，要共同满足线程、Warp、寄存器和共享内存等限制。
+## How Per-Block Resources Limit Concurrently Resident Tasks
 
-若 A 的每块共享内存需求允许同时放下两个块，而 B 的需求翻倍，仅这一项就可能把 B 的驻留上界降为一个块；寄存器或线程限制还可能给出更低的上界。因此，B 即使减少重复加载，也可能减少等待时可切换的 Warp，最终仍要比较两种效果合在一起的耗时。
+The SM (streaming multiprocessor) is the hardware unit on a GPU that executes thread blocks and provides on-chip resources; one NVIDIA warp contains 32 threads. Multiple warps can reside on the same SM, and when some warps are waiting for data, the scheduler has an opportunity to execute other ready warps. How many thread blocks can be accommodated at the same time must jointly satisfy limits on threads, warps, registers, and shared memory.
 
-[Part 04 · 05 资源与驻留](../../04_CUDA_and_System_Optimization/05_CUDA_Block_Resources_and_Residency.ipynb)固定计算和线程配置，只改变动态共享内存预留，用简化上界、CUDA 查询与配对耗时分别检查容量和时间。上界与查询都是可驻留预测；实际平均活跃比例需要另行观测。预测降低而耗时不变，可能说明原有并行度已经足够，不能据此否定容量约束，也不能仅由查询值推出加速。
+If A's per-block shared memory requirement allows two blocks to fit at the same time, while B's requirement doubles, this single factor may lower B's residency upper bound to one block; register or thread limits may give an even lower bound. Therefore, even if B reduces repeated loads, it may reduce the warps available to switch to during waits, and in the end the elapsed time with both effects combined must still be compared.
 
-## 函数相同，实际执行的代码是否相同
+[Part 04 · 05 Resources and Residency](../../04_CUDA_and_System_Optimization/05_CUDA_Block_Resources_and_Residency.ipynb) fixes the computation and thread configuration and changes only the dynamic shared memory reservation, using a simplified upper bound, CUDA queries, and paired timings to check capacity and time respectively. Both the upper bound and the query are residency predictions; the actual average active ratio must be observed separately. If the prediction decreases while elapsed time stays the same, it may mean that the original degree of parallelism was already sufficient; this does not invalidate the capacity constraint, nor can a speedup be inferred from the query value alone.
 
-先确认候选输出与参考一致。尾块出错时，检查地址步长、有效位置与写回掩码；归约或循环计算出错时，继续检查有效计数、累加器重置和跨块状态。[Part 03 · 17 内存调试](../../03_Triton_Kernels/17_Triton_Memory_Model_and_Debug.ipynb)提供这类错误的定位练习。错误输出对应的耗时不能作为采用该实现的依据。
+<a id="函数相同-实际执行的代码是否相同"></a>
 
-GEMM 指矩阵乘法。同一个 GEMM 函数采用 A、B 的 tile 尺寸时，可以生成不同代码；线程束数量和编译期常量也会影响生成结果。针对这些条件生成的代码及相关元数据称为特化产物。把输入条件、编译配置和产物对应起来，再核对实际启动的对象，才能知道当前耗时属于哪个版本；Python 函数名相同并不能回答这个问题。
+## Same Function, Same Actually Executed Code?
 
-[Part 03 · 18 编译产物与实际执行](../../03_Triton_Kernels/18_Triton_Compilation_Artifacts_and_Execution.ipynb)核对特化产物与 CUDA 调用记录中的内核身份。若关注的是整个 PyTorch 组件有没有被捕获、在哪里图中断，还要查看该组件自己的编译与执行记录。
+First confirm that the candidate output matches the reference. When a tail block is wrong, check the address strides, valid positions, and write-back mask; when a reduction or looped computation is wrong, continue by checking the valid count, accumulator reset, and cross-block state. [Part 03 · 17 Memory Debugging](../../03_Triton_Kernels/17_Triton_Memory_Model_and_Debug.ipynb) provides exercises for locating such errors. The elapsed time corresponding to an incorrect output cannot be used as a basis for adopting that implementation.
 
-反过来，同一份二进制也可以用不同网格分配任务。网格（grid）指定一次启动在各维安排多少个 Triton 程序实例（Program）；每个实例可以负责一个或循环处理多个输出块（tile）。若要研究有限 Program 循环处理多个 tile 的代价，可以固定代码和编译资源，只改变网格；记录每个 tile 的实际访问次数与归属，用于检查覆盖。计时时关闭这类记录，并让对照使用相同的测量方式。这样得到的差异更接近任务分配的影响，但还不足以单独证明缓存命中或调度开销是原因。
+GEMM means matrix multiplication. The same GEMM function can generate different code when it uses the tile sizes of A and B; the number of warps and compile-time constants also affect the generated result. The code generated for these conditions and the related metadata are called a specialized artifact. Only by mapping the input conditions, compilation configuration, and artifact to each other, and then verifying the object actually launched, can you know which version the current elapsed time belongs to; the same Python function name does not answer this question.
 
-## 第一次调用与后续调用分别测到了什么
+[Part 03 · 18 Compilation Artifacts and Actual Execution](../../03_Triton_Kernels/18_Triton_Compilation_Artifacts_and_Execution.ipynb) verifies the kernel identity in the specialized artifact and the CUDA launch records. If the concern is whether an entire PyTorch component was captured and where the graph breaks, you must also look at that component's own compilation and execution records.
 
-若 B 尚未编译，第一次调用可能先生成其代码；启用自动调优时，还可能分别运行 A、B 等配置再选择较快者。后续输入命中已有编译和调优缓存时，通常直接执行选中的配置。因此，第一次比后续慢，并不能单独说明差额全是编译时间：配置搜索、初始化和缓存状态也可能参与其中。
+Conversely, the same binary can also distribute tasks with different grids. The grid specifies how many Triton program instances (Programs) are arranged along each dimension for one launch; each instance can own one output tile or loop over multiple output tiles. To study the cost of a limited number of Programs looping over multiple tiles, fix the code and compilation resources and change only the grid; record each tile's actual access count and ownership to check coverage. Turn off such recording during timing, and make the comparison use the same measurement method. The difference obtained this way is closer to the effect of task assignment, but it is still not enough to prove on its own that cache hits or scheduling overhead are the cause.
 
-| 计时范围 | 包含的工作 | 适合比较的目标 |
+## What the First Call and Subsequent Calls Each Measure
+
+If B has not yet been compiled, the first call may first generate its code; when autotuning is enabled, it may also run configurations such as A and B separately and then choose the faster one. When subsequent inputs hit the existing compilation and tuning caches, the selected configuration is usually executed directly. Therefore, the first call being slower than subsequent ones does not by itself show that the entire difference is compile time: configuration search, initialization, and cache state may also be involved.
+
+| Timing scope | Work included | Target suitable for comparison |
 |:---|:---|:---|
-| 首次调用 | 当前调用触发的编译、搜索、初始化与执行 | 启动成本或一次性任务 |
-| 准备后的重复调用 | 编译、搜索与预热完成后的被测调用；注明计时器和同步边界 | 当前配置在给定调用范围内的稳态成本 |
-| 完整组件 | 调用、布局转换、计算和必要同步 | 集成后的总耗时 |
+| First call | Compilation, search, initialization, and execution triggered by the current call | Startup cost or one-off tasks |
+| Repeated calls after preparation | The measured call after compilation, search, and warm-up are complete; note the timer and synchronization boundaries | Steady-state cost of the current configuration within the given call scope |
+| Complete component | Calls, layout conversion, computation, and necessary synchronization | Total elapsed time after integration |
 
-GPU 操作通常异步提交。若用主机时钟在提交后立即停止计时，设备可能尚未完成计算。主机墙钟配合边界同步，记录的是调用至完成的时间；设备事件记录选定设备窗口内的时间，两者包含的提交、分配与等待并不相同。对多流任务，还要让结束事件或同步覆盖所有被测工作。在内部每个阶段都加同步，则会改变原本的重叠关系。
+GPU operations are usually submitted asynchronously. If a host clock stops timing immediately after submission, the device may not have finished the computation. Host wall-clock time combined with boundary synchronization records the time from call to completion; device events record the time within a selected device window, and the submission, allocation, and waiting included in the two differ. For multi-stream tasks, the end event or synchronization must also cover all measured work. Adding synchronization at every internal stage changes the original overlap relationships.
 
-## 准备成本需要多少次调用摊销
+<a id="准备成本需要多少次调用摊销"></a>
 
-假设候选比基线多花 $\Delta C>0$ 的一次性准备时间，之后每次基线耗时为 $T_b$、候选为 $T_c$。两条路径都执行 $n$ 次相同工作，候选至少持平的条件是 $n(T_b-T_c)\ge\Delta C$。当 $T_b>T_c$ 时，最少调用数为：
+## How Many Calls Are Needed to Amortize the Preparation Cost
+
+Suppose the candidate spends an extra one-time preparation time $\Delta C>0$ compared with the baseline, after which each baseline call takes $T_b$ and each candidate call takes $T_c$. Both paths perform the same work $n$ times; the condition for the candidate to at least break even is $n(T_b-T_c)\ge\Delta C$. When $T_b>T_c$, the minimum number of calls is:
 
 $$
 n_{\mathrm{break}}=\left\lceil\frac{\Delta C}{T_b-T_c}\right\rceil.
 $$
 
-假设选用 B 比 A 额外准备 100 ms，准备后每次从 0.5 ms 降为 0.3 ms，就需要 500 次调用才刚好抵消准备成本。这是构造例子，假定后续一直复用同一准备结果；输入变化导致重新编译或捕获时，要重新计入成本。若 B 稳态并不更快，增加调用次数也无法按此模型摊销正的新增准备成本。
+Suppose choosing B requires 100 ms of extra preparation over A, and after preparation each call drops from 0.5 ms to 0.3 ms; then exactly 500 calls are needed to just offset the preparation cost. This is a constructed example that assumes the same preparation result is reused throughout; when input changes cause recompilation or recapture, the cost must be counted again. If B is not faster in steady state, increasing the number of calls cannot amortize a positive added preparation cost under this model.
 
-## 换后端后，候选排序为什么会改变
+<a id="换后端后-候选排序为什么会改变"></a>
 
-编译后端将计算转换为目标设备上的实现。不同后端可能选择不同的库、数据布局和内核组织，同一个候选所需的转换、提交与计算成本也会随之变化。比较时先核对实际执行路径，再把候选新增的工作计入完整调用；原后端上选中的配置，可以作为新后端的候选，而不是直接沿用的最优解。
+## Why Candidate Ordering Changes After Switching Backends
 
-用一组构造值说明：在后端X上，A的计算为0.4 ms、布局转换为0.1 ms，B分别为0.3 ms和0.3 ms，完整调用为0.5 ms和0.6 ms，A更快。若后端Y的布局安排使A需要0.3 ms转换、B只需0.1 ms，其余计算耗时保持相同，两者就变为0.7 ms和0.4 ms，排序反转。这是假定两条路径串行、其他开销相同的成本例子；实际采用前还要核对目标设备、精度、形状覆盖、准备成本及多轮结果。
+A compilation backend converts the computation into an implementation on the target device. Different backends may choose different libraries, data layouts, and kernel organizations, and the conversion, submission, and computation costs required by the same candidate change accordingly. When comparing, first verify the actual execution path, then count the candidate's added work in the complete call; a configuration selected on the original backend can serve as a candidate on the new backend, rather than being directly carried over as the optimal solution.
 
-## 一次最快值为什么不足以选配置
+A set of constructed values illustrates this: on backend X, A's computation is 0.4 ms with 0.1 ms of layout conversion, and B's are 0.3 ms and 0.3 ms respectively, so the complete calls are 0.5 ms and 0.6 ms, and A is faster. If backend Y's layout arrangement makes A require 0.3 ms of conversion while B requires only 0.1 ms, with the remaining computation time unchanged, the two become 0.7 ms and 0.4 ms, and the ordering reverses. This is a cost example assuming the two paths are serial and other overheads are the same; before actual adoption, also verify the target device, precision, shape coverage, preparation cost, and multi-round results.
 
-两个配置依次运行，可能遇到不同的设备负载、频率或缓存状态。交替测量并保留多轮样本，可以看到差异是否反复出现。第 $i$ 轮的基线、候选耗时分别为 $b_i,c_i>0$ 时，先计算 $s_i=b_i/c_i$，再取配对加速比中位数；若改为分别取两组耗时中位数后相除，应单独注明统计方式。快慢排序随轮次变化时，先解释波动，而不是根据一次最小值选配置。
+<a id="一次最快值为什么不足以选配置"></a>
 
-性能剖析适合查看访存、等待与资源使用，但采集本身也可能影响时间。计时与轨迹采集分开进行，再将同一输入、配置下的观察联系起来。只有调用名称而没有访存或资源观测时，可以确认执行对象，仍不能把耗时差直接归因于缓存命中或寄存器溢出。
+## Why a Single Fastest Value Is Not Enough to Choose a Configuration
 
-## 配置复用与形状分桶
+Two configurations run one after another and may encounter different device loads, frequencies, or cache states. Measuring alternately and keeping samples from multiple rounds shows whether the difference recurs. When the baseline and candidate elapsed times in round $i$ are $b_i,c_i>0$ respectively, first compute $s_i=b_i/c_i$, then take the median of the paired speedup ratios; if instead the medians of the two sets of elapsed times are taken separately and then divided, the statistical method should be stated separately. When the fast/slow ordering changes from round to round, explain the fluctuation first, rather than choosing a configuration based on a single minimum value.
 
-较大矩阵可能更适合 B 的复用方式，小矩阵却可能因尾块填充和输出块数量过少而更适合 A。因此，自动调优选中 B，首先说明它在当前输入和候选集合中的表现，不能直接把这个选择推广到所有矩阵。
+Profiling is suitable for examining memory access, waiting, and resource usage, but collection itself may also affect timing. Perform timing and trace collection separately, then connect the observations under the same input and configuration. When there is only a call name and no memory-access or resource observation, the execution object can be confirmed, but the elapsed-time difference still cannot be attributed directly to cache hits or register spilling.
 
-逐形状调优能适配更多输入，也增加编译、搜索和缓存成本。按形状分桶则让一组相近输入复用配置，但还要检查桶两端的形状。选择时可结合各类输入的出现频率与启动成本，分别保留它们的耗时，避免平均值遮住某类输入的退化。
+## Configuration Reuse and Shape Bucketing
 
-[Part 03 · 09 自动调优与基准测量](../../03_Triton_Kernels/09_Triton_Autotune_and_Profiling.ipynb)用三档向量长度记录选中配置及交替配对耗时；该窗口在正确性调用和预热之后测量，不包含完整首次编译与搜索成本。需要比较任务分配时，再用[Part 03 · 06 持久化GEMM](../../03_Triton_Kernels/06_Triton_Persistent_GEMM_and_Tile_Scheduling.ipynb)固定计算、改变Program预算，不从Program更少直接推断更快。
+Larger matrices may suit B's reuse pattern better, while small matrices may suit A better because of tail-block padding and too few output tiles. Therefore, autotuning selecting B first shows its performance on the current input and candidate set; this choice cannot be directly generalized to all matrices.
 
-选中的配置放回组件后，布局转换和相邻计算也会计入总时间，具体比较见[组件集成与复测](./07_integration_benchmarking_and_adoption.md)。
+Per-shape tuning can adapt to more inputs, but it also increases compilation, search, and cache costs. Shape bucketing, by contrast, lets a group of similar inputs reuse a configuration, but the shapes at both ends of the bucket must still be checked. When choosing, combine the frequency and startup cost of each type of input, and keep their elapsed times separately, so that an average does not hide a regression on one type of input.
+
+[Part 03 · 09 Autotuning and Benchmarking](../../03_Triton_Kernels/09_Triton_Autotune_and_Profiling.ipynb) records the selected configuration and the alternating paired timings at three vector lengths; that window is measured after the correctness call and warm-up, and does not include the full first-time compilation and search cost. When task assignment needs to be compared, use [Part 03 · 06 Persistent GEMM](../../03_Triton_Kernels/06_Triton_Persistent_GEMM_and_Tile_Scheduling.ipynb) to fix the computation and change the Program budget, and do not infer faster directly from fewer Programs.
+
+After the selected configuration is put back into the component, layout conversion and adjacent computation are also counted in the total time; for the specific comparison, see [Component Integration and Retesting](./07_integration_benchmarking_and_adoption.md).

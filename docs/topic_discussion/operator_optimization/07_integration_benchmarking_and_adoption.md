@@ -1,60 +1,62 @@
-# 07 集成、基准与采用判断（Integration, Benchmarking and Adoption）
+# 07 Integration, Benchmarking and Adoption
 
-## 学习问题
+## Learning Questions
 
-一个 Attention 内核单独运行时更快，换进解码器后却几乎没有收益。新增的布局复制可能抵消加速；即使没有额外复制，注意力原本较小的耗时占比也会限制整个模块的改善。
+An Attention kernel is faster when run on its own, yet shows almost no benefit after being moved into the decoder. The added layout copies may cancel out the speedup; even without extra copies, the originally small share of time taken by attention limits the improvement of the whole module.
 
-下面保持权重不变，只替换 Attention 实现，并把它放回解码器块（Block）——由注意力、投影、残差等计算组成的模型组件。先理解[Part 03 · 19 算子接入](../../03_Triton_Kernels/19_Triton_PyTorch_Op_Integration.md)示例的输出、梯度与编译调用，再用[Part 03 · 20 Block 集成](../../03_Triton_Kernels/20_Triton_Llama3_Block_Project.md)比较注意力替换后的完整成本。判断可以是保留、调整或回退，局部加速只是可能的起点。
+Below, the weights are kept unchanged, only the Attention implementation is replaced, and it is put back into the decoder block (Block) — a model component composed of computations such as attention, projection, and residual. First understand the outputs, gradients, and compiled calls of the example in [Part 03 · 19 Operator Integration](../../03_Triton_Kernels/19_Triton_PyTorch_Op_Integration.md), then use [Part 03 · 20 Block Integration](../../03_Triton_Kernels/20_Triton_Llama3_Block_Project.md) to compare the full cost after replacing attention. The decision can be to keep, adjust, or revert; a local speedup is only a possible starting point.
 
-## 接入投影与残差的形状要求
+## Shape Requirements for Connecting Projections and Residuals
 
-假设参考注意力接收的张量维度顺序是“批量、头、位置、特征”，新内核却要求另一种布局。调用处需要先调整维度；输出送入投影前，还要恢复投影所需的形状。单独核对内核输出时若跳过了这两次转换，就可能漏掉集成处的维度错误。
+Assume the reference attention receives tensors in the dimension order "batch, head, position, feature", while the new kernel requires a different layout. The call site must first adjust the dimensions; before the output is passed into the projection, the shape required by the projection must also be restored. If these two conversions are skipped when checking the kernel output in isolation, dimension errors at the integration point may be missed.
 
-完整 Block 的比较使用相同输入、权重、位置编码与掩码。这样，差异才能集中到注意力替换及其相邻转换。残差连接将子层的输入加回输出，若新实现意外修改了原输入，残差相加也会受影响；训练调用则需要继续检查梯度，因为正确的前向输出没有定义反向传播该如何计算。
+The full Block comparison uses the same inputs, weights, positional encoding, and mask. Only then can the difference be concentrated on the attention replacement and its adjacent conversions. The residual connection adds the sublayer input back to the output, so if the new implementation accidentally modifies the original input, the residual addition is also affected; a training call, in turn, must continue to check gradients, because a correct forward output does not define how backward propagation should be computed.
 
-接入训练时，需要为当前算子提供正确的反向路径，并核对上游梯度如何传到输入和参数；接入编译图还要检查算子接口与编译调用的兼容性。一个简单算子的梯度与整图核对，只验证该示例的接入行为。Attention 前向、量化乘加或 LoRA 路由要用于训练，仍需各自的反向实现与数值检查。
+When integrating into training, a correct backward path must be provided for the current operator, and it must be verified how upstream gradients reach the inputs and parameters; integrating into a compiled graph also requires checking the compatibility of the operator interface with the compiled call. Checking the gradient of a simple operator together with the whole graph verifies only the integration behavior of that example. Attention forward, quantized multiply-add, or LoRA routing still require their own backward implementations and numerical checks before they can be used for training.
 
-## 布局复制带来的额外耗时
+<a id="布局复制带来的额外耗时"></a>
 
-转置视图通常只改变形状和步长；若新内核要求连续存储，调用前就可能新增一次实际复制。这次搬运，以及输出恢复布局的成本，都发生在完整注意力调用中。只测内核本体会漏掉它们。
+## Extra Time Introduced by Layout Copies
 
-举一个构造例子：原 Block 共用 100 ms，其中参考注意力完整调用用时 10 ms，其余计算用时 90 ms。新内核本体只用 6 ms，但额外布局转换又花了 5 ms，新注意力调用合计就是 11 ms，整个 Block 变成 101 ms。计算本体确实更快，完整调用却更慢；逐步扩大计时范围，可以定位这 5 ms 是在哪里加入的。
+A transposed view usually changes only the shape and strides; if the new kernel requires contiguous storage, an actual copy may be added before the call. This transfer, together with the cost of restoring the output layout, occurs within the full attention call. Measuring only the kernel body misses them.
 
-下图将原Block与两种候选的成本按同一刻度展开：其他计算不变，变化来自Attention与新增转换。第三行把转换降到2 ms，总时间成为98 ms；数值均为构造示意。
+Take a constructed example: the original Block takes 100 ms in total, of which the full reference attention call takes 10 ms and the remaining computation takes 90 ms. The new kernel body takes only 6 ms, but the extra layout conversion costs another 5 ms, so the new attention call totals 11 ms and the whole Block becomes 101 ms. The computation body is indeed faster, but the full call is slower; gradually widening the timing scope can locate where the 5 ms is added.
 
-![其他计算90毫秒不变，Attention与转换成本形成100、101和98毫秒的完整Block](../../public/topic_discussion/operator_optimization/operator_block_cost_comparison.svg)
+The figure below lays out the cost of the original Block and two candidates on the same scale: the other computation is unchanged, and the change comes from Attention and the added conversion. The third row reduces the conversion to 2 ms, making the total time 98 ms; all values are constructed for illustration.
 
-| 比较范围 | 包含的工作 | 用来解释什么 |
+![Other computation unchanged at 90 ms; Attention and conversion costs form full Blocks of 100, 101, and 98 ms](../../public/topic_discussion/operator_optimization/operator_block_cost_comparison.svg)
+
+| Comparison scope | Work included | What it explains |
 |:---|:---|:---|
-| 内核本体 | 已准备好布局的输入到注意力输出 | 分块与计算本身是否更快 |
-| 完整注意力调用 | 输入转换、内核、输出转换 | 接口适配是否抵消局部收益 |
-| 同权重 Block | 注意力、投影、残差和其他原有计算 | 替换能节省多少组件时间 |
-| 多层预填充 | 各层计算及层间数据流动 | 局部变化在目标长度下能否保留 |
+| Kernel body | Inputs with a prepared layout through to the attention output | Whether tiling and the computation itself are faster |
+| Full attention call | Input conversion, kernel, output conversion | Whether interface adaptation cancels the local gain |
+| Same-weight Block | Attention, projection, residual, and other original computation | How much component time the replacement saves |
+| Multi-layer prefill | Per-layer computation and inter-layer data flow | Whether the local change survives at the target length |
 
-## 调用新接口后，设备上执行的还是新内核吗
+## After Calling the New Interface, Is the Device Still Executing the New Kernel
 
-直接调用、编译调用和模型组件可能经过不同的分派过程。例如某些输入满足新内核要求，另一些输入却触发回退；编译器也可能保留调用，或把周围操作改写成另一组计算。因此，要将设备轨迹中的内核与实际调用对应起来，再解释耗时来自哪里。
+Direct calls, compiled calls, and model components may go through different dispatch processes. For example, some inputs satisfy the new kernel's requirements while others trigger a fallback; the compiler may also keep the call or rewrite the surrounding operations into another set of computations. Therefore, the kernels in the device trace must be matched to the actual call before explaining where the time comes from.
 
-如果发现回退，先查触发它的形状、布局或精度条件，并将该组输入按实际执行方式比较。仅有函数名称或配置开关，无法判断设备执行了哪一种实现。
+If a fallback is found, first check the shape, layout, or precision conditions that trigger it, and compare that set of inputs according to how it actually executes. A function name or configuration switch alone cannot determine which implementation the device executed.
 
-## 内核快了，为什么整个模块几乎没变
+## The Kernel Is Faster, So Why Has the Whole Module Barely Changed
 
-继续上面的例子，假设把布局转换从 5 ms 降到 2 ms，注意力完整调用就变成 8 ms。其余计算仍用 90 ms，Block 共需 98 ms，耗时下降 2%。内核本体省下的 4 ms，先被接口转换抵消一部分；剩余收益再放回整个 Block，比例就更小。这里假定其余计算和重叠关系不变，数字用于说明成本组成，不是实测结果。
+Continuing the example above, assume the layout conversion drops from 5 ms to 2 ms, so the full attention call becomes 8 ms. The remaining computation still takes 90 ms, the Block takes 98 ms in total, and the time drops by 2%. The 4 ms saved in the kernel body is partly cancelled by the interface conversion; the remaining gain, put back into the whole Block, is an even smaller proportion. Here the other computation and overlap relationships are assumed unchanged; the numbers illustrate the cost composition and are not measured results.
 
-两种实现使用同一批输入和同一组权重，交替进行多轮测量，可以减少输入差异和设备状态变化的影响。首次编译与准备成本另计；预填充长度变化后再分别比较，避免用一个长输入上的加速掩盖短输入退化。比较同一组件跨长度的表现时也保持权重不变；若每个长度重新生成模型，就只能解释各组内部的配对，不能将组间变化全部归因于长度。
+Having the two implementations use the same batch of inputs and the same set of weights and measuring them alternately over multiple rounds reduces the influence of input differences and device state changes. First compilation and preparation costs are accounted separately; after the prefill length changes, compare separately, to avoid a speedup on a long input masking a regression on short inputs. When comparing the same component across lengths, also keep the weights fixed; if the model is regenerated for each length, only the pairing within each group can be explained, and inter-group changes cannot all be attributed to length.
 
-## 哪些输入适合保留新实现
+## Which Inputs Are Suitable for Keeping the New Implementation
 
-新实现可能只在长序列上有优势，也可能更快但使用更多显存。是否采用，要同时看该长度下的输出误差、完整调用时间和资源预算：收益足够且预算允许时保留新实现；短输入退化时保留原路径；输出错误时先修复计算或接口。如果按长度分派，判断与分派本身也属于完整调用，还要检查分界附近的输入，避免只验证桶中间的形状。
+A new implementation may have an advantage only on long sequences, or it may be faster while using more memory. Whether to adopt it depends jointly on the output error at that length, the full call time, and the resource budget: keep the new implementation when the gain is sufficient and the budget allows; keep the original path when short inputs regress; fix the computation or interface first when the output is wrong. If dispatch is by length, the judgment and the dispatch itself are also part of the full call, and inputs near the boundary must also be checked, to avoid verifying only shapes in the middle of a bucket.
 
-例如，假设在比较前已约定：目标形状下 Block 耗时至少下降 2%，峰值显存不超过 8 GiB，输出满足给定容差。若配对测量支持 100 ms 到 98 ms 的改善，峰值为 7 GiB，且数值和实际执行路径都已核对，就可以在这组条件下保留新实现。若只有 98 ms 的时间、缺少峰值或实际调用记录，则先补测；若输出已经超出容差，则先修计算。缺少观测与已知不满足要求，不能得出同一种结论。
+For example, assume that before the comparison it was agreed that at the target shape the Block time must drop by at least 2%, peak memory must not exceed 8 GiB, and the output must meet a given tolerance. If paired measurements support an improvement from 100 ms to 98 ms, the peak is 7 GiB, and the values and the actual execution path have both been checked, the new implementation can be kept under this set of conditions. If only the 98 ms time is available, without peak memory or an actual call record, measure the missing items first; if the output already exceeds the tolerance, fix the computation first. Missing observations and known non-compliance cannot lead to the same conclusion.
 
-## 容量或成本限制改变了候选方案时
+## When Capacity or Cost Limits Change the Candidate
 
-如果目标从前向组件扩展到训练或多设备任务，还要容纳参数、梯度和优化器状态。ZeRO 是将这些训练状态分片给不同参与者的一组方法，各阶段分片的对象不同；卸载则把部分状态移到主机或存储。它们改变的是状态存放和传输方式，不是注意力内核的计算公式。
+If the target expands from a forward component to training or multi-device tasks, it must also accommodate parameters, gradients, and optimizer states. ZeRO is a set of methods that shard these training states across participants, and different stages shard different objects; offload, in turn, moves some states to the host or storage. What they change is how state is stored and transferred, not the computation formula of the attention kernel.
 
-假设把 2 GiB 数据移到主机后，每次又要传回 GPU；若仅按 16 GiB/s 有效带宽估算，这次单向传输就需 125 ms，还未计入调回分配和等待。因此，减少驻留量后能运行的方案，仍需把搬运加入完整任务时间，才能与不卸载的方案比较。
+Assume that 2 GiB of data is moved to the host and then must be transferred back to the GPU each time; estimated at an effective bandwidth of 16 GiB/s alone, this one-way transfer takes 125 ms, before accounting for reallocation and waiting. Therefore, a scheme that can run after reducing residency must still add the transfer to the full task time before it can be compared with a scheme that does not offload.
 
-[Part 04 · 16 ZeRO配置](../../04_CUDA_and_System_Optimization/16_DeepSpeed_Zero_Config.md)检查状态分片和卸载条件的组合；配置可解析只是运行前提，真实状态分片仍需训练验证。[Part 04 · 17 卸载路径](../../04_CUDA_and_System_Optimization/17_Heterogeneous_Training_CPU_Offload_NVMe_Offload.md)分开估算搬运，并对照驻留与CPU往返；进入NVMe时还需计入存储读写。若两套实现都能满足目标负载，先用[Part 04 · 18 实现选型](../../04_CUDA_and_System_Optimization/18_CUDA_vs_Triton_vs_PyTorch.md)比较维护和适用条件，再用[Part 04 · 19 成本选型](../../04_CUDA_and_System_Optimization/19_TCO_and_Hardware_Selection.md)比较总拥有成本（TCO）。成本比较固定业务量、质量、时延和观察期；理论算力和峰值吞吐不能直接充当合格业务产出。
+[Part 04 · 16 ZeRO Configuration](../../04_CUDA_and_System_Optimization/16_DeepSpeed_Zero_Config.md) checks combinations of state sharding and offload conditions; a parseable configuration is only a prerequisite for running, and real state sharding still requires training validation. [Part 04 · 17 Offload Paths](../../04_CUDA_and_System_Optimization/17_Heterogeneous_Training_CPU_Offload_NVMe_Offload.md) estimates transfer separately and compares residency with CPU round trips; entering NVMe also requires accounting for storage reads and writes. If both implementations can satisfy the target workload, first use [Part 04 · 18 Implementation Selection](../../04_CUDA_and_System_Optimization/18_CUDA_vs_Triton_vs_PyTorch.md) to compare maintenance and applicable conditions, then use [Part 04 · 19 Cost Selection](../../04_CUDA_and_System_Optimization/19_TCO_and_Hardware_Selection.md) to compare total cost of ownership (TCO). Cost comparison fixes the business volume, quality, latency, and observation period; theoretical compute and peak throughput cannot directly stand in for qualified business output.
 
-完成同权重Block比较后，需要扩大到多层预填充负载时再进入[Part 05 · 05 独立综合项目](../../05_Integrated_Projects_and_Decisions/05_Operator_Optimization_Delivery/index.md)，重新计入调用次数、输入长度和层间开销。不同出口的运行入口和结果分别见[实验资产表](./experiment_assets.md)。
+After completing the same-weight Block comparison, when it is necessary to expand to a multi-layer prefill workload, proceed to [Part 05 · 05 Standalone Integrated Project](../../05_Integrated_Projects_and_Decisions/05_Operator_Optimization_Delivery/index.md), and recount the number of calls, input length, and inter-layer overhead. For the run entry points and results of the different exits, see the [Experiment Asset Table](./experiment_assets.md).

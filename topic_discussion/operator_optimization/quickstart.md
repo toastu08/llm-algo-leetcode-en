@@ -1,34 +1,34 @@
-# 算子优化实验 Quickstart
+# Operator Optimization Experiment Quickstart
 
-以下命令在仓库根目录执行，用于创建、恢复和检查环境。实验输入与结果见[实验资产表](./experiment_assets.md)，隔离与跨专题入口见[环境资产索引](../../docs/gpu_environment_assets.md)。Notebook应选择与目标环境一致的解释器。
+The commands below are run from the repository root and are used to create, restore, and check the environment. For experiment inputs and results, see the [experiment asset table](./experiment_assets.md); for isolation and cross-topic entry points, see the [environment asset index](../../docs/gpu_environment_assets.md). A Notebook should select an interpreter consistent with the target environment.
 
-## 选择环境
+## Choosing an Environment
 
-| 环境身份 | 环境名或入口 | 用途与最低条件 |
+| Environment identity | Environment name or entry | Purpose and minimum conditions |
 |:---|:---|:---|
-| [主GPU环境](#triton-environment)，Conda YAML管理 | `llm_algo_cnb_gpu` | Part03 Triton、Part04原生CUDA与单GPU Runtime；需要兼容的NVIDIA GPU，原生CUDA另检查本机工具链 |
-| [BASE-CPU](../../docs/guide.md#base-cpu) | `llm_algo_cpu` | Part01/02 CPU参考及Part04标准库推导；无需GPU，不运行Triton/CUDA内核 |
-| 按需：`INF-CUDA-MECHANISM` | [推理机制环境](../inference_optimization/quickstart.md#inf-cuda-mechanism-quickstart) | Part02·20注意力实测；不为Part03 Triton练习额外安装 |
-| 按需：`PERF-CUDA-MECHANISM` | [性能机制环境](../performance_analysis/quickstart.md#perf-cuda-mechanism-quickstart) | PERF-ROOFLINE、Part05·05；已有该环境时也可运行兼容的Part04单GPU Runtime |
-| 按需：`PAR-CPU` | [通信CPU环境](../communication_parallelism/quickstart.md#par-cpu-quickstart) | Part04·13的CPU/Gloo集合通信；主环境支持Gloo并通过该页测试时可复用，不必另建 |
-| 按需：独立DeepSpeed环境 | 已有兼容环境；可复用[PAR-CUDA-MECHANISM](../communication_parallelism/quickstart.md#par-cuda-mechanism-quickstart)的依赖 | Part04·16可选配置解析；本项不要求两张GPU，也不代表双卡Profile预检通过 |
+| [Main GPU environment](#triton-environment), managed by Conda YAML | `llm_algo_cnb_gpu` | Part 03 Triton, Part 04 native CUDA, and single-GPU Runtime; requires a compatible NVIDIA GPU, and native CUDA additionally checks the local toolchain |
+| [BASE-CPU](../../docs/guide.md#base-cpu) | `llm_algo_cpu` | Part 01/02 CPU references and Part 04 standard-library derivations; no GPU required, and does not run Triton/CUDA kernels |
+| On demand: `INF-CUDA-MECHANISM` | [Inference mechanism environment](../inference_optimization/quickstart.md#inf-cuda-mechanism-quickstart) | Part 02 · 20 attention measurement; do not install it additionally for Part 03 Triton exercises |
+| On demand: `PERF-CUDA-MECHANISM` | [Performance mechanism environment](../performance_analysis/quickstart.md#perf-cuda-mechanism-quickstart) | PERF-ROOFLINE, Part 05 · 05; if the environment already exists, it can also run a compatible Part 04 single-GPU Runtime |
+| On demand: `PAR-CPU` | [Communication CPU environment](../communication_parallelism/quickstart.md#par-cpu-quickstart) | Part 04 · 13 CPU/Gloo collective communication; if the main environment supports Gloo and passes that page's tests, it can be reused without creating another |
+| On demand: separate DeepSpeed environment | An existing compatible environment; the dependencies of [PAR-CUDA-MECHANISM](../communication_parallelism/quickstart.md#par-cuda-mechanism-quickstart) can be reused | Part 04 · 16 optional configuration parsing; this item does not require two GPUs and does not mean a dual-GPU Profile pre-check passed |
 
-学习Part03和Part04单GPU主线，先准备主GPU环境即可；CPU练习也可在其中运行，无需再建同用途环境。原生CUDA需要的`nvcc`、主机编译器与头文件是额外工具链条件，不是另一个Python环境。Part04·10／11／12／17只调用CUDA PyTorch，不要求本机`nvcc`；16的标准库题目不要求DeepSpeed。
+To study the Part 03 and Part 04 single-GPU main line, prepare the main GPU environment first; the CPU exercises can also run in it, so there is no need to create another environment for the same purpose. The `nvcc`, host compiler, and headers required by native CUDA are additional toolchain conditions, not another Python environment. Part 04 · 10/11/12/17 only call CUDA PyTorch and do not require a local `nvcc`; the standard-library questions in 16 do not require DeepSpeed.
 
-表中按需分支只在进入对应实验时选择，不要求全部创建，具体输入与状态见[实验资产表](./experiment_assets.md#环境与实验入口)。多GPU通信按通信专题的硬件与后端条件另行选择；需要DeepSpeed时使用独立兼容环境，不向性能、推理服务或Triton主环境临时混装。
+The on-demand branches in the table are selected only when entering the corresponding experiment, and not all of them need to be created; for specific inputs and states, see the [experiment asset table](./experiment_assets.md#环境与实验入口). Multi-GPU communication is selected separately according to the hardware and backend conditions of the communication topic; when DeepSpeed is needed, use a separate compatible environment and do not mix it temporarily into the performance, inference serving, or Triton main environment.
 
-## 首次创建
+## First Creation
 
 <a id="triton-environment"></a>
 
-主GPU环境沿用 `cnb/environment-gpu.yml`，由Conda YAML管理，不是独立注册的环境Profile。它提供基础包、开发工具和CUDA PyTorch/Triton，供Part03与Part04单GPU主线共用。超时与重试设置只作用于当前命令，不能保证下载速度；PyTorch来源仍由依赖文件决定。
+The main GPU environment uses `cnb/environment-gpu.yml` and is managed by Conda YAML; it is not a separately registered environment Profile. It provides base packages, development tools, and CUDA PyTorch/Triton, shared by the Part 03 and Part 04 single-GPU main lines. The timeout and retry settings apply only to the current command and cannot guarantee download speed; the PyTorch source is still determined by the dependency file.
 
 ```bash
 PIP_DEFAULT_TIMEOUT=120 PIP_RETRIES=8 \
   conda env create -f cnb/environment-gpu.yml
 ```
 
-创建后注册仓库导入路径和Jupyter内核。Notebook或VSCode选择 `Python (llm_algo_cnb_gpu)`；已打开的旧Kernel需重启，注册不等于预检通过。
+After creation, register the repository import path and the Jupyter kernel. In Notebook or VSCode, select `Python (llm_algo_cnb_gpu)`; an already open old Kernel must be restarted, and registration does not mean the pre-check passed.
 
 ```bash
 conda activate llm_algo_cnb_gpu
@@ -38,9 +38,9 @@ python -m ipykernel install --user \
   --display-name "Python (llm_algo_cnb_gpu)"
 ```
 
-## 中断续装与重新进入
+## Resuming an Interrupted Install and Re-entering
 
-环境尚未创建时重新执行创建命令。Conda已创建但pip中断时，确认环境名与来源后用同YAML续装；不加 `--prune`，不清理下载缓存或覆盖其他后端环境。身份不明或混装时先核对依赖，不逐包猜测修复。
+If the environment has not been created yet, run the creation command again. If Conda has already created it but pip was interrupted, confirm the environment name and source, then resume the install with the same YAML; do not add `--prune`, and do not clear the download cache or overwrite other backend environments. If the identity is unclear or packages are mixed, check the dependencies first instead of guessing and fixing package by package.
 
 ```bash
 PIP_DEFAULT_TIMEOUT=120 PIP_RETRIES=8 \
@@ -51,7 +51,7 @@ python -m ipykernel install --user \
   --name llm_algo_cnb_gpu --display-name "Python (llm_algo_cnb_gpu)"
 ```
 
-日常重新进入只激活、检查解释器与依赖、启动Jupyter，不重新安装整套环境。GPU与工具链检查见“验证与常见问题”。
+Day-to-day re-entry only activates the environment, checks the interpreter and dependencies, and starts Jupyter; it does not reinstall the whole environment. For GPU and toolchain checks, see “Verification and Common Issues”.
 
 ```bash
 conda activate llm_algo_cnb_gpu
@@ -61,12 +61,12 @@ python -m pip check
 python -m jupyter lab
 ```
 
-## 手动创建（可选）
+## Manual Creation (Optional)
 
 <details>
-<summary>YAML创建流程不可用时的等价操作</summary>
+<summary>Equivalent operations when the YAML creation flow is unavailable</summary>
 
-手动路径沿用YAML的Python版本和三层requirements，不另选PyTorch组合；下载来源由依赖文件保留。已创建环境但仅pip中断时，优先使用前面的续装路径。
+The manual path follows the YAML's Python version and three-layer requirements and does not choose another PyTorch combination; the download source is kept by the dependency files. If the environment has been created and only pip was interrupted, prefer the resume path above.
 
 ```bash
 conda create -n llm_algo_cnb_gpu -c conda-forge python=3.10 pip -y
@@ -81,11 +81,11 @@ python -m ipykernel install --user \
 
 </details>
 
-## 验证与常见问题
+## Verification and Common Issues
 
 <a id="verification"></a>
 
-先检查主GPU环境的仓库运行时、依赖与设备。`validate_cnb_gpu.sh`检查PyTorch/Triton导入、GPU可见性并运行PyTorch GPU计算；它不是注册Profile的完整预检，不编译教学Triton内核，也不检查原生CUDA C++工具链。
+First check the repository runtime, dependencies, and device of the main GPU environment. `validate_cnb_gpu.sh` checks PyTorch/Triton imports and GPU visibility and runs PyTorch GPU computation; it is not a complete pre-check for a registered Profile, does not compile the teaching Triton kernels, and does not check the native CUDA C++ toolchain.
 
 ```bash
 conda activate llm_algo_cnb_gpu
@@ -94,7 +94,7 @@ python -m pip check
 bash tools/validate_cnb_gpu.sh
 ```
 
-随后用实际Triton练习核对答案和未完成题目的预期失败。实验顺序与证据范围按[实验资产表](./experiment_assets.md)选择。
+Then use actual Triton exercises to verify the answers and the expected failures of unfinished questions. Choose the experiment order and evidence scope according to the [experiment asset table](./experiment_assets.md).
 
 ```bash
 python tools/test_notebook_answers.py \
@@ -102,11 +102,13 @@ python tools/test_notebook_answers.py \
   --mode both --strict-question-failure
 ```
 
-### 原生CUDA工具链
+<a id="原生cuda工具链"></a>
 
-原生CUDA C++页面在同一Python环境中另检查Toolkit、编译器与设备能力。下列命令只说明工具可定位，真正编译和数值通过由目标Notebook确认；缺少工具或编译错误不能登记为通过，也不能归入“无GPU跳过”。
+### Native CUDA Toolchain
 
-首次编译 CUDA 扩展可能超过默认测试时限，可在同一测试命令末尾增加 `--timeout 180`；这只延长子进程等待时间，不跳过编译、数值或题目门禁检查。
+The native CUDA C++ pages additionally check the Toolkit, compiler, and device capabilities in the same Python environment. The commands below only show that the tools can be located; actual compilation and numerical passing are confirmed by the target Notebook; a missing tool or a compilation error cannot be recorded as a pass, nor classified as “skipped due to no GPU”.
+
+The first compilation of a CUDA extension may exceed the default test time limit; you can add `--timeout 180` at the end of the same test command; this only extends the subprocess wait time and does not skip compilation, numerical, or question gate checks.
 
 ```bash
 nvcc --version
@@ -116,9 +118,9 @@ python -c "from torch.utils.cpp_extension import CUDA_HOME; print(CUDA_HOME)"
 
 <a id="zero-config-check"></a>
 
-### Part04·16配置解析核对
+### Part 04 · 16 Configuration Parsing Check
 
-激活已选择的独立DeepSpeed环境后，运行下面的严格核对命令。它只解析配置，不启动模型、优化器或通信进程；`--require-passed`将缺依赖跳过视为未通过。框架解析状态见[16节资产条目](./experiment_assets.md#zero-config-evidence)，不以配置通过替代训练验证。
+After activating the selected separate DeepSpeed environment, run the strict verification command below. It only parses the configuration and does not start a model, optimizer, or communication process; `--require-passed` treats a skip due to missing dependencies as not passed. For the framework parsing state, see the [section 16 asset entry](./experiment_assets.md#zero-config-evidence); a configuration pass is not a substitute for training validation.
 
 ```bash
 python tools/test_framework_conformance.py \
@@ -126,14 +128,14 @@ python tools/test_framework_conformance.py \
   --require-passed
 ```
 
-### 常见问题
+### Common Issues
 
-| 现象 | 先检查什么 | 处理动作 |
+| Symptom | What to check first | Action |
 |:---|:---|:---|
-| 缺包或安装中断 | 环境是否已创建、失败依赖阶段 | 同YAML续装，再完成注册与预检；不默认删除环境 |
-| 下载超时 | 实际下载源、代理和连通性 | 延长当前命令超时并重试；不全局换源或更换CUDA依赖组合 |
-| 终端通过但Notebook失败 | `sys.executable` 与所选Kernel | 切换目标内核并重启，不在错误Kernel中继续安装 |
-| 子目录无法导入 `tools` | 当前解释器的仓库运行时登记 | 根目录重新登记，再重启Kernel |
-| GPU可见但张量操作失败 | PyTorch构建、GPU架构、驱动和解释器 | 保留原始错误并核对兼容性 |
-| Triton或CUDA扩展失败 | 编译日志、输入与GPU能力；原生扩展另查Toolkit和编译器 | 按错误定位，首次编译与稳态执行分开记录 |
-| `SKIPPED` | CUDA是否可用、运行前提是否满足 | 记录未执行，满足条件后重跑，不登记为正确性通过 |
+| Missing package or interrupted installation | Whether the environment was created, and the dependency stage that failed | Resume the install with the same YAML, then complete registration and the pre-check; do not delete the environment by default |
+| Download timeout | The actual download source, proxy, and connectivity | Extend the timeout of the current command and retry; do not globally switch the source or change the CUDA dependency combination |
+| Terminal passes but Notebook fails | `sys.executable` and the selected Kernel | Switch to the target kernel and restart; do not continue installing in the wrong Kernel |
+| A subdirectory cannot import `tools` | The repository runtime registration of the current interpreter | Re-register from the root directory, then restart the Kernel |
+| GPU visible but tensor operations fail | The PyTorch build, GPU architecture, driver, and interpreter | Keep the original error and check compatibility |
+| Triton or CUDA extension fails | Compilation logs, inputs, and GPU capabilities; for native extensions, also check the Toolkit and compiler | Locate the issue from the error, and record first compilation and steady-state execution separately |
+| `SKIPPED` | Whether CUDA is available and whether the run prerequisites are met | Record it as not executed and rerun once the conditions are met; do not register it as a correctness pass |

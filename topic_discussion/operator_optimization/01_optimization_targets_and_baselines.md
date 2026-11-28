@@ -1,51 +1,55 @@
-# 01 优化对象与比较基线（Optimization Targets and Baselines）
+# 01 Optimization Targets and Baselines
 
-## 学习问题
+## Learning Questions
 
-同样计算 `x + y`，为什么手写 Triton 实现不一定比 PyTorch 快？GPU 内核（kernel）是提交到设备上并行执行的计算程序；换一种内核实现，并不意味着读取的数据更少，也不意味着提交它的成本更低。
+For the same computation of `x + y`, why is a hand-written Triton implementation not necessarily faster than PyTorch? A GPU kernel is a compute program submitted to the device for parallel execution; switching to a different kernel implementation does not mean fewer data are read, nor does it mean the cost of submitting it is lower.
 
-从向量加法开始，先让两种实现处理同一输入，核对输出和向量末尾不足一块的部分，再比较耗时。这样可以逐步分清计算是否正确、测量是否可比，以及快慢究竟来自哪里。
+Starting from vector addition, first let the two implementations process the same input, check the output and the partial block at the end of the vector, and then compare the time. This gradually separates whether the computation is correct, whether the measurement is comparable, and where the speed difference actually comes from.
 
-## 从向量加法的输出和耗时开始
+## Starting from the Output and Timing of Vector Addition
 
-[Part 03 · 01 向量加法](../../03_Triton_Kernels/01_Triton_Vector_Addition.ipynb)先用长度 1023、1024、1025 等输入核对尾块，再通过独立微基准对照 PyTorch 和 Triton 调用。可选计时的输入已在 GPU 上准备好，比较包含输出分配与内核调用，不包含主机到设备的输入搬运；首次编译的准备成本也不能由这两个耗时字段单独读出。
+[Part 03 · 01 Vector Addition](../../03_Triton_Kernels/01_Triton_Vector_Addition.ipynb) first checks the tail block with inputs of length 1023, 1024, 1025, and so on, then compares PyTorch and Triton calls through an independent microbenchmark. The inputs for the optional timing are already prepared on the GPU; the comparison includes output allocation and the kernel call, but not host-to-device input transfer; the preparation cost of the first compilation also cannot be read separately from these two timing fields.
 
-当前微基准先调用候选并核对输出，再用 `triton.testing.do_bench` 预热和重复测量两条路径。这里要做的是读清计时范围并比较同一工作，不是先搜索块大小或线程配置；当前结果也不是完整Python主机墙钟耗时。准备成本与更系统的多轮配对在后续比较中另行展开。
+The current microbenchmark first calls the candidate and checks the output, then uses `triton.testing.do_bench` to warm up and repeatedly measure both paths. The task here is to read the timing scope clearly and compare the same work, not to search for block sizes or thread configurations first; the current result is also not the complete Python host wall-clock time. Preparation cost and more systematic multi-round pairing are expanded separately in later comparisons.
 
-数值核对使用预先确定的容差，即允许的绝对误差或相对误差范围；它随计算和精度要求确定，不默认所有实现逐位相同。得到两种耗时后，再计算同范围的比值。若候选较慢，可继续从任务提交、内存访问、输出分配和测量波动寻找原因，而不是先认定手写内核应当更快。
+Numerical checking uses a predetermined tolerance, that is, the allowed absolute or relative error range; it is determined by the computation and precision requirements, and does not assume that all implementations are bitwise identical. After obtaining the two timings, calculate the ratio over the same scope. If the candidate is slower, you can continue to look for causes in task submission, memory access, output allocation, and measurement fluctuation, rather than first assuming that a hand-written kernel should be faster.
 
-## 比较激活内核，还是完整的激活与乘法
+## Comparing the Activation Kernel or the Complete Activation and Multiplication
 
-加法只有一步，再考虑两步计算 $z=\operatorname{SiLU}(x)\odot y$。这里 $x,y$ 是同形状输入，$\odot$ 表示逐元素乘法；SiLU 是逐元素激活，单个值 $t$ 的输出为 $t/(1+e^{-t})$。先激活再相乘，会产生一个激活中间张量；融合则有机会让中间值算出后直接被使用。
+Addition has only one step; now consider the two-step computation $z=\operatorname{SiLU}(x)\odot y$. Here $x,y$ are inputs of the same shape, and $\odot$ denotes elementwise multiplication; SiLU is an elementwise activation, and the output for a single value $t$ is $t/(1+e^{-t})$. Activating first and then multiplying produces an activation intermediate tensor; fusion has the opportunity to use the intermediate value directly after it is computed.
 
-单独测激活内核，得到的是激活计算的时间；测完整的激活与乘法，还要包含中间张量读写和两次调用的成本。两者即使使用相同输入，也不能直接比较。新实现需要的额外转置或复制，同样属于完整调用的一部分。
+Measuring the activation kernel alone gives the time of the activation computation; measuring the complete activation and multiplication also includes the cost of reading and writing the intermediate tensor plus two calls. Even with the same input, the two cannot be compared directly. Any additional transpose or copy required by the new implementation is likewise part of the complete call.
 
-展开算式的参考实现便于检查中间值与误差；性能基线则说明实际采用逐算子调用，还是编译后的计算。数值参考与性能基线可以不同，但融合前后都要从相同的 $x,y$ 得到完整的 $z$，并满足共同的输出容差。输入长度或数据类型改变时，两种实现也共同处理新输入。
+The reference implementation that expands the formula is convenient for checking intermediate values and errors; the performance baseline, on the other hand, states whether per-operator calls are actually used or the compiled computation is used. The numerical reference and the performance baseline may differ, but both before and after fusion, the complete $z$ must be obtained from the same $x,y$ and satisfy a common output tolerance. When the input length or data type changes, both implementations also handle the new input together.
 
-![同一融合实现的内核本体、完整调用与组件计时范围](../../docs/public/topic_discussion/operator_optimization/operator_comparison_scope.svg)
+![Kernel body, complete call, and component timing scope of the same fused implementation](../../docs/public/topic_discussion/operator_optimization/operator_comparison_scope.svg)
 
-## 加速比与耗时降幅怎样计算
+<a id="加速比与耗时降幅怎样计算"></a>
 
-设同一计时范围内，基线耗时为 $T_b$，候选耗时为 $T_c$，且两者均为正数。加速比是 $S=T_b/T_c$；耗时相对降幅则是 $d=1-T_c/T_b$。例如同一调用从 10 ms 降到 8 ms，加速比为 $1.25$，耗时下降 $20\%$，不能把 $1.25-1$ 直接称为耗时降幅。
+## How Speedup and Latency Reduction Are Calculated
 
-先说明这些时间是单次观测、均值还是中位数，再解释比值。若每轮交替运行基线与候选，也可以先计算各轮比值，再汇总配对结果；这种统计与分别取两组中位数后相除不同。
+Suppose that within the same timing scope, the baseline latency is $T_b$ and the candidate latency is $T_c$, and both are positive. The speedup is $S=T_b/T_c$; the relative latency reduction is $d=1-T_c/T_b$. For example, if the same call drops from 10 ms to 8 ms, the speedup is $1.25$ and the latency decreases by $20\%$; $1.25-1$ cannot be directly called the latency reduction.
 
-## 计算、搬运和提交分别怎样形成开销
+First state whether these times are single observations, means, or medians, and then explain the ratio. If the baseline and candidate are run alternately in each round, you can also first calculate the ratio for each round and then aggregate the paired results; this statistic differs from taking the median of each group separately and then dividing them.
 
-逐元素激活与乘法之间的中间张量，增加了一次写回和一次读取；融合可以尝试省去这部分搬运。矩阵乘法中的情况不同：加载的输入子块如果参与更多乘加，就能提高数据复用。小输入下，这些计算可能很快结束，主机提交和任务启动反而占据较大比例。
+## How Computation, Transfer, and Submission Each Form Overhead
 
-执行轨迹可以帮助区分这些情况：时间主要落在内核内部，还是落在调用间隙？前者继续分析计算和访存，后者再看任务提交。带宽、计算吞吐和启动次数用于解释耗时，最终仍比较相同范围内的总时间。
+The intermediate tensor between the elementwise activation and the multiplication adds one write-back and one read; fusion can try to eliminate this part of the transfer. The situation in matrix multiplication is different: if the loaded input sub-tiles participate in more multiply-adds, data reuse can be improved. With small inputs, this computation may finish quickly, and host submission and task launch instead account for a larger proportion.
 
-## 为什么局部变快可能只带来很小的整体改善
+Execution traces can help distinguish these cases: does the time mainly fall inside the kernel, or in the gaps between calls? In the former case, continue analyzing computation and memory access; in the latter, look at task submission. Bandwidth, compute throughput, and launch count are used to explain the time, and the final comparison is still the total time within the same scope.
 
-设某算子占原始总时间的比例为 $f$，替换后该算子的速度是原来的 $s$ 倍。假定其余阶段耗时不变，也没有新增布局转换、同步或重叠变化，总体加速比为：
+<a id="为什么局部变快可能只带来很小的整体改善"></a>
+
+## Why a Local Speedup May Bring Only a Small Overall Improvement
+
+Suppose an operator accounts for a proportion $f$ of the original total time, and after replacement the speed of that operator is $s$ times the original. Assuming the time of the remaining stages is unchanged and there are no new layout conversions, synchronizations, or changes in overlap, the overall speedup is:
 
 $$
 S=\frac{1}{(1-f)+f/s}.
 $$
 
-例如，假设原始总时间为 100 个时间单位，其中该算子占 10 个；该算子速度变为原来的 2 倍后，只用 5 个，总时间仍需 95 个。此时 $f=0.1$、$s=2$，总体加速比约为 $1.053$。这是按上述假设计算的示例；若替换还增加了复制或改变了执行重叠，这些时间也要计入。
+For example, suppose the original total time is 100 time units, of which this operator accounts for 10; after the operator becomes twice as fast, it uses only 5, and the total time still requires 95. Here $f=0.1$ and $s=2$, and the overall speedup is about $1.053$. This is an example calculated under the above assumptions; if the replacement also adds copies or changes execution overlap, these times must also be included.
 
-## 从基线选择第一项改动
+## Choosing the First Change from the Baseline
 
-回到激活与乘法的例子，最直接的改动是尝试减少中间张量读写与一次任务提交。如果编译已经做到了这两点，后续再分析生成内核的访存；如果时间主要落在许多短任务的调用间隙，再考虑图重放。下一步通过[图编译与融合](./02_graph_compilation_and_fusion.md)观察这段计算如何合并。
+Returning to the activation and multiplication example, the most direct change is to try to reduce intermediate tensor reads and writes and one task submission. If compilation has already achieved these two points, then analyze the memory access of the generated kernel afterward; if the time mainly falls in the gaps between many short tasks, then consider graph replay. The next step uses [Graph Compilation and Fusion](./02_graph_compilation_and_fusion.md) to observe how this computation is merged.

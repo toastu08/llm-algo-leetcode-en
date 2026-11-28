@@ -1,8 +1,8 @@
 # PROGRESS.md — English Translation Progress
 
 > **Last updated:** 2026-11-28  
-> **Overall:** 376 / 472 source files translated (79.7%)  
-> **Current focus:** M7 — Topic discussions — `07-0`…`07-10` are complete (109/109). Next: `07-11` (topic: operator_optimization, 14 files)
+> **Overall:** 390 / 472 source files translated (82.6%)  
+> **Current focus:** M7 — Topic discussions — `07-0`…`07-11` are complete (123/123). Next: `07-12` (topic: performance_analysis, 14 files)
 
 This file is the single source of truth for translation status. Update it
 after every file and every batch. Do not delete completed rows.
@@ -29,12 +29,12 @@ after every file and every batch. Do not delete completed rows.
 | M4 | Part 03 — Triton Kernels | 26 | 26 | 0 | 0 | 0 | 100% |
 | M5 | Part 04 — CUDA and System Optimization | 25 | 25 | 0 | 0 | 0 | 100% |
 | M6 | Part 05 — Integrated Projects and Decisions | 13 | 13 | 0 | 0 | 0 | 100% |
-| M7 | Topic discussions | 180 | 109 | 0 | 0 | 71 | 61% |
+| M7 | Topic discussions | 180 | 123 | 0 | 0 | 57 | 68% |
 | M8 | Team study | 6 | 0 | 0 | 0 | 6 | 0% |
 | M9 | Docs-only pages | 14 | 0 | 0 | 0 | 14 | 0% |
 | M10 | Ancillary development and environment docs (optional) | 5 | 0 | 0 | 0 | 5 | 0% |
 | M11 | Regeneration and final QA | 0 | 0 | 0 | 0 | 0 | — |
-| **Total** | | **472** | **376** | **0** | **0** | **96** | **79.7%** |
+| **Total** | | **472** | **390** | **0** | **0** | **82** | **82.6%** |
 
 Update the counts as you go. A file counts as “Translated” only when it
 meets the definition of done in `AGENTS.md` §13. “Reviewed” means a second
@@ -42,11 +42,11 @@ agent checked it and confirmed the same criteria.
 
 ## Current focus
 
-**M4 — Part 03 — is complete (26/26).** **M5 — Part 04 — is complete (25/25).** **M6 — Part 05 — is complete (13/13).** **M7 — Topic discussions — `07-0`…`07-10` are complete (109/109).**
+**M4 — Part 03 — is complete (26/26).** **M5 — Part 04 — is complete (25/25).** **M6 — Part 05 — is complete (13/13).** **M7 — Topic discussions — `07-0`…`07-11` are complete (123/123).**
 
 Next focus:
 
-- Translate **M7 `07-11`** (topic: operator_optimization, 14 files), then continue through `07-12`…`07-15`.
+- Translate **M7 `07-12`** (topic: performance_analysis, 14 files), then continue through `07-13`…`07-15`.
 - Part 05 sub-page `index.md` and notebook mirrors remain deferred to final QA (`SPEC.md` §6.2); only `intro.md` and the two summary pages are synced this phase.
 
 ### M0 dry-run notes
@@ -570,20 +570,20 @@ notes. Append `· reviewed`, `· blocked: reason`, or a short note as needed.
 
 #### 07-11 — Topic: operator_optimization (14 files, 33,945 CJK)
 
-- [ ] `topic_discussion/operator_optimization/01_optimization_targets_and_baselines.md`
-- [ ] `topic_discussion/operator_optimization/02_graph_compilation_and_fusion.md`
-- [ ] `topic_discussion/operator_optimization/03_kernel_semantics_and_memory.md`
-- [ ] `topic_discussion/operator_optimization/04_attention_and_inference_data_paths.md`
-- [ ] `topic_discussion/operator_optimization/05_measurement_profiling_and_autotuning.md`
-- [ ] `topic_discussion/operator_optimization/06_cuda_execution_and_runtime_constraints.md`
-- [ ] `topic_discussion/operator_optimization/07_integration_benchmarking_and_adoption.md`
-- [ ] `topic_discussion/operator_optimization/casebook.md`
-- [ ] `topic_discussion/operator_optimization/experiment_assets.md`
-- [ ] `topic_discussion/operator_optimization/formula_reference.md`
-- [ ] `topic_discussion/operator_optimization/glossary.md`
-- [ ] `topic_discussion/operator_optimization/intro.md`
-- [ ] `topic_discussion/operator_optimization/quickstart.md`
-- [ ] `topic_discussion/operator_optimization/walkthrough.md`
+- [x] `topic_discussion/operator_optimization/01_optimization_targets_and_baselines.md`
+- [x] `topic_discussion/operator_optimization/02_graph_compilation_and_fusion.md`
+- [x] `topic_discussion/operator_optimization/03_kernel_semantics_and_memory.md`
+- [x] `topic_discussion/operator_optimization/04_attention_and_inference_data_paths.md`
+- [x] `topic_discussion/operator_optimization/05_measurement_profiling_and_autotuning.md`
+- [x] `topic_discussion/operator_optimization/06_cuda_execution_and_runtime_constraints.md`
+- [x] `topic_discussion/operator_optimization/07_integration_benchmarking_and_adoption.md`
+- [x] `topic_discussion/operator_optimization/casebook.md`
+- [x] `topic_discussion/operator_optimization/experiment_assets.md`
+- [x] `topic_discussion/operator_optimization/formula_reference.md`
+- [x] `topic_discussion/operator_optimization/glossary.md`
+- [x] `topic_discussion/operator_optimization/intro.md`
+- [x] `topic_discussion/operator_optimization/quickstart.md`
+- [x] `topic_discussion/operator_optimization/walkthrough.md`
 
 #### 07-12 — Topic: performance_analysis (14 files, 16,368 CJK)
 
@@ -737,7 +737,7 @@ notes. Append `· reviewed`, `· blocked: reason`, or a short note as needed.
 | 2026-11-28 | OpenCode | M7 `07-07` (topic: llm_architecture_evolution, 16 prose pages) | 16 | Structure diff vs HEAD (heading levels, table shapes, link/image targets, `<a id>` sets, fences, line/blank counts, trailing newline), residual-CJK scan in sources and mirrors, math-token comparison, fence-body diff, link resolution, mirror check, chapter links, topic sync with `--prune` | 0 CJK in prose and mirrors except the topic glossary's Chinese primary-term column (155 chars); the only `<a id>` (`arch-cuda-mechanism-quickstart`) is byte-identical and its inbound link resolves; translated the `text` fence (installer stage plan) and the two Chinese comments in bash fences in `quickstart.md` while every command/flag/path stayed byte-identical, and all other fence bodies are unchanged; normalized `Part02·NN`/`Part01·NN`/`Part00·NN` labels to `Part 02 · NN`/`Part 01 · NN`/`Part 00 · NN`; aligned `10`'s shared H2 headings (`Learning Questions`, `Core Mechanism`, `Selection Conditions and Verification Evidence`, `Related Reading`) with chapters `01`–`09`; heading levels, table shapes, link/image targets, fences, and line counts match the baseline exactly; all 16 mirrors regenerated with `sync_docs_navigation.py --topic llm_architecture_evolution --prune`; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by six parallel subagents and independently re-validated; pre-existing link-label drift and absent result JSON paths recorded, not fixed |
 | 2026-11-28 | OpenCode | M7 `07-08` (topic: memory_performance_tuning, 1 migration page) | 1 | Structure diff vs HEAD (H1, table shape, link targets, blank lines, trailing newline), residual-CJK scan in source and mirror, link resolution, mirror check, chapter links, topic sync with `--prune` | 0 CJK in the source and mirror; kept the English half of the bilingual H1 (`Legacy Memory Optimization Route`) and translated the migration notice and five-row routing table; all 7 link targets and the table shape match the baseline; mirror regenerated with `sync_docs_navigation.py --topic memory_performance_tuning --prune`; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated directly by the coordinator (single short prose file, no subagents); committed separately from `07-07` |
 | 2026-11-28 | OpenCode | M7 `07-09` (topic: model_architecture_and_training, 2 prose pages) | 2 | Structure diff vs HEAD (heading levels, table shapes, link/image targets, blank lines, trailing newline), residual-CJK scan in sources and mirrors, math-token comparison, link resolution, mirror check, chapter links, topic sync with `--prune` | 0 CJK in both pages and both mirrors; H1s reduced to their English halves; all three tables in `intro.md` kept their row/column shapes (7/6/3 data rows) and all 67 link/image targets are unchanged; the walkthrough's eight `$...$`/display-math spans and the inline-code arrow chain are intact; mirrors regenerated with `sync_docs_navigation.py --topic model_architecture_and_training --prune`; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by two parallel subagents and independently re-validated; both pages are cross-topic routes, so no `<a id>` or compatibility anchors were needed |
-| 2026-11-28 | OpenCode | M7 `07-10` (topic: multimodal, 12 prose pages) | 12 | Structure diff vs HEAD (heading levels, table shapes, link/image targets, blank lines, trailing newline), residual-CJK scan in sources and mirrors, link resolution, mirror check, chapter links, topic sync with `--prune` | 0 CJK in all 12 sources and mirrors; this topic's glossary is monolingual (`术语 | 含义 | 易混`) with no English mapping column, so the term column itself was translated to canonical English; restored the `05` and `06` H1 numeric prefixes that two subagents had dropped; normalized the H2 headings in `06`, `experiment_assets`, and `walkthrough` to the title case used by `00`–`05`; all heading levels, table shapes, link/image targets, and line counts match the baseline exactly; all 12 mirrors regenerated with `sync_docs_navigation.py --topic multimodal --prune`; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by four parallel subagents and independently re-validated; no `<a id>` or compatibility anchors were needed (the topic has none) |
+| 2026-11-28 | OpenCode | M7 `07-11` (topic: operator_optimization, 14 prose pages) | 14 | Structure diff vs HEAD (heading levels, table shapes, link/image targets, fences, line/blank counts, trailing newline), residual-CJK scan in sources and mirrors (stripping link targets and anchors), math-span comparison, link and anchor resolution, mirror check, chapter links, topic sync with `--prune` | 0 CJK in prose in 12 of 14 pages; `glossary.md` intentionally keeps its Chinese primary-term column (350 chars) as a bilingual mapping, and the remaining CJK is confined to preserved Chinese `#fragment` targets (casebook 118, formula_reference 279, quickstart/experiment_assets 12 each); added 18 compatibility `<a id="…">` anchors before the translated headings that inbound Chinese fragments target (`加速比与耗时降幅怎样计算`, `每块资源怎样限制同时驻留的任务`, `环境与实验入口`, `原生cuda工具链`, etc.), so all 21 distinct fragments and every intra-topic link resolve; heading levels, table shapes, link/image target multisets, fence counts, and blank-line structure match the baseline exactly, with the only line-count deltas being the 18 anchors; H1s `01`–`07` keep numeric prefixes and the English half, other pages use natural English titles; `Part03`/`Part04·16` labels normalized to `Part 03`/`Part 04 · 16`; all 14 mirrors regenerated with `sync_docs_navigation.py --topic operator_optimization --prune` (0 stale pruned, 0 out-of-scope rewrites) and contain the Chinese fragments/anchors only; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by six parallel subagents and independently re-validated; the missing `05_Operator_Optimization_Delivery` link target and Chinese SVG labels are recorded, not fixed |
 
 ## Roadblocks and quirks
 
@@ -1116,6 +1116,18 @@ Add new terms discovered during translation. Later, merge them into
 | 输入卡 | input card | `topic_discussion/multimodal/02`, `06` | Fixed record of image, text, template, and quality protocol |
 | 固定尺寸桶 | fixed-size bucket | `topic_discussion/multimodal/05` | Predefined input-size bucket used to limit shape variation |
 | 视觉基础模型 | visual foundation model | `topic_discussion/multimodal/02` | Pretrained vision backbone reused across detection or VLM tasks |
+| 加速比 | speedup | `topic_discussion/operator_optimization/01`, `formula_reference` | Baseline time divided by candidate time within one timing scope |
+| 耗时降幅 | latency reduction | `topic_discussion/operator_optimization/01`, `formula_reference` | Relative drop `1 − T_c/T_b`, distinct from `S − 1` |
+| 配对加速比 | paired speedup | `topic_discussion/operator_optimization/05`, `formula_reference` | Per-round ratio aggregated afterward, not the ratio of group medians |
+| 准备成本摊销 | setup-cost amortization | `topic_discussion/operator_optimization/05` | Minimum call count that offsets a one-time preparation cost |
+| 形状分桶 | shape bucketing | `topic_discussion/operator_optimization/05` | Let a group of similar shapes reuse one compiled or tuned configuration |
+| 锁页内存 | pinned memory | `topic_discussion/operator_optimization/06`, `glossary` | Host pages the OS cannot swap, required for asynchronous transfer |
+| 执行身份 | execution identity | `topic_discussion/operator_optimization/05`, `07` | Matching input conditions, artifact, and actually launched kernel |
+| 采用门槛 | adoption criteria | `topic_discussion/operator_optimization/07`, `glossary` | Numeric, path, and resource gates fixed before a candidate is adopted |
+| 在线 Softmax 状态 | online softmax state | `topic_discussion/operator_optimization/04`, `glossary` | Row maximum, exponential sum, and output accumulator carried across KV blocks |
+| 变长掩码 | variable-length mask | `topic_discussion/operator_optimization/04`, `glossary` | Excluding padded positions before Softmax normalization |
+| 持久化任务分配 | persistent scheduling | `topic_discussion/operator_optimization/03`, `glossary` | A limited number of Programs looping over multiple output tiles |
+| 下沉 | lowering | `topic_discussion/operator_optimization/02`, `glossary` | Progressive conversion of operations toward target implementations |
 
 ## Content issues
 
@@ -1315,6 +1327,10 @@ Translate it faithfully anyway; do not fix it.
 | `topic_discussion/multimodal/02_realtime_detr_evolution.md` | Describes third-party RT-DETRv2/RT-DETRv3 repositories as “official” implementations per the source | Links and wording preserved; not independently verified |
 | `topic_discussion/multimodal/experiment_assets.md` | States that no fixed dedicated GPU environment exists yet, then specifies 12 GB / 24 GB single-GPU targets; the gap is acknowledged but not resolved | Translated as written |
 | `topic_discussion/multimodal/*.md` | Embedded SVGs (`multimodal_overview`, `multimodal_knowledge_map`, `cnn_vit_visual_representation`, `yolo_detr_detection_paradigms`, `rtdetr_evolution_deployment`, `vlm_architecture_input`, `vlm_workload_baseline`, and the walkthrough diagrams) keep Chinese labels | Alt text translated; diagram text out of scope for this phase |
+| `topic_discussion/operator_optimization/experiment_assets.md` | One project cell says “Six wrong variants are rejected” but enumerates five cases (capacity equality, ignoring quality/evidence, capability passing as business demand, hour conversion, dropping ties) | Translated as written; count mismatch recorded |
+| `topic_discussion/operator_optimization/intro.md`, `07_integration_benchmarking_and_adoption.md`, `walkthrough.md`, `experiment_assets.md` | Links target `05_Integrated_Projects_and_Decisions/05_Operator_Optimization_Delivery/index.md`, which does not exist (only projects 01–04 are present); `experiment_assets.md` also references an absent `project_config.example.yaml` | Targets preserved; same broken target as the Part 05 intro row above |
+| `topic_discussion/operator_optimization/04_attention_and_inference_data_paths.md` | Visible labels drift from target page titles: “Training body 02 · Transformer Local Backward” (page title “02 Autograd and Transformer Backward”), “Part 02 · 54 KV Quantization”, and “Part 02 · 25 W8A16” | Labels translated as printed; targets unchanged |
+| `topic_discussion/operator_optimization/*.md` | Embedded SVGs (`operator_optimization_task_route`, `operator_optimization_knowledge_map`, `operator_comparison_scope`, `operator_fusion_lifecycle`, `operator_memory_flow`, `operator_gemm_tile_reuse`, `operator_attention_block_state`, `operator_autotune_evidence`, `operator_tile_resource_tradeoff`, `operator_execution_path`, `operator_transfer_pipeline_timeline`, `operator_block_cost_comparison`, `operator_optimization_overview`, `operator_optimization_evidence_flow`) keep Chinese labels | Alt text translated; diagram text out of scope for this phase |
 
 ## How to update this file
 

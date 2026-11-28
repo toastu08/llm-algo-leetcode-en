@@ -1,60 +1,64 @@
-# 03 计算内核语义与访存（Kernel Semantics and Memory Access）
+# 03 Kernel Semantics and Memory Access
 
-## 学习问题
+## Learning Questions
 
-两个矩阵拥有相同形状，仍可能从不同地址取数；一行数据补齐后，即使没有越界，也可能算错平均值。内核既要找到正确元素，也要让补齐位置按原来的数学定义参与或退出计算。
+Two matrices may have the same shape and still fetch data from different addresses; after a row of data is padded, a mean may be computed incorrectly even without an out-of-bounds access. A kernel must both find the correct elements and let padded positions participate in or drop out of the computation according to the original mathematical definition.
 
-先用转置矩阵追踪坐标与地址，再用三元素均方值追踪有效计数。归约指沿一个维度把多个值合成一个或少量结果，例如一行求和；同一组元素交给哪些执行者处理，则是随后要解决的分工问题。
+First track coordinates and addresses with a transposed matrix, then track effective counts with the mean square of three elements. A reduction combines multiple values along one dimension into one or a few results, such as summing a row; which executors handle the same group of elements is the work-partitioning question to be resolved afterward.
 
-![转置视图的步长寻址与三元素补齐后的有效归约](../../docs/public/topic_discussion/operator_optimization/operator_memory_flow.svg)
+![Strided addressing of a transposed view and the valid reduction after padding three elements](../../docs/public/topic_discussion/operator_optimization/operator_memory_flow.svg)
 
-## 逻辑坐标怎样变成实际地址
+<a id="逻辑坐标怎样变成实际地址"></a>
 
-设二维张量的行、列索引为 $i,j$，两个步长为 $s_0,s_1$，步长以元素数为单位。相对该视图首元素的地址偏移为：
+## How Logical Coordinates Become Actual Addresses
+
+Let the row and column indices of a two-dimensional tensor be $i,j$, and the two strides be $s_0,s_1$, with strides measured in elements. The address offset relative to the first element of this view is:
 
 $$
 \operatorname{offset}(i,j)=i\,s_0+j\,s_1.
 $$
 
-连续的 $2\times3$ 矩阵通常具有步长 $(3,1)$；它的转置视图形状为 $3\times2$，步长变成 $(1,3)$。对转置视图继续按“行索引乘逻辑行宽”寻址，会把正确坐标映射到错误元素。内核因此应显式使用步长，或者在输入要求中限定连续布局；若选择复制为连续张量，性能比较还要计入复制成本。
+A contiguous $2\times3$ matrix usually has strides $(3,1)$; its transposed view has shape $3\times2$ and strides $(1,3)$. Continuing to address the transposed view as "row index times logical row width" maps the correct coordinates to the wrong elements. A kernel should therefore use strides explicitly, or restrict the input requirements to a contiguous layout; if you choose to copy into a contiguous tensor, the performance comparison must also include the copy cost.
 
-这些坐标先描述要处理的数据，还没有规定线程分工。Triton 用程序实例（Program）负责一片逻辑数据区域，称为数据块（tile）；编译器再把块中的运算分给线程。一个 Program 因而可以处理多个元素，tile 宽度也不等于线程数。CUDA 中，线程块（Block）则是组织线程及其块内共享资源的执行单位，要与数据块区分。
+These coordinates first describe the data to be processed and do not yet specify the thread partitioning. Triton uses a program instance (Program) to own a region of logical data, called a tile; the compiler then distributes the operations in the tile across threads. One Program can therefore process multiple elements, and the tile width is not equal to the number of threads. In CUDA, a thread block (Block) is the execution unit that organizes threads and their block-local shared resources, and must be distinguished from a data tile.
 
-地址正确后，再看同时访问的线程取到了哪些位置。在 NVIDIA GPU 上，32个线程组成一个线程束（Warp）。同一线程束的访问通常按地址覆盖的存储单元合并服务，这些成组的访问称为内存事务；连续且适当对齐的地址往往需要较少事务，跨步访问则可能分散到更多事务。合并访存关注这组地址，向量化关注单条指令读取多个元素，两者不由张量形状单独决定。[Part 04 · 02 合并访存](../../04_CUDA_and_System_Optimization/02_CUDA_Global_Memory_Coalescing.ipynb)推导连续、错位和跨步地址的覆盖范围，GPU练习核对连续拷贝；事务数和访问效率还需实际测量。
+Once the addresses are correct, look at which locations the concurrently accessing threads fetch. On NVIDIA GPUs, 32 threads form a warp. Accesses within the same warp are usually serviced by coalescing the memory cells covered by the addresses, and these grouped accesses are called memory transactions; contiguous and suitably aligned addresses often require fewer transactions, while strided accesses may be spread over more transactions. Coalesced memory access concerns this group of addresses, whereas vectorization concerns reading multiple elements with a single instruction; neither is determined by the tensor shape alone. [Part 04 · 02 Coalesced Memory Access](../../04_CUDA_and_System_Optimization/02_CUDA_Global_Memory_Coalescing.ipynb) derives the coverage of contiguous, misaligned, and strided addresses, and the GPU exercise checks contiguous copies; transaction counts and access efficiency still require actual measurement.
 
-## 掩码怎样同时保护访存和数学范围
+## How a Mask Protects Both Memory Access and the Mathematical Range
 
-向量尾块需要阻止无效位置读取和写回；归约还要保证补齐值不会改变有效结果。例如，真实一行是 $[1,2,3]$，逻辑块宽为 4，第四列加载为零后得到 $[1,2,3,0]$。平方和仍是 $1+4+9=14$，但均方值应为 $14/3$；若除以块宽 4，就错误地得到 $3.5$。保护访问地址与保持归约定义，是两个都要完成的步骤。
+Vector tail blocks must prevent invalid positions from being read and written back; a reduction must also ensure that padded values do not change the valid result. For example, if the real row is $[1,2,3]$ and the logical block width is 4, loading zero into the fourth column gives $[1,2,3,0]$. The sum of squares is still $1+4+9=14$, but the mean square should be $14/3$; dividing by the block width 4 incorrectly gives $3.5$. Protecting the access addresses and preserving the reduction definition are two steps that must both be completed.
 
-掩码（mask）按位置决定是否访问或参与计算。不同归约需要不同的中性值，也就是加入后不改变结果的值：求和可补零，求最大值可排除无效项或补负无穷。Softmax 把每个分数的指数除以整行指数和，无效位置必须在计算这个分母之前排除；只在输出写回时屏蔽，已经改变的权重不会恢复。
+A mask decides by position whether to access or to participate in the computation. Different reductions need different neutral values, that is, values that do not change the result when added: summation can be padded with zero, and maximum can exclude invalid entries or be padded with negative infinity. Softmax divides the exponential of each score by the sum of exponentials over the whole row, and invalid positions must be excluded before computing this denominator; masking only when writing the output back will not restore the already changed weights.
 
-| 边界对象 | 需要保持的条件 | 容易遗漏的错误 |
+| Boundary object | Condition that must hold | Easily missed error |
 |:---|:---|:---|
-| 输入与输出地址 | 真实坐标内才访问 | 只保护读取，写回仍越界 |
-| 归约范围 | 补齐项不影响有效结果 | 补齐位置进入最大值、求和或计数 |
-| 累加类型 | 中间量满足所需精度 | 输入类型被直接当作全部累加类型 |
-| 输出归属 | 写入者与合并方式明确 | 不同程序覆盖同一输出 |
+| Input and output addresses | Access only within real coordinates | Only reads are protected, and writes still go out of bounds |
+| Reduction range | Padded entries do not affect the valid result | Padded positions enter the maximum, sum, or count |
+| Accumulation type | Intermediate quantities meet the required precision | The input type is directly treated as the type for all accumulation |
+| Output ownership | Writers and the merge method are explicit | Different programs overwrite the same output |
 
-## 数据复用与片上存储
+## Data Reuse and On-Chip Storage
 
-全局显存保存输入与输出；缓存可复用近期访问的数据；共享内存供同一线程块的线程交换数据；寄存器保存线程正在使用的局部值。这些存储的容量和访问方式不同。Tensor Core则是矩阵计算单元，使用它时仍要安排输入怎样到达计算位置。
+Global memory holds inputs and outputs; caches can reuse recently accessed data; shared memory lets threads in the same thread block exchange data; registers hold the local values a thread is currently using. These storages differ in capacity and access method. Tensor Cores are matrix computation units, and using them still requires arranging how the inputs reach the computation site.
 
-以矩阵乘法（GEMM）$C=AB$ 为例，一个输出 tile 可以复用加载的 A、B 子块，让同一输入参与多次乘加；扩大 tile 也会增加需要保存的部分和。逐元素融合则可能让中间值算完即被使用，避免单独写回。两者都可能减少全局显存读写，但分块复用需要容纳更多局部数据，融合则可能缩短中间值的存活时间。
+Taking matrix multiplication (GEMM) $C=AB$ as an example, one output tile can reuse the loaded A and B sub-blocks, so that the same input participates in multiple multiply-adds; enlarging the tile also increases the partial sums that must be kept. Elementwise fusion, by contrast, may let an intermediate value be consumed as soon as it is computed, avoiding a separate write-back. Both can reduce global memory reads and writes, but tiled reuse must hold more local data, while fusion may shorten the lifetime of intermediate values.
 
-## 输出块怎样分给多个程序
+<a id="输出块怎样分给多个程序"></a>
 
-分块决定一个输出区域怎样计算，任务分配决定由哪个 Program 计算它。若 GEMM 共有 7 个输出 tile，可以启动 7 个 Program 各处理一个，也可以启动 3 个循环处理：Program 0 负责 0、3、6，Program 1 负责 1、4，Program 2 负责 2、5。这里的 K 是 A 的列数、B 的行数，也是乘法中求和的长度。每个输出 tile 都要沿完整 K 维累加；开始新 tile 时，上一块的部分和必须清零。
+## How Output Tiles Are Distributed Across Programs
 
-两种方式都可以在一次内核启动中完成全部输出。有限 Program 改变设备侧的任务分工和访问次序，也减少可同时处理的输出块数量；任务少时还可能与普通网格完全相同。是否更快，要在相同计算和配置下测量，不能从 Program 更少直接推出加速。
+Tiling determines how one output region is computed; task assignment determines which Program computes it. If a GEMM has 7 output tiles in total, you can launch 7 Programs, each handling one, or launch 3 Programs that loop: Program 0 handles 0, 3, 6; Program 1 handles 1, 4; and Program 2 handles 2, 5. Here K is the number of columns of A and rows of B, and also the length of the summation in the multiplication. Every output tile must accumulate along the full K dimension; when starting a new tile, the previous tile's partial sum must be cleared.
 
-## 并行协作怎样保持同一个数学结果
+Both approaches can complete all outputs in a single kernel launch. A limited number of Programs changes the device-side task partitioning and access order, and also reduces the number of output tiles that can be processed at the same time; when there are few tasks it may even be identical to an ordinary grid. Whether it is faster must be measured under the same computation and configuration; you cannot infer a speedup directly from having fewer Programs.
 
-若一个程序独立负责完整输出区域，主要核对覆盖和边界；若多个线程或程序共同形成结果，还要明确局部结果如何合并、何时可读、何时可覆盖。共享内存中的装载—读取—覆盖顺序需要对应同步。原子操作让对某个共享位置的特定更新不可分割地完成，可避免并发更新互相覆盖，但不能代替整个计算过程的依赖设计。
+## How Parallel Collaboration Preserves the Same Mathematical Result
 
-例如，一个线程写入共享内存后，其他线程必须等数据就绪再读取；而下一轮覆盖同一缓冲区前，还要等这一轮读取结束。前者避免读到旧值，后者避免读到被提前覆盖的新值。
+If one program independently owns a complete output region, mainly verify coverage and boundaries; if multiple threads or programs jointly produce the result, you must also specify how partial results are merged, when they can be read, and when they can be overwritten. The load—read—overwrite order in shared memory requires corresponding synchronization. Atomic operations make a specific update to some shared location complete indivisibly, which can prevent concurrent updates from overwriting each other, but cannot replace the dependency design of the entire computation process.
 
-以一行求和为例，每个 Warp 可以先合并自己线程持有的值，再由块内协作合并多个 Warp 的局部和，参见[Part 04 · 03 Warp 协作](../../04_CUDA_and_System_Optimization/03_Warp_Level_Primitives.ipynb)。共享内存还按可并行访问的存储分组（bank）组织；一组访问中的不同字落入同一 bank，可能需要分次服务，而多个线程读取同一个字还可能由广播服务。[Part 04 · 04 Bank 映射](../../04_CUDA_and_System_Optimization/04_Bank_Conflict_Deep_Dive.ipynb)据此比较地址安排怎样影响协作成本。
+For example, after one thread writes to shared memory, other threads must wait until the data is ready before reading; and before the next round overwrites the same buffer, they must also wait for this round's reads to finish. The former avoids reading stale values, and the latter avoids reading new values that were overwritten too early.
 
-从转置进入实现时，可在[Part 03 · 02 二维布局](../../03_Triton_Kernels/02_Triton_Layouts_and_Memory_Access.ipynb)追踪实际步长；均方值与补齐范围可在[Part 03 · 04 RMSNorm](../../03_Triton_Kernels/04_Triton_Fused_RMSNorm.ipynb)继续展开。激活融合和行归一化则分别见[Part 03 · 03 SwiGLU](../../03_Triton_Kernels/03_Triton_Fused_SwiGLU.ipynb)与[Part 03 · 07 Softmax](../../03_Triton_Kernels/07_Triton_Fused_Softmax.ipynb)。
+Taking the sum of one row as an example, each warp can first combine the values held by its own threads, and then block-level collaboration combines the partial sums of multiple warps; see [Part 04 · 03 Warp Collaboration](../../04_CUDA_and_System_Optimization/03_Warp_Level_Primitives.ipynb). Shared memory is also organized into storage groups (banks) that can be accessed in parallel; different words in one group of accesses that fall into the same bank may need to be serviced in separate passes, while multiple threads reading the same word may be serviced by broadcast. [Part 04 · 04 Bank Mapping](../../04_CUDA_and_System_Optimization/04_Bank_Conflict_Deep_Dive.ipynb) uses this to compare how address arrangements affect collaboration cost.
 
-地址、有效范围与协作顺序确定后，可通过[测量与性能归因](./05_measurement_profiling_and_autotuning.md)分析当前调用的成本；矩阵子块的复用与跨块归一化，则在[矩阵计算与推理状态的数据路径](./04_attention_and_inference_data_paths.md)中继续展开。
+When moving from transpose into implementation, you can track the actual strides in [Part 03 · 02 2D Layouts](../../03_Triton_Kernels/02_Triton_Layouts_and_Memory_Access.ipynb); the mean square and the padded range can be expanded further in [Part 03 · 04 RMSNorm](../../03_Triton_Kernels/04_Triton_Fused_RMSNorm.ipynb). Activation fusion and row normalization are covered in [Part 03 · 03 SwiGLU](../../03_Triton_Kernels/03_Triton_Fused_SwiGLU.ipynb) and [Part 03 · 07 Softmax](../../03_Triton_Kernels/07_Triton_Fused_Softmax.ipynb), respectively.
+
+Once the addresses, valid ranges, and collaboration order are determined, you can analyze the cost of the current call through [Measurement and Performance Attribution](./05_measurement_profiling_and_autotuning.md); the reuse of matrix sub-blocks and cross-block normalization are expanded further in [Matrix Computation and Inference Data Paths](./04_attention_and_inference_data_paths.md).
