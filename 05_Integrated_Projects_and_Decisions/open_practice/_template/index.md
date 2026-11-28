@@ -1,25 +1,25 @@
-# X00 · 项目名称
+# X00 · Project Name
 
-> 项目类型：开放实践　运行环境：待实验设计确定
+> Project type: open practice　Environment: to be determined during experiment design
 
-## 项目问题
+## Project Question
 
-说明要解决的具体问题、目标使用场景和本项目不覆盖的范围。
+Describe the specific problem to solve, the target use scenarios, and the scope this project does not cover.
 
-## 实验设计
+## Experiment Design
 
-| 项目 | 设定 |
+| Item | Setting |
 |:---|:---|
-| 基线与候选 | 待填写 |
-| 工作负载与数据 | 来源、版本、切分和规模 |
-| 运行环境 | Profile、软件版本和硬件 |
-| 质量/正确性门槛 | 可执行的检查及阈值 |
-| 资源预算 | 显存、时长或成本上限 |
+| Baseline and candidate | To be filled in |
+| Workload and data | Source, version, split, and scale |
+| Runtime environment | Profile, software versions, and hardware |
+| Quality/correctness thresholds | Executable checks and thresholds |
+| Resource budget | Memory, duration, or cost ceiling |
 
-## 运行入口
+## Run Entry Point
 
-链接环境说明、Notebook 和所需上游资产，并给出按顺序运行的阶段。
+Link the environment documentation, notebook, and required upstream assets, and list the stages to run in order.
 
-## 结果与判断
+## Results and Decision
 
-登记原始结果、关键指标、`accept / tune / reject` 判断和适用边界。失败与未完成实验也保留状态，不把计划值写成实测值。
+Register the raw results, key metrics, the `accept / tune / reject` decision, and the applicable boundaries. Keep the status of failed and unfinished experiments as well; do not write planned values as measured values.

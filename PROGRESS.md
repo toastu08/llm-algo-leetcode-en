@@ -1,8 +1,8 @@
 # PROGRESS.md — English Translation Progress
 
 > **Last updated:** 2026-11-28  
-> **Overall:** 254 / 472 source files translated (53.8%)  
-> **Current focus:** M5 — Part 04 — is complete (25/25). Next: M6 — Part 05 (`05-1`, 13 files)
+> **Overall:** 267 / 472 source files translated (56.6%)  
+> **Current focus:** M6 — Part 05 — is complete (13/13). Next: M7 — Topic discussions (`07-0`, then `07-01`…`07-15`)
 
 This file is the single source of truth for translation status. Update it
 after every file and every batch. Do not delete completed rows.
@@ -28,13 +28,13 @@ after every file and every batch. Do not delete completed rows.
 | M3 | Part 02 — PyTorch Algorithms | 136 | 136 | 0 | 0 | 0 | 100% |
 | M4 | Part 03 — Triton Kernels | 26 | 26 | 0 | 0 | 0 | 100% |
 | M5 | Part 04 — CUDA and System Optimization | 25 | 25 | 0 | 0 | 0 | 100% |
-| M6 | Part 05 — Integrated Projects and Decisions | 13 | 0 | 0 | 0 | 13 | 0% |
+| M6 | Part 05 — Integrated Projects and Decisions | 13 | 13 | 0 | 0 | 0 | 100% |
 | M7 | Topic discussions | 180 | 0 | 0 | 0 | 180 | 0% |
 | M8 | Team study | 6 | 0 | 0 | 0 | 6 | 0% |
 | M9 | Docs-only pages | 14 | 0 | 0 | 0 | 14 | 0% |
 | M10 | Ancillary development and environment docs (optional) | 5 | 0 | 0 | 0 | 5 | 0% |
 | M11 | Regeneration and final QA | 0 | 0 | 0 | 0 | 0 | — |
-| **Total** | | **472** | **254** | **0** | **0** | **218** | **53.8%** |
+| **Total** | | **472** | **267** | **0** | **0** | **205** | **56.6%** |
 
 Update the counts as you go. A file counts as “Translated” only when it
 meets the definition of done in `AGENTS.md` §13. “Reviewed” means a second
@@ -42,12 +42,12 @@ agent checked it and confirmed the same criteria.
 
 ## Current focus
 
-**M4 — Part 03 — is complete (26/26).** **M5 — Part 04 — is complete (25/25).**
+**M4 — Part 03 — is complete (26/26).** **M5 — Part 04 — is complete (25/25).** **M6 — Part 05 — is complete (13/13).**
 
 Next focus:
 
-- Start **M6 — Part 05** (`05-1`, 13 project pages and notebooks).
-- Part 05 has no numbered H1 requirement (§9.2); translate its H1s to English and regenerate its sub-page mirrors during final QA (`SPEC.md` §6).
+- Start **M7 — Topic discussions** with `07-0` (topic overview), then the 15 topic batches.
+- Part 05 sub-page `index.md` and notebook mirrors remain deferred to final QA (`SPEC.md` §6.2); only `intro.md` and the two summary pages are synced this phase.
 
 ### M0 dry-run notes
 
@@ -410,19 +410,19 @@ notes. Append `· reviewed`, `· blocked: reason`, or a short note as needed.
 
 #### 05-1 — All project pages and notebooks (13 files, 8,394 CJK)
 
-- [ ] `05_Integrated_Projects_and_Decisions/01_Inference_Service/Inference_Service_Project.ipynb`
-- [ ] `05_Integrated_Projects_and_Decisions/01_Inference_Service/index.md`
-- [ ] `05_Integrated_Projects_and_Decisions/01_Inference_Service_Integrated_Project.md`
-- [ ] `05_Integrated_Projects_and_Decisions/02_Post_Training_Delivery/Post_Training_Delivery_Project.ipynb`
-- [ ] `05_Integrated_Projects_and_Decisions/02_Post_Training_Delivery/index.md`
-- [ ] `05_Integrated_Projects_and_Decisions/02_Post_Training_Delivery_Project.md`
-- [ ] `05_Integrated_Projects_and_Decisions/03_Performance_Optimization_Delivery/Performance_Optimization_Delivery_Project.ipynb`
-- [ ] `05_Integrated_Projects_and_Decisions/03_Performance_Optimization_Delivery/index.md`
-- [ ] `05_Integrated_Projects_and_Decisions/04_Quantization_Delivery/Quantization_Delivery_Project.ipynb`
-- [ ] `05_Integrated_Projects_and_Decisions/04_Quantization_Delivery/index.md`
-- [ ] `05_Integrated_Projects_and_Decisions/intro.md`
-- [ ] `05_Integrated_Projects_and_Decisions/open_practice/_template/README.md`
-- [ ] `05_Integrated_Projects_and_Decisions/open_practice/_template/index.md`
+- [x] `05_Integrated_Projects_and_Decisions/01_Inference_Service/Inference_Service_Project.ipynb`
+- [x] `05_Integrated_Projects_and_Decisions/01_Inference_Service/index.md`
+- [x] `05_Integrated_Projects_and_Decisions/01_Inference_Service_Integrated_Project.md`
+- [x] `05_Integrated_Projects_and_Decisions/02_Post_Training_Delivery/Post_Training_Delivery_Project.ipynb`
+- [x] `05_Integrated_Projects_and_Decisions/02_Post_Training_Delivery/index.md`
+- [x] `05_Integrated_Projects_and_Decisions/02_Post_Training_Delivery_Project.md`
+- [x] `05_Integrated_Projects_and_Decisions/03_Performance_Optimization_Delivery/Performance_Optimization_Delivery_Project.ipynb`
+- [x] `05_Integrated_Projects_and_Decisions/03_Performance_Optimization_Delivery/index.md`
+- [x] `05_Integrated_Projects_and_Decisions/04_Quantization_Delivery/Quantization_Delivery_Project.ipynb`
+- [x] `05_Integrated_Projects_and_Decisions/04_Quantization_Delivery/index.md`
+- [x] `05_Integrated_Projects_and_Decisions/intro.md`
+- [x] `05_Integrated_Projects_and_Decisions/open_practice/_template/README.md`
+- [x] `05_Integrated_Projects_and_Decisions/open_practice/_template/index.md`
 
 ### M7 — Topic discussions (180 files, 240,702 CJK)
 
@@ -726,6 +726,7 @@ notes. Append `· reviewed`, `· blocked: reason`, or a short note as needed.
 | 2026-11-28 | OpenCode | M5 `04-P` (Part 04 intro + group pages 4_1–4_5, 6 prose pages) | 6 | Structure diff vs HEAD (heading count and level sequence, table row/column shapes, link/image target multiset, fence/`---`/blank-line counts, line counts, `<a id>` set), residual-CJK scan in source and mirrors, local-link resolution in source and mirrors, mirror check, chapter links | 0 CJK in all six pages; every bilingual heading kept its English half and dropped the Chinese half; tables, link/image targets, blank lines, `<a id>` sets, and line counts match the baseline; no inbound Chinese anchors target these pages, so no compatibility anchors were added; normalized three `Part01·NN`/`Part02·NN` labels to the corpus style `Part 01 · NN`/`Part 02 · NN`, standardized `Intra-block Shared Reuse`, and resolved the ambiguous `2／3进程` as `2 or 3 processes` (notebook 13 runs both scales); mirrors regenerated for the six pages only with no out-of-scope rewrites; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by three parallel subagents and independently re-validated; SVG diagrams remain Chinese (accepted) |
 | 2026-11-28 | OpenCode | M5 `04-1` (CUDA notebooks 01–10, 10 notebooks) | 10 | Structure/AST (docstrings normalized) per cell, non-docstring literal multiset, heading level + Step/TODO token alignment, table row/column shapes, link/image target and `<a id>` sets, fence/`---`/line/trailing-newline state, cell ids/metadata/tags/execution_count/output equality, `json.tool` + `nbformat.validate` on all 10, in-page anchor and local-link resolution, mirror CJK scan, mirror check, chapter links | 0 CJK in markdown prose beyond the numbered H1 subtitles and 0 in code comments/docstrings; all 10 H1s byte-identical; heading levels, table shapes, link/image targets, anchors, fences, and line counts match the baseline; the only authoring change is `Part01·16` → `Part 01 · 16` in notebook 05 for corpus style; remaining code CJK is `raise`/`print`/`assert`/`NotImplementedError` literals plus Chinese `//` comments embedded inside the `CUDA_SOURCE` raw string in 05 (string-literal policy), left unchanged; no stored outputs; display metadata translated with `Difficulty`/`Environment`/`Tags`/`Audience`; mirrors regenerated for the 10 notebooks only with no out-of-scope rewrites; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by four parallel subagents and independently re-validated |
 | 2026-11-28 | OpenCode | M5 `04-2` (CUDA notebooks 11–19, 9 notebooks) + M5 close-out | 9 | Structure/AST (docstrings normalized) per cell, non-docstring literal multiset, heading level + Step/TODO/5.x token alignment, table row/column shapes, link/image target and `<a id>` sets, fence/`---`/line/trailing-newline state, cell ids/metadata/tags/execution_count/output equality, `json.tool` + `nbformat.validate` on all 9, in-page anchor and local-link resolution, mirror CJK scan, mirror check, chapter links, full Part 04 mirror rebuild + navigation sync | 0 CJK in markdown prose beyond the numbered H1 subtitles and 0 in code comments/docstrings; all 9 H1s byte-identical; heading levels, table shapes, link/image targets, anchors, fences, and line counts match the baseline; normalized `Part01·NN`/`Part02·NN` link labels to `Part 01 · NN`/`Part 02 · NN` in 14/16/17/19 and translated `\text{每百万合格请求}` inside notebook 19's formula; fixed one ungrammatical sentence in 13 cell 0 (`This section has … exchange` → `In this section, … exchange`); remaining code CJK is `raise`/`print`/`assert`/`NotImplementedError`/`AssertionError` literals plus Chinese printed table headers in 12/17, left unchanged; no stored outputs; display metadata translated with `Difficulty`/`Environment`/`Tags`/`Audience`; full `convert_notebook.py --dir` rebuilt all 19 notebook mirrors and `sync_docs_navigation.py --part` synced the 6 Part 04 pages with no out-of-scope rewrites; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by four parallel subagents and independently re-validated. **M5 closed at 25/25.** |
+| 2026-11-28 | OpenCode | M6 `05-1` (Part 05 intro, four project pages, four notebooks, open-practice template) + M6 close-out | 13 | Structure/AST (docstrings normalized) per cell, non-docstring literal multiset, heading level + numbered-step token alignment, table row/column shapes, link/image target and `<a id>` sets, fence/`---`/line/blank-line/trailing-newline state, cell ids/metadata/tags/execution_count/output equality, `json.tool` + `nbformat.validate` on all 4 notebooks, local-link resolution, residual-CJK scan in sources and the 3 synced mirrors, mirror check, chapter links | 0 CJK in all 13 sources except the preserved compatibility anchor `#小模型-agentic-rl-扩展` in `02_Post_Training_Delivery_Project.md` (three inbound links from `topic_discussion/agent/*` still resolve); 0 CJK in code comments/docstrings; all four Part 05 H1s translated with no numeric prefix (`02` kept its English half); intro H1 is `# Part 05: Integrated Projects and Architecture Decisions`; project `index.md` H1s keep the `01 ·`–`04 ·` prefixes; display metadata translated; Part 05 sub-page `index.md`/notebook mirrors deliberately NOT regenerated (deferred to final QA per `SPEC.md` §6.2), only the three tooling-synced navigation mirrors (`intro.md`, two summary pages) were rebuilt and contain 0 CJK; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by three parallel subagents and independently re-validated. **M6 closed at 13/13.** |
 
 ## Roadblocks and quirks
 
@@ -981,6 +982,13 @@ Add new terms discovered during translation. Later, merge them into
 | 数据就绪时间 | data-ready time | `04_CUDA_and_System_Optimization/17` | Time at which a consumer can begin using transferred state |
 | 证据适用性 | evidence applicability | `04_CUDA_and_System_Optimization/19` | Whether a recorded measurement applies to the current workload and configuration |
 | 合格请求 | qualified request | `04_CUDA_and_System_Optimization/19` | Request counted in the cost denominator after service and quality screening |
+| 交付决策 | delivery decision | `05_Integrated_Projects_and_Decisions` | Recorded `accept` / `tune` / `reject` outcome for one project candidate |
+| 预注册指标 | preregistered metric | `05_Integrated_Projects_and_Decisions` | Metric and threshold fixed before the measurement is run |
+| 独立准入 | independent admission | `05_Integrated_Projects_and_Decisions/01` | Check of input identity and asset availability before paired measurement |
+| 配对复测 | paired re-measurement | `05_Integrated_Projects_and_Decisions/01` | Baseline and candidate measured under the same workload and request set |
+| 交接清单 | handoff checklist | `05_Integrated_Projects_and_Decisions/01`, `02` | Optional record of a candidate's source from an upstream Part 02 project |
+| 结论边界 | conclusion boundary | `05_Integrated_Projects_and_Decisions` | Task, budget, and workload scope within which a project result holds |
+| 开放实践 | open practice | `05_Integrated_Projects_and_Decisions` | Exploratory project track for other models, hardware, or scenarios |
 
 ## Content issues
 
@@ -1135,6 +1143,10 @@ Translate it faithfully anyway; do not fix it.
 | `04_CUDA_and_System_Optimization/17_Heterogeneous_Training_CPU_Offload_NVMe_Offload.ipynb` | Cell 21 prints Chinese table headers (`轮次`, `阶段`, …) as string literals | Left unchanged under the string-literal policy |
 | `04_CUDA_and_System_Optimization/18_CUDA_vs_Triton_vs_PyTorch.ipynb` | English H1 half is “PyTorch vs Triton vs CUDA C++” while the Chinese half describes choosing an operator path by workload | H1 preserved byte-identically per §9.1; mismatch left unfixed |
 | `04_CUDA_and_System_Optimization/19_TCO_and_Hardware_Selection.ipynb` | The separator before the reference answer lacks the `🛑 STOP HERE 🛑` marker used by sibling notebooks; `_number`'s docstring says “non-negative” although `positive=True` requires positive values | Translated as written; marker and wording not changed |
+| `05_Integrated_Projects_and_Decisions/intro.md` | The §5.1 table links to `./05_Operator_Optimization_Delivery/index.md`, but that directory does not exist (only projects 01–04 are present) | Link target preserved; broken link recorded |
+| `05_Integrated_Projects_and_Decisions/01_Inference_Service/index.md` | Step 2 says to set `RUN_LABEL` “in layer 1” (`在第 1 层`), which likely means the first section but is ambiguous | Translated literally; wording left unfixed |
+| `05_Integrated_Projects_and_Decisions/04_Quantization_Delivery/index.md` | Cites `benchmarks/workloads/part05_quantization_delivery.jsonl`, which does not exist in the repository | Path preserved; missing asset recorded |
+| `05_Integrated_Projects_and_Decisions/02_Post_Training_Delivery_Project.md` | Summary-page title “Post-Training Delivery Integrated Project” differs from the child index title “MiniMind Post-Training Project” | Both translated as written; distinction preserved |
 
 ## How to update this file
 
