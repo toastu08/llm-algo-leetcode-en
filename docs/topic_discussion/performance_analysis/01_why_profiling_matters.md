@@ -1,45 +1,45 @@
-# 01 明确测量对象与问题
+# 01 Fix the Measurement Object and the Question
 
-训练步变慢、首词元延迟（TTFT）升高或多卡扩展变差时，先指出变慢的阶段、受影响的指标和运行条件，再追查原因。
+When training steps slow down, time to first token (TTFT) rises, or multi-GPU scaling degrades, first point out the stage that slowed down, the affected metrics, and the run conditions, then trace the cause.
 
-## 先检查运行，再固定问题
+## Check the Run First, Then Fix the Question
 
-先检查输入形状、数值和输出是否符合要求。OOM、超时或错误输出单独记录在失败统计中，不能当作正常完成的延迟样本。对有效运行，记录下表条件，并提出下一次测量能够检查的原因，例如“设备在等待输入搬运完成”。
+First check whether the input shapes, values, and outputs meet the requirements. Record OOM, timeouts, or incorrect output separately in the failure statistics; they cannot be treated as latency samples that completed normally. For valid runs, record the conditions in the table below, and propose a cause that the next measurement can check, for example “the device is waiting for input transfer to finish”.
 
-| 要记录的内容 | 示例 | 作用 |
+| What to record | Example | Purpose |
 |:---|:---|:---|
-| 现象与阶段 | 解码阶段单输出词元延迟（TPOT）上升 | 限定问题发生的位置 |
-| 目标指标 | `TPOT`、`step_time_ms`、峰值显存 | 明确比较方向与单位 |
-| 工作负载 | 模型、输入长度、批量、并发与采样参数 | 让结果可复现 |
-| 可能原因 | 输入搬运拉长了关键路径 | 指定要观察的事件，以及怎样验证这个解释 |
-| 质量门槛 | 输出误差、任务分数和失败率的允许范围 | 性能比较同时检查结果是否可用 |
+| Phenomenon and stage | Time per output token (TPOT) rises in the decode stage | Limit where the problem occurs |
+| Target metric | `TPOT`, `step_time_ms`, peak memory | Clarify the comparison direction and units |
+| Workload | Model, input length, batch, concurrency, and sampling parameters | Make the result reproducible |
+| Possible cause | Input transfer lengthened the critical path | Specify the events to observe, and how to verify this explanation |
+| Quality gate | Allowed range of output error, task score, and failure rate | Performance comparison also checks whether the result is usable |
 
-![从性能现象到可测问题](../../public/topic_discussion/performance_analysis/profiling_evidence_overview.svg)
+![From performance phenomenon to measurable question](../../public/topic_discussion/performance_analysis/profiling_evidence_overview.svg)
 
-## 怎样用对照检查原因
+## How to Check a Cause with a Comparison
 
-热点、峰值和利用率提供检查位置。要判断原因，还需在固定条件下改变一个相关因素，观察预期事件和目标指标是否随之变化。例如，检查输入等待时，可以比较相同批次下的搬运时机、设备空闲区间和训练步耗时。这类判别对照用于检查原因；优化方案另需验证收益和质量。
+Hotspots, peaks, and utilization provide positions to check. To judge a cause, you also need to change one related factor under fixed conditions, and observe whether the expected event and the target metric change along with it. For example, when checking input waiting, you can compare the transfer timing, device idle intervals, and training step latency under the same batch. This kind of discriminating comparison is used to check a cause; an optimization plan separately needs its benefit and quality verified.
 
-| 已有观察 | 可以说明什么 | 下一步 |
+| Existing observation | What it can indicate | Next step |
 |:---|:---|:---|
-| 单次计时或截图 | 有值得检查的现象 | 固定工作负载，建立基线 |
-| 执行轨迹与阶段变化一致 | 某阶段可能在拖慢关键路径 | 检查输入、形状、同步或状态变化 |
-| 改变一个因素后，事件与目标指标按预期变化 | 当前结果支持该因素限制了性能 | 重复对照，并检查其他可能解释与输出质量 |
+| A single timing or screenshot | There is a phenomenon worth checking | Fix the workload and establish a baseline |
+| The execution trace is consistent with the stage change | Some stage may be lengthening the critical path | Check input, shapes, synchronization, or state changes |
+| After changing one factor, the event and target metric change as expected | The current result supports that this factor limits performance | Repeat the comparison, and check other possible explanations and output quality |
 
-## 几类分析结果分别回答什么
+## What Each Kind of Analysis Result Answers
 
-指标描述变化大小，执行轨迹记录先后与等待，性能剖析定位耗时对象；结合这些记录提出原因，再用对照检查。已有候选或版本改动时，用性能回归检查判断退化是否超过允许范围。
+Metrics describe the size of a change, execution traces record ordering and waiting, and profiling locates the objects that consume time; combine these records to propose a cause, then check it with a comparison. When a candidate or version change already exists, use the performance regression check to judge whether the regression exceeds the allowed range.
 
-| 分析结果 | 主要回答 | 典型内容 |
+| Analysis result | Mainly answers | Typical contents |
 |:---|:---|:---|
-| 指标 | 发生了多大变化？ | 延迟、吞吐、峰值显存、失败率与扩展效率 |
-| 执行轨迹（Trace） | 事件何时发生，谁在等待谁？ | CPU / GPU 时间线、CUDA 流、同步、通信与 I/O |
-| 性能剖析（Profile） | 时间和资源集中在哪些对象？ | 算子、计算内核、调用栈、内存对象与驻留 |
-| 瓶颈归因 | 哪类计算、资源或等待正在限制目标指标？ | 计算、带宽、容量、通信、I/O、排队与判别实验 |
-| 性能回归检查 | 候选或版本改动是否超过允许退化范围？ | 基线与候选的配对分布、阈值、质量和失败 |
+| Metric | How large a change occurred? | Latency, throughput, peak memory, failure rate, and scaling efficiency |
+| Execution trace | When did events happen, and who is waiting for whom? | CPU / GPU timeline, CUDA streams, synchronization, communication, and I/O |
+| Profiling | Which objects concentrate time and resources? | Operators, compute kernels, call stacks, memory objects, and residency |
+| Bottleneck attribution | Which kind of computation, resource, or wait is currently limiting the target metric? | Computation, bandwidth, capacity, communication, I/O, queueing, and discriminating experiments |
+| Performance regression check | Does a candidate or version change exceed the allowed regression range? | Paired distributions of the baseline and candidate, thresholds, quality, and failures |
 
-## 进入可重复基线
+## Moving to a Reproducible Baseline
 
-运行有效性可从[Part 00 · 19 异常定位](../../00_Prerequisites/19_Debugging_and_Anomaly_Localization.md)检查，再用[Part 00 · 20 性能证据与实验设计](../../00_Prerequisites/20_Performance_Evidence_and_Experiment_Design.md)固定指标和结果字段。[Part 01 · 13 性能分析](../../01_Hardware_Math_and_Systems/13_Profiling_and_Bottleneck_Analysis.md)提供资源归因基础；随后进入[可重复基线](./02_reproducible_baseline.md)保存运行条件。
+Run validity can be checked with [Part 00 · 19 Anomaly Localization](../../00_Prerequisites/19_Debugging_and_Anomaly_Localization.md), then use [Part 00 · 20 Performance Evidence and Experiment Design](../../00_Prerequisites/20_Performance_Evidence_and_Experiment_Design.md) to fix the metrics and result fields. [Part 01 · 13 Profiling and Bottleneck Analysis](../../01_Hardware_Math_and_Systems/13_Profiling_and_Bottleneck_Analysis.md) provides the foundation for resource attribution; then move to the [reproducible baseline](./02_reproducible_baseline.md) to save the run conditions.
 
-相关阅读：[PyTorch Profiler](https://docs.pytorch.org/docs/stable/profiler.html)。
+Related reading: [PyTorch Profiler](https://docs.pytorch.org/docs/stable/profiler.html).

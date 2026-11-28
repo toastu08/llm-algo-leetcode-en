@@ -1,32 +1,32 @@
-# 07 从归因到行动
+# 07 From Attribution to Action
 
-一次排查结束时，写清问题发生的阶段、当前支持的原因、仍未解释的现象和下一次操作。首次诊断可以直接进入候选选择；已有改动时，根据对照结果决定扩大复测或回退。
+At the end of an investigation, write down the stage where the problem occurs, the causes that are currently supported, the phenomena that remain unexplained, and the next action. A first diagnosis can go directly to candidate selection; when a change already exists, use the comparison results to decide whether to expand the re-measurement or roll back.
 
-## 根据现有记录选择下一步
+## Choosing the Next Step from the Existing Records
 
-先按下表选择行动。括号内保留结果记录使用的状态值；扩大复测表示需要检查更多预先声明的负载条件，不表示候选已获最终采用。
+First select an action according to the table below. The parentheses preserve the status values used in the result records; expanding the re-measurement means that more pre-declared workload conditions need to be checked, not that the candidate has been finally adopted.
 
-| 下一步行动 | 何时选择 | 具体操作与记录 |
+| Next action | When to choose it | Concrete operation and record |
 |:---|:---|:---|
-| 继续补测（`inspect`） | 输入或计时条件不完整，或记录之间存在未解释的冲突 | 指定缺少的字段、采集方法和待验证原因 |
-| 选择优化候选（`optimize`） | 时间线、驻留或资源对照已支持一种主要限制 | 提出要改变的对象、预期减少的量和可能新增的代价 |
-| 扩大范围复测（`validate`） | 当前负载下已有目标收益且质量通过，还需检查适用范围 | 对预先声明的长度、批量或并发重新采集匹配基线和候选 |
-| 回退已有改动（`revert`） | 已有改动触发停止条件，或出现明确回归、质量失败 | 恢复指定基线或已通过的方案，保存触发条件和失败记录 |
+| Continue re-measurement (`inspect`) | The input or timing conditions are incomplete, or there is an unexplained conflict between records | Specify the missing fields, the collection method, and the cause to be verified |
+| Select an optimization candidate (`optimize`) | The timeline, residency, or resource comparison already supports one main constraint | Propose the object to change, the amount expected to be reduced, and the cost that may be added |
+| Expand the scope of re-measurement (`validate`) | The target gain already exists under the current workload and quality passes, and the applicable range still needs to be checked | Re-collect the matching baseline and candidate for pre-declared lengths, batch sizes, or concurrency |
+| Roll back an existing change (`revert`) | The existing change triggers a stop condition, or a clear regression or quality failure appears | Restore the specified baseline or the plan that already passed, and save the trigger condition and the failure record |
 
-![从证据到行动决策](../../public/topic_discussion/performance_analysis/action_decision_board.svg)
+![From evidence to action decisions](../../public/topic_discussion/performance_analysis/action_decision_board.svg)
 
-## 一份诊断至少保留什么
+## What a Diagnosis Must at Least Retain
 
-把现象、原始记录、原因与行动连在同一份诊断中。尚未验证的解释注明下一项对照，已验证的解释附上对应记录及适用条件。
+Connect the phenomenon, the raw records, the cause, and the action in the same diagnosis. An unverified explanation notes the next comparison; a verified explanation is accompanied by the corresponding record and the conditions under which it applies.
 
-| 字段组 | 必须保留 | 交给性能优化的作用 |
+| Field group | Must be retained | Role handed to performance optimization |
 |:---|:---|:---|
-| 测量对象与条件 | 现象、阶段、目标指标、工作负载与环境 | 保持候选复测条件不变 |
-| 原始记录 | 基线样本、执行轨迹、对象驻留、性能剖析和结果路径 | 可以复查导致当前判断的记录 |
-| 原因与待查问题 | 时间或驻留记录、主要限制、判别对照、反例与未解释现象 | 说明应改变哪个对象，以及什么结果会推翻当前解释 |
-| 守护条件 | 正确性、质量、失败率、容量、SLO 与回归阈值 | 阻止局部收益掩盖退化 |
-| 下一步行动 | 补测、选择候选、扩大复测或回退，及对应状态值 | 指定操作、进入条件和停止条件 |
+| Measurement object and conditions | Phenomenon, stage, target metric, workload, and environment | Keep the candidate re-measurement conditions unchanged |
+| Raw records | Baseline samples, execution trace, object residency, profile, and result paths | Allow the records behind the current judgment to be re-checked |
+| Cause and open questions | Time or residency records, main constraint, discriminating comparison, counterexamples, and unexplained phenomena | State which object should change, and what result would overturn the current explanation |
+| Guardrail conditions | Correctness, quality, failure rate, capacity, SLO, and regression threshold | Prevent local gains from hiding degradation |
+| Next action | Re-measurement, candidate selection, expanded re-measurement, or rollback, and the corresponding status value | Specify the operation, the entry conditions, and the stop conditions |
 
-## 交付诊断记录
+## Delivering the Diagnostic Record
 
-完成上述记录后，进入[性能优化专题](../performance_optimization/intro.md)把主约束转成候选并进行配对复测。单项与组合复测同时检查端到端指标、守护条件与回退方案；多卡归因转入[通信与并行专题](../communication_parallelism/intro.md)补齐真实拓扑与每个进程的记录。
+After completing the above records, go to the [performance optimization topic](../performance_optimization/intro.md) to turn the main constraint into candidates and run paired re-measurement. Single-item and combined re-measurement check the end-to-end metrics, the guardrail conditions, and the rollback plan at the same time; for multi-GPU attribution, go to the [communication and parallelism topic](../communication_parallelism/intro.md) to complete the real topology and the records for each process.

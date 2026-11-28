@@ -1,39 +1,43 @@
-# 04 显存时间线与驻留状态
+# 04 Memory Timeline and Residency State
 
-显存不足时，先找出峰值时仍占用空间的对象；分配频繁或回收延迟时，再检查这些行为是否让计算等待。本节将对象的大小、创建与释放时刻放回同一条时间线，解释峰值怎样形成。
+When memory is insufficient, first find the objects still occupying space at the peak; when allocation is frequent or reclamation is delayed, then check whether those behaviors make computation wait. This section puts object size and creation and release instants back on the same timeline to explain how the peak forms.
 
-## 先定位峰值与生命周期
+<a id="先定位峰值与生命周期"></a>
 
-把峰值放回运行阶段，区分长期状态与临时工作区。`allocated` 表示张量已分配的显存，`reserved` 表示分配器持有的显存；分析未被活跃分配使用的空间时，比较二者同一时刻的数值。两项区间最大值可能发生在不同时刻，其差不能代表峰值时的保留空间。图中 32、16、8、8 MiB 是说明驻留求和的示意大小，不是本机实测；横向长度表示时间，而非容量。
+## First Locate the Peak and the Lifecycle
 
-| 观察 | 可以提出的假设 | 仍需补充的证据 |
+Put the peak back into the run stage and distinguish long-lived state from temporary workspace. `allocated` is the memory already allocated to tensors, while `reserved` is the memory held by the allocator; when analyzing space that is not used by active allocations, compare the two values at the same instant. The maxima of the two intervals may occur at different instants, and their difference cannot represent the reserved space at the peak. The 32, 16, 8, and 8 MiB in the figure are illustrative sizes for explaining the residency sum, not measurements from this machine; horizontal length represents time, not capacity.
+
+| Observation | Hypothesis that can be raised | Evidence still to be added |
 |:---|:---|:---|
-| `allocated` 峰值抬高 | 活跃对象容量增加 | 对象类型、形状与生命周期 |
-| 同一时刻 `reserved` 明显高于 `allocated` | 分配器持有较多未被活跃张量使用的空间 | 显存快照、分配频率与复用情况 |
-| 激活跨反向传播驻留 | 训练状态压力上升 | 计算图与激活检查点对照 |
-| 缓存随并发增长 | 请求状态容量受限 | 上下文、并发与淘汰策略 |
+| The `allocated` peak rises | Active-object capacity increased | Object type, shape, and lifecycle |
+| `reserved` is clearly above `allocated` at the same instant | The allocator holds more space than active tensors use | Memory snapshot, allocation frequency, and reuse |
+| Activations stay resident across the backward pass | Training-state pressure rises | Comparison of the computation graph and activation checkpointing |
+| The cache grows with concurrency | Request-state capacity is limited | Context, concurrency, and eviction policy |
 
-![显存时间线与驻留诊断](../../docs/public/topic_discussion/performance_analysis/memory_timeline_diagnosis.svg)
+![Memory timeline and residency diagnosis](../../docs/public/topic_discussion/performance_analysis/memory_timeline_diagnosis.svg)
 
-## 用驻留区间解释峰值
+<a id="用驻留区间解释峰值"></a>
 
-先给每项独立存储标出分配与释放时刻，再统计同一时刻仍驻留的字节数。设存储 $i$ 占用 $b_i$ 字节，分配、释放时刻分别为 $a_i,f_i$，$\mathbf1(\cdot)$ 是条件成立时为 1、否则为 0 的指示函数，则：
+## Explaining the Peak with Residency Intervals
+
+First mark the allocation and release instants of each independent storage, then count the bytes still resident at the same instant. Let storage $i$ occupy $b_i$ bytes, with allocation and release instants $a_i,f_i$, and let $\mathbf1(\cdot)$ be the indicator function that is 1 when the condition holds and 0 otherwise; then:
 
 $$
 M(t)=\sum_i b_i\mathbf1(a_i\le t<f_i),\qquad M_{\mathrm{peak}}=\max_t M(t).
 $$
 
-$t$ 是观察窗口内的时间，$M(t)$ 和 $M_{\mathrm{peak}}$ 的单位均为字节。共享底层存储的视图只计一次；同一时刻的分配与释放使用一致的事件顺序。示意图假设每行字节数固定且不共享存储，四类对象共同驻留的区间才是图中峰值区间。真实分配器还包含对齐、缓存等行为，账本应与同一范围的实测值核对，不能直接替代整个设备的显存占用。
+$t$ is time within the observation window, and both $M(t)$ and $M_{\mathrm{peak}}$ are in bytes. A view that shares the underlying storage is counted only once; allocations and releases at the same instant use a consistent event ordering. The schematic assumes a fixed number of bytes per row and no shared storage; only the interval in which all four object classes are resident together is the peak interval in the figure. A real allocator also involves alignment, caching, and other behaviors; the ledger should be checked against measured values over the same scope, and cannot directly replace the memory usage of the whole device.
 
-`reserved` 高于 `allocated` 表示分配器仍持有未被活跃分配使用的空间；判断是否存在碎片，还需显存快照、分配失败或复用记录。
+`reserved` being higher than `allocated` means the allocator still holds space not used by active allocations; to judge whether fragmentation exists, memory snapshots, allocation failures, or reuse records are still needed.
 
-| 对象 | 常见驻留区间 | 峰值出现时要问的问题 | 可做的判别对照 |
+| Object | Common residency interval | Question to ask when the peak appears | Discriminating comparison that can be made |
 |:---|:---|:---|:---|
-| 参数、梯度和优化器状态 | 加载或更新开始后长期存在 | 状态本身是否超过容量预算？ | 固定模型、输入与更新预算，单独改变数据类型、分片或更新范围 |
-| 保存的激活 | 前向创建至最后一次消费后释放 | 是否与梯度、临时工作区重叠？ | 激活检查点前后峰值与训练步时间 |
-| 临时工作区 | 单个算子或阶段内短暂存在 | 是否正好落在其他对象尚未回收的窗口？ | 固定形状下的算子或后端对照 |
-| KV Cache、请求状态 | 请求进入后至完成或淘汰 | 上下文、并发还是淘汰延迟扩大了容量？ | 固定请求长度下改变并发或复用率 |
+| Parameters, gradients, and optimizer state | Long-lived after loading or after an update begins | Does the state itself exceed the capacity budget? | Fix the model, input, and update budget, and change only the data type, sharding, or update scope |
+| Saved activations | From creation in the forward pass until release after the last consumption | Do they overlap with gradients and temporary workspace? | Peak and training-step time before and after activation checkpointing |
+| Temporary workspace | Short-lived within a single operator or stage | Does it land exactly in a window where other objects have not yet been reclaimed? | Operator or backend comparison under fixed shapes |
+| KV Cache, request state | From request entry until completion or eviction | Do context, concurrency, or eviction delay expand the capacity? | Change concurrency or reuse rate under a fixed request length |
 
-## 进入容量策略复测
+## Moving into Capacity-Strategy Re-measurement
 
-用[Part 00 · 18 显存分析](../../00_Prerequisites/18_Memory_Profiling_and_Optimization.ipynb)练习生命周期估算与构造快照对账；[Part 02 · PERF-MEMORY-TIMELINE](../../02_PyTorch_Algorithms/PERF-MEMORY-TIMELINE_Memory_Residency_and_Peak_Overlap.ipynb)的 CPU 练习从分配与释放事件计算活动对象，GPU 对照则测量生命周期改动后的峰值、耗时和校验和。确认峰值对象后，训练状态进入[性能优化 · 训练输入与状态](../performance_optimization/03_training_memory_ledger.md)，请求状态进入[性能优化 · 推理状态容量](../performance_optimization/04_inference_memory_and_kv_cache.md)，继续比较容量收益与时间、质量代价。
+Practice lifecycle estimation and reconciliation against constructed snapshots with [Part 00 · 18 Memory Profiling](../../00_Prerequisites/18_Memory_Profiling_and_Optimization.ipynb); the CPU exercise in [Part 02 · PERF-MEMORY-TIMELINE](../../02_PyTorch_Algorithms/PERF-MEMORY-TIMELINE_Memory_Residency_and_Peak_Overlap.ipynb) computes active objects from allocation and release events, while the GPU comparison measures the peak, duration, and checksum after a lifecycle change. Once the peak objects are confirmed, training state moves into [Performance Optimization · Training Inputs and State](../performance_optimization/03_training_memory_ledger.md), and request state moves into [Performance Optimization · Inference State Capacity](../performance_optimization/04_inference_memory_and_kv_cache.md), to continue comparing capacity gains against the time and quality costs.

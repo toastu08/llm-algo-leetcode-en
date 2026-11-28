@@ -1,12 +1,12 @@
-# 性能分析判断手册 | Profiling Casebook
+# Profiling Casebook
 
-先固定输入、阶段、环境与基线，保存目标指标、质量要求、逐次样本和失败原因，再按下表寻找第一个检查对象。缺少条件时先补测，有时间线或驻留记录后再选择判别对照。
+First fix the input, stage, environment, and baseline; save the target metric, quality requirements, per-run samples, and failure reasons; then use the table below to find the first object to check. When conditions are missing, re-measure first; choose a discriminating control only after you have a timeline or residency record.
 
-| 现象或目标 | 先检查什么 | 最小证据 | 机制入口 | 验证或转交入口 |
+| Symptom or goal | Check first | Minimal evidence | Mechanism entry | Validation or handoff entry |
 |:---|:---|:---|:---|:---|
-| 训练步或请求延迟上升 | 阶段时间、P50/P99、TTFT/TPOT 与工作负载是否完整 | 带阶段标记的性能剖析轨迹 | [正文 03：时间线、I/O 与关键路径](./03_time_breakdown_and_trace_reading.md) | [正文 05：瓶颈归因](./05_bottleneck_attribution.md) |
-| GPU 出现空闲段 | CPU 准备、H2D、同步和 GPU 计算的先后关系 | 同一时间轴上的主机与设备事件 | [Part 00 · 17 性能分析基础](../../00_Prerequisites/17_PyTorch_Profiling_Basics.md) | [性能优化 · 05 计算、通信与 I/O](../performance_optimization/05_compute_communication_and_io.md) |
-| 峰值显存抬高或发生 OOM | `allocated`、`reserved`、峰值阶段与对象生命周期 | 显存时间线或显存快照（snapshot），标出同时驻留对象 | [正文 04：显存时间线与对象驻留](./04_memory_timeline_and_residency.md) | [性能优化 · 03 训练显存账本](../performance_optimization/03_training_memory_ledger.md) |
-| 多卡没有线性扩展 | 每卡阶段时间、集合通信与通信暴露时间 | 每个进程的阶段时间与集合通信轨迹 | [Part 01 · 05 通信拓扑](../../01_Hardware_Math_and_Systems/05_Communication_Topologies.md) | [通信与并行专题](../communication_parallelism/intro.md) |
-| 候选看起来更快 | 基线与候选是否只改变一个变量，质量是否通过要求 | 配对重复样本、区间、失败率与质量记录 | [正文 06：基准设计与回归验证](./06_benchmark_design_and_regression_validation.md) | [性能优化 · 06 单候选准入](../performance_optimization/06_cost_model_and_production_decision.md) |
-| 已完成归因，需要决定下一步 | 证据是否支持保留、继续调参或回退 | 假设、证据位置、适用工作负载与回归结果 | [正文 07：从归因到行动](./07_diagnosis_and_action_decision.md) | [性能优化专题入口](../performance_optimization/intro.md) |
+| Training step or request latency increases | Whether stage time, P50/P99, TTFT/TPOT, and the workload are complete | A profiling trace with stage markers | [Main text 03: Timeline, I/O, and Critical Path](./03_time_breakdown_and_trace_reading.md) | [Main text 05: Bottleneck Attribution](./05_bottleneck_attribution.md) |
+| The GPU shows idle intervals | The ordering of CPU preparation, H2D, synchronization, and GPU computation | Host and device events on the same time axis | [Part 00 · 17 Profiling Basics](../../00_Prerequisites/17_PyTorch_Profiling_Basics.md) | [Performance Optimization · 05 Compute, Communication, and I/O](../performance_optimization/05_compute_communication_and_io.md) |
+| Peak memory rises or an OOM occurs | `allocated`, `reserved`, the peak stage, and object lifetimes | A memory timeline or memory snapshot, marking the objects resident at the same time | [Main text 04: Memory Timeline and Object Residency](./04_memory_timeline_and_residency.md) | [Performance Optimization · 03 Training Memory Ledger](../performance_optimization/03_training_memory_ledger.md) |
+| Multi-GPU does not scale linearly | Per-GPU stage time, collective communication, and exposed communication time | Stage time and collective communication traces for each process | [Part 01 · 05 Communication Topologies](../../01_Hardware_Math_and_Systems/05_Communication_Topologies.md) | [Communication and Parallelism topic](../communication_parallelism/intro.md) |
+| The candidate looks faster | Whether the baseline and the candidate change only one variable, and whether quality meets the requirements | Paired repeated samples, intervals, failure rates, and quality records | [Main text 06: Benchmark Design and Regression Validation](./06_benchmark_design_and_regression_validation.md) | [Performance Optimization · 06 Single-Candidate Admission](../performance_optimization/06_cost_model_and_production_decision.md) |
+| Attribution is complete and the next step must be decided | Whether the evidence supports keeping, continuing to tune, or rolling back | Hypothesis, evidence location, applicable workload, and regression results | [Main text 07: From Attribution to Action](./07_diagnosis_and_action_decision.md) | [Performance Optimization topic entry](../performance_optimization/intro.md) |

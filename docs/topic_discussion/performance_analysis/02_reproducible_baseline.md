@@ -1,45 +1,45 @@
-# 02 可重复基线与比较条件
+# 02 Reproducible Baselines and Comparison Conditions
 
-基线保存固定工作负载下的运行条件和逐次结果，供时间线、驻留分析和候选对照使用。实验前声明要改变的变量，其余条件保持一致；驱动、输入或统计方法意外变化时，重新采集受影响的基线和候选。
+A baseline saves the run conditions and per-run results under a fixed workload, for use by the timeline, residency analysis, and candidate comparison. Declare the variables to be changed before the experiment, and keep the remaining conditions consistent; when the driver, inputs, or statistical method change unexpectedly, re-collect the affected baseline and candidate.
 
-## 固定环境、工作负载与测量过程
+## Fix the Environment, Workload, and Measurement Process
 
-先完成环境和输入预检，再执行预热；正式重复运行保存每次结果及失败原因，而不只保留汇总值。稳态实验把初始化、编译与预热排除在计时外；冷启动实验单独规定这些阶段是否计入总时间。
+Complete the environment and input pre-check first, then run warmup; formal repeated runs save each result and the failure reason, rather than keeping only aggregate values. Steady-state experiments exclude initialization, compilation, and warmup from timing; cold-start experiments separately specify whether these stages count toward the total time.
 
-| 记录内容 | 至少保存什么 | 用来检查什么 |
+| What to record | What to save at minimum | What it is used to check |
 |:---|:---|:---|
-| 环境 | 硬件、驱动、CUDA、框架、后端、精度与版本 | 非实验变量是否变化，实际执行路径是否相同 |
-| 工作负载 | 模型版本、输入与输出长度、批量或并发、数据切分和种子 | 两侧是否处理相同任务与输入分布 |
-| 测量方法 | 预热、重复次数、计时范围、同步点、统计方法和超时 | 首次调用、稳态和异步执行时间是否混用 |
-| 逐次样本 | 每轮耗时与峰值、运行顺序、失败阶段和原因 | 波动、异常值和失败比例能否复算 |
-| 质量与服务要求 | 输出检查、任务分数、失败率和 SLO 及其门槛 | 性能差异是否伴随不可接受的结果退化 |
+| Environment | Hardware, driver, CUDA, framework, backend, precision, and versions | Whether non-experimental variables changed, and whether the actual execution path is the same |
+| Workload | Model version, input and output lengths, batch or concurrency, data split, and seed | Whether both sides process the same tasks and input distribution |
+| Measurement method | Warmup, repetition count, timing scope, synchronization points, statistical method, and timeout | Whether first-call, steady-state, and asynchronous execution times are mixed |
+| Per-run samples | Latency and peak for each round, run order, failure stage and reason | Whether fluctuation, outliers, and failure ratio can be recomputed |
+| Quality and service requirements | Output checks, task score, failure rate, and SLO with its gate | Whether the performance difference is accompanied by unacceptable result regression |
 
-## 哪些结果可以直接比较
+## Which Results Can Be Compared Directly
 
-预先指定的变量可以不同，其他会影响结果的条件应保持一致。下表区分可直接比较的对照与需要重新采集的情况。
+Pre-specified variables may differ, while other conditions that affect the result should stay consistent. The table below distinguishes comparisons that can be made directly from cases that need re-collection.
 
-| 情况 | 能否直接比较 | 原因与下一步 |
+| Case | Can it be compared directly? | Reason and next step |
 |:---|:---|:---|
-| 同一模型版本、输入分布、后端、预热与统计方法；仅改变候选策略 | 可以 | 进入时间线、驻留或配对回归分析 |
-| 精度或执行后端是预先指定的实验变量 | 可以 | 固定任务、输入和测量范围，分别记录执行栈，并检查质量与实际生效路径 |
-| 模型提交、驱动或其他非实验变量意外改变 | 不可以 | 在新的共同条件下重新采集基线和候选 |
-| 输入长度、并发或数据切分不同 | 不可以 | 先恢复相同工作负载，或明确比较的是不同场景 |
-| 测量过程中出现 OOM、超时或质量失败 | 不能只比较成功样本 | 保留失败原因，并把失败纳入守护判断 |
+| Same model version, input distribution, backend, warmup, and statistical method; only the candidate strategy changes | Yes | Proceed to timeline, residency, or paired regression analysis |
+| Precision or execution backend is a pre-specified experimental variable | Yes | Fix the task, inputs, and measurement scope, record the execution stack for each side, and check quality and the actual effective path |
+| The model commit, driver, or another non-experimental variable changes unexpectedly | No | Re-collect the baseline and candidate under the new common conditions |
+| Input length, concurrency, or data split differ | No | Restore the same workload first, or state clearly that different scenarios are being compared |
+| OOM, timeout, or quality failure occurs during measurement | Cannot compare only successful samples | Keep the failure reason, and include failures in the guardrail judgment |
 
-## 同一基线怎样用于三类分析
+## How the Same Baseline Is Used for Three Kinds of Analysis
 
-追踪事件、分析驻留或检查回归时，都记录所用基线及变化变量。性能剖析的采集开销单独测量；用于比较延迟的两侧采用相同采集设置，诊断轨迹与独立计时分别保存。
+When tracing events, analyzing residency, or checking regression, always record the baseline used and the changed variables. Measure the collection overhead of profiling separately; the two sides used to compare latency use the same collection settings, and the diagnostic trace and the independent timing are saved separately.
 
-| 分析方法 | 保持哪些条件 | 新增什么 |
+| Analysis method | Which conditions are held | What is added |
 |:---|:---|:---|
-| 执行轨迹 | 工作负载、环境、阶段定义 | 事件时间线、同步与关键路径 |
-| 对象驻留 | 工作负载、环境、预热 | 对象、状态、缓冲区和驻留证据 |
-| 性能回归 | 工作负载、测量方法和质量门槛 | 候选配对样本、区间、失败统计和回归判断 |
+| Execution trace | Workload, environment, stage definitions | Event timeline, synchronization, and critical path |
+| Object residency | Workload, environment, warmup | Objects, states, buffers, and residency evidence |
+| Performance regression | Workload, measurement method, and quality gate | Candidate paired samples, interval, failure statistics, and regression judgment |
 
-![固定比较条件、保存基线并用于后续分析](../../public/topic_discussion/performance_analysis/reproducible_baseline_contract.svg)
+![Fix comparison conditions, save the baseline, and use it for later analysis](../../public/topic_discussion/performance_analysis/reproducible_baseline_contract.svg)
 
-## 进入时间线与回归判断
+## Moving to Timeline and Regression Judgment
 
-[Part 00 · 17 性能分析基础](../../00_Prerequisites/17_PyTorch_Profiling_Basics.md)提供同步计时、预热和显存观测入口。训练、推理和多卡实验各自保存输入分布和环境快照，按相同规则记录比较条件。
+[Part 00 · 17 Profiling Basics](../../00_Prerequisites/17_PyTorch_Profiling_Basics.md) provides entries for synchronized timing, warmup, and memory observation. Training, inference, and multi-GPU experiments each save the input distribution and environment snapshot, and record the comparison conditions by the same rules.
 
-相关阅读：[PyTorch Benchmark Utilities](https://pytorch.org/tutorials/recipes/recipes/benchmark.html)。
+Related reading: [PyTorch Benchmark Utilities](https://pytorch.org/tutorials/recipes/recipes/benchmark.html).

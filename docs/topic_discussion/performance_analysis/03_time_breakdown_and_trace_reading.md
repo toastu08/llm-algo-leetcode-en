@@ -1,87 +1,91 @@
-# 03 时间线、I/O 与关键路径
+# 03 Timeline, I/O, and Critical Path
 
-同样是“慢”，可能来自计算量、计算内核启动、输入搬运、同步等待或请求排队。先建立基线，再用阶段时间线判断哪一段进入关键路径。
+The same "slow" can come from the amount of computation, compute-kernel launches, input transfer, synchronization waits, or request queuing. Establish a baseline first, then use a stage timeline to decide which segment has entered the critical path.
 
-## 建立可比较的时间基线
+<a id="建立可比较的时间基线"></a>
 
-沿用基线的固定条件，先确定本次计时包含哪些阶段，再选择指标。训练阶段占比使用同次、同范围的计时：单独测得的前向总时间不能作为整步训练的分母；采用互不重叠的阶段总和或端到端时间时，也需分别注明。
+## Building a Comparable Time Baseline
 
-| 场景 | 优先指标 | 应拆开的阶段 |
+Reuse the fixed conditions of the baseline; first determine which stages this timing covers, then choose the metrics. For the share of each training stage, use timings from the same run and the same scope: a separately measured total forward time cannot serve as the denominator for a whole training step; when using the sum of non-overlapping stages or the end-to-end time, also state which one it is.
+
+| Scenario | Preferred metrics | Stages to separate |
 |:---|:---|:---|
-| 训练 | 训练步耗时（`step_time_ms`）、样本数/秒 | 数据读取、主机到设备搬运（H2D）、前向传播、反向传播、优化器更新 |
-| 单请求推理 | `TTFT`、`TPOT`、端到端延迟 | 输入处理、预填充、解码、流式输出 |
-| 批处理 / 服务 | 吞吐、P50 / P99、排队等待 | 排队、组批、执行、网络与输出 |
+| Training | Training-step time (`step_time_ms`), samples/second | Data reads, host-to-device transfer (H2D), forward pass, backward pass, optimizer update |
+| Single-request inference | `TTFT`, `TPOT`, end-to-end latency | Input processing, prefill, decode, streaming output |
+| Batching / serving | Throughput, P50 / P99, queuing wait | Queuing, batch formation, execution, network and output |
 
-## 从执行轨迹定位耗时与等待
+## Locating Time and Waits from the Execution Trace
 
-先把框架算子对应到设备计算内核，再结合主机提交、同步和输入事件检查等待。算子累计时间长，可能来自调用频繁，也可能来自某个内核耗时；设备空白区间则需向前追查尚未满足的依赖。
+First map framework operators to device compute kernels, then inspect waits together with host submission, synchronization, and input events. A high cumulative operator time may come from frequent calls or from one long kernel; for device gaps, trace back to the dependencies that are not yet satisfied.
 
-| 观察对象 | 可能含义 | 需要再核对的证据 |
+| Object of observation | Possible meaning | Evidence still needed |
 |:---|:---|:---|
-| 算子调用次数高 | 图被切得过碎或 Python 调度频繁 | 计算内核数量、启动间隙 |
-| 计算内核时长高 | 计算或访存可能成为热点 | 形状、利用率、访存指标 |
-| H2D 或数据读取拉长 | 输入管线可能延长完成时间 | 数据加载器、预取、存储与批次形状 |
-| CPU/GPU 空洞 | 同步、等待或依赖阻塞 | CUDA 流、队列与上游事件 |
+| High operator call count | The graph is split too finely, or Python dispatch is frequent | Number of compute kernels, launch gaps |
+| High compute-kernel duration | Compute or memory access may be the hotspot | Shapes, utilization, memory-access metrics |
+| H2D or data reads lengthen | The input pipeline may extend completion time | Data loader, prefetching, storage, and batch shape |
+| CPU/GPU gaps | Synchronization, waiting, or blocked dependencies | CUDA streams, queues, and upstream events |
 
-![时间、输入搬运与关键路径](../../public/topic_discussion/performance_analysis/time_breakdown_trace.svg)
+![Time, input transfer, and the critical path](../../public/topic_discussion/performance_analysis/time_breakdown_trace.svg)
 
-## 同一时间窗口怎样汇总
+<a id="同一时间窗口怎样汇总"></a>
 
-吞吐必须说明工作单位和测量窗口。设 $N$ 为窗口内完成的样本、请求或词元数，$T>0$ 为包含相关等待的总秒数，则吞吐 $Q=N/T$。失败数和未完成数另行报告；输出词元吞吐与请求吞吐不能混用。
+## How to Aggregate over the Same Time Window
 
-比较同一范围的基线耗时 $T_b>0$ 与候选耗时 $T_c>0$ 时，加速比 $S=T_b/T_c$，延迟降幅 $d=1-T_c/T_b$。例如从 10 ms 降到 8 ms 是 $1.25$ 倍加速、20% 延迟降幅；加速比增幅与延迟降幅的分母不同。重复实验还应说明这里比较的是均值、中位数还是配对统计量。
+Throughput must state the unit of work and the measurement window. Let $N$ be the number of samples, requests, or tokens completed in the window, and $T>0$ the total seconds including the relevant waits; then throughput is $Q=N/T$. Report failures and unfinished items separately; output-token throughput and request throughput cannot be used interchangeably.
 
-重叠事件的持续时间不能直接相加为端到端耗时。设第 $i$ 个事件占据半开区间 $I_i=[s_i,e_i)$，$s_i,e_i$ 是同一时间轴上的起止时刻，则这些事件覆盖的时间为：
+When comparing a baseline duration $T_b>0$ with a candidate duration $T_c>0$ over the same scope, the speedup is $S=T_b/T_c$ and the latency reduction is $d=1-T_c/T_b$. For example, going from 10 ms to 8 ms is a $1.25\times$ speedup and a 20% latency reduction; the increase in speedup and the latency reduction have different denominators. Repeated experiments should also state whether the comparison here uses the mean, the median, or a paired statistic.
+
+The durations of overlapping events cannot be added directly into the end-to-end duration. Let the $i$-th event occupy the half-open interval $I_i=[s_i,e_i)$, where $s_i,e_i$ are the start and end instants on the same time axis; then the time covered by these events is:
 
 $$
 T_{\mathrm{busy}}=\left|\bigcup_i I_i\right|\le\sum_i(e_i-s_i).
 $$
 
-这里 $|\cdot|$ 表示区间并集的总长度，单位与时间戳一致；$T_{\mathrm{busy}}$ 不包含区间之间的空洞，也不自动等于整个请求或训练步的耗时。嵌套的主机标注与设备事件应分层分析，避免重复累计。
+Here $|\cdot|$ denotes the total length of the union of intervals, in the same unit as the timestamps; $T_{\mathrm{busy}}$ does not include the gaps between intervals, nor does it automatically equal the duration of the whole request or training step. Nested host annotations and device events should be analyzed in layers to avoid double counting.
 
-要解释完成时间，还需加入数据依赖和同一资源上的执行顺序。设事件构成无环图，$d_i$ 为事件 $i$ 的持续时间，$\mathcal P$ 为从开始到结束的依赖路径集合，则依赖关系给出的完成时间下界为：
+To explain completion time, data dependencies and the execution order on the same resource must also be included. Let the events form an acyclic graph, let $d_i$ be the duration of event $i$, and let $\mathcal P$ be the set of dependency paths from start to end; then the lower bound on completion time given by the dependencies is:
 
 $$
 T_{\mathrm{dep}}=\max_{p\in\mathcal P}\sum_{i\in p}d_i,\qquad T_{\mathrm{obs}}\ge T_{\mathrm{dep}}.
 $$
 
-$p$ 表示一条路径，$T_{\mathrm{obs}}$ 是同一测量窗口内的实际耗时。等待、启动延迟或资源串行约束未被记录时，这个下界会偏松；只有完整表达相关约束和持续时间时，才能用最长路径重建完成时间。图中 A 等待输入与主机提交，B 同时依赖 A 的结果和自身的主机提交；本例中 A 先完成，设备继续等待 B 提交，主机在 B 完成后消费结果。
+$p$ denotes one path, and $T_{\mathrm{obs}}$ is the actual duration within the same measurement window. When waits, launch latency, or resource-serialization constraints are not recorded, this lower bound is loose; only when the relevant constraints and durations are expressed completely can the longest path reconstruct the completion time. In the figure, A waits for input and host submission, while B depends both on A's result and on its own host submission; in this example A finishes first, the device keeps waiting for B's submission, and the host consumes the result after B completes.
 
-## 按分析目标选择工具层
+## Choosing the Tool Layer by Analysis Goal
 
-先用轻量计时确认现象，再用框架追踪定位阶段。需要解释跨线程等待、单个计算内核效率或多进程通信时，再选择对应工具，并保留同一工作负载和采集范围。
+Start with lightweight timing to confirm the phenomenon, then use framework tracing to locate the stage. When cross-thread waits, the efficiency of a single compute kernel, or multi-process communication must be explained, choose the corresponding tool and keep the same workload and collection scope.
 
-| 分析目标 | 首选工具与证据 | 升级条件 | 升级后的工具 |
+| Analysis goal | Preferred tool and evidence | Condition for escalation | Tool after escalation |
 |:---|:---|:---|:---|
-| 确认总时间、阶段时间或峰值是否变化 | `perf_counter`、CUDA 事件计时、显存 API 的重复样本 | 聚合指标无法解释时间去了哪里 | PyTorch Profiler |
-| 定位算子、输入搬运和 CPU/GPU 空洞 | PyTorch Profiler 的事件、形状和执行轨迹 | 需要解释跨线程、CUDA 流、同步或系统 I/O | Nsight Systems |
-| 解释单个计算内核效率 | 框架追踪确认该计算内核位于关键路径 | 需要访存吞吐、占用率和指令级证据 | Nsight Compute |
-| 解释显存峰值 | PyTorch 显存统计、显存快照和对象驻留时间线 | 无法确认对象身份、分配栈或峰值重叠 | 显存快照与调用栈联合分析 |
-| 解释多卡扩展损失 | 每进程阶段时间、载荷和集合通信记录 | 需要区分最慢进程、拓扑、负载不均与暴露通信 | NCCL 执行轨迹、HTA 或 Nsight Systems |
-| 解释推理服务尾延迟 | TTFT、TPOT、队列和请求执行轨迹 | 需要关联缓存、批次、调度与后端执行 | 服务后端的请求追踪与系统时间线 |
+| Confirm whether total time, stage time, or peak has changed | Repeated samples from `perf_counter`, CUDA event timing, and memory APIs | Aggregate metrics cannot explain where the time went | PyTorch Profiler |
+| Locate operators, input transfer, and CPU/GPU gaps | Events, shapes, and execution traces from PyTorch Profiler | Cross-thread behavior, CUDA streams, synchronization, or system I/O must be explained | Nsight Systems |
+| Explain the efficiency of a single compute kernel | Framework tracing confirms that this compute kernel is on the critical path | Memory throughput, occupancy, and instruction-level evidence are needed | Nsight Compute |
+| Explain the memory peak | PyTorch memory statistics, memory snapshots, and the object residency timeline | Object identity, allocation stack, or peak overlap cannot be confirmed | Joint analysis of memory snapshots and call stacks |
+| Explain multi-GPU scaling loss | Per-process stage time, payload, and collective communication records | The slowest process, topology, load imbalance, and exposed communication must be separated | NCCL execution traces, HTA, or Nsight Systems |
+| Explain inference-serving tail latency | TTFT, TPOT, queue and request execution traces | Caches, batches, scheduling, and backend execution must be correlated | Request tracing and system timeline of the serving backend |
 
-## 保留可复查的工具产物
+## Keeping Reviewable Tool Artifacts
 
-各工具保存可追溯到本次运行的原始产物与配套上下文，供后续重新检查；字段与登记位置见[实验资产表](./experiment_assets.md)。
+Each tool saves raw artifacts traceable to this run together with accompanying context, for later re-inspection; see the [experiment assets table](./experiment_assets.md) for fields and registration locations.
 
-| 工具层 | 应保存的原始产物 | 同时记录的上下文 |
+| Tool layer | Raw artifacts to save | Context recorded at the same time |
 |:---|:---|:---|
-| 轻量测量 | 每次计时、峰值和失败样本 | 单位、同步方式、预热与重复次数 |
-| PyTorch Profiler | 执行轨迹文件与算子摘要 | 采集计划、活动类型、形状与调用栈开关 |
-| 显存分析 | 显存快照或对象驻留记录 | 峰值阶段、对象身份、`allocated` / `reserved` |
-| Nsight Systems | 系统追踪报告 | 采集命令、时间窗口、进程与设备 |
-| Nsight Compute | 计算内核报告 | 计算内核名称、输入形状、指标集合与调用位置 |
-| NCCL / 多进程追踪 | 各进程执行轨迹与集合通信摘要 | 进程数、拓扑、载荷、最慢进程和对时方法 |
-| 服务追踪 | 请求级执行轨迹 | 到达时间、输入/输出长度、缓存、批次与调度状态 |
+| Lightweight measurement | Every timing, peak, and failed sample | Units, synchronization method, warmup, and repeat count |
+| PyTorch Profiler | Execution trace files and operator summary | Collection plan, activity types, and shape and call-stack switches |
+| Memory analysis | Memory snapshot or object residency records | Peak stage, object identity, `allocated` / `reserved` |
+| Nsight Systems | System trace report | Collection command, time window, processes and devices |
+| Nsight Compute | Compute-kernel report | Compute-kernel name, input shapes, metric set, and call site |
+| NCCL / multi-process tracing | Per-process execution traces and collective communication summary | Process count, topology, payload, slowest process, and clock synchronization method |
+| Serving tracing | Request-level execution traces | Arrival time, input/output length, caches, batches, and scheduling state |
 
 
-## 按等待来源选择对照
+## Choosing the Comparison by Wait Source
 
-事件、资源及前后依赖的记录方法见[Part 02 · PERF-TRACE 执行轨迹与关键路径](../../02_PyTorch_Algorithms/PERF-TRACE_Trace_Dependencies_and_Critical_Path.md)。需要回查搬运、启动或同步原理时，分别参考[Part 01 · 07 异构调度](../../01_Hardware_Math_and_Systems/07_CPU_GPU_Heterogeneous_Scheduling.md)、[Part 01 · 15 CUDA 执行模型](../../01_Hardware_Math_and_Systems/15_CUDA_Execution_Model.md)和[Part 01 · 17 CUDA 流](../../01_Hardware_Math_and_Systems/17_CUDA_Stream_and_Asynchrony.md)。按下表选择继续验证的位置。
+For how events, resources, and preceding and following dependencies are recorded, see [Part 02 · PERF-TRACE Execution Traces and Critical Path](../../02_PyTorch_Algorithms/PERF-TRACE_Trace_Dependencies_and_Critical_Path.md). To review the principles of transfer, launch, or synchronization, see [Part 01 · 07 Heterogeneous Scheduling](../../01_Hardware_Math_and_Systems/07_CPU_GPU_Heterogeneous_Scheduling.md), [Part 01 · 15 CUDA Execution Model](../../01_Hardware_Math_and_Systems/15_CUDA_Execution_Model.md), and [Part 01 · 17 CUDA Streams](../../01_Hardware_Math_and_Systems/17_CUDA_Stream_and_Asynchrony.md) respectively. Use the table below to choose where to continue verification.
 
-| 当前观察 | 下一项对照或分析 |
+| Current observation | Next comparison or analysis |
 |:---|:---|
-| 设备等待下一批输入 | [Part 02 · PERF-INPUT](../../02_PyTorch_Algorithms/PERF-INPUT_Training_Input_Pipeline_Performance.md)比较数据准备、预取和搬运 |
-| 产物读取、状态传输或输出写回拉长完成时间 | [Part 02 · PERF-IO](../../02_PyTorch_Algorithms/PERF-IO_Artifact_State_and_Output_IO_Critical_Path.md)检查分阶段耗时与可重叠窗口 |
-| 容量与等待相互影响 | 结合[04 显存时间线](./04_memory_timeline_and_residency.md)记录峰值，再用[05 瓶颈归因](./05_bottleneck_attribution.md)检查原因 |
-| 计算或同步已成为主要嫌疑 | 用[05 瓶颈归因](./05_bottleneck_attribution.md)选择资源或依赖对照 |
+| The device waits for the next batch of input | [Part 02 · PERF-INPUT](../../02_PyTorch_Algorithms/PERF-INPUT_Training_Input_Pipeline_Performance.md) compares data preparation, prefetching, and transfer |
+| Artifact reads, state transfer, or output write-back lengthen completion time | [Part 02 · PERF-IO](../../02_PyTorch_Algorithms/PERF-IO_Artifact_State_and_Output_IO_Critical_Path.md) checks per-stage time and overlappable windows |
+| Capacity and wait affect each other | Record the peak with [04 Memory Timeline](./04_memory_timeline_and_residency.md), then check the cause with [05 Bottleneck Attribution](./05_bottleneck_attribution.md) |
+| Compute or synchronization has become the main suspect | Use [05 Bottleneck Attribution](./05_bottleneck_attribution.md) to choose a resource or dependency comparison |

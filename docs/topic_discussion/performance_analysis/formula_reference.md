@@ -1,100 +1,102 @@
-# 性能分析公式索引与符号约定
+# Performance Analysis Formula Reference and Symbol Conventions
 
-本页汇总性能分析中反复使用的测量、时间、驻留、资源参考与回归公式。先核对测量范围、单位和成立条件，再沿表中入口阅读机制解释；具体采集过程与推导保留在正文和机制练习中。术语含义见[术语表](./glossary.md)，正式结果与原始产物见[实验资产表](./experiment_assets.md)。
+This page collects the measurement, time, residency, resource reference, and regression formulas used repeatedly in performance analysis. First check the measurement scope, units, and conditions of validity, then follow the entries in the tables to read the mechanism explanations; the specific collection procedures and derivations remain in the body text and mechanism exercises. For term meanings, see the [Glossary](./glossary.md); for formal results and raw artifacts, see the [experiment asset table](./experiment_assets.md).
 
-## 共用符号与单位
+## Shared Symbols and Units
 
-同一公式中的时间必须来自可比较的时钟和测量范围。硬件理论上界、经验参考与实际观测分别记录；基线和候选只在预先声明的实验变量上不同。
+Times within one formula must come from comparable clocks and measurement scopes. Hardware theoretical upper bounds, empirical references, and actual observations are recorded separately; the baseline and candidate differ only in the pre-declared experimental variables.
 
-| 符号 | 含义 | 单位或范围 |
+| Symbol | Meaning | Unit or range |
 |:---|:---|:---|
-| $T$ | 明确测量范围内的总耗时 | 秒；由毫秒换算时除以 1000 |
-| $N$ | 测量窗口内完成的工作数量 | 样本、请求或词元，必须指定一种 |
-| $T_b,T_c$ | 同一范围的基线与候选耗时 | 使用相同时间单位和统计方法 |
-| $I_i=[s_i,e_i)$ | 事件 $i$ 在共同时间轴上的半开区间 | $e_i\ge s_i$ |
-| $d_i$ | 事件 $i$ 的持续时间 | $d_i=e_i-s_i$ |
-| $b_i,a_i,f_i$ | 存储 $i$ 的字节数、分配时刻与释放时刻 | byte；$a_i\le f_i$ |
-| $A(t),R(t)$ | 同一时刻分配器的活跃分配量与保留量 | byte；对应 `allocated` 与 `reserved` |
-| $F,B$ | 所选计算范围的浮点运算次数与指定存储层级读写字节数 | FLOP、byte；$B>0$ |
-| $P_{\max},W_{\max}$ | 匹配精度、计算路径和存储层级的理论吞吐与带宽上界 | FLOP/s、byte/s |
-| $P_{\mathrm{ref}},W_{\mathrm{ref}}$ | 由指定微基准测得的参考吞吐与参考带宽 | FLOP/s、byte/s；不是严格上界 |
-| $n$ | 有效配对样本数 | 正整数；不包含失败配对 |
-| $\delta,\epsilon$ | 最大允许相对延迟退化、要求的最小相对延迟降幅 | $\delta\ge0$，$0<\epsilon<1$ |
+| $T$ | Total elapsed time within the stated measurement scope | Seconds; divide by 1000 when converting from milliseconds |
+| $N$ | Amount of work completed within the measurement window | Samples, requests, or tokens; one must be specified |
+| $T_b,T_c$ | Baseline and candidate times for the same scope | Use the same time unit and statistical method |
+| $I_i=[s_i,e_i)$ | Half-open interval of event $i$ on the shared timeline | $e_i\ge s_i$ |
+| $d_i$ | Duration of event $i$ | $d_i=e_i-s_i$ |
+| $b_i,a_i,f_i$ | Byte count, allocation instant, and release instant of storage $i$ | byte; $a_i\le f_i$ |
+| $A(t),R(t)$ | Allocator active allocation and reserved amounts at the same instant | byte; correspond to `allocated` and `reserved` |
+| $F,B$ | Floating-point operation count of the selected compute scope and bytes read/written at the specified storage level | FLOP, byte; $B>0$ |
+| $P_{\max},W_{\max}$ | Theoretical throughput and bandwidth upper bounds matching the precision, compute path, and storage level | FLOP/s, byte/s |
+| $P_{\mathrm{ref}},W_{\mathrm{ref}}$ | Reference throughput and reference bandwidth measured by the specified microbenchmark | FLOP/s, byte/s; not a strict upper bound |
+| $n$ | Number of valid paired samples | Positive integer; does not include failed pairs |
+| $\delta,\epsilon$ | Maximum allowed relative latency degradation, required minimum relative latency reduction | $\delta\ge0$, $0<\epsilon<1$ |
 
-## 测量窗口、吞吐与延迟
+## Measurement Windows, Throughput, and Latency
 
-吞吐的工作数量和时间窗口要一起定义；比较延迟时，加速比与延迟降幅使用不同分母。请求级指标还要区分首个词元、末个词元与请求完成时刻。
+The work amount and time window of throughput must be defined together; when comparing latency, speedup and latency reduction use different denominators. Request-level metrics must further distinguish the first token, the last token, and the request completion instant.
 
-| 对象 | 规范表达 | 条件与解释 | 机制入口 |
+| Object | Canonical expression | Conditions and explanation | Mechanism entry |
 |:---|:---|:---|:---|
-| 窗口吞吐 | $Q=N/T$，$T>0$ | 单位为指定工作单位每秒；排队是否计入、失败与未完成数量另行记录 | [03 时间窗口汇总](./03_time_breakdown_and_trace_reading.md#同一时间窗口怎样汇总) |
-| 加速比 | $S=T_b/T_c$，$T_b,T_c>0$ | $S>1$ 表示候选更快；固定比较的是均值、中位数还是配对统计量 | [03 时间窗口汇总](./03_time_breakdown_and_trace_reading.md#同一时间窗口怎样汇总) |
-| 相对延迟降幅 | $d=1-T_c/T_b$ | $d>0$ 表示延迟下降；$S-1$ 与 $d$ 不是同一个比例 | [06 配对比较](./06_benchmark_design_and_regression_validation.md) |
-| 首词元延迟 | $\mathrm{TTFT}=t_1-t_0$ | $t_0$ 为请求计时起点，$t_1$ 为首个输出词元到达时刻；明确是否包含网络、排队和输入处理 | [03 场景与阶段](./03_time_breakdown_and_trace_reading.md#建立可比较的时间基线) |
-| 平均单输出词元间隔 | $\mathrm{TPOT}=(t_C-t_1)/(C-1)$，$C\ge2$ | $C$ 为输出词元数，$t_C$ 为末个输出词元到达时刻；流式分块不一定与词元一一对应，$C<2$ 时该式无定义 | [03 场景与阶段](./03_time_breakdown_and_trace_reading.md#建立可比较的时间基线) |
-| 端到端延迟 | $T_{\mathrm{e2e}}=t_{\mathrm{end}}-t_0$ | $t_{\mathrm{end}}$ 为约定的请求完成时刻，可能晚于末个词元到达；与首词元延迟分别报告 | [01 测量问题](./01_why_profiling_matters.md) |
+| Window throughput | $Q=N/T$, $T>0$ | The unit is the specified work unit per second; whether queueing is counted and the number of failed and incomplete items are recorded separately | [03 Time Window Summary](./03_time_breakdown_and_trace_reading.md#同一时间窗口怎样汇总) |
+| Speedup | $S=T_b/T_c$, $T_b,T_c>0$ | $S>1$ means the candidate is faster; state whether the comparison is fixed to the mean, median, or a paired statistic | [03 Time Window Summary](./03_time_breakdown_and_trace_reading.md#同一时间窗口怎样汇总) |
+| Relative latency reduction | $d=1-T_c/T_b$ | $d>0$ means latency decreased; $S-1$ and $d$ are not the same ratio | [06 Paired Comparison](./06_benchmark_design_and_regression_validation.md) |
+| Time to first token | $\mathrm{TTFT}=t_1-t_0$ | $t_0$ is the start of request timing and $t_1$ is the arrival instant of the first output token; state whether network, queueing, and input processing are included | [03 Scenario and Stages](./03_time_breakdown_and_trace_reading.md#建立可比较的时间基线) |
+| Mean per-output-token interval | $\mathrm{TPOT}=(t_C-t_1)/(C-1)$, $C\ge2$ | $C$ is the number of output tokens and $t_C$ is the arrival instant of the last output token; streaming chunks do not necessarily correspond one-to-one with tokens, and the expression is undefined when $C<2$ | [03 Scenario and Stages](./03_time_breakdown_and_trace_reading.md#建立可比较的时间基线) |
+| End-to-end latency | $T_{\mathrm{e2e}}=t_{\mathrm{end}}-t_0$ | $t_{\mathrm{end}}$ is the agreed request completion instant, which may be later than the arrival of the last token; reported separately from time to first token | [01 Measurement Questions](./01_why_profiling_matters.md) |
 
-## 时间重叠与关键路径
+## Time Overlap and the Critical Path
 
-事件持续时间之和会重复统计重叠区间；区间并集只描述活动覆盖时间。完成时间还取决于依赖、资源顺序和等待是否完整记录。
+The sum of event durations double-counts overlapping intervals; the union of intervals describes only the activity coverage time. Completion time also depends on dependencies, resource ordering, and whether waits are fully recorded.
 
-| 对象 | 规范表达 | 条件与解释 | 机制入口 |
+| Object | Canonical expression | Conditions and explanation | Mechanism entry |
 |:---|:---|:---|:---|
-| 活动覆盖时间 | $T_{\mathrm{busy}}=\operatorname{len}(\bigcup_i I_i)\le\sum_i d_i$ | `len` 表示区间并集的总长度；活动之间的空洞不计入，嵌套的主机与设备事件分层分析 | [03 重叠区间](./03_time_breakdown_and_trace_reading.md#同一时间窗口怎样汇总) |
-| 依赖时间下界 | $T_{\mathrm{dep}}=\max_{p\in\mathcal P}\sum_{i\in p}d_i$，$T_{\mathrm{obs}}\ge T_{\mathrm{dep}}$ | $\mathcal P$ 为开始到结束的依赖路径集合，$p$ 为其中一条路径；事件图无环，时间与范围一致 | [Part 02 · PERF-TRACE](../../02_PyTorch_Algorithms/PERF-TRACE_Trace_Dependencies_and_Critical_Path.md) |
-| 完成时间重建 | $T_{\mathrm{obs}}=T_{\mathrm{dep}}$ | 仅当所需启动、等待、资源串行等约束均已表达且持续时间准确时成立；缺少依赖不能据此宣称重建成功 | [03 依赖与观测](./03_time_breakdown_and_trace_reading.md#同一时间窗口怎样汇总) |
+| Activity coverage time | $T_{\mathrm{busy}}=\operatorname{len}(\bigcup_i I_i)\le\sum_i d_i$ | `len` denotes the total length of the interval union; gaps between activities are not counted, and nested host and device events are analyzed by layer | [03 Overlapping Intervals](./03_time_breakdown_and_trace_reading.md#同一时间窗口怎样汇总) |
+| Dependency time lower bound | $T_{\mathrm{dep}}=\max_{p\in\mathcal P}\sum_{i\in p}d_i$, $T_{\mathrm{obs}}\ge T_{\mathrm{dep}}$ | $\mathcal P$ is the set of dependency paths from start to end and $p$ is one such path; the event graph is acyclic, and time and scope are consistent | [Part 02 · PERF-TRACE](../../02_PyTorch_Algorithms/PERF-TRACE_Trace_Dependencies_and_Critical_Path.md) |
+| Completion time reconstruction | $T_{\mathrm{obs}}=T_{\mathrm{dep}}$ | Holds only when all required launch, wait, and resource-serialization constraints are expressed and the durations are accurate; missing dependencies do not justify claiming a successful reconstruction | [03 Dependencies and Observation](./03_time_breakdown_and_trace_reading.md#同一时间窗口怎样汇总) |
 
-## 对象驻留与显存峰值
+## Object Residency and VRAM Peaks
 
-先给独立存储确定创建与释放区间，再计算同一时刻的总量。共享存储的视图只计一次；张量账本、分配器统计和整个设备占用属于不同测量范围。
+First determine the creation and release intervals of independent storage, then compute the total at the same instant. Views of shared storage are counted only once; the tensor ledger, allocator statistics, and whole-device usage belong to different measurement scopes.
 
-| 对象 | 规范表达 | 条件与解释 | 机制入口 |
+| Object | Canonical expression | Conditions and explanation | Mechanism entry |
 |:---|:---|:---|:---|
-| 驻留量 | $M(t)=\sum_i b_i\mathbf1(a_i\le t<f_i)$ | $\mathbf1$ 为指示函数；存储大小在各区间内固定，分配与释放事件采用一致顺序 | [04 驻留区间](./04_memory_timeline_and_residency.md#用驻留区间解释峰值) |
-| 驻留峰值 | $M_{\mathrm{peak}}=\max_t M(t)$ | 峰值可持续一段时间；不是各对象在不同时刻的独立峰值之和 | [Part 02 · PERF-MEMORY-TIMELINE](../../02_PyTorch_Algorithms/PERF-MEMORY-TIMELINE_Memory_Residency_and_Peak_Overlap.md) |
-| 同时刻保留差值 | $D(t)=R(t)-A(t)$ | 表示分配器持有而未被活跃分配使用的空间；不等于碎片量，也不等于 $\max_tR(t)-\max_tA(t)$ | [04 分配器观测](./04_memory_timeline_and_residency.md#先定位峰值与生命周期) |
+| Resident amount | $M(t)=\sum_i b_i\mathbf1(a_i\le t<f_i)$ | $\mathbf1$ is the indicator function; storage size is fixed within each interval, and allocation and release events use a consistent order | [04 Residency Intervals](./04_memory_timeline_and_residency.md#用驻留区间解释峰值) |
+| Residency peak | $M_{\mathrm{peak}}=\max_t M(t)$ | The peak may persist for a period; it is not the sum of each object's independent peak at different instants | [Part 02 · PERF-MEMORY-TIMELINE](../../02_PyTorch_Algorithms/PERF-MEMORY-TIMELINE_Memory_Residency_and_Peak_Overlap.md) |
+| Same-instant reserved difference | $D(t)=R(t)-A(t)$ | Denotes space held by the allocator but not used by active allocations; it is neither equal to the fragmentation amount nor to $\max_tR(t)-\max_tA(t)$ | [04 Allocator Observation](./04_memory_timeline_and_residency.md#先定位峰值与生命周期) |
 
-## 算术强度与资源参考
+## Arithmetic Intensity and Resource Reference
 
-先选定算子、精度和存储层级，再比较计算与搬运。理论 Roofline 是理想上界模型；微基准测得的参考值用于定位差距，不能作为不可超越的硬件极限。
+First select the operator, precision, and storage level, then compare computation and transfer. The theoretical Roofline is an idealized upper-bound model; the reference value measured by a microbenchmark is used to locate the gap and cannot serve as an unsurpassable hardware limit.
 
-| 对象 | 规范表达 | 条件与解释 | 机制入口 |
+| Object | Canonical expression | Conditions and explanation | Mechanism entry |
 |:---|:---|:---|:---|
-| 算术强度 | $I=F/B$ | 单位 FLOP/byte；最低搬运量估计与实际测量流量分别标明 | [05 算术强度](./05_bottleneck_attribution.md#用算术强度比较计算与带宽约束) |
-| 理想吞吐上界 | $P\le\min(P_{\max},I W_{\max})$ | $P$ 为所选范围的实际计算吞吐，单位 FLOP/s；各项匹配同一计算路径与存储层级 | [Part 02 · PERF-ROOFLINE](../../02_PyTorch_Algorithms/PERF-ROOFLINE_Arithmetic_Intensity_and_Resource_Ceiling.md) |
-| 理想耗时下界 | $T\ge\max(F/P_{\max},B/W_{\max})$ | 启动、同步、排队和不能重叠的阶段会使实际耗时更长；局部下界不直接解释端到端瓶颈 | [05 算术强度](./05_bottleneck_attribution.md#用算术强度比较计算与带宽约束) |
-| 理论机器平衡点 | $I^*=P_{\max}/W_{\max}$ | 单位 FLOP/byte；在理想模型中区分计算侧与带宽侧约束 | [性能分析术语表](./glossary.md) |
-| 相对经验参考 | $P_{\mathrm{obs}}=F/T_{\mathrm{kernel}}$，$\rho=P_{\mathrm{obs}}/P_{\mathrm{ref}}$ | $T_{\mathrm{kernel}}>0$ 为匹配范围的设备计时；形状与路径不同可使 $\rho>1$，不登记为硬件效率超过 100% | [05 经验参考](./05_bottleneck_attribution.md#用算术强度比较计算与带宽约束) |
+| Arithmetic intensity | $I=F/B$ | Unit FLOP/byte; the minimum transfer estimate and the actually measured traffic are labeled separately | [05 Arithmetic Intensity](./05_bottleneck_attribution.md#用算术强度比较计算与带宽约束) |
+| Ideal throughput upper bound | $P\le\min(P_{\max},I W_{\max})$ | $P$ is the actual compute throughput of the selected scope, in FLOP/s; all terms match the same compute path and storage level | [Part 02 · PERF-ROOFLINE](../../02_PyTorch_Algorithms/PERF-ROOFLINE_Arithmetic_Intensity_and_Resource_Ceiling.md) |
+| Ideal time lower bound | $T\ge\max(F/P_{\max},B/W_{\max})$ | Launch, synchronization, queueing, and non-overlappable phases make the actual time longer; a local lower bound does not directly explain an end-to-end bottleneck | [05 Arithmetic Intensity](./05_bottleneck_attribution.md#用算术强度比较计算与带宽约束) |
+| Theoretical machine balance point | $I^*=P_{\max}/W_{\max}$ | Unit FLOP/byte; in the idealized model, separates compute-side and bandwidth-side constraints | [Performance Analysis Glossary](./glossary.md) |
+| Relative empirical reference | $P_{\mathrm{obs}}=F/T_{\mathrm{kernel}}$, $\rho=P_{\mathrm{obs}}/P_{\mathrm{ref}}$ | $T_{\mathrm{kernel}}>0$ is the device timing for the matched scope; different shapes and paths can make $\rho>1$, which is not registered as hardware efficiency above 100% | [05 Empirical Reference](./05_bottleneck_attribution.md#用算术强度比较计算与带宽约束) |
 
-## 通信与独立计算的重叠
+## Overlap of Communication and Independent Computation
 
-通信已经就绪、与独立计算同时开始，且两者均需在下一消费点之前完成时，可以估计该消费点多等了多久。复杂依赖、发起延迟和资源争用仍要通过实际时间线检查。
+When communication is already ready, starts at the same time as independent computation, and both must complete before the next consumption point, you can estimate how much longer that consumption point waited. Complex dependencies, launch latency, and resource contention still need to be checked against the actual timeline.
 
-| 对象 | 规范表达 | 条件与解释 | 机制入口 |
+| Object | Canonical expression | Conditions and explanation | Mechanism entry |
 |:---|:---|:---|:---|
-| 简化暴露等待 | $T_{\mathrm{wait}}=\max(0,T_{\mathrm{comm}}-T_{\mathrm{ind}})$ | $T_{\mathrm{comm}}$ 为通信耗时，$T_{\mathrm{ind}}$ 为独立计算窗口；三者单位一致。公式不自动适用于所有通信调度 | [05 通信重叠](./05_bottleneck_attribution.md#通信何时延长完成时间) |
+| Simplified exposed wait | $T_{\mathrm{wait}}=\max(0,T_{\mathrm{comm}}-T_{\mathrm{ind}})$ | $T_{\mathrm{comm}}$ is the communication time and $T_{\mathrm{ind}}$ is the independent computation window; all three use consistent units. The formula does not automatically apply to every communication schedule | [05 Communication Overlap](./05_bottleneck_attribution.md#通信何时延长完成时间) |
 
-## 配对回归、收益与失败分母
+<a id="配对回归、收益与失败分母"></a>
 
-延迟类指标越小越好。每对样本先计算候选相对基线的比值，再按完整样本对估计区间；失败配对不进入正常延迟样本，但失败运行必须保留在各自的失败率分母中。
+## Paired Regression, Benefit, and Failure Denominator
 
-| 对象 | 规范表达 | 条件与解释 | 机制入口 |
+For latency-type metrics, smaller is better. For each pair, first compute the candidate-to-baseline ratio, then estimate the interval over complete sample pairs; failed pairs do not enter the normal latency samples, but failed runs must remain in their respective failure-rate denominators.
+
+| Object | Canonical expression | Conditions and explanation | Mechanism entry |
 |:---|:---|:---|:---|
-| 配对比值 | $r_i=c_i/b_i$，$\widehat r=\operatorname{median}_{i=1,\ldots,n}(r_i)$ | $b_i,c_i>0$ 为第 $i$ 对基线、候选耗时；配对比值中位数与两组中位数之比分别报告 | [06 配对比值](./06_benchmark_design_and_regression_validation.md#配对比值怎样变成回归判断) |
-| 区间估计 | $[L_r,U_r]$ 为 $\widehat r$ 的置信区间 | 记录样本数、置信水平和重采样方法；样本相关时采用匹配的分块方案，不把区间当作单次观测范围 | [Part 02 · PERF-REGRESSION](../../02_PyTorch_Algorithms/PERF-REGRESSION_Paired_Benchmark_and_Regression_Thresholds.md) |
-| 延迟回归通过 | $U_r\le1+\delta$ | 以质量、失败率和最小配对数通过检查为前提；通过回归检查仍可能略慢于基线 | [06 回归门槛](./06_benchmark_design_and_regression_validation.md#配对比值怎样变成回归判断) |
-| 明确延迟退化 | $L_r>1+\delta$ | 延迟退化超过预先允许的范围 | [06 回归门槛](./06_benchmark_design_and_regression_validation.md#配对比值怎样变成回归判断) |
-| 回归结论待定 | $L_r\le1+\delta<U_r$ | 区间跨越门槛，补充配对样本或控制噪声 | [06 回归门槛](./06_benchmark_design_and_regression_validation.md#配对比值怎样变成回归判断) |
-| 达到最小延迟收益 | $U_r\le1-\epsilon$ | 在固定工作负载和置信方法下支持要求的改善；节省显存等其他目标另设收益与时间代价门槛 | [06 收益与回归的区别](./06_benchmark_design_and_regression_validation.md#结果如何进入下一步) |
-| 失败率 | $p_{\mathrm{fail}}=K_{\mathrm{fail}}/K_{\mathrm{all}}$，$K_{\mathrm{all}}>0$ | $K_{\mathrm{all}}$ 为按预先定义规则计入的全部正式运行数，$K_{\mathrm{fail}}$ 为失败数；基线、候选分别统计，不删除 OOM、超时或质量失败 | [06 配对与失败记录](./06_benchmark_design_and_regression_validation.md#为什么要配对、记录顺序和失败) |
+| Paired ratio | $r_i=c_i/b_i$, $\widehat r=\operatorname{median}_{i=1,\ldots,n}(r_i)$ | $b_i,c_i>0$ are the baseline and candidate times of pair $i$; the median paired ratio and the ratio of the two group medians are reported separately | [06 Paired Ratios](./06_benchmark_design_and_regression_validation.md#配对比值怎样变成回归判断) |
+| Interval estimate | $[L_r,U_r]$ is the confidence interval of $\widehat r$ | Record the sample count, confidence level, and resampling method; when samples are correlated, use a matching block scheme, and do not treat the interval as the range of a single observation | [Part 02 · PERF-REGRESSION](../../02_PyTorch_Algorithms/PERF-REGRESSION_Paired_Benchmark_and_Regression_Thresholds.md) |
+| Latency regression passes | $U_r\le1+\delta$ | Premised on passing the quality, failure-rate, and minimum-pair-count checks; passing the regression check may still be slightly slower than the baseline | [06 Regression Thresholds](./06_benchmark_design_and_regression_validation.md#配对比值怎样变成回归判断) |
+| Clear latency degradation | $L_r>1+\delta$ | Latency degradation exceeds the pre-allowed range | [06 Regression Thresholds](./06_benchmark_design_and_regression_validation.md#配对比值怎样变成回归判断) |
+| Regression conclusion pending | $L_r\le1+\delta<U_r$ | The interval crosses the threshold; add paired samples or control noise | [06 Regression Thresholds](./06_benchmark_design_and_regression_validation.md#配对比值怎样变成回归判断) |
+| Minimum latency benefit achieved | $U_r\le1-\epsilon$ | Supports the required improvement under the fixed workload and confidence method; other goals such as VRAM savings set their own benefit and time-cost thresholds | [06 Benefit versus Regression](./06_benchmark_design_and_regression_validation.md#结果如何进入下一步) |
+| Failure rate | $p_{\mathrm{fail}}=K_{\mathrm{fail}}/K_{\mathrm{all}}$, $K_{\mathrm{all}}>0$ | $K_{\mathrm{all}}$ is the total number of formal runs counted under the pre-defined rules and $K_{\mathrm{fail}}$ is the number of failures; baseline and candidate are counted separately, and OOM, timeout, or quality failures are not deleted | [06 Pairing and Failure Records](./06_benchmark_design_and_regression_validation.md#为什么要配对、记录顺序和失败) |
 
-## 需要其他公式时查哪里
+## Where to Look for Other Formulas
 
-损失、通信算法、量化误差与成本模型各有对应的机制解释。完成测量和回归判断后，再按实际问题选择入口。
+Loss, communication algorithms, quantization error, and cost models each have their own mechanism explanations. After completing measurement and regression judgment, choose an entry point according to the actual problem.
 
-| 需要解释的对象 | 继续阅读 |
+| Object needing explanation | Continue reading |
 |:---|:---|
-| 梯度、有效更新、训练状态与重算搬运 | [反向传播与训练机制公式索引](../backpropagation_training_mechanism/formula_reference.md) |
-| 集合通信、状态切分与扩展效率 | [通信与并行](../communication_parallelism/intro.md) |
-| 量化缩放、校准误差与低比特执行 | [量化与压缩](../quantization_compression/intro.md) |
-| 候选资源取舍、组合收益与成本判断 | [性能优化](../performance_optimization/intro.md) |
+| Gradients, effective updates, training state, and recomputation traffic | [Backpropagation and Training Mechanism Formula Index](../backpropagation_training_mechanism/formula_reference.md) |
+| Collective communication, state sharding, and scaling efficiency | [Communication and Parallelism](../communication_parallelism/intro.md) |
+| Quantization scaling, calibration error, and low-bit execution | [Quantization and Compression](../quantization_compression/intro.md) |
+| Candidate resource trade-offs, combined benefit, and cost judgment | [Performance Optimization](../performance_optimization/intro.md) |

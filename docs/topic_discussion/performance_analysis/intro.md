@@ -1,53 +1,53 @@
-# 性能分析（Performance Analysis）
+# Performance Analysis
 
-> 专题类型：基础支撑　能力出口：把性能现象转化为可复查的测量、归因与回归证据
+> Topic type: foundational support　Primary goal: turn a performance phenomenon into reviewable measurement, attribution, and regression evidence
 
-训练变慢、请求延迟升高、显存不足或多卡等待时，先选定要观察的计算、张量、请求或进程，再用计时、事件追踪、驻留记录和配对测量解释变化。学完后，能够指出时间花在哪里、峰值由谁构成，以及哪些原因仍需验证。
+When training slows down, request latency rises, memory runs short, or multi-GPU waiting appears, first select the computation, tensor, request, or process to observe, then use timing, event tracing, residency records, and paired measurement to explain the change. After studying this topic, you should be able to point out where the time goes, what makes up the peak, and which causes still need verification.
 
-性能分析回答“时间和资源去了哪里”；具体策略的机制由训练、推理、量化、通信与算子专题讲解，候选选择、组合复测和工程决策进入[性能优化](../performance_optimization/intro.md)。
+Performance analysis answers “where time and resources went”; the mechanisms of specific strategies are covered by the training, inference, quantization, communication, and operator topics, while candidate selection, combined re-measurement, and engineering decisions move to [Performance Optimization](../performance_optimization/intro.md).
 
-![性能分析对象、方法与观察结果](../../public/topic_discussion/performance_analysis/profiling_objects_and_methods.svg)
+![Objects, methods, and observation results of performance analysis](../../public/topic_discussion/performance_analysis/profiling_objects_and_methods.svg)
 
-## 学习路线
+## Learning Path
 
-按 Task 顺序学习时使用下表；需要连续完成一次排查时进入[性能分析问题链](./walkthrough.md)，已有现象或结果时使用[性能分析判断手册](./casebook.md)。术语差异查询[术语表](./glossary.md)，跨页核对单位、分母和公式条件时使用[公式索引](./formula_reference.md)。
+Use the table below when studying in Task order; when you need to work through a single investigation end to end, go to the [performance analysis question chain](./walkthrough.md), and when a phenomenon or result already exists, use the [performance analysis judgment manual](./casebook.md). For terminology differences, consult the [glossary](./glossary.md); to check units, denominators, and formula conditions across pages, use the [formula index](./formula_reference.md).
 
-首次诊断在固定基线后，按问题采集时间或驻留记录，确认归因即可整理诊断并进入性能优化。已有候选改动或版本对照时，再使用配对回归检查更新判断；Task 编号表示学习顺序，不要求每次排查都运行全部实验。
+For a first diagnosis, after fixing the baseline, collect time records or residency records according to the question; once the attribution is confirmed, you can organize the diagnosis and move to performance optimization. When a candidate change or version comparison already exists, use the paired regression check to update the judgment; Task numbers indicate learning order and do not require running all experiments in every investigation.
 
-![性能分析学习路线](../../public/topic_discussion/performance_analysis/profiling_task_route.svg)
+![Performance analysis learning path](../../public/topic_discussion/performance_analysis/profiling_task_route.svg)
 
-| Task / 主题 | 本阶段要回答的问题 | 学习入口与验证出口 | 学习顺序 | 主要正文入口 |
+| Task / Topic | Question to answer at this stage | Learning entry and verification exit | Learning order | Main text entry |
 |:---|:---|:---|:---|:---|
-| Task0 · 运行有效性与目标指标 | 当前性能问题对应什么有效运行条件和目标指标？ | 核心：[Part 00 · 20 性能证据与实验设计](../../00_Prerequisites/20_Performance_Evidence_and_Experiment_Design.md)；扩展：[Part 00 · 19 异常定位](../../00_Prerequisites/19_Debugging_and_Anomaly_Localization.md) | 检查运行有效性 → 确定阶段 → 选择目标指标 → 固定质量门槛 | [专题正文 · 01 明确测量对象与问题](./01_why_profiling_matters.md) |
-| Task1 · 可重复基线 | 环境和工作负载怎样固定，才能区分真实性能变化与测量波动？ | 核心：[Part 00 · 17 性能分析基础](../../00_Prerequisites/17_PyTorch_Profiling_Basics.md) | 记录运行身份 → 固定工作负载 → 预热与重复 → 保存原始样本与失败原因 | [专题正文 · 02 可重复基线](./02_reproducible_baseline.md) |
-| Task2 · 时间线、输入与关键路径 | 哪些计算、搬运或等待真正延长了总耗时？ | 核心：[Part 02 · PERF-TRACE 执行轨迹依赖与关键路径](../../02_PyTorch_Algorithms/PERF-TRACE_Trace_Dependencies_and_Critical_Path.md)；扩展：[Part 02 · PERF-INPUT 训练输入流水线性能](../../02_PyTorch_Algorithms/PERF-INPUT_Training_Input_Pipeline_Performance.md)、[Part 02 · PERF-IO 产物、状态与输出 I/O 关键路径](../../02_PyTorch_Algorithms/PERF-IO_Artifact_State_and_Output_IO_Critical_Path.md) | 继承同一基线 → 划分阶段 → 重建事件依赖 → 识别暴露等待 → 确认关键路径 | [专题正文 · 03 时间线、I/O 与关键路径](./03_time_breakdown_and_trace_reading.md) |
-| Task3 · 对象驻留与内存剖析 | 哪些状态和缓冲区在峰值时同时驻留，它们何时创建、释放或复用？ | 核心：[Part 00 · 18 显存分析](../../00_Prerequisites/18_Memory_Profiling_and_Optimization.md) → [Part 02 · PERF-MEMORY-TIMELINE 显存驻留与峰值重叠](../../02_PyTorch_Algorithms/PERF-MEMORY-TIMELINE_Memory_Residency_and_Peak_Overlap.md)；扩展：[Part 02 · 43 训练内存账本](../../02_PyTorch_Algorithms/43_Unified_Training_Memory_Ledger.md) → [Part 02 · 79 训练状态并行基准](../../02_PyTorch_Algorithms/79_Distributed_Parallel_Benchmark.md) | 继承同一基线 → 记录分配事件 → 重建驻留区间 → 定位峰值对象 → 核对回收时刻；需要判断分片收益时，再比较各 rank 的状态驻留 | [专题正文 · 04 显存时间线与驻留状态](./04_memory_timeline_and_residency.md) |
-| Task4 · 资源上界与瓶颈归因 | 现有测量支持哪个主要限制，以及怎样验证这个解释？ | 核心：[Part 02 · PERF-ROOFLINE 算术强度与资源上界](../../02_PyTorch_Algorithms/PERF-ROOFLINE_Arithmetic_Intensity_and_Resource_Ceiling.md)；扩展：[Part 02 · 47 NCCL 通信性能分析](../../02_PyTorch_Algorithms/47_Communication_Profiling_with_NCCL.md) → [Part 02 · 79 训练状态并行基准](../../02_PyTorch_Algorithms/79_Distributed_Parallel_Benchmark.md) | 汇总时间或驻留证据 → 对照资源参考 → 提出主约束 → 用判别实验检验；79 用于观察状态分片、通信和扩展效率之间的取舍 | [专题正文 · 05 瓶颈归因](./05_bottleneck_attribution.md) |
-| Task5 · 回归、噪声与阈值 | 已有候选或版本对照时，差异是否超过允许退化范围？ | 核心：[Part 02 · PERF-REGRESSION 配对基准与回归阈值](../../02_PyTorch_Algorithms/PERF-REGRESSION_Paired_Benchmark_and_Regression_Thresholds.md) | 对齐比较条件 → 配对采样 → 估计区间 → 检查守护条件 → 输出回归判断 | [专题正文 · 06 基准设计与回归验证](./06_benchmark_design_and_regression_validation.md) |
-| Task6 · 诊断证据与行动交接 | 如何把已有测量和归因整理为可复查诊断，并确定下一步？ | 核心：整理 Task0–4 的诊断，已有对照时附 Task5 结果；扩展：[性能优化](../performance_optimization/intro.md) | 汇总证据 → 记录反例与未知项 → 指定待验证方向与复测条件 → 补测或交接优化 | [专题正文 · 07 从归因到行动](./07_diagnosis_and_action_decision.md) |
+| Task0 · Run validity and target metrics | What valid run conditions and target metrics does the current performance problem correspond to? | Core: [Part 00 · 20 Performance Evidence and Experiment Design](../../00_Prerequisites/20_Performance_Evidence_and_Experiment_Design.md); Extension: [Part 00 · 19 Anomaly Localization](../../00_Prerequisites/19_Debugging_and_Anomaly_Localization.md) | Check run validity → determine the stage → choose target metrics → fix the quality gate | [Main text · 01 Define the Measurement Object and the Question](./01_why_profiling_matters.md) |
+| Task1 · Reproducible baseline | How should the environment and workload be fixed so that real performance changes can be distinguished from measurement fluctuation? | Core: [Part 00 · 17 Profiling Basics](../../00_Prerequisites/17_PyTorch_Profiling_Basics.md) | Record run identity → fix the workload → warmup and repetition → save raw samples and failure reasons | [Main text · 02 Reproducible Baseline](./02_reproducible_baseline.md) |
+| Task2 · Timeline, input, and critical path | Which computations, transfers, or waits actually lengthened the total time? | Core: [Part 02 · PERF-TRACE Execution Trace Dependencies and Critical Path](../../02_PyTorch_Algorithms/PERF-TRACE_Trace_Dependencies_and_Critical_Path.md); Extension: [Part 02 · PERF-INPUT Training Input Pipeline Performance](../../02_PyTorch_Algorithms/PERF-INPUT_Training_Input_Pipeline_Performance.md), [Part 02 · PERF-IO Artifact, State, and Output I/O Critical Path](../../02_PyTorch_Algorithms/PERF-IO_Artifact_State_and_Output_IO_Critical_Path.md) | Inherit the same baseline → divide stages → reconstruct event dependencies → identify exposed wait → confirm the critical path | [Main text · 03 Timeline, I/O, and Critical Path](./03_time_breakdown_and_trace_reading.md) |
+| Task3 · Object residency and memory profiling | Which states and buffers reside at the same time at the peak, and when are they created, released, or reused? | Core: [Part 00 · 18 Memory Analysis](../../00_Prerequisites/18_Memory_Profiling_and_Optimization.md) → [Part 02 · PERF-MEMORY-TIMELINE Memory Residency and Peak Overlap](../../02_PyTorch_Algorithms/PERF-MEMORY-TIMELINE_Memory_Residency_and_Peak_Overlap.md); Extension: [Part 02 · 43 Training Memory Ledger](../../02_PyTorch_Algorithms/43_Unified_Training_Memory_Ledger.md) → [Part 02 · 79 Distributed Parallel Benchmark](../../02_PyTorch_Algorithms/79_Distributed_Parallel_Benchmark.md) | Inherit the same baseline → record allocation events → reconstruct residency intervals → locate peak objects → check the reclaim moment; when sharding benefit needs to be judged, compare state residency across ranks | [Main text · 04 Memory Timeline and Residency State](./04_memory_timeline_and_residency.md) |
+| Task4 · Resource ceilings and bottleneck attribution | Which main limit does the existing measurement support, and how can this explanation be verified? | Core: [Part 02 · PERF-ROOFLINE Arithmetic Intensity and Resource Ceiling](../../02_PyTorch_Algorithms/PERF-ROOFLINE_Arithmetic_Intensity_and_Resource_Ceiling.md); Extension: [Part 02 · 47 Communication Profiling with NCCL](../../02_PyTorch_Algorithms/47_Communication_Profiling_with_NCCL.md) → [Part 02 · 79 Distributed Parallel Benchmark](../../02_PyTorch_Algorithms/79_Distributed_Parallel_Benchmark.md) | Aggregate time or residency evidence → compare against resource references → propose the main constraint → test it with a discriminating experiment; 79 is used to observe the trade-off among state sharding, communication, and scaling efficiency | [Main text · 05 Bottleneck Attribution](./05_bottleneck_attribution.md) |
+| Task5 · Regression, noise, and thresholds | When a candidate or version comparison already exists, does the difference exceed the allowed regression range? | Core: [Part 02 · PERF-REGRESSION Paired Benchmark and Regression Thresholds](../../02_PyTorch_Algorithms/PERF-REGRESSION_Paired_Benchmark_and_Regression_Thresholds.md) | Align comparison conditions → paired sampling → estimate the interval → check guardrail conditions → output the regression judgment | [Main text · 06 Benchmark Design and Regression Validation](./06_benchmark_design_and_regression_validation.md) |
+| Task6 · Diagnostic evidence and action handoff | How can existing measurements and attribution be organized into a reviewable diagnosis, and how is the next step determined? | Core: organize the Task0–4 diagnosis, and attach the Task5 result when a comparison exists; Extension: [Performance Optimization](../performance_optimization/intro.md) | Aggregate evidence → record counterexamples and unknowns → specify directions to verify and re-measurement conditions → re-measure or hand off to optimization | [Main text · 07 From Attribution to Action](./07_diagnosis_and_action_decision.md) |
 
-![性能分析知识地图：比较条件、观测、资源解释与回归判断](../../public/topic_discussion/performance_analysis/profiling_evidence_chain.svg)
+![Performance analysis knowledge map: comparison conditions, observations, resource interpretation, and regression judgment](../../public/topic_discussion/performance_analysis/profiling_evidence_chain.svg)
 
-## 扩展与跨专题入口
+## Extension and Cross-Topic Entries
 
-按需要解释的对象回查下表。已定位主约束、需要比较候选或组合策略时，进入[性能优化](../performance_optimization/intro.md)。
+Consult the table below according to the object you need to explain. When the main constraint has been located and candidates or combined strategies need to be compared, go to [Performance Optimization](../performance_optimization/intro.md).
 
-| 需要解释的对象 | 回补入口 | 性能分析使用的证据 |
+| Object to explain | Backfill entry | Evidence used by performance analysis |
 |:---|:---|:---|
-| 主机与设备的执行顺序 | [Part 01 · 07 异构调度](../../01_Hardware_Math_and_Systems/07_CPU_GPU_Heterogeneous_Scheduling.md)、[Part 01 · 15 CUDA 执行模型](../../01_Hardware_Math_and_Systems/15_CUDA_Execution_Model.md)、[Part 01 · 17 CUDA 流](../../01_Hardware_Math_and_Systems/17_CUDA_Stream_and_Asynchrony.md) | 主机提交、设备执行、同步与可重叠区间 |
-| 计算量、搬运字节与资源参考 | [Part 01 · 02 参数量与 FLOPs](../../01_Hardware_Math_and_Systems/02_LLM_Params_and_FLOPs.md)、[Part 01 · 03 GPU 架构与显存](../../01_Hardware_Math_and_Systems/03_GPU_Architecture_and_Memory.md)、[Part 01 · 13 瓶颈定位](../../01_Hardware_Math_and_Systems/13_Profiling_and_Bottleneck_Analysis.md) | 工作量、算术强度、经验参考与限制条件 |
-| 训练计算图、激活与优化器状态 | [反向传播与训练机制](../backpropagation_training_mechanism/intro.md) | 前向传播 / 反向传播 / 更新的时间线、状态驻留与峰值 |
-| 请求阶段、KV Cache 与调度 | [推理优化](../inference_optimization/intro.md) | TTFT、TPOT、吞吐、并发、队列和状态容量 |
-| 量化表示与执行路径 | [量化与压缩](../quantization_compression/intro.md) | 权重、激活或 KV 字节，质量与实际低精度执行路径 |
-| 多卡传输与进程等待 | [Part 01 · 05 通信拓扑](../../01_Hardware_Math_and_Systems/05_Communication_Topologies.md)、[Part 01 · 20 NCCL 与 AllReduce](../../01_Hardware_Math_and_Systems/20_NCCL_and_AllReduce_Basics.md)、[通信与并行](../communication_parallelism/intro.md) | 拓扑、集合通信、慢进程和暴露等待 |
-| 单算子的计算与访存 | [算子优化](../operator_optimization/intro.md) | 输入形状、实际计算内核、启动与访存开销 |
+| Host and device execution order | [Part 01 · 07 Heterogeneous Scheduling](../../01_Hardware_Math_and_Systems/07_CPU_GPU_Heterogeneous_Scheduling.md), [Part 01 · 15 CUDA Execution Model](../../01_Hardware_Math_and_Systems/15_CUDA_Execution_Model.md), [Part 01 · 17 CUDA Streams](../../01_Hardware_Math_and_Systems/17_CUDA_Stream_and_Asynchrony.md) | Host submission, device execution, synchronization, and overlappable intervals |
+| Computation volume, transferred bytes, and resource references | [Part 01 · 02 Parameters and FLOPs](../../01_Hardware_Math_and_Systems/02_LLM_Params_and_FLOPs.md), [Part 01 · 03 GPU Architecture and Memory](../../01_Hardware_Math_and_Systems/03_GPU_Architecture_and_Memory.md), [Part 01 · 13 Bottleneck Localization](../../01_Hardware_Math_and_Systems/13_Profiling_and_Bottleneck_Analysis.md) | Work, arithmetic intensity, empirical references, and limiting conditions |
+| Training computation graph, activations, and optimizer state | [Backpropagation and Training Mechanism](../backpropagation_training_mechanism/intro.md) | Timeline of forward pass / backward pass / update, state residency, and peak |
+| Request stages, KV Cache, and scheduling | [Inference Optimization](../inference_optimization/intro.md) | TTFT, TPOT, throughput, concurrency, queueing, and state capacity |
+| Quantized representation and execution path | [Quantization and Compression](../quantization_compression/intro.md) | Weight, activation, or KV bytes, quality, and the actual low-precision execution path |
+| Multi-GPU transfer and process waiting | [Part 01 · 05 Communication Topologies](../../01_Hardware_Math_and_Systems/05_Communication_Topologies.md), [Part 01 · 20 NCCL and AllReduce](../../01_Hardware_Math_and_Systems/20_NCCL_and_AllReduce_Basics.md), [Communication and Parallelism](../communication_parallelism/intro.md) | Topology, collective communication, slow processes, and exposed wait |
+| Computation and memory access of a single operator | [Operator Optimization](../operator_optimization/intro.md) | Input shapes, the actual compute kernel, launch and memory-access overhead |
 
-## 实验与项目出口
+## Experiments and Project Exit Points
 
-首次运行按[实验 Quickstart](./quickstart.md)选择环境；读取已有结果或选择复现实验时使用[实验资产表](./experiment_assets.md)。工具与采集范围的选择见[正文 03 时间线、I/O 与关键路径](./03_time_breakdown_and_trace_reading.md)，跨专题环境关系见[环境资产索引](../../gpu_environment_assets.md)。
+For a first run, choose an environment according to the [experiment Quickstart](./quickstart.md); when reading existing results or choosing a reproduction experiment, use the [experiment assets table](./experiment_assets.md). For the choice of tools and collection scope, see [Main text 03 Timeline, I/O, and Critical Path](./03_time_breakdown_and_trace_reading.md); for cross-topic environment relationships, see the [environment asset index](../../gpu_environment_assets.md).
 
-| 已有记录或目标 | 直接入口 | 需要带入什么 |
+| Existing record or goal | Direct entry | What needs to be brought in |
 |:---|:---|:---|
-| 建立真实训练基线 | [Part 02 · 73 训练性能分析](../../02_PyTorch_Algorithms/73_Training_Performance_Analysis.md) | 模型、输入、更新方式、计时范围与质量要求 |
-| 按诊断比较优化方案 | [性能优化专题](../performance_optimization/intro.md) | 当前归因、原始结果、反例、未知项与目标指标 |
-| 复测候选并形成项目交接 | [Part 02 · 74 性能剖析驱动优化](../../02_PyTorch_Algorithms/74_Profiling_Driven_End_to_End_Optimization.md) | 可重复基线、候选执行路径、配对结果和回退条件 |
+| Establish a real training baseline | [Part 02 · 73 Training Performance Analysis](../../02_PyTorch_Algorithms/73_Training_Performance_Analysis.md) | Model, inputs, update method, timing scope, and quality requirements |
+| Compare optimization plans according to a diagnosis | [Performance Optimization topic](../performance_optimization/intro.md) | Current attribution, raw results, counterexamples, unknowns, and target metrics |
+| Re-measure candidates and form a project handoff | [Part 02 · 74 Profiling-Driven End-to-End Optimization](../../02_PyTorch_Algorithms/74_Profiling_Driven_End_to_End_Optimization.md) | Reproducible baseline, candidate execution path, paired results, and fallback conditions |

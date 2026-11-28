@@ -1,73 +1,73 @@
-# 性能分析实验资产表
+# Performance Analysis Experiment Assets
 
-本表登记诊断实验的固定输入、正式结果和复现条件。环境创建见[Quickstart](./quickstart.md)，单位与判断条件见[公式索引](./formula_reference.md)，公共结果规范见[结果资产说明](../../part02_result_assets.md)。实际版本与硬件由结果 JSON 记录。
+This table registers the fixed inputs, formal results, and reproduction conditions of the diagnostic experiments. For environment creation, see the [Quickstart](./quickstart.md); for units and decision conditions, see the [formula index](./formula_reference.md); for the shared result specification, see the [Result Asset Specification](../../part02_result_assets.md). The actual versions and hardware are recorded by the result JSON.
 
-## 环境与实验入口
+## Environments and Experiment Entry Points
 
-先按实验目标选择环境。CPU 用于核对计算与判断逻辑，单卡用于采集设备事件和峰值；系统追踪、多卡和服务指标使用对应工具或执行环境。
+First choose the environment according to the experiment goal. The CPU is used to verify computation and decision logic, and a single GPU is used to collect device events and peaks; system traces, multi-GPU, and serving metrics use the corresponding tools or execution environments.
 
-| 环境或工具层 | 直接入口 | 可以形成的记录 |
+| Environment or tool layer | Direct entry point | Records it can produce |
 |:---|:---|:---|
-| CPU 基础练习 | [Part 00 · 0E](../../00_Prerequisites/0E.md)、Part 01 资源与执行基础、机制页 Step 4 | 指标定义、事件依赖、驻留账本、资源参考与回归规则 |
-| `PERF-CUDA-MECHANISM` | [创建与检查](./quickstart.md#perf-cuda-mechanism-quickstart) | 单卡执行轨迹、对象驻留、经验资源参考、局部时间和配对分布；四个本专题实验共用此 Profile |
-| Nsight Systems / Compute | 目标机器上的外部采集 | 系统时间线、计算内核资源指标和暴露等待，保留采集命令与原始报告 |
-| 多卡通信环境 | [Part 02 · 47](../../02_PyTorch_Algorithms/47_Communication_Profiling_with_NCCL.md)与[通信实验资产](../communication_parallelism/experiment_assets.md) | 集合通信、最慢进程和扩展效率 |
-| 服务环境 | [推理实验资产](../inference_optimization/experiment_assets.md) | 请求队列、缓存、TTFT、TPOT 和吞吐 |
+| CPU foundation exercises | [Part 00 · 0E](../../00_Prerequisites/0E.md), Part 01 resource and execution foundations, mechanism page Step 4 | Metric definitions, event dependencies, residency ledger, resource reference, and regression rules |
+| `PERF-CUDA-MECHANISM` | [Creation and check](./quickstart.md#perf-cuda-mechanism-quickstart) | Single-GPU execution trace, object residency, empirical resource reference, local time, and paired distribution; this topic's experiments and Part 05 · 03 and 05 share this Profile |
+| Nsight Systems / Compute | External collection on the target machine | System timeline, compute kernel resource metrics, and exposed wait; keep the collection command and the original report |
+| Multi-GPU communication environment | [Part 02 · 47](../../02_PyTorch_Algorithms/47_Communication_Profiling_with_NCCL.md) and [communication experiment assets](../communication_parallelism/experiment_assets.md) | Collective communication, slowest process, and scaling efficiency |
+| Serving environment | [Inference experiment assets](../inference_optimization/experiment_assets.md) | Request queue, cache, TTFT, TPOT, and throughput |
 
-## 机制实验
+## Mechanism Experiments
 
-下列四项本专题实验共用 `PERF-CUDA-MECHANISM`。时间与依赖使用 TRACE，峰值使用 MEMORY-TIMELINE，资源参考使用 ROOFLINE；已有候选或版本对照时使用 REGRESSION。可直接阅读登记结果，重新采集时再完成环境和输入预检。结论保留各自测量范围，局部结果与项目采用分开判断。
+The four experiments in this topic below share `PERF-CUDA-MECHANISM`. Time and dependencies use TRACE, peaks use MEMORY-TIMELINE, and resource references use ROOFLINE; when a candidate or version comparison exists, use REGRESSION. You can read the registered results directly, and complete the environment and input pre-check only when re-collecting. Conclusions keep their respective measurement scopes; local results and project adoption are judged separately.
 
-| 实验 ID / 页面 | 固定工作负载 | 主要结果 | 当前结论 | 结果记录 |
+| Experiment ID / page | Fixed workload | Main results | Current conclusion | Result record |
 |:---|:---|:---|:---|:---|
-| [Part 02 · PERF-TRACE](../../02_PyTorch_Algorithms/PERF-TRACE_Trace_Dependencies_and_Critical_Path.md) | 2048 方阵；逐步同步对比末尾同步；10 次交替顺序配对 | 主机标注、执行轨迹与配对耗时 | RTX 5070 Ti：中位数 25.89 → 25.32 ms，延迟下降约 2.20%（1.0225×）；10 对中 5 对更快，仅作方向性证据 | [v3 摘要](../../../benchmarks/results/perf_trace/perf-trace-critical-path_rtx5070ti_trace_v3.json) · [v3 轨迹](../../../benchmarks/results/perf_trace/perf-trace-critical-path_rtx5070ti_trace_v3.trace.json) |
-| [Part 02 · PERF-MEMORY-TIMELINE](../../02_PyTorch_Algorithms/PERF-MEMORY-TIMELINE_Memory_Residency_and_Peak_Overlap.md) | 8192 × 2048 FP32；激活与工作区重叠 → 释放激活后重算 | 校验和、allocated / reserved 峰值与延迟样本 | RTX 5070 Ti：校验和检查通过，未记录逐元素误差；allocated 峰值下降约 33.3%，reserved 不变，延迟变为基线的 1.86 倍 | [v1 结果](../../../benchmarks/results/perf_memory_timeline/perf-memory-peak-overlap_rtx5070ti_memory_v1.json) |
-| [Part 02 · PERF-ROOFLINE](../../02_PyTorch_Algorithms/PERF-ROOFLINE_Arithmetic_Intensity_and_Resource_Ceiling.md) | 256 MiB FP32 设备复制、4096 参考 GEMM 与 2048 候选 GEMM | 经验带宽、经验计算吞吐、算术强度与候选效率 | RTX 5070 Ti：394.76 GB/s、20.04 TFLOP/s；模型指向计算侧约束。候选约为参考吞吐的 100.4%，该经验参考不是严格硬上界 | [v1 结果](../../../benchmarks/results/perf_roofline/perf-empirical-roofline_rtx5070ti_roofline_v1.json) |
-| [Part 02 · PERF-REGRESSION](../../02_PyTorch_Algorithms/PERF-REGRESSION_Paired_Benchmark_and_Regression_Thresholds.md) | 1 / 32 / 256 Token、隐藏维度 2048；Eager / Compile 配对；允许 5% 延迟回归 | 首次调用、配对比例、自助区间、失败与逐负载决策 | RTX 5070 Ti：三档输出一致；依次为 `reject` / `tune` / `accept`，总决策 `reject`。256 Token 中位配对比例约 1.017，`accept` 仅表示未超过回归门槛，不表示加速 | [v3 结果](../../../benchmarks/results/perf_regression/perf-paired-regression_rtx5070ti_regression_v3.json) |
+| [Part 02 · PERF-TRACE](../../02_PyTorch_Algorithms/PERF-TRACE_Trace_Dependencies_and_Critical_Path.md) | 2048 square matrices; per-step synchronization versus end-of-step synchronization; 10 alternating-order pairs | Host annotations, execution trace, and paired times | RTX 5070 Ti: median 25.89 → 25.32 ms, latency down about 2.20% (1.0225×); 5 of 10 pairs faster, directional evidence only | [v3 summary](../../../benchmarks/results/perf_trace/perf-trace-critical-path_rtx5070ti_trace_v3.json) · [v3 trace](../../../benchmarks/results/perf_trace/perf-trace-critical-path_rtx5070ti_trace_v3.trace.json) |
+| [Part 02 · PERF-MEMORY-TIMELINE](../../02_PyTorch_Algorithms/PERF-MEMORY-TIMELINE_Memory_Residency_and_Peak_Overlap.md) | 8192 × 2048 FP32; activation overlaps the workspace → recompute after releasing the activation | Checksum, allocated / reserved peaks, and latency samples | RTX 5070 Ti: checksum check passes, no per-element error recorded; allocated peak down about 33.3%, reserved unchanged, latency becomes 1.86× the baseline | [v1 result](../../../benchmarks/results/perf_memory_timeline/perf-memory-peak-overlap_rtx5070ti_memory_v1.json) |
+| [Part 02 · PERF-ROOFLINE](../../02_PyTorch_Algorithms/PERF-ROOFLINE_Arithmetic_Intensity_and_Resource_Ceiling.md) | 256 MiB FP32 device copy, 4096 reference GEMM and 2048 candidate GEMM | Empirical bandwidth, empirical compute throughput, arithmetic intensity, and candidate efficiency | RTX 5070 Ti: 394.76 GB/s, 20.04 TFLOP/s; the model points to a compute-side constraint. The candidate is about 100.4% of the reference throughput; this empirical reference is not a strict hard upper bound | [v1 result](../../../benchmarks/results/perf_roofline/perf-empirical-roofline_rtx5070ti_roofline_v1.json) |
+| [Part 02 · PERF-REGRESSION](../../02_PyTorch_Algorithms/PERF-REGRESSION_Paired_Benchmark_and_Regression_Thresholds.md) | 1 / 32 / 256 Token, hidden dimension 2048; Eager / Compile pairs; 5% latency regression allowed | First call, paired ratio, bootstrap interval, failures, and per-workload decisions | RTX 5070 Ti: outputs match across all three settings; in order `reject` / `tune` / `accept`, overall decision `reject`. The 256 Token median paired ratio is about 1.017; `accept` only means the regression threshold is not exceeded, not that there is a speedup | [v3 result](../../../benchmarks/results/perf_regression/perf-paired-regression_rtx5070ti_regression_v3.json) |
 
-输入与 I/O 的专项对照由性能优化专题登记；需要继续追查等待来源时使用下列交叉入口，不在此重复登记数值。
+Targeted comparisons of input and I/O are registered by the performance optimization topic; when you need to trace the source of the wait further, use the cross-entry points below, and do not re-register the values here.
 
-| 问题 | 交叉机制入口 | 固定与保留什么 |
+| Question | Cross-mechanism entry point | What is fixed and retained |
 |:---|:---|:---|
-| 训练输入等待 | [Part 02 · PERF-INPUT](../../02_PyTorch_Algorithms/PERF-INPUT_Training_Input_Pipeline_Performance.md) | 固定批次、输入等待与主机—设备搬运时间线；复用单卡机制环境 |
-| 产物、状态与输出 I/O | [Part 02 · PERF-IO](../../02_PyTorch_Algorithms/PERF-IO_Artifact_State_and_Output_IO_Critical_Path.md) | 分开采集阶段服务时间和复制＋计算流水线，保留各自测量范围 |
+| Training input wait | [Part 02 · PERF-INPUT](../../02_PyTorch_Algorithms/PERF-INPUT_Training_Input_Pipeline_Performance.md) | Fixed batch, input wait, and host–device transfer timeline; reuse the single-GPU mechanism environment |
+| Artifact, state, and output I/O | [Part 02 · PERF-IO](../../02_PyTorch_Algorithms/PERF-IO_Artifact_State_and_Output_IO_Critical_Path.md) | Collect stage service time and the copy + compute pipeline separately, keeping their respective measurement scopes |
 
-## 项目实验
+## Project Experiments
 
-诊断记录作为性能优化的输入，正式项目配置、结果和交接状态由[性能优化实验资产表](../performance_optimization/experiment_assets.md)登记。
+The diagnostic record serves as input to performance optimization; the formal project configuration, results, and handoff status are registered by the [performance optimization experiment asset table](../performance_optimization/experiment_assets.md).
 
-| 问题 | 项目入口 | 从性能分析带入什么 |
+| Question | Project entry point | What performance analysis contributes |
 |:---|:---|:---|
-| 训练基线 | [Part 02 · 73 训练性能分析](../../02_PyTorch_Algorithms/73_Training_Performance_Analysis.md) | 模型、批量、长度、正确性、步骤范围与重复测量条件 |
-| 候选复测与交接 | [Part 02 · 74 性能剖析驱动优化](../../02_PyTorch_Algorithms/74_Profiling_Driven_End_to_End_Optimization.md) | 基线、执行轨迹、驻留、当前归因及回归门槛；具体候选在项目内验证 |
+| Training baseline | [Part 02 · 73 Training Performance Analysis](../../02_PyTorch_Algorithms/73_Training_Performance_Analysis.md) | Model, batch, length, correctness, step range, and repeated-measurement conditions |
+| Candidate re-measurement and handoff | [Part 02 · 74 Profiling-Driven Optimization](../../02_PyTorch_Algorithms/74_Profiling_Driven_End_to_End_Optimization.md) | Baseline, execution trace, residency, current attribution, and regression threshold; the specific candidate is validated within the project |
 
-## 结果版本与复现
+## Result Versions and Reproduction
 
-机制表链接的是当前登记版本。读取与复现按下表区分；输入、后端、硬件或测量方法改变时，旧样本按原条件保留。
+The mechanism table links to the currently registered version. Reading and reproduction are distinguished in the table below; when the input, backend, hardware, or measurement method changes, old samples are retained under their original conditions.
 
-| 操作 | 使用什么 | 是否采集 GPU 数据 |
+| Operation | What to use | Whether GPU data is collected |
 |:---|:---|:---|
-| 阅读已有结论 | 打开机制表的 JSON；TRACE 使用同一行的相对轨迹链接，摘要内绝对路径仅对应采集机器 | 否 |
-| 复现已登记对照 | 按对应机制页固定输入、受控变量和测量方法，完成预检后使用新的 `RUN_LABEL` | 是；新结果与旧记录分开保存 |
-| 更换输入或执行条件 | 明确变化字段，重新采集匹配基线与对照，使用新标签 | 是；不同条件分别解释 |
+| Read existing conclusions | Open the JSON in the mechanism table; for TRACE, use the relative trace link on the same row, since absolute paths inside the summary correspond only to the collection machine | No |
+| Reproduce a registered comparison | Fix the input, controlled variables, and measurement method according to the corresponding mechanism page, and use a new `RUN_LABEL` after completing the pre-check | Yes; new results are saved separately from old records |
+| Change the input or execution conditions | State the changed fields explicitly, re-collect a matching baseline and comparison, and use a new label | Yes; interpret different conditions separately |
 
-公共身份、环境和失败字段遵循页首的结果规范；本专题额外核对下列采集条件。未采集的内容明确记录为缺失，不用零或其他测量层的数据代替。
+The shared identity, environment, and failure fields follow the result specification at the top of the page; this topic additionally checks the collection conditions below. Anything not collected is explicitly recorded as missing, and is not replaced with zero or data from another measurement layer.
 
-| 分析对象 | 保留的记录 | 核对条件 |
+| Analysis object | Retained record | Check condition |
 |:---|:---|:---|
-| 耗时与事件依赖 | 计时起止、同步位置、预热、逐次样本；采集时保留轨迹与工具配置 | 区分事件持续时间、重叠区间与端到端完成时间；采集耗时与独立计时分开 |
-| 显存峰值与对象驻留 | 已分配与保留峰值、输出检查；解释峰值时补充对象创建、释放与同时刻记录 | 峰值数值不代替完整驻留时间线；两个独立最大值不能还原同时刻差值 |
-| 资源参考 | 计算量、字节量、参考与目标形状、测量样本和精度 | 经验带宽和计算吞吐属于当前测量条件，不当作严格硬上界 |
-| 配对回归 | 配对身份、运行顺序、原始样本、区间方法和水平、阈值与失败分母 | 回归通过和收益达标分别判断；相关样本按数据结构选择重采样方法 |
+| Time and event dependencies | Timing start and end, synchronization points, warmup, per-iteration samples; keep the trace and tool configuration at collection time | Distinguish event duration, overlap interval, and end-to-end completion time; keep collection time separate from independent timing |
+| VRAM peak and object residency | Allocated and reserved peaks, output checks; when explaining a peak, add object creation, release, and same-instant records | A peak value does not replace the full residency timeline; two independent maxima cannot reconstruct the same-instant difference |
+| Resource reference | Compute volume, byte volume, reference and target shapes, measurement samples, and precision | Empirical bandwidth and compute throughput belong to the current measurement conditions and are not treated as strict hard upper bounds |
+| Paired regression | Pair identity, run order, raw samples, interval method and level, threshold, and failure denominator | Regression pass and benefit achievement are judged separately; for correlated samples, choose the resampling method according to the data structure |
 
 <details>
-<summary>早期记录如何使用</summary>
+<summary>How to use early records</summary>
 
-以下摘要用于解释采集或工作负载的变化，不替代机制表中的当前记录。
+The summaries below explain changes in collection or workload and do not replace the current records in the mechanism table.
 
-| 实验 | 早期记录 | 保留原因 |
+| Experiment | Early record | Reason for retention |
 |:---|:---|:---|
-| TRACE | [v1](../../../benchmarks/results/perf_trace/perf-trace-critical-path_rtx5070ti_trace_v1.json)、[v2](../../../benchmarks/results/perf_trace/perf-trace-critical-path_rtx5070ti_trace_v2.json) | 解释早期采集与标注差异，不作为稳定同步收益的结论 |
-| REGRESSION | [v2 单负载](../../../benchmarks/results/perf_regression/perf-paired-regression_rtx5070ti_regression_v2.json) | 与后续三档负载矩阵分别解释 |
+| TRACE | [v1](../../../benchmarks/results/perf_trace/perf-trace-critical-path_rtx5070ti_trace_v1.json), [v2](../../../benchmarks/results/perf_trace/perf-trace-critical-path_rtx5070ti_trace_v2.json) | Explains early collection and annotation differences; not used as a conclusion about stable synchronization benefit |
+| REGRESSION | [v2 single workload](../../../benchmarks/results/perf_regression/perf-paired-regression_rtx5070ti_regression_v2.json) | Interpreted separately from the later three-setting workload matrix |
 
 </details>

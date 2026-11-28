@@ -1,53 +1,59 @@
-# 06 基准设计与回归验证
+# 06 Benchmark Design and Regression Validation
 
-已有候选改动或版本对照时，用同一工作负载的配对测量检查差异，同时保留质量、波动和失败状态。本节分别判断“是否超过允许退化范围”与“是否达到目标收益”。
+When a candidate change or a version comparison already exists, use paired measurements of the same workload to check the difference, while preserving quality, variance, and failure states. This section separately judges "whether the allowed degradation range is exceeded" and "whether the target gain is achieved".
 
-## 让基线与候选可比较
+## Making the Baseline and Candidate Comparable
 
-先声明候选要改变的机制，再固定其他条件。精度或执行后端属于研究对象时，分别记录两侧配置与实际执行路径，并使用同一任务及质量要求。图中同一行的基线与候选构成一个样本对，先后顺序逐轮交替；等宽方框仅表示运行顺序，不表示耗时。实际结果同时保留收益和代价。
+First declare the mechanism that the candidate is meant to change, then fix the other conditions. When precision or the execution backend is the object of study, record the configuration and the actual execution path on both sides separately, and use the same task and quality requirements. In the figure, the baseline and candidate on the same row form one sample pair, and the order alternates from round to round; the equal-width boxes indicate only the run order, not the elapsed time. The actual results preserve both the gain and the cost.
 
-| 字段 | 对照要求 | 记录原因 |
+| Field | Comparison requirement | Reason for recording |
 |:---|:---|:---|
-| 工作负载 | 模型、输入、批量、并发、输出长度一致 | 排除输入差异 |
-| 环境 | 硬件与非实验变量一致；精度、后端若有意改变则单独登记 | 区分预期机制变化与环境漂移 |
-| 测量过程 | 预热、重复次数、统计方式一致 | 降低冷启动与噪声影响 |
-| 目标指标 | 延迟、吞吐、峰值或扩展效率 | 验证原始假设 |
-| 守护指标 | 质量、OOM、P99、成本或失败率 | 发现被转移的代价 |
+| Workload | Model, input, batch size, concurrency, and output length are identical | Rule out input differences |
+| Environment | Hardware and non-experimental variables are identical; if precision or backend is intentionally changed, register it separately | Distinguish the intended mechanism change from environment drift |
+| Measurement process | Warmup, number of repetitions, and statistics method are identical | Reduce the influence of cold start and noise |
+| Target metric | Latency, throughput, peak memory, or scaling efficiency | Verify the original hypothesis |
+| Guardrail metric | Quality, OOM, P99, cost, or failure rate | Detect costs that were shifted elsewhere |
 
-![基准验证与回归检查](../../docs/public/topic_discussion/performance_analysis/benchmark_validation_board.svg)
+![Benchmark validation and regression checks](../../docs/public/topic_discussion/performance_analysis/benchmark_validation_board.svg)
 
-## 为什么要配对、记录顺序和失败
+<a id="为什么要配对、记录顺序和失败"></a>
 
-同一台机器上的背景负载会让两次运行一起变慢或变快。将基线与候选按相邻次序交替运行，再按相同位置配对，可以减少这类共同波动对结论的影响。配对不消除噪声，因此仍要报告样本数、分布或区间。
+## Why Pair, and Why Record Order and Failures
 
-| 设计选择 | 它控制的误差 | 如果省略会发生什么 |
+Background load on the same machine can make two runs slower or faster together. Running the baseline and candidate alternately in adjacent order and then pairing them by the same position can reduce the influence of this kind of common fluctuation on the conclusion. Pairing does not eliminate noise, so the sample count, distribution, or interval must still be reported.
+
+| Design choice | Error it controls | What happens if it is omitted |
 |:---|:---|:---|
-| 基线/候选交替运行 | 温度、缓存和后台负载随时间漂移 | 一组恰好先运行的结果可能被误当成收益 |
-| 每对使用相同输入与工作负载配置 | 输入长度、批量或并发差异 | 延迟变化无法归因给候选本身 |
-| 保留失败运行及其原因 | 只成功的样本会高估收益 | OOM、超时或质量失败被从分母中移除 |
-| 同时检查质量与尾延迟 | 平均值可能掩盖退化 | 更快的平均时间掩盖更差的输出或 P99 |
+| Running baseline/candidate alternately | Drift of temperature, cache, and background load over time | A set of results that happened to run first may be mistaken for a gain |
+| Using the same input and workload configuration for each pair | Differences in input length, batch size, or concurrency | The latency change cannot be attributed to the candidate itself |
+| Keeping failed runs and their reasons | Counting only successful samples overestimates the gain | OOM, timeout, or quality failures are removed from the denominator |
+| Checking quality and tail latency together | Averages may hide degradation | A faster average time hides worse output or a worse P99 |
 
-## 配对比值怎样变成回归判断
+<a id="配对比值怎样变成回归判断"></a>
 
-对于延迟这类越小越好的指标，每一对有效样本先计算候选相对基线的比值，再汇总配对比值。设 $b_i>0$、$c_i>0$ 分别为第 $i$ 对基线和候选的耗时，$n$ 为有效配对数：
+## How the Paired Ratio Becomes a Regression Judgment
+
+For a metric such as latency, where smaller is better, first compute the ratio of the candidate to the baseline for each valid sample pair, then aggregate the paired ratios. Let $b_i>0$ and $c_i>0$ be the elapsed time of the baseline and the candidate in the $i$-th pair, and $n$ be the number of valid pairs:
 
 $$
 r_i=\frac{c_i}{b_i},\qquad \widehat r=\operatorname{median}_{i=1,\ldots,n}(r_i).
 $$
 
-$r_i<1$ 表示该对候选更快；$\widehat r$ 是配对比值的中位数，不等于两组中位数之比。按完整样本对重采样，可估计 $\widehat r$ 的置信区间 $[L_r,U_r]$；记录置信水平、重采样方法和有效配对数。若样本存在连续相关性，应采用分块采样等与数据结构匹配的方法。
+$r_i<1$ means the candidate in that pair is faster; $\widehat r$ is the median of the paired ratios and is not equal to the ratio of the two group medians. Resampling whole sample pairs can estimate the confidence interval $[L_r,U_r]$ of $\widehat r$; record the confidence level, the resampling method, and the number of valid pairs. If the samples are serially correlated, use a method that matches the data structure, such as block resampling.
 
-回归检查与收益验证使用不同门槛。设 $\delta\ge0$ 为事先允许的最大相对延迟退化，$\epsilon>0$ 为要求的最小相对延迟降幅，两者均为无量纲比例。下表以质量、失败率和最小配对数已通过检查为前提；失败样本仍保留在运行总数和失败率中，不伪装成正常延迟样本。
+The regression check and the gain validation use different thresholds. Let $\delta\ge0$ be the maximum relative latency degradation allowed in advance and $\epsilon>0$ be the required minimum relative latency reduction, both dimensionless ratios. The table below assumes that quality, failure rate, and the minimum number of pairs have already passed their checks; failed samples remain in the total run count and the failure rate and are not disguised as normal latency samples.
 
-| 检查目标 | 判断条件 | 可以得出的结论 |
+| Check objective | Decision condition | Conclusion that can be drawn |
 |:---|:---|:---|
-| 未超过回归阈值 | $U_r\le1+\delta$ | 通过该项延迟回归检查，仍可能略慢于基线 |
-| 明确超过回归阈值 | $L_r>1+\delta$ | 延迟退化超过容许范围 |
-| 回归结论待定 | $L_r\le1+\delta<U_r$ | 当前区间跨越阈值，需要补充配对样本或控制噪声 |
-| 证明达到最小收益 | $U_r\le1-\epsilon$ | 在当前工作负载下支持所要求的延迟改善 |
+| Does not exceed the regression threshold | $U_r\le1+\delta$ | Passes this latency regression check, but may still be slightly slower than the baseline |
+| Clearly exceeds the regression threshold | $L_r>1+\delta$ | The latency degradation exceeds the allowed range |
+| Regression conclusion pending | $L_r\le1+\delta<U_r$ | The current interval crosses the threshold; more paired samples or noise control are needed |
+| Proves that the minimum gain is achieved | $U_r\le1-\epsilon$ | Supports the required latency improvement under the current workload |
 
-## 结果如何进入下一步
+<a id="结果如何进入下一步"></a>
 
-回归通过说明候选没有越过已设门槛；进入优化组合复测还需支持目标收益，并确认质量、容量、失败率及尾延迟均满足要求。例如，允许延迟退化 5% 时，稳定慢 2% 的候选可以通过延迟回归检查，但不能登记为加速。若目标是节省显存，则应检查显存收益及预设的延迟代价，而不是要求每项指标同时改善。
+## How the Result Enters the Next Step
 
-[Part 02 · PERF-REGRESSION 配对基准与回归阈值](../../02_PyTorch_Algorithms/PERF-REGRESSION_Paired_Benchmark_and_Regression_Thresholds.ipynb)练习配对比值、失败统计、区间与阈值判断。将本次负载、质量结果和判断附入[诊断记录](./07_diagnosis_and_action_decision.md)，再决定补测、进入优化或回退。
+Passing the regression check means that the candidate has not crossed the threshold that was set; entering the optimization-combination re-measurement additionally requires support for the target gain and confirmation that quality, capacity, failure rate, and tail latency all meet the requirements. For example, when a latency degradation of 5% is allowed, a candidate that is consistently 2% slower can pass the latency regression check but cannot be registered as a speedup. If the goal is to save memory, check the memory gain and the preset latency cost instead of requiring every metric to improve at the same time.
+
+[Part 02 · PERF-REGRESSION Paired Benchmark and Regression Thresholds](../../02_PyTorch_Algorithms/PERF-REGRESSION_Paired_Benchmark_and_Regression_Thresholds.ipynb) provides practice in paired ratios, failure statistics, intervals, and threshold decisions. Attach this run's workload, quality results, and judgment to the [diagnostic record](./07_diagnosis_and_action_decision.md), then decide whether to re-measure, proceed to optimization, or roll back.
