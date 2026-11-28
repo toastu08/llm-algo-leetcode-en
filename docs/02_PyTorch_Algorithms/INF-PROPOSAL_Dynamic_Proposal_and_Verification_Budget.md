@@ -1,6 +1,6 @@
 # INF-PROPOSAL. Dynamic Proposal and Verification Budget | 动态候选生成与验证预算
 
-**难度：** Hard | **环境：** [CPU 主线，GPU 可选](#runtime-environment) | **标签：** `推理优化`, `投机解码`, `动态候选` | **目标人群：** 理解自回归生成的学习者
+**Difficulty:** Hard | **Environment:** [CPU mainline, GPU optional](#runtime-environment) | **Tags:** `inference optimization`, `speculative decoding`, `dynamic proposals` | **Audience:** readers who understand autoregressive generation
 
 > 🚀 **云端运行环境**
 >
@@ -10,66 +10,66 @@
 > [![Open In Studio](https://img.shields.io/badge/Open%20In-ModelScope-blueviolet?logo=alibabacloud)](https://modelscope.cn/my/mynotebook) *(国内推荐：魔搭社区免费实例)*
 
 
-## 本节导读
+## Section Guide
 
-投机解码的收益不仅取决于草稿器是否更快，还取决于每轮提出多少候选、目标模型能连续接受多少，以及拒绝后需要付出多少修正成本。例如同样提出五个候选，连续接受四个与只接受一个，会摊出完全不同的验证成本。
+The benefit of speculative decoding depends not only on whether the drafter is faster, but also on how many candidates are proposed per round, how many the target model can accept consecutively, and how much correction cost must be paid after a rejection. For example, with the same five candidates proposed, accepting four consecutively and accepting only one spread the verification cost very differently.
 
-本节先根据近期接受情况调整下一轮候选数量，再把草稿、验证和修正的成本分开计算，解释为什么调用减少不一定意味着生成更快。
+This section first adjusts the next round's candidate count based on recent acceptance, then computes the cost of drafting, verification, and correction separately, and explains why fewer calls do not necessarily mean faster generation.
 
 <a id="runtime-environment"></a>
 
-## 运行环境
+## Runtime Environment
 
-- **基础练习：** 使用 [BASE-CPU](../guide.md#base-cpu)，运行本页的 CPU 题目与测试。
-- **GPU 实验：** 使用 [INF-CUDA-MECHANISM](../topic_discussion/inference_optimization/quickstart.md#inf-cuda-mechanism-quickstart)，模型与工作负载见 5.1。
+- **Basic exercise:** use [BASE-CPU](../guide.md#base-cpu) to run this page's CPU problem and tests.
+- **GPU experiment:** use [INF-CUDA-MECHANISM](../topic_discussion/inference_optimization/quickstart.md#inf-cuda-mechanism-quickstart); the model and workload are in 5.1.
 
-## 前置阅读
+## Prerequisite Reading
 
-先理解投机验证如何得到连续接受前缀，再比较候选长度的取舍；原生多词元预测可在相关阅读中对照。
+First understand how speculative verification obtains a consecutively accepted prefix, then compare the trade-offs of candidate length; native multi-token prediction can be compared in Related Reading.
 
-- [Part 02 · 23：投机解码](./23_Speculative_Decoding.md)
-- [Part 02 · 35：Multi-Token Decoding](./35_Multi_Token_Decoding.md)
-## Step 1：候选预算改变工作量，验证决定最终提交
+- [Part 02 · 23: Speculative Decoding](./23_Speculative_Decoding.md)
+- [Part 02 · 35: Multi-Token Decoding](./35_Multi_Token_Decoding.md)
+## Step 1: The candidate budget changes the workload, and verification decides the final commit
 
-草稿器是提出候选的模型或检索路径，目标模型负责验证；候选预算 $k$ 是本轮最多提出的词元数，不是最终提交数。验证仅保留连续接受前缀，首次拒绝就丢弃后缀；全部接受时还可追加一个目标词元，最终提交仍受 EOS 和剩余生成长度限制。
+The drafter is the model or retrieval path that proposes candidates, and the target model is responsible for verification; the candidate budget $k$ is the maximum number of tokens proposed in this round, not the number finally committed. Verification keeps only the consecutively accepted prefix and discards the suffix at the first rejection; when everything is accepted, one more target token can be appended, and the final commit is still limited by EOS and the remaining generation length.
 
-贪心验证比较候选与同位置目标最大分词元，拒绝时使用目标选择；随机验证则使用接受概率和正残差修正，不能只比较两个词元是否相同。两条路径都必须从已提交上下文继续，撤销未提交候选状态。
+Greedy verification compares the candidate with the target's highest-probability token at the same position and uses the target choice on rejection; stochastic verification uses an acceptance probability and a positive residual correction, and cannot simply compare whether two tokens are the same. Both paths must continue from the committed context and roll back the uncommitted candidate state.
 
-| 阶段 | 使用的信息 | 输出 | 与预算的关系 |
+| Stage | Information used | Output | Relation to the budget |
 | --- | --- | --- | --- |
-| 提出候选 | 当前上下文与上限 $k$ | 一段候选 | 提议数量可以小于上限 |
-| 目标验证 | 对齐位置的目标证据 | 连续接受前缀或首个拒绝 | 提出更多不保证接受更多 |
-| 修正或追加 | 拒绝位置或额外目标位置 | 本轮最终提交词元 | 该词元不计入草稿接受长度 |
-| 更新状态 | 已提交词元与有效缓存 | 下一轮上下文 | 拒绝后的候选状态必须撤销 |
+| Propose candidates | The current context and the upper limit $k$ | A segment of candidates | The proposed count can be less than the limit |
+| Target verification | Target evidence at aligned positions | A consecutively accepted prefix or the first rejection | Proposing more does not guarantee accepting more |
+| Correct or append | The rejection position or the extra target position | The token finally committed in this round | This token does not count toward the draft acceptance length |
+| Update state | Committed tokens and the valid cache | The next round's context | The candidate state after rejection must be rolled back |
 
-![动态候选与验证反馈](../public/02_PyTorch_Algorithms/inf_proposal_loop.svg)
+![Dynamic proposals and verification feedback](../public/02_PyTorch_Algorithms/inf_proposal_loop.svg)
 
-## Step 2：近期接受情况怎样改变下一轮候选长度
+## Step 2: How recent acceptance changes the next round's candidate length
 
-候选过短，目标模型一次验证推进的位置可能太少；候选过长，则可能为最终丢弃的后缀付出草稿和验证成本。动态策略可以使用滑动接受率、连续接受长度、草稿不确定性或当前队列压力调整下一轮候选上限 $k$。近期接受率可按每轮已接受草稿数除以已提议数计算，空提议轮单列；它与模型对下一个候选的置信度不是同一个量。置信度提前停止还可能使实际提议数小于预算上限。
+If candidates are too short, the target model may advance too few positions in one verification; if candidates are too long, drafting and verification cost may be paid for a suffix that is finally discarded. A dynamic policy can adjust the next round's candidate upper limit $k$ using the sliding acceptance rate, the consecutive acceptance length, drafter uncertainty, or current queue pressure. The recent acceptance rate can be computed as the number of accepted drafts divided by the number proposed per round, with empty-proposal rounds listed separately; it is not the same quantity as the model's confidence in the next candidate. Confidence-based early stopping may also make the actual proposed count smaller than the budget limit.
 
-| 信号 | 增大预算的条件 | 减小预算的条件 |
+| Signal | Condition for increasing the budget | Condition for decreasing the budget |
 | --- | --- | --- |
-| 接受率 | 连续多轮高接受 | 拒绝频繁 |
-| 草稿置信 | 分布集中 | 不确定性升高 |
-| 系统负载 | 验证有余量 | 目标模型队列或显存压力高 |
-## Step 3：接受收益怎样覆盖草稿与验证成本
+| Acceptance rate | High acceptance in several consecutive rounds | Frequent rejections |
+| Draft confidence | Concentrated distribution | Rising uncertainty |
+| System load | Verification has headroom | High queue or memory pressure on the target model |
+## Step 3: How the acceptance benefit covers drafting and verification cost
 
-设接受的草稿数为 $A$，总提议数为 $K$，普通解码每词元成本为 $t_b$，草稿每词元成本为 $t_d$，本轮验证和拒绝修正耗时分别为 $t_v$、$t_c$。先只计算接受草稿这一部分的时间差：$G_A=A t_b-[K t_d+t_v+\mathbf{1}_{A<K}t_c]$。例如 $A=K=4$、$t_b=2$ ms、$t_d=0.2$ ms、$t_v=1$ ms，得到 6.2 ms；四个草稿全部失败时，仍需支付草稿和验证成本。
+Let the number of accepted drafts be $A$, the total proposed count be $K$, the per-token cost of ordinary decoding be $t_b$, the per-token draft cost be $t_d$, and this round's verification and rejection-correction times be $t_v$ and $t_c$. First compute the time difference for the accepted drafts alone: $G_A=A t_b-[K t_d+t_v+\mathbf{1}_{A<K}t_c]$. For example, with $A=K=4$, $t_b=2$ ms, $t_d=0.2$ ms, and $t_v=1$ ms, the result is 6.2 ms; when all four drafts fail, the drafting and verification cost is still paid.
 
-这项估算不计修正或追加词元的产出，因此不能单凭它为负就判定完整生成更慢。完整比较应固定输出协议，用总生成时间除以最终提交词元数，并单独记录草稿接受长度；队列、缓存和重叠执行会进一步改变实际耗时。
+This estimate does not count the output of corrected or appended tokens, so a negative value alone cannot prove that full generation is slower. A complete comparison should fix the output protocol, divide the total generation time by the number of finally committed tokens, and record the draft acceptance length separately; queues, caches, and overlapping execution further change the actual elapsed time.
 
-![候选预算的收益与浪费](../public/02_PyTorch_Algorithms/inf_proposal_budget.svg)
+![Benefit and waste of the candidate budget](../public/02_PyTorch_Algorithms/inf_proposal_budget.svg)
 
-## Step 4：实现动态预算、连续验证与收益账本
+## Step 4: Implement the dynamic budget, contiguous verification, and benefit ledger
 
-本题用近期接受率、固定的草稿/目标贪心词元序列和时间成本观察预算、连续前缀和时间估算。输入校验、预算边界与报告结构已经给出；你将补全预算调整、首个拒绝位置和净收益的两项成本。前缀函数检查序列相同的位置，不实现随机接受或模型缓存。测试分别覆盖阈值、全部/部分接受、空候选、目标序列不足与修正成本。
+This problem observes the budget, the contiguous prefix, and the time estimate with the recent acceptance rate, fixed draft/target greedy token sequences, and time costs. Input validation, budget bounds, and the report structure are given; you will complete the budget adjustment, the first rejection position, and the two cost terms of the net benefit. The prefix function checks the positions where the sequences are equal and does not implement stochastic acceptance or model caching. The tests cover the thresholds, full/partial acceptance, an empty candidate, an insufficient target sequence, and the correction cost.
 
-| TODO / 函数 | 学习者完成的机制 | 必须满足的约束 | 测试证据 |
+| TODO / function | Mechanism the learner completes | Constraint that must be satisfied | Test evidence |
 | --- | --- | --- | --- |
-| TODO 1 · `choose_proposal_budget` | 根据近期接受率调整候选预算 | 在 `min_k` / `max_k` 内按 high / low 阈值增大、保持或减小 | 高、中、低接受率和预算边界 |
-| TODO 2 · `verify_candidate_prefix` | 找到连续接受边界 | 在首个不同 Token 处停止；全部一致时无拒绝位置 | 全部接受、中途拒绝与空候选 |
-| TODO 3 · `estimate_net_gain` | 估算接受草稿部分的时间差 | 基线节省与 draft、verify、correction 额外成本分项记录 | 正收益、负收益与拒绝修正 |
+| TODO 1 · `choose_proposal_budget` | Adjust the candidate budget according to the recent acceptance rate | Within `min_k` / `max_k`, increase, keep, or decrease by the high / low thresholds | High, medium, and low acceptance rates and the budget bounds |
+| TODO 2 · `verify_candidate_prefix` | Find the consecutive acceptance boundary | Stop at the first differing token; no rejection position when all agree | Full acceptance, mid-way rejection, and an empty candidate |
+| TODO 3 · `estimate_net_gain` | Estimate the time difference of the accepted draft part | The baseline saving and the draft, verify, and correction extra costs are recorded item by item | Positive gain, negative gain, and rejection correction |
 
 ```python
 from statistics import mean
@@ -86,7 +86,7 @@ def choose_proposal_budget(
     high=0.8,
     low=0.4,
 ):
-    """根据近期接受率证据调整下一轮候选长度。"""
+    """Adjust the next round's candidate length according to recent acceptance-rate evidence."""
     if not (1 <= min_k <= current_k <= max_k):
         raise ValueError('候选预算边界非法')
     if not (0.0 <= low < high <= 1.0):
@@ -97,19 +97,19 @@ def choose_proposal_budget(
         return current_k
     rate = mean(recent_acceptance)
     # ==========================================
-    # TODO 1：按 high / low 阈值调整下一轮预算。
+    # TODO 1: Adjust the next round's budget by the high / low thresholds.
     # ==========================================
-    # adjustment = ???  # 根据 high/low 区间取 +1、-1 或 0。
+    # adjustment = ???  # +1, -1, or 0 depending on the high/low interval.
     raise NotImplementedError("请完成 TODO 1：adjustment")
     return min(max(current_k + adjustment, min_k), max_k)
 
 
 def verify_candidate_prefix(draft_tokens, target_tokens):
-    """比较草稿与目标 token，返回连续接受数和首个拒绝位置。"""
+    """Compare the draft and target tokens and return the consecutive acceptance count and the first rejection position."""
     # ==========================================
-    # TODO 2：找到首个不同词元的位置。
+    # TODO 2: Find the position of the first differing token.
     # ==========================================
-    # rejected_at = ???  # 首个不匹配索引；可比较前缀完全一致时为 None。
+    # rejected_at = ???  # The first mismatching index; None when the comparable prefixes are fully identical.
     raise NotImplementedError("请完成 TODO 2：rejected_at")
     accepted = min(len(draft_tokens), len(target_tokens)) if rejected_at is None else rejected_at
     if rejected_at is None and len(draft_tokens) > len(target_tokens):
@@ -125,16 +125,16 @@ def estimate_net_gain(
     verify_ms,
     correction_ms=0.0,
 ):
-    """返回候选路径节省时间、额外成本与净收益。"""
+    """Return the time saved, the extra cost, and the net benefit of the candidate path."""
     if not 0 <= accepted <= proposed:
         raise ValueError('accepted 必须位于 0..proposed')
     if min(baseline_token_ms, draft_token_ms, verify_ms, correction_ms) < 0:
         raise ValueError('时间成本不得为负')
     # ==========================================
-    # TODO 3：计算接受草稿的基线时间与额外成本。
+    # TODO 3: Compute the baseline time and the extra cost of the accepted drafts.
     # ==========================================
-    # saved_ms = ???  # 已接受 token 按基线逐 token 执行可节省的时间。
-    # extra_cost_ms = ???  # 全部草稿、一次验证和必要修正的成本。
+    # saved_ms = ???  # Time saved by executing the accepted tokens one by one at the baseline.
+    # extra_cost_ms = ???  # Cost of all drafts, one verification, and the necessary correction.
     raise NotImplementedError("请完成 TODO 3：saved_ms、extra_cost_ms")
     return {
         'saved_ms': saved_ms,
@@ -144,13 +144,13 @@ def estimate_net_gain(
 
 ```
 
-## 测试
+## Tests
 
-测试动态预算边界、连续接受语义和净收益正负。
+The tests cover the dynamic budget bounds, the consecutive acceptance semantics, and the sign of the net benefit.
 
 ```python
 def test_budget_adaptation():
-    """预算应随近期接受率增减，并保持上下界。"""
+    """The budget should rise or fall with the recent acceptance rate and stay within the bounds."""
     assert choose_proposal_budget([1, 1, 1], 4) == 5
     assert choose_proposal_budget([0, 0, 1], 4) == 3
     assert choose_proposal_budget([], 4) == 4
@@ -162,7 +162,7 @@ def test_budget_adaptation():
 
 
 def test_budget_rejects_invalid_acceptance():
-    """接受率超出 [0, 1] 时应拒绝输入。"""
+    """Input should be rejected when the acceptance rate is outside [0, 1]."""
     for invalid in ([1.2], [-0.1]):
         try:
             choose_proposal_budget(invalid, 4)
@@ -173,7 +173,7 @@ def test_budget_rejects_invalid_acceptance():
 
 
 def test_contiguous_verification():
-    """验证只能接受首个分歧之前的连续前缀。"""
+    """Verification can accept only the consecutive prefix before the first divergence."""
     assert verify_candidate_prefix([1, 2, 3, 4], [1, 2, 9, 4]) == {'accepted': 2, 'rejected_at': 2}
     assert verify_candidate_prefix([1, 2], [1, 2]) == {'accepted': 2, 'rejected_at': None}
     assert verify_candidate_prefix([1, 2, 3], [1, 2]) == {'accepted': 2, 'rejected_at': 2}
@@ -181,7 +181,7 @@ def test_contiguous_verification():
 
 
 def test_net_gain_ledger():
-    """收益账本应区分有效推进与拒绝修正成本。"""
+    """The benefit ledger should distinguish effective advancement from rejection-correction cost."""
     assert estimate_net_gain(4, 4, 2.0, 0.2, 1.0)['net_gain_ms'] == 6.2
     assert estimate_net_gain(0, 4, 2.0, 0.5, 2.0, 1.0)['net_gain_ms'] < 0
     assert estimate_net_gain(4, 4, 2.0, 0.2, 1.0, 99.0)['net_gain_ms'] == 6.2
@@ -201,17 +201,17 @@ print('✅ 动态候选机制测试通过')
 
 🛑 **STOP HERE** 🛑
 <br><br><br><br><br><br><br><br><br><br>
-> 请先尝试自己完成代码并跑通测试。<br>
-> 如果遇到困难，再向下查看参考代码与解析。
+> Try to complete the code and pass the tests yourself first.<br>
+> If you get stuck, look further down at the reference code and analysis.
 <br><br><br><br><br><br><br><br><br><br>
 
 ---
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 ```python
-# TODO 1：根据近期接受率调整候选预算。
+# TODO 1: Adjust the candidate budget according to the recent acceptance rate.
 def choose_proposal_budget(
     recent_acceptance,
     current_k,
@@ -220,7 +220,7 @@ def choose_proposal_budget(
     high=0.8,
     low=0.4,
 ):
-    """根据近期接受率证据调整下一轮候选长度。"""
+    """Adjust the next round's candidate length according to recent acceptance-rate evidence."""
     if not (1 <= min_k <= current_k <= max_k):
         raise ValueError('候选预算边界非法')
     if not (0.0 <= low < high <= 1.0):
@@ -234,9 +234,9 @@ def choose_proposal_budget(
     return min(max(current_k + adjustment, min_k), max_k)
 
 
-# TODO 2：找到连续接受边界。
+# TODO 2: Find the consecutive acceptance boundary.
 def verify_candidate_prefix(draft_tokens, target_tokens):
-    """比较草稿与目标 token，返回连续接受数和首个拒绝位置。"""
+    """Compare the draft and target tokens and return the consecutive acceptance count and the first rejection position."""
     rejected_at = next(
         (index for index, pair in enumerate(zip(draft_tokens, target_tokens)) if pair[0] != pair[1]),
         None,
@@ -247,7 +247,7 @@ def verify_candidate_prefix(draft_tokens, target_tokens):
     return {'accepted': accepted, 'rejected_at': rejected_at}
 
 
-# TODO 3：计算候选路径净收益。
+# TODO 3: Compute the net benefit of the candidate path.
 def estimate_net_gain(
     accepted,
     proposed,
@@ -256,7 +256,7 @@ def estimate_net_gain(
     verify_ms,
     correction_ms=0.0,
 ):
-    """返回候选路径节省时间、额外成本与净收益。"""
+    """Return the time saved, the extra cost, and the net benefit of the candidate path."""
     if not 0 <= accepted <= proposed:
         raise ValueError('accepted 必须位于 0..proposed')
     if min(baseline_token_ms, draft_token_ms, verify_ms, correction_ms) < 0:
@@ -271,76 +271,76 @@ def estimate_net_gain(
 
 ```
 
-### 解析
+### Analysis
 
-#### TODO 1：按近期接受情况调整预算
+#### TODO 1: Adjust the budget by recent acceptance
 
-- 平均接受率达到高阈值时加一步、降至低阈值时减一步，中间区间保持；上下界限制最终预算。
-- 测试检查两端阈值、中间区间、空历史和预算饱和，区别“大于”与“大于等于”的边界。
+- When the average acceptance rate reaches the high threshold, add one step; when it falls to the low threshold, subtract one step; in between, keep it; the bounds limit the final budget.
+- The tests check both end thresholds, the middle interval, an empty history, and budget saturation, and distinguish "greater than" from "greater than or equal to" at the boundary.
 
-#### TODO 2：找到可验证的连续前缀
+#### TODO 2: Find the verifiable consecutive prefix
 
-- 贪心前缀在首个不同词元处结束，后面重新相同也不能补回；目标序列先结束时，该位置是验证上限，而非概率拒绝的证据。
-- 测试分别覆盖中途分歧、全部相同、目标较短和空候选，检查接受数量与首个未通过位置。
+- The greedy prefix ends at the first differing token, and matching again later cannot add it back; when the target sequence ends first, that position is the verification limit, not evidence of a probabilistic rejection.
+- The tests cover a mid-way divergence, full agreement, a shorter target, and an empty candidate, and check the accepted count and the first failed position.
 
-#### TODO 3：核对接受草稿的时间账本
+#### TODO 3: Check the time ledger of accepted drafts
 
-- 草稿成本按总提议数计，基线收益按接受数计，发生拒绝才加入修正成本；这项估算未计额外提交词元。
-- 测试比较正负时间差，并单独改变修正成本，检查全接受时不扣修正、部分接受时只扣一次。
+- The draft cost is counted by the total proposed count, the baseline benefit by the accepted count, and the correction cost is added only when a rejection occurs; this estimate does not count the extra committed tokens.
+- The tests compare positive and negative time differences and change the correction cost separately, checking that no correction is deducted on full acceptance and that it is deducted only once on partial acceptance.
 
-## Step 5：GPU 机制实验——Transformers 动态辅助生成
+## Step 5: GPU mechanism experiment — Transformers dynamic assisted generation
 
-| 学习问题 | CPU 已确认 | GPU 要确认与后续使用 |
+| Learning question | Already confirmed on CPU | To confirm on GPU and use later |
 | --- | --- | --- |
-| 固定、启发式和动态候选预算如何改变目标模型调用与端到端延迟 | 预算调整、连续接受和净收益账本 | 在同一目标/助手模型与提示集上确认输出一致性、目标前向次数、median/P95、峰值显存与加速边界；结果进入 68 的投机后端复测 |
+| How fixed, heuristic, and dynamic candidate budgets change target-model calls and end-to-end latency | Budget adjustment, consecutive acceptance, and the net benefit ledger | Confirm output agreement, target forward-pass count, median/P95, peak memory, and the speedup boundary on the same target/assistant model and prompt set; the result feeds the speculative backend re-measurement in 68 |
 
-### 5.1 环境与固定工作负载
+### 5.1 Environment and fixed workload
 
-使用 `INF-CUDA-MECHANISM` Profile；参考环境为单卡 12 GB 以上显存，首次运行需要下载目标模型与助手模型，不需要外部数据集。环境创建和预检见[推理优化实验 Quickstart](../topic_discussion/inference_optimization/quickstart.md#inf-cuda-mechanism-quickstart)，实验登记见[推理优化实验资产表](../topic_discussion/inference_optimization/experiment_assets.md)。运行前的 Profile 预检必须返回 `status=ok`。
+Use the `INF-CUDA-MECHANISM` profile; the reference environment has at least 12 GB of single-GPU memory, and the first run downloads the target model and the assistant model and needs no external dataset. For environment creation and preflight, see the [Inference Optimization Experiments Quickstart](../topic_discussion/inference_optimization/quickstart.md#inf-cuda-mechanism-quickstart); for the experiment registration, see the [Inference Optimization Experiment Asset Table](../topic_discussion/inference_optimization/experiment_assets.md). The profile preflight before running must return `status=ok`.
 
-| 配置层 | 本实验固定口径 | 修改规则 |
+| Configuration layer | Fixed baseline of this experiment | Modification rule |
 | --- | --- | --- |
-| 模型 | Qwen2.5 1.5B 目标模型 + 0.5B 助手模型；同 tokenizer 与 dtype | 更换任一模型或 revision 后不得与旧结果合并 |
-| 工作负载 | 三条固定提示；贪心生成 64 token | 提示、长度或采样语义变化后递增 workload version |
-| 配对变量 | 无助手基线 → constant / heuristic / dynamic | 共用输入、目标模型、生成参数、预热与重复规则 |
-| 测量 | 输出一致性、目标/助手前向次数、median/P95、峰值显存 | 先过一致性，再解释调用次数和延迟 |
-| 结果 | 候选矩阵与 JSON 路径 | 正式复测使用唯一 `RUN_LABEL` |
+| Model | Qwen2.5 1.5B target model + 0.5B assistant model; same tokenizer and dtype | Results must not be merged with old ones after changing either model or revision |
+| Workload | Three fixed prompts; greedy generation of 64 tokens | Increment the workload version after changing the prompt, length, or sampling semantics |
+| Paired variable | No-assistant baseline → constant / heuristic / dynamic | Share the input, target model, generation parameters, warmup, and repeat rules |
+| Measurement | Output agreement, target/assistant forward-pass count, median/P95, peak memory | Pass agreement first, then interpret the call count and latency |
+| Result | Candidate matrix and JSON path | Use a unique `RUN_LABEL` for a formal re-measurement |
 
 
 ```python
-RUN_MODE = 'dry_run'  # 默认值 dry_run：只登记计划；改为 real_gpu 执行真实辅助生成矩阵。
-RUN_LABEL = 'dry_run'  # 默认值 default；正式复测改为唯一标签，避免覆盖旧结果。
-ENVIRONMENT_PROFILE = 'INF-CUDA-MECHANISM'  # 默认单卡推理机制 Profile；预检必须返回 status=ok。
-WORKLOAD_ID = 'inf-dynamic-assisted-generation'  # 稳定实验身份；不要在 ID 中编码运行标签。
-WORKLOAD_VERSION = 'v1'  # 默认 v1：比较无助手、固定、启发式与动态预算。
-TARGET_MODEL_ID = 'Qwen/Qwen2.5-1.5B-Instruct'  # 默认目标模型；负责最终验证和输出。
-TARGET_MODEL_REVISION = 'main'  # 默认 main；5.2 自动解析并记录实际 commit。
-ASSISTANT_MODEL_ID = 'Qwen/Qwen2.5-0.5B-Instruct'  # 默认助手模型；与目标模型共享 tokenizer。
-ASSISTANT_MODEL_REVISION = 'main'  # 默认 main；5.2 自动解析并记录实际 commit。
-MODEL_DTYPE = 'float16'  # 默认 float16；更换 dtype 后结果不可直接合并。
-PROMPTS = (  # 默认三类短提示；修改文本后递增 workload version。
+RUN_MODE = 'dry_run'  # Default dry_run: only register the plan; change to real_gpu to run the real assisted generation matrix.
+RUN_LABEL = 'dry_run'  # Default default; for a formal re-measurement use a unique label, so old results are not overwritten.
+ENVIRONMENT_PROFILE = 'INF-CUDA-MECHANISM'  # Default single-GPU inference mechanism profile; the preflight must return status=ok.
+WORKLOAD_ID = 'inf-dynamic-assisted-generation'  # Stable experiment identity; do not encode the run label in the ID.
+WORKLOAD_VERSION = 'v1'  # Default v1: compare no-assistant, fixed, heuristic, and dynamic budgets.
+TARGET_MODEL_ID = 'Qwen/Qwen2.5-1.5B-Instruct'  # Default target model; responsible for final verification and output.
+TARGET_MODEL_REVISION = 'main'  # Default main; 5.2 resolves it automatically and records the actual commit.
+ASSISTANT_MODEL_ID = 'Qwen/Qwen2.5-0.5B-Instruct'  # Default assistant model; shares the tokenizer with the target model.
+ASSISTANT_MODEL_REVISION = 'main'  # Default main; 5.2 resolves it automatically and records the actual commit.
+MODEL_DTYPE = 'float16'  # Default float16; results cannot be merged directly after changing dtype.
+PROMPTS = (  # Default three kinds of short prompts; increment the workload version after changing the text.
     '请用三点解释 KV Cache 为什么随上下文增长。',
     'Write a Python function that merges overlapping intervals.',
     'A serving system has high TPOT but low queue wait. Diagnose likely causes.',
 )
-MAX_NEW_TOKENS = 64  # 默认生成 64 token；增大会提高复测时间与显存占用。
-INITIAL_ASSISTANT_TOKENS = 5  # 默认初始候选预算 5 token。
-DYNAMIC_CONFIDENCE_THRESHOLD = 0.4  # 默认动态停止阈值 0.4；只用于置信度候选。
-ASSISTED_CANDIDATES = (  # 三个候选分别隔离固定预算、启发式预算和置信度提前停止。
+MAX_NEW_TOKENS = 64  # Default generates 64 tokens; increasing it raises re-measurement time and memory usage.
+INITIAL_ASSISTANT_TOKENS = 5  # Default initial candidate budget of 5 tokens.
+DYNAMIC_CONFIDENCE_THRESHOLD = 0.4  # Default dynamic stop threshold 0.4; used only for the confidence candidate.
+ASSISTED_CANDIDATES = (  # The three candidates isolate a fixed budget, a heuristic budget, and confidence-based early stopping.
     {'name': 'constant', 'schedule': 'constant', 'confidence_threshold': 0.0},
     {'name': 'heuristic_transient', 'schedule': 'heuristic_transient', 'confidence_threshold': 0.0},
     {'name': 'dynamic_confidence', 'schedule': 'constant', 'confidence_threshold': DYNAMIC_CONFIDENCE_THRESHOLD},
 )
-WARMUP_STEPS = 1  # 默认每条路径预热 1 次；不进入统计。
-REPEAT_STEPS = 5  # 默认重复 5 次；用于计算 median 与 P95。
-SEED = 42  # 默认随机种子 42；贪心生成仍记录以固定环境状态。
-OUTPUT_RELATIVE_PATH = f'benchmarks/results/inf_proposal_{RUN_LABEL}.json'  # 默认仓库相对结果路径。
+WARMUP_STEPS = 1  # Default warms up each path once; not included in the statistics.
+REPEAT_STEPS = 5  # Default repeats 5 times; used to compute median and P95.
+SEED = 42  # Default random seed 42; still recorded for greedy generation to fix the environment state.
+OUTPUT_RELATIVE_PATH = f'benchmarks/results/inf_proposal_{RUN_LABEL}.json'  # Default repository-relative result path.
 
 ```
 
-### 5.2 执行并保存 JSON
+### 5.2 Execute and save JSON
 
-执行单元只消费 5.1 配置。它先生成无助手参考输出，再依次运行三种助手预算策略；每次测量都重置候选预算，记录目标/助手前向次数、输出一致性、median/P95、峰值显存和失败原因。
+The execution cell consumes only the 5.1 configuration. It first generates a no-assistant reference output, then runs the three assistant budget policies in turn; each measurement resets the candidate budget and records the target/assistant forward-pass count, output agreement, median/P95, peak memory, and failure reason.
 
 
 ```python
@@ -363,13 +363,13 @@ OUTPUT_PATH = REPO_ROOT / OUTPUT_RELATIVE_PATH
 
 
 def percentile_95(values):
-    """返回离散样本的最近秩 P95。"""
+    """Return the nearest-rank P95 of discrete samples."""
     ordered = sorted(values)
     return ordered[min(len(ordered) - 1, math.ceil(0.95 * len(ordered)) - 1)]
 
 
 def greedy_generation_config(model, tokenizer):
-    """从模型默认配置复制一份无采样、无重复惩罚的贪心配置。"""
+    """Copy a greedy configuration with no sampling and no repetition penalty from the model defaults."""
     config = copy.deepcopy(model.generation_config)
     config.do_sample = False
     config.temperature = None
@@ -384,7 +384,7 @@ def greedy_generation_config(model, tokenizer):
 
 
 def run_generation(model, tokenizer, prompts, assistant_model=None, generation_config=None):
-    """运行完整提示集并记录输出、前向次数与 CUDA 延迟。"""
+    """Run the full prompt set and record outputs, forward-pass counts, and CUDA latency."""
     target_calls = 0
     assistant_calls = 0
 
@@ -549,9 +549,9 @@ result
 
 ```
 
-### 5.3 读取结果
+### 5.3 Read the results
 
-只读取 5.2 保存的 JSON。先展示环境、工作负载、失败、证据等级和决策，再比较三种预算策略的输出一致性、目标/助手前向次数、median/P95、峰值显存和相对延迟。
+Read only the JSON saved in 5.2. First show the environment, workload, failure, evidence level, and decision, then compare output agreement, target/assistant forward-pass counts, median/P95, peak memory, and relative latency of the three budget policies.
 
 
 ```python
@@ -590,27 +590,27 @@ summary, report.get('baseline'), matrix
 
 ```
 
-### 5.4 解释结果并作出决策
+### 5.4 Interpret the results and make a decision
 
-先检查目标/助手模型 commit、提示、生成长度和贪心语义是否一致，再确认候选路径已启用且输出与无助手基线完全一致。随后比较目标前向次数、每次目标调用的有效 token、median/P95 和峰值显存；调用更少但延迟更高时，说明助手成本或同步开销抵消了收益。
+First check that the target/assistant model commits, prompts, generation length, and greedy semantics are consistent, then confirm that the candidate path is enabled and its output is exactly identical to the no-assistant baseline. Then compare the target forward-pass count, the effective tokens per target call, median/P95, and peak memory; when there are fewer calls but higher latency, the assistant cost or synchronization overhead has offset the benefit.
 
-`rtx5070ti_proposal_v2` 已在 RTX 5070 Ti Laptop 12 GiB 上完成配对实验。三种候选均保持贪心输出与仅目标模型基线一致。固定预算把目标模型前向次数中位数从 192 降至 61，但延迟比为 1.059；启发式预算降至 68 次，延迟比为 1.006，两者的助手成本抵消了调用减少。置信度动态候选为 73 次目标前向和 186 次助手前向，延迟比为 0.854，Median 从 2594.6 ms 降至 2216.9 ms，成为本机候选。
+`rtx5070ti_proposal_v2` has completed the paired experiment on an RTX 5070 Ti Laptop 12 GiB. All three candidates keep the greedy output identical to the target-only baseline. The fixed budget lowers the median target-model forward-pass count from 192 to 61, but the latency ratio is 1.059; the heuristic budget lowers it to 68 with a latency ratio of 1.006, and in both cases the assistant cost offsets the reduction in calls. The confidence-based dynamic candidate reaches 73 target forward passes and 186 assistant forward passes with a latency ratio of 0.854, lowering the median from 2594.6 ms to 2216.9 ms, and becomes the candidate on this machine.
 
-| 观察项 | 读取字段 | 当前结果 | 解释与动作 |
+| Observation | Field to read | Current result | Interpretation and action |
 | --- | --- | --- | --- |
-| 运行与口径 | `failure`、模型 commit、工作负载、生成参数 | 无失败；目标 1.5B、助手 0.5B、贪心生成 64 词元 | 口径变化后不得合并旧结果 |
-| 固定预算 | 目标/助手前向次数、相对延迟 | 61 / 289；1.059 | 调用减少但端到端更慢，拒绝当前配置 |
-| 启发式预算 | 目标/助手前向次数、相对延迟 | 68 / 256；1.006 | 尚无稳定收益，继续调参 |
-| 置信度动态候选 | 输出一致性、目标/助手前向次数、相对延迟 | 一致；73 / 186；0.854 | 接受为本机机制候选 |
-| 证据与下一步 | `evidence_level`、`decision` | `local_mechanism_benchmark`、`accept` | 扩大输入和负载后再作后端结论 |
+| Run and convention | `failure`, model commit, workload, generation parameters | No failures; target 1.5B, assistant 0.5B, greedy generation of 64 tokens | Results must not be merged with old ones after the baseline definition changes |
+| Fixed budget | Target/assistant forward-pass counts, relative latency | 61 / 289; 1.059 | Fewer calls but slower end to end; reject the current configuration |
+| Heuristic budget | Target/assistant forward-pass counts, relative latency | 68 / 256; 1.006 | No stable benefit yet; continue tuning |
+| Confidence-based dynamic candidate | Output agreement, target/assistant forward-pass counts, relative latency | Agreement; 73 / 186; 0.854 | Accept as the mechanism candidate on this machine |
+| Evidence and next step | `evidence_level`, `decision` | `local_mechanism_benchmark`, `accept` | Form a backend conclusion after expanding the input and load |
 
-## 相关阅读
+## Related Reading
 
-继续比较原生候选与真实后端选型，或查阅框架辅助生成协议。
+Continue by comparing native candidates with real backend selection, or consult the framework's assisted generation protocol.
 
-- [原生多词元预测](./35_Multi_Token_Decoding.md)：模型内部如何提出多个候选。
-- [投机解码机制选型基准](./68_Speculative_Decoding_Benchmark.md)：能力、资产、输出一致性与净收益的联合判断。
+- [Native multi-token prediction](./35_Multi_Token_Decoding.md): how the model proposes multiple candidates internally.
+- [Speculative decoding mechanism selection benchmark](./68_Speculative_Decoding_Benchmark.md): joint judgment of capability, assets, output agreement, and net benefit.
 
 - [Transformers Assisted Decoding](https://huggingface.co/docs/transformers/main/assisted_decoding)
 - [Speculative Decoding](https://arxiv.org/abs/2211.17192)
-- [vLLM Speculators：算法选择](https://docs.vllm.ai/projects/speculators/en/latest/user_guide/algorithms/decision_guide/)
+- [vLLM Speculators: algorithm selection](https://docs.vllm.ai/projects/speculators/en/latest/user_guide/algorithms/decision_guide/)

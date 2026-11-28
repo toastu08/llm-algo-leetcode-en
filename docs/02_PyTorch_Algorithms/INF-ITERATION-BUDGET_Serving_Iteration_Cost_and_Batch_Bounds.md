@@ -1,6 +1,6 @@
 # INF-ITERATION-BUDGET. Serving Iteration Cost and Batch Bounds | Serving 迭代成本与批次容量上界
 
-**难度：** Hard | **环境：** [CPU 主线，GPU 可选](#runtime-environment) | **标签：** `推理优化`, `Serving`, `Batch Budget`, `Cost Model` | **目标人群：** 理解请求与 KV 缓存的读者
+**Difficulty:** Hard | **Environment:** [CPU mainline, GPU optional](#runtime-environment) | **Tags:** `inference optimization`, `serving`, `batch budget`, `cost model` | **Audience:** readers who understand requests and the KV Cache
 
 > 🚀 **云端运行环境**
 >
@@ -10,80 +10,80 @@
 > [![Open In Studio](https://img.shields.io/badge/Open%20In-ModelScope-blueviolet?logo=alibabacloud)](https://modelscope.cn/my/mynotebook) *(国内推荐：魔搭社区免费实例)*
 
 
-## 本节导读
+## Section Guide
 
-一轮多接纳几个请求，吞吐就一定更高吗？较大的批次可能摊薄权重读取和提交开销，也可能增加历史 KV 读取，让正在生成的请求更久才能获得下一步结果。判断能否扩大批次，需要同时检查单轮成本与剩余容量。
+Does admitting a few more requests per iteration necessarily give higher throughput? A larger batch may amortize weight reads and launch overhead, and may also increase historical KV reads, so that requests already generating wait longer for their next result. Judging whether a batch can be enlarged requires checking the single-iteration cost and the remaining capacity at the same time.
 
-先把一轮中的输入处理、逐步生成和状态更新串起来，再分别估算计算与访存时间。由此可以区分“容量允许继续增加”和“增加后仍满足延迟要求”，并从批量扫描中找到值得继续复测的位置。
+First string together the input processing, step-by-step generation, and state update within one iteration, then estimate the compute and memory-access times separately. From this you can distinguish "capacity still allows a further increase" from "the increase still meets the latency requirement", and find from a batch sweep the points worth re-measuring.
 
 <a id="runtime-environment"></a>
 
-## 运行环境
+## Runtime Environment
 
-- **基础练习：** 使用 [`BASE-CPU`](../guide.md#base-cpu)，运行 Step 4 题目与测试。
-- **GPU 实测：** 运行 Step 5 前，按其中 5.1 准备独立环境与固定输入。
+- **Basic exercise:** use [`BASE-CPU`](../guide.md#base-cpu) to run the Step 4 problem and tests.
+- **GPU measurement:** before running Step 5, prepare the isolated environment and fixed input as described in its 5.1.
 
-## 前置阅读
+## Prerequisite Reading
 
-先理解请求事件、历史 KV 如何增长，以及可用容量为何不等于整张卡的显存。
+First understand request events, how historical KV grows, and why available capacity is not the same as the memory of the whole card.
 
-- [Part 02 · INF-REQUEST-LIFECYCLE：推理请求生命周期](./INF-REQUEST-LIFECYCLE_Inference_Request_Lifecycle.md)
-- [Part 01 · 11：KV Cache 与显存增长](../01_Hardware_Math_and_Systems/11_KV_Cache_and_Memory_Growth.md)
-- [Part 02 · 37：KV Cache 生命周期与容量控制](./37_KV_Cache_Lifecycle_and_Capacity_Control.md)
-## Step 1：一轮怎样选择请求并更新状态
+- [Part 02 · INF-REQUEST-LIFECYCLE: Inference Request Lifecycle](./INF-REQUEST-LIFECYCLE_Inference_Request_Lifecycle.md)
+- [Part 01 · 11: KV Cache and Memory Growth](../01_Hardware_Math_and_Systems/11_KV_Cache_and_Memory_Growth.md)
+- [Part 02 · 37: KV Cache Lifecycle and Capacity Control](./37_KV_Cache_Lifecycle_and_Capacity_Control.md)
+## Step 1: How one iteration selects requests and updates state
 
-请求队列保存新到达和等待继续执行的请求；调度器结合优先级、KV 容量与本轮工作量预算，选出实际执行的请求；执行引擎完成一次前向、采样与状态更新。预填充处理尚未计算的输入词元，解码利用已有 KV 推进生成；完成请求退出，未完成请求携带新的状态进入下一轮。
+The request queue holds newly arrived requests and requests waiting to continue execution; the scheduler combines priority, KV capacity, and this iteration's workload budget to select the requests that actually execute; the execution engine completes one forward pass, sampling, and a state update. Prefill processes input tokens that have not been computed yet, and decode uses the existing KV Cache to advance generation; finished requests exit, and unfinished requests carry their new state into the next iteration.
 
-| 层次 | 输入 | 本轮输出 | 主要约束 |
+| Layer | Input | Output of this iteration | Main constraint |
 | --- | --- | --- | --- |
-| 请求队列 | 新请求、未完成请求 | 候选集合 | 到达模式、等待时间、优先级 |
-| 调度器 | 候选集合、KV 状态、预算 | 本轮执行批次 | 序列槽位、Token 数、KV 容量与服务目标 |
-| 执行引擎 | 预填充分块、解码 Token 与 KV | 输出分布、新 KV 与完成状态 | 内核能力、带宽、算力与并行方式 |
+| Request queue | New requests, unfinished requests | Candidate set | Arrival pattern, waiting time, priority |
+| Scheduler | Candidate set, KV state, budget | Batch executed in this iteration | Sequence slots, token count, KV capacity, and service goal |
+| Execution engine | Prefill chunks, decode tokens, and KV | Output distribution, new KV, and completion state | Kernel capability, bandwidth, compute capability, and parallel mode |
 
-![推理服务的单轮执行闭环](../public/02_PyTorch_Algorithms/inf_iteration_serving_loop.svg)
-## Step 2：计算、访存与未被隐藏的开销怎样相加
+![Single-iteration execution loop of inference serving](../public/02_PyTorch_Algorithms/inf_iteration_serving_loop.svg)
+## Step 2: How compute, memory access, and unhidden overhead add up
 
-用工作量除以有效速率，可以分别估算计算与访存所需的时间。Roofline 的基本直觉是：若两者能够充分重叠，一轮至少要等较慢的一侧完成；调度、提交、同步与未被隐藏的通信，还会延长完成时间。这是成本估算，不是对任意执行轨迹都成立的精确计时公式。
+Dividing the workload by the effective rate gives separate estimates of the time needed for compute and for memory access. The basic Roofline intuition is that if the two can overlap sufficiently, one iteration must at least wait for the slower side to finish; scheduling, launch, synchronization, and unhidden communication also lengthen the completion time. This is a cost estimate, not an exact timing formula that holds for any execution trace.
 
-下式中，$T_{memory}$ 是字节数除以有效带宽，$T_{compute}$ 是浮点运算量除以有效算力，单位均为毫秒。$T_{overhead}$ 合计所有尚未计入、且未被隐藏的开销，不能再把同一份提交或通信时间重复相加。带宽使用十进制 GB/s，算力使用 TFLOP/s；每词元计算量是当前形状的估计，注意力上下文改变后需要重新估算。
+In the expression below, $T_{memory}$ is the byte count divided by the effective bandwidth, and $T_{compute}$ is the floating-point operation count divided by the effective compute capability; both are in milliseconds. $T_{overhead}$ sums every cost not yet counted and not hidden, and the same launch or communication time must not be added twice. Bandwidth uses decimal GB/s and compute uses TFLOP/s; the per-token compute amount is an estimate for the current shape and must be re-estimated after the attention context changes.
 
 $$T_{iter} \approx \max(T_{memory}, T_{compute}) + T_{overhead}$$
 
-| 成本项 | 本轮需要统计什么 | 批量或上下文增长时的变化 |
+| Cost item | What must be counted in this iteration | Change as the batch or context grows |
 | --- | --- | --- |
-| 权重读取 | 本轮实际或估计的权重读取总字节数 | 更多词元可能共同摊销，但不保证物理上只读一次 |
-| 历史 KV 读取 | 本轮参与请求的上下文总长度与每词元 KV 字节数 | 上下文和请求数增加都会提高读取量 |
-| 新 KV 写入 | 本轮输入处理与生成推进对应的新增状态 | 随本轮处理位置数增长 |
-| 计算量 | 当前模型和形状下的浮点运算量 | 可能从访存主导转为计算主导 |
-| 暴露开销 | 未被计算或搬运隐藏的准备、提交与同步等 | 需要独立测量或估算，不由带宽公式自动消除 |
+| Weight reads | The total bytes of weight reads, actual or estimated, in this iteration | More tokens may amortize them together, but they are not guaranteed to be read only once physically |
+| Historical KV reads | The total context length of the requests participating in this iteration and the KV bytes per token | Growth in context and request count both raise the read volume |
+| New KV writes | The added state corresponding to input processing and generation progress in this iteration | Grows with the number of positions processed in this iteration |
+| Compute amount | The floating-point operation count under the current model and shape | May shift from memory-bound to compute-bound |
+| Exposed overhead | Preparation, launch, synchronization, and so on that are not hidden by compute or transfer | Must be measured or estimated separately; not removed automatically by the bandwidth formula |
 
-## Step 3：五类上界怎样共同限制批次
+## Step 3: How five kinds of bounds jointly limit the batch
 
-序列槽位限制活跃请求数，KV 容量限制历史状态，本轮词元预算限制一次前向的工作量；延迟目标和执行后端还可能给出更小的上界。服务等级目标（SLO）规定可接受的延迟或成功率，满足它的批次上限需要由相应负载实测或外部估算提供，不能仅凭容量公式算出请求的首 token 或尾部延迟。
+Sequence slots limit the number of active requests, KV capacity limits historical state, and this iteration's token budget limits the work of one forward pass; the latency goal and the execution backend may also impose smaller bounds. The service-level objective (SLO) specifies the acceptable latency or success rate; the batch upper bound that satisfies it must come from a measurement under the corresponding load or from an external estimate, and cannot be computed from the capacity formula alone for a request's first-token or tail latency.
 
-把各上界取最小值，是检查这些必要条件的方法，不保证任意请求混合都能实际执行。这里的 KV 估算假定请求具有相同上下文和预留生成长度、独立保存状态；共享前缀、块取整和工作区需要另计。沿批量递增扫描时，首次延迟越界或相邻吞吐增益低于阈值就停止，保留上一档；这是保守筛选，不是对非单调曲线寻找全局最优。
+Taking the minimum of the bounds is a way to check these necessary conditions; it does not guarantee that any request mix can actually execute. The KV estimate here assumes that requests have the same context and reserved generation length and store their state independently; shared prefixes, block rounding, and workspace must be counted separately. When scanning the batch upward, stop at the first latency violation or adjacent throughput gain below the threshold and keep the previous rung; this is a conservative screening, not a search for the global optimum of a non-monotonic curve.
 
-| 上界 | 需要的输入 | 如何理解零上界 |
+| Bound | Required input | How to read a zero bound |
 | --- | --- | --- |
-| 序列槽位 | 可同时管理的请求数量 | 没有空闲准入名额 |
-| KV 容量 | 可用字节、每词元状态量、上下文与预留输出长度 | 无法为一个请求预留足够状态 |
-| 单轮词元 | 本轮总预算、每请求本轮工作量 | 当前预算不足以执行一个请求 |
-| 延迟目标 | 对当前负载已确认的批次上限 | 当前没有满足目标的批次 |
-| 执行后端 | 内核、执行图与形状支持范围 | 当前路径不能执行该候选 |
+| Sequence slots | The number of requests that can be managed at the same time | No free admission slot |
+| KV capacity | Available bytes, state per token, context and reserved output length | Cannot reserve enough state for one request |
+| Single-iteration tokens | The total budget of this iteration, the work per request in this iteration | The current budget is insufficient to execute one request |
+| Latency goal | A batch bound already confirmed for the current load | Currently no batch satisfies the goal |
+| Execution backend | The supported range of kernels, execution graphs, and shapes | The current path cannot execute this candidate |
 
-![Serving 批次的五类容量上界](../public/02_PyTorch_Algorithms/inf_iteration_bounds.svg)
+![Five capacity bounds of a serving batch](../public/02_PyTorch_Algorithms/inf_iteration_bounds.svg)
 
 <a id="mechanism-practice"></a>
 
-## Step 4：实现迭代成本、批次上界与运行拐点
+## Step 4: Implement iteration cost, batch bounds, and the operating knee
 
-本题使用显式字节数、FLOPs、硬件有效带宽与算力构造教学成本账本，并把 slot、KV、token、SLO 和 backend 上界合并。题目区已提供字段约定；你将补全迭代下界、约束合并和吞吐—延迟拐点判断。测试覆盖主导成本、上下文导致的 KV 收缩、多个并列约束和 SLO 违规。
+This problem builds a teaching cost ledger from explicit byte counts, FLOPs, and the hardware's effective bandwidth and compute capability, and merges the slot, KV, token, SLO, and backend bounds. The problem area already provides the field conventions; you will complete the iteration lower bound, the constraint merge, and the throughput-latency knee judgment. The tests cover the dominant cost, KV shrinkage caused by context, multiple tied constraints, and SLO violations.
 
-| TODO / 函数 | 学习者完成的机制 | 必须满足的约束 | 测试证据 |
+| TODO / function | Mechanism the learner completes | Constraint that must be satisfied | Test evidence |
 | --- | --- | --- | --- |
-| TODO 1：估算单轮成本<br>`estimate_iteration_cost` | 估算单轮计算与访存下界 | 单位换算一致；迭代时间由计算、访存和暴露开销决定 | 计算主导、访存主导与非法带宽 |
-| TODO 2：合并批次上界<br>`compute_batch_bounds` | 合并批次的五类上界 | 保留最小硬上界及全部并列约束 | 单一、并列、零上界与非法输入 |
-| TODO 3：选择运行拐点<br>`select_operating_knee` | 从批量扫描中选择运行拐点 | 首次延迟越界或相邻吞吐增益低于阈值时停止 | 饱和、越界、单点与非单调曲线 |
+| TODO 1: Estimate the single-iteration cost<br>`estimate_iteration_cost` | Estimate the compute and memory-access lower bounds of one iteration | Unit conversions are consistent; the iteration time is determined by compute, memory access, and exposed overhead | Compute-bound, memory-bound, and invalid bandwidth |
+| TODO 2: Merge the batch bounds<br>`compute_batch_bounds` | Merge the five kinds of batch bounds | Keep the smallest hard bound and all tied constraints | Single, tied, zero-bound, and invalid input |
+| TODO 3: Select the operating knee<br>`select_operating_knee` | Select the operating knee from the batch sweep | Stop at the first latency violation or adjacent throughput gain below the threshold | Saturation, violation, a single point, and a non-monotonic curve |
 
 ```python
 from math import isclose, isfinite
@@ -104,7 +104,7 @@ def estimate_iteration_cost(
     effective_compute_tflops: float,
     exposed_overhead_ms: float = 0.0,
 ) -> Dict[str, float]:
-    """估算一次迭代的访存、计算下界与暴露总时间。"""
+    """Estimate the memory-access and compute lower bounds and the exposed total time of one iteration."""
     values = [weight_bytes, kv_bytes_per_token, scheduled_prefill_tokens, scheduled_decode_tokens, flops_per_token]
     if any(value < 0 for value in values) or effective_bandwidth_gbps <= 0 or effective_compute_tflops <= 0 or exposed_overhead_ms < 0:
         raise ValueError('成本输入不得为负，硬件有效速率必须为正')
@@ -118,12 +118,12 @@ def estimate_iteration_cost(
     kv_read_bytes = kv_bytes_per_token * sum(active_context_tokens)
     kv_write_bytes = kv_bytes_per_token * scheduled_tokens
     total_flops = flops_per_token * scheduled_tokens
-    # TODO 1（迭代成本）：换算访存与计算下界，并识别主导项。
+    # TODO 1 (iteration cost): Convert the memory-access and compute lower bounds and identify the dominant term.
     raise NotImplementedError("请完成 TODO 1：memory_bytes、memory_ms、compute_ms 与 dominant")
-    # memory_bytes = ???  # 权重读取、历史 KV 读取与新增 KV 写入的总字节数。
-    # memory_ms = ???  # 按有效显存带宽换算的毫秒数。
-    # compute_ms = ???  # 按有效计算吞吐换算的毫秒数。
-    # dominant = ???  # memory_ms 与 compute_ms 中较大的资源侧。
+    # memory_bytes = ???  # Total bytes of weight reads, historical KV reads, and new KV writes.
+    # memory_ms = ???  # Milliseconds converted at the effective memory bandwidth.
+    # compute_ms = ???  # Milliseconds converted at the effective compute throughput.
+    # dominant = ???  # The larger resource side of memory_ms and compute_ms.
     return {
         'scheduled_tokens': scheduled_tokens, 'memory_bytes': memory_bytes,
         'kv_read_bytes': kv_read_bytes, 'kv_write_bytes': kv_write_bytes,
@@ -145,7 +145,7 @@ def compute_batch_bounds(
     slo_batch_limit: int,
     backend_batch_limit: int,
 ) -> Dict[str, object]:
-    """计算五类 batch 上界及最终生效约束。"""
+    """Compute the five kinds of batch bounds and the final binding constraint."""
     positive = [kv_bytes_per_token, scheduled_tokens_per_request]
     nonnegative = [max_num_seqs, available_kv_bytes, context_tokens_per_request, reserved_output_tokens,
                    max_num_batched_tokens, slo_batch_limit, backend_batch_limit]
@@ -156,11 +156,11 @@ def compute_batch_bounds(
     if context_tokens_per_request + reserved_output_tokens <= 0:
         raise ValueError('每请求的上下文与预留输出总长度必须为正')
     kv_per_request = kv_bytes_per_token * (context_tokens_per_request + reserved_output_tokens)
-    # TODO 2（批次上界）：合并五类上界并保留全部并列约束。
+    # TODO 2 (batch bounds): Merge the five kinds of bounds and keep all tied constraints.
     raise NotImplementedError("请完成 TODO 2：limits、final_limit 与 binding_constraints")
-    # limits = ???  # 包含 slot、kv、token、slo、backend 五个非负整数上界。
-    # final_limit = ???  # 所有上界的最小值。
-    # binding_constraints = ???  # 等于 final_limit 的全部约束名。
+    # limits = ???  # Five non-negative integer bounds: slot, kv, token, slo, backend.
+    # final_limit = ???  # The minimum of all bounds.
+    # binding_constraints = ???  # All constraint names equal to final_limit.
     return {
         'limits': limits, 'final_limit': final_limit,
         'binding_constraints': binding_constraints,
@@ -173,7 +173,7 @@ def select_operating_knee(
     max_iteration_ms: float,
     min_relative_throughput_gain: float = 0.10,
 ) -> Dict[str, object]:
-    """在满足延迟门槛的 sweep 中选择吞吐开始饱和前的 batch。"""
+    """Select, in a sweep that meets the latency gate, the batch just before throughput starts to saturate."""
     if not records or not isfinite(max_iteration_ms) or max_iteration_ms <= 0 or not isfinite(min_relative_throughput_gain) or min_relative_throughput_gain < 0:
         raise ValueError('记录与阈值必须有效')
     batches = [row['batch'] for row in records]
@@ -190,10 +190,10 @@ def select_operating_knee(
             reason = 'slo_violation'
             break
         if previous is not None:
-            # TODO 3（运行拐点）：计算相邻吞吐增益并判断是否已饱和。
+            # TODO 3 (operating knee): Compute the adjacent throughput gain and judge whether saturation has occurred.
             raise NotImplementedError("请完成 TODO 3：relative_gain 与 throughput_saturated")
-            # relative_gain = ???  # 相对 previous throughput 的增益比例。
-            # throughput_saturated = ???  # 增益严格低于给定阈值时为真。
+            # relative_gain = ???  # Gain ratio relative to the previous throughput.
+            # throughput_saturated = ???  # True when the gain is strictly below the given threshold.
             if throughput_saturated:
                 reason = 'throughput_saturation'
                 break
@@ -205,13 +205,13 @@ def select_operating_knee(
 
 ```
 
-## 测试
+## Tests
 
-测试分别定位成本主导项、容量上界和运行拐点；CPU 结果验证机制关系，不代表真实 backend 吞吐。
+The tests locate the dominant cost term, the capacity bounds, and the operating knee separately; the CPU results verify mechanism relationships and do not represent real backend throughput.
 
 ```python
 def _expect_value_error(call):
-    """核对非法输入明确抛出 ValueError，不吞掉断言错误。"""
+    """Verify that invalid input raises ValueError explicitly, without swallowing assertion errors."""
     try:
         call()
     except ValueError:
@@ -220,7 +220,7 @@ def _expect_value_error(call):
 
 
 def test_iteration_cost():
-    """核对字节、FLOPs、毫秒换算与两种主导项。"""
+    """Verify the byte, FLOPs, and millisecond conversions and the two dominant terms."""
     result = estimate_iteration_cost(1_000_000_000, 1_000, [100, 200], 16, 4, 1e9, 100.0, 10.0, 0.2)
     assert result['scheduled_tokens'] == 20
     assert result['memory_bytes'] == 1_000_320_000
@@ -236,7 +236,7 @@ def test_iteration_cost():
 
 
 def test_batch_bounds():
-    """核对上下文增长、并列瓶颈、零容量与零预留输出。"""
+    """Verify context growth, tied bottlenecks, zero capacity, and zero reserved output."""
     short = compute_batch_bounds(64, 64_000_000, 1_000, 1_000, 100, 128, 1, 48, 64)
     long = compute_batch_bounds(64, 64_000_000, 1_000, 8_000, 100, 128, 1, 48, 64)
     assert short['final_limit'] == 48 and short['binding_constraints'] == ['slo']
@@ -252,7 +252,7 @@ def test_batch_bounds():
 
 
 def test_operating_knee():
-    """核对饱和、延迟越界、单点和保守停止规则。"""
+    """Verify saturation, latency violation, a single point, and the conservative stop rule."""
     records = [{'batch': 4, 'throughput': 100.0, 'iteration_ms': 8.0},
                {'batch': 8, 'throughput': 180.0, 'iteration_ms': 11.0},
                {'batch': 16, 'throughput': 190.0, 'iteration_ms': 18.0}]
@@ -280,23 +280,23 @@ print('PASS: 迭代成本、五类上界与保守批量扫描测试通过。')
 
 🛑 **STOP HERE** 🛑
 <br><br><br><br><br><br><br><br><br><br>
-> 请先尝试自己完成代码并跑通测试。<br>
-> 如果遇到困难，再向下查看参考代码与解析。
+> Try to complete the code and pass the tests yourself first.<br>
+> If you get stuck, look further down at the reference code and analysis.
 <br><br><br><br><br><br><br><br><br><br>
 
 ---
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 ```python
-# TODO 1：估算单轮计算与访存下界。
+# TODO 1: Estimate the compute and memory-access lower bounds of one iteration.
 def estimate_iteration_cost(
     weight_bytes: int, kv_bytes_per_token: int, active_context_tokens: Sequence[int],
     scheduled_prefill_tokens: int, scheduled_decode_tokens: int, flops_per_token: float,
     effective_bandwidth_gbps: float, effective_compute_tflops: float, exposed_overhead_ms: float = 0.0,
 ) -> Dict[str, float]:
-    """估算非空迭代的计算、访存下界和暴露开销，时间单位为毫秒。"""
+    """Estimate the compute and memory-access lower bounds and the exposed overhead of a non-empty iteration; times are in milliseconds."""
     values = [weight_bytes, kv_bytes_per_token, scheduled_prefill_tokens, scheduled_decode_tokens, flops_per_token, effective_bandwidth_gbps, effective_compute_tflops]
     if any(value < 0 for value in values) or effective_bandwidth_gbps <= 0 or effective_compute_tflops <= 0 or exposed_overhead_ms < 0:
         raise ValueError('cost inputs must be non-negative and hardware rates must be positive')
@@ -317,13 +317,13 @@ def estimate_iteration_cost(
     return {'scheduled_tokens': scheduled_tokens, 'memory_bytes': memory_bytes, 'kv_read_bytes': kv_read_bytes, 'kv_write_bytes': kv_write_bytes, 'total_flops': total_flops, 'memory_ms': memory_ms, 'compute_ms': compute_ms, 'exposed_overhead_ms': exposed_overhead_ms, 'iteration_ms': max(memory_ms, compute_ms) + exposed_overhead_ms, 'dominant': dominant}
 
 
-# TODO 2：合并批次的五类上界。
+# TODO 2: Merge the five kinds of batch bounds.
 def compute_batch_bounds(
     max_num_seqs: int, available_kv_bytes: int, kv_bytes_per_token: int, context_tokens_per_request: int,
     reserved_output_tokens: int, max_num_batched_tokens: int, scheduled_tokens_per_request: int,
     slo_batch_limit: int, backend_batch_limit: int,
 ) -> Dict[str, object]:
-    """在独立状态与同形请求假设下计算五类必要上界，允许零容量。"""
+    """Compute the five necessary bounds under the assumptions of independent state and same-shaped requests, allowing zero capacity."""
     positive = [kv_bytes_per_token, scheduled_tokens_per_request]
     nonnegative = [max_num_seqs, available_kv_bytes, context_tokens_per_request, reserved_output_tokens,
                    max_num_batched_tokens, slo_batch_limit, backend_batch_limit]
@@ -339,9 +339,9 @@ def compute_batch_bounds(
     return {'limits': limits, 'final_limit': final_limit, 'binding_constraints': [name for name, limit in limits.items() if limit == final_limit], 'kv_bytes_per_request': kv_per_request}
 
 
-# TODO 3：从 Batch Sweep 选择运行拐点。
+# TODO 3: Select the operating knee from the batch sweep.
 def select_operating_knee(records: Sequence[Dict[str, float]], max_iteration_ms: float, min_relative_throughput_gain: float = 0.10) -> Dict[str, object]:
-    """递增扫描，首次越界或收益饱和时保留上一档，不搜索全局最优。"""
+    """Scan upward and keep the previous rung at the first violation or gain saturation; do not search for the global optimum."""
     if not records or not isfinite(max_iteration_ms) or max_iteration_ms <= 0 or not isfinite(min_relative_throughput_gain) or min_relative_throughput_gain < 0:
         raise ValueError('记录与阈值必须有效')
     batches = [row['batch'] for row in records]
@@ -367,65 +367,64 @@ def select_operating_knee(records: Sequence[Dict[str, float]], max_iteration_ms:
     if selected is None:
         raise ValueError('no batch satisfies the latency constraint')
     return {'selected_batch': selected['batch'], 'selected_record': dict(selected), 'stop_reason': reason}
-
 ```
 
-### 解析
+### Analysis
 
-#### TODO 1：建立迭代成本账本
+#### TODO 1: Build the iteration cost ledger
 
-- 模型权重由本轮 Token 共同摊销，历史 KV 读取量随活跃请求的上下文总长度增长；计算时间与访存时间必须使用同一轮工作量，迭代下界取两者较大值。
-- 答案分别计算访存时间、计算时间和暴露开销；测试通过计算主导、访存主导与非法带宽输入验证单位和主导项判断。
+- Model weights are amortized together by the tokens of this iteration, and the historical KV read volume grows with the total context length of the active requests; the compute time and the memory-access time must use the workload of the same iteration, and the iteration lower bound takes the larger of the two.
+- The answer computes the memory-access time, the compute time, and the exposed overhead separately; the tests verify the units and the dominant-term judgment through compute-bound, memory-bound, and invalid-bandwidth inputs.
 
-#### TODO 2：计算并发上界
+#### TODO 2: Compute the concurrency bounds
 
-- 序列槽位、KV 容量、单轮 Token、延迟目标和执行能力分别给出上界；有效并发取其中最小值，并保留全部并列约束。
-- 答案独立计算五类上界后再求最小值；测试构造单一瓶颈、并列瓶颈、零剩余容量与非法输入，验证上界数值和瓶颈标签。
+- Sequence slots, KV capacity, single-iteration tokens, the latency goal, and execution capability each give a bound; the effective concurrency takes the minimum of them and keeps all tied constraints.
+- The answer computes the five kinds of bounds independently and then takes the minimum; the tests construct a single bottleneck, tied bottlenecks, zero remaining capacity, and invalid input, and verify the bound values and bottleneck labels.
 
-#### TODO 3：选择运行拐点
+#### TODO 3: Select the operating knee
 
-- 按批量递增逐档检查，首次延迟越界或相邻吞吐增益低于阈值便停止，选择上一档；不跳过越界点继续寻找后面的可行配置。
-- 答案按批量排序并计算相邻收益；测试覆盖延迟越界、收益饱和、持续增长、单点和非单调曲线。
-## Step 5：GPU 机制实验——真实模型的 batch × context 成本曲线
+- Check rung by rung in increasing batch order and stop at the first latency violation or adjacent throughput gain below the threshold, selecting the previous rung; do not skip the violating point to look for a feasible configuration further on.
+- The answer sorts by batch and computes the adjacent gain; the tests cover latency violation, gain saturation, continued growth, a single point, and a non-monotonic curve.
+## Step 5: GPU mechanism experiment — batch × context cost curve of a real model
 
-| 学习问题 | CPU 机制实验 | GPU 真实实验 |
+| Learning question | CPU mechanism experiment | GPU real experiment |
 | --- | --- | --- |
-| 批量和上下文如何改变单轮成本与可用容量 | 验证成本项、五类上界和拐点选择 | 用同一 Transformers 模型测量预填充、单步解码、峰值显存和 KV 字节，确认真实张量形状下的容量与延迟变化 |
+| How batch and context change the single-iteration cost and available capacity | Verify the cost terms, the five kinds of bounds, and the knee selection | Measure prefill, single-step decode, peak memory, and KV bytes with the same Transformers model, and confirm the capacity and latency changes under real tensor shapes |
 
-### 5.1 环境与固定工作负载
+### 5.1 Environment and fixed workload
 
-使用 `INF-CUDA-MECHANISM` Profile；参考环境为单卡 12 GB 以上显存，首次运行需要下载模型，不需要外部数据集。创建或恢复环境见[推理优化实验 Quickstart](../topic_discussion/inference_optimization/quickstart.md#inf-cuda-mechanism-quickstart)，实验登记见[推理优化实验资产表](../topic_discussion/inference_optimization/experiment_assets.md)。运行前的 Profile 预检必须返回 `status=ok`。
+Use the `INF-CUDA-MECHANISM` profile; the reference environment has at least 12 GB of single-GPU memory, and the first run downloads the model and needs no external dataset. For creating or restoring the environment, see the [Inference Optimization Experiments Quickstart](../topic_discussion/inference_optimization/quickstart.md#inf-cuda-mechanism-quickstart); for the experiment registration, see the [Inference Optimization Experiment Asset Table](../topic_discussion/inference_optimization/experiment_assets.md). The profile preflight before running must return `status=ok`.
 
-| 配置层 | 本实验固定口径 | 修改规则 |
+| Configuration layer | Fixed baseline of this experiment | Modification rule |
 | --- | --- | --- |
-| 模型 | `Qwen/Qwen3-0.6B`、同一 revision 与 dtype | 更换模型或精度后不得与旧结果直接合并 |
-| 工作负载 | batch × context 矩阵；synthetic token IDs | 修改矩阵后递增 workload version |
-| 配对变量 | 同一模型下只改变 batch 与 context | 预热、重复和随机种子保持一致 |
-| 测量 | median / P95、KV 字节、峰值显存、OOM 恢复 | 不用平均值掩盖长尾或失败 shape |
-| 结果 | 每个 shape 的状态与 JSON 路径 | 正式复测使用唯一 `RUN_LABEL` |
+| Model | `Qwen/Qwen3-0.6B`, same revision and dtype | Results must not be merged directly with old ones after changing the model or precision |
+| Workload | batch × context matrix; synthetic token IDs | Increment the workload version after changing the matrix |
+| Paired variable | Only batch and context change under the same model | Keep warmup, repeats, and the random seed consistent |
+| Measurement | median / P95, KV bytes, peak memory, OOM recovery | Do not use the average to hide the long tail or a failed shape |
+| Result | Status and JSON path for each shape | Use a unique `RUN_LABEL` for a formal re-measurement |
 
 
 ```python
-RUN_MODE = 'dry_run'  # 默认值 dry_run：只登记计划；改为 real_gpu 执行真实矩阵。
-RUN_LABEL = 'default'  # 默认值 default；正式复测改为唯一标签，避免覆盖旧结果。
-PROFILE_ID = 'INF-CUDA-MECHANISM'  # 默认 Profile；预检必须返回 status=ok。
-WORKLOAD_ID = 'inf-iteration-budget'  # 稳定实验身份；协议语义变化时才修改。
-WORKLOAD_VERSION = 'v3'  # v3 兼容 Transformers DynamicCache，并记录 KV 张量数量。
-GPU_MODEL_ID = 'Qwen/Qwen3-0.6B'  # 默认 0.6B 模型；更换模型后结果不可直接合并。
-GPU_MODEL_REVISION = 'main'  # 默认 main；运行时先解析为本地 immutable commit。
-GPU_DTYPE = 'bfloat16'  # 默认 bfloat16；硬件不支持 BF16 时改为 float16 并单独记录。
-GPU_BATCH_SIZES = [1, 2, 4, 8]  # 默认四档 batch；增大会提高显存与迭代时间。
-GPU_CONTEXT_LENGTHS = [128, 512, 1024]  # 默认 token 长度矩阵；增大会提高 KV 读取与容量压力。
-GPU_WARMUP = 5  # 默认预热 5 次；用于稳定编译、缓存和时钟状态。
-GPU_REPEATS = 20  # 默认重复 20 次；用于计算 median 与 P95。
-GPU_SEED = 2026  # 默认随机种子 2026；保证 shape 输入可复测。
-GPU_RESULT_DIR = 'benchmarks/results/inf_iteration_budget'  # 默认仓库相对结果目录。
+RUN_MODE = 'dry_run'  # Default dry_run: only register the plan; change to real_gpu to execute the real matrix.
+RUN_LABEL = 'default'  # Default default; for a formal re-measurement use a unique label, so old results are not overwritten.
+PROFILE_ID = 'INF-CUDA-MECHANISM'  # Default profile; the preflight must return status=ok.
+WORKLOAD_ID = 'inf-iteration-budget'  # Stable experiment identity; change it only when the protocol semantics change.
+WORKLOAD_VERSION = 'v3'  # v3 is compatible with the Transformers DynamicCache and records the number of KV tensors.
+GPU_MODEL_ID = 'Qwen/Qwen3-0.6B'  # Default 0.6B model; results cannot be merged directly after changing the model.
+GPU_MODEL_REVISION = 'main'  # Default main; at run time it is first resolved to a local immutable commit.
+GPU_DTYPE = 'bfloat16'  # Default bfloat16; change to float16 and record it separately when the hardware does not support BF16.
+GPU_BATCH_SIZES = [1, 2, 4, 8]  # Default four batch rungs; increasing them raises memory and iteration time.
+GPU_CONTEXT_LENGTHS = [128, 512, 1024]  # Default token length matrix; increasing it raises KV reads and capacity pressure.
+GPU_WARMUP = 5  # Default warms up 5 times; used to stabilize compilation, cache, and clock state.
+GPU_REPEATS = 20  # Default repeats 20 times; used to compute median and P95.
+GPU_SEED = 2026  # Default random seed 2026; keeps the shape inputs re-measurable.
+GPU_RESULT_DIR = 'benchmarks/results/inf_iteration_budget'  # Default repository-relative result directory.
 
 ```
 
-### 5.2 执行并保存 JSON
+### 5.2 Execute and save JSON
 
-执行单元对每个 shape 分别测 Prefill 与携带 `past_key_values` 的单步 Decode。OOM 作为该 shape 的失败证据写入结果，不据此推断生产并发上限。
+The execution cell measures Prefill and single-step Decode carrying `past_key_values` separately for each shape. An OOM is written into the result as failure evidence for that shape, and no production concurrency limit is inferred from it.
 
 ```python
 import json
@@ -439,7 +438,7 @@ from tools.project_runtime import resolve_project_root
 
 
 def _cache_stats(cache):
-    """兼容 legacy tuple 与 Transformers DynamicCache，统计 KV 张量字节。"""
+    """Support the legacy tuple and the Transformers DynamicCache, and count the KV tensor bytes."""
     tensors = []
     visited = set()
 
@@ -567,9 +566,9 @@ GPU_REPORT
 
 ```
 
-### 5.3 读取结果
+### 5.3 Read the results
 
-只读取 5.2 保存的结果。先确认 schema、环境、工作负载、失败、证据等级和决策，再按 shape 展示 median/P95、KV 字节、峰值显存与 OOM 恢复状态；不重新加载模型或执行测量。
+Read only the results saved in 5.2. First confirm the schema, environment, workload, failure, evidence level, and decision, then show median/P95, KV bytes, peak memory, and OOM recovery status by shape; do not reload the model or run measurements again.
 
 
 ```python
@@ -603,25 +602,25 @@ summary, matrix
 
 ```
 
-### 5.4 解释结果并作出决策
+### 5.4 Interpret the results and make a decision
 
-先检查失败 shape 是否在清理缓存后恢复，再确认模型、dtype、batch × context 矩阵和重复规则一致。随后比较 Prefill / Decode 的 median 与 P95、KV 字节和峰值显存，观察吞吐收益饱和时延迟与容量是否仍继续恶化。
+First check whether the failed shapes recover after clearing the cache, then confirm that the model, dtype, batch × context matrix, and repeat rules are consistent. Then compare Prefill / Decode median and P95, KV bytes, and peak memory, and observe whether latency and capacity keep deteriorating once the throughput gain saturates.
 
-`rtx5070ti_iteration_budget_v3` 已形成单卡真实模型快照。12 个 batch × context shape 均完成，没有 OOM；`kv_cache_bytes` 随 Batch 和 Context 线性增长。该结果用于识别容量与吞吐拐点，不能直接替代真实队列和连续批处理服务复测。
+`rtx5070ti_iteration_budget_v3` has formed a real-model snapshot on a single GPU. All 12 batch × context shapes completed with no OOM; `kv_cache_bytes` grows linearly with Batch and Context. This result is used to identify the capacity and throughput knee and cannot directly replace a re-measurement with a real queue and continuous batching serving.
 
-| 观察项 | 读取字段 | 当前结果 | 解释与动作 |
+| Observation | Field to read | Current result | Interpretation and action |
 | --- | --- | --- | --- |
-| 运行与口径 | `failure`、模型 commit、dtype、workload version | Qwen3-0.6B；commit `c1899de`；BF16；无失败 | 固定模型与矩阵后，结果可用于本机机制对照 |
-| 机制与路径 | Batch、Context、KV 字节、OOM 恢复 | 12 个 shape 全部成功；KV 从 `17.5 MiB` 增至 `917.3 MiB`，按 Batch/Context 线性增长 | KV 容量可作为准入上界输入，不等同于服务可用容量 |
-| 正确性 | 输出 shape、`kv_tensor_count`、缓存状态 | 56 个 KV 张量，Prefill 与单步 Decode 均完成 | 缓存字节为零或状态不完整时不得解释性能 |
-| 资源与性能 | Prefill/Decode Median、P95、吞吐、峰值显存 | 峰值显存约 `1.26–6.06 GB`；Prefill 吞吐在中等 Batch 后趋于饱和；Decode 延迟随 Batch/Context 增长 | 选择满足延迟门槛且未触及容量上界的候选 |
-| 证据与决策 | `evidence_level`、`decision` | `local_mechanism_benchmark`；`tune` | 当前证据支持容量与延迟机制判断；真实队列、连续批处理和服务吞吐仍需单独复测 |
+| Run and convention | `failure`, model commit, dtype, workload version | Qwen3-0.6B; commit `c1899de`; BF16; no failures | With the model and matrix fixed, the result can be used for a mechanism comparison on this machine |
+| Mechanism and path | Batch, Context, KV bytes, OOM recovery | All 12 shapes succeeded; KV grows from `17.5 MiB` to `917.3 MiB`, linearly with Batch/Context | KV capacity can serve as an input to the admission bound, and is not equal to the capacity available to the service |
+| Correctness | Output shape, `kv_tensor_count`, cache state | 56 KV tensors; both Prefill and single-step Decode complete | Performance must not be interpreted when the cache bytes are zero or the state is incomplete |
+| Resources and performance | Prefill/Decode Median, P95, throughput, peak memory | Peak memory about `1.26–6.06 GB`; Prefill throughput tends to saturate after a medium Batch; Decode latency grows with Batch/Context | Choose candidates that meet the latency gate and do not touch the capacity bound |
+| Evidence and decision | `evidence_level`, `decision` | `local_mechanism_benchmark`; `tune` | The current evidence supports capacity and latency mechanism judgments; real queues, continuous batching, and serving throughput still need a separate re-measurement |
 
-## 相关阅读
+## Related Reading
 
-单轮上界确定后，继续观察如何在轮次边界准入请求、重组批次，以及后端怎样执行这些选择。
+Once the single-iteration bounds are fixed, continue by observing how requests are admitted at iteration boundaries, how the batch is reorganized, and how the backend executes these choices.
 
-- [Orca：迭代级调度](https://www.usenix.org/conference/osdi22/presentation/yu)
-- [vLLM：PagedAttention 与高吞吐 Serving](https://arxiv.org/abs/2309.06180)
-- [INF-CONTINUOUS-BATCHING：连续批处理](./INF-CONTINUOUS-BATCHING_Continuous_Batching.md)
-- [38：Prefill/Decode 调度](./38_Prefill_Decode_Scheduling.md)
+- [Orca: iteration-level scheduling](https://www.usenix.org/conference/osdi22/presentation/yu)
+- [vLLM: PagedAttention and high-throughput serving](https://arxiv.org/abs/2309.06180)
+- [INF-CONTINUOUS-BATCHING: Continuous batching](./INF-CONTINUOUS-BATCHING_Continuous_Batching.md)
+- [38: Prefill/Decode Scheduling](./38_Prefill_Decode_Scheduling.md)

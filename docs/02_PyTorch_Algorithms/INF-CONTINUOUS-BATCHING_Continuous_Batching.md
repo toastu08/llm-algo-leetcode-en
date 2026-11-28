@@ -1,6 +1,6 @@
 # INF-CONTINUOUS-BATCHING. Continuous Batching | 连续批处理
 
-**难度：** Hard | **环境：** [CPU 主线，GPU 可选](#runtime-environment) | **标签：** `推理优化`, `连续批处理`, `迭代调度` | **目标人群：** 理解请求与单轮预算的读者
+**Difficulty:** Hard | **Environment:** [CPU mainline, GPU optional](#runtime-environment) | **Tags:** `inference optimization`, `continuous batching`, `iteration scheduling` | **Audience:** readers who understand requests and the single-iteration budget
 
 > 🚀 **云端运行环境**
 >
@@ -10,78 +10,78 @@
 > [![Open In Studio](https://img.shields.io/badge/Open%20In-ModelScope-blueviolet?logo=alibabacloud)](https://modelscope.cn/my/mynotebook) *(国内推荐：魔搭社区免费实例)*
 
 
-## 本节导读
+## Section Guide
 
-四个请求一起开始生成，最短的先结束了。如果必须等整批完成后才提交下一组，空出的并发名额就会闲置；如果允许完成一个便补入一个，新请求可以更早开始，但也会与尚未完成的请求竞争计算和缓存。
+Four requests start generating together, and the shortest one finishes first. If the next group can be submitted only after the whole batch completes, the freed concurrency slot sits idle; if a finished request can be replaced as soon as it ends, new requests can start earlier, but they also compete for computation and cache with requests that have not finished.
 
-连续批处理在迭代边界重新组织成员。沿一次边界观察终止、释放、准入和推进，就能解释“有空位为什么仍不能补人”，以及提高吞吐为何不保证所有请求都更快完成。
+Continuous batching reorganizes members at iteration boundaries. Observing termination, release, admission, and advancement along one boundary explains "why a free slot still cannot be filled", and why raising throughput does not guarantee that every request finishes sooner.
 
 <a id="runtime-environment"></a>
 
-## 运行环境
+## Runtime Environment
 
-- **基础练习：** 使用 [`BASE-CPU`](../guide.md#base-cpu)，运行 Step 4 题目与测试。
-- **GPU 实测：** 运行 Step 5 前，按其中 5.1 准备独立环境与固定输入。
+- **Basic exercises:** Use [`BASE-CPU`](../guide.md#base-cpu) to run the Step 4 problems and tests.
+- **GPU measurement:** Before running Step 5, prepare the isolated environment and fixed input according to 5.1 in it.
 
-## 前置阅读
+## Prerequisite Reading
 
-先了解单轮工作量、请求排序与可回收容量，才能判断新请求是否能够加入下一轮。
+Only after understanding the single-iteration workload, request ordering, and reclaimable capacity can you judge whether a new request can join the next iteration.
 
-- [Part 02 · INF-ITERATION-BUDGET：Serving 迭代成本与批次容量上界](./INF-ITERATION-BUDGET_Serving_Iteration_Cost_and_Batch_Bounds.md)：单轮成本与五类上界。
-- [Part 02 · 36：Decode Scheduling](./36_Decode_Scheduling.md)：请求级优先顺序。
-- [Part 02 · 37：KV Cache 生命周期与容量控制](./37_KV_Cache_Lifecycle_and_Capacity_Control.md)：准入所需的可用容量状态。
-## Step 1：批次为什么要在迭代边界重组
+- [Part 02 · INF-ITERATION-BUDGET: Serving Iteration Cost and Batch Capacity Bounds](./INF-ITERATION-BUDGET_Serving_Iteration_Cost_and_Batch_Bounds.md): single-iteration cost and the five capacity bounds.
+- [Part 02 · 36: Decode Scheduling](./36_Decode_Scheduling.md): request-level priority order.
+- [Part 02 · 37: KV Cache Lifecycle and Capacity Control](./37_KV_Cache_Lifecycle_and_Capacity_Control.md): the available capacity state required for admission.
+## Step 1: Why a batch must be reorganized at iteration boundaries
 
-普通自回归解码每轮通常只为每个活跃请求生成一个 token。请求完成时间不同，固定批次会逐渐出现空闲并发槽位（slot）；连续批处理在迭代边界释放终止成员，并从等待队列补入新请求。请求排序、批次重组和 KV 容量分别提供优先级、执行成员与资源约束，三者共同决定下一轮实际批次。
+Ordinary autoregressive decoding usually generates one token per active request per round. Because requests finish at different times, a fixed batch gradually develops idle concurrency slots; continuous batching releases terminal members at iteration boundaries and admits new requests from the waiting queue. Request ordering, batch reorganization, and KV capacity provide priority, execution members, and resource constraints respectively, and together they determine the actual batch of the next round.
 
-| 调度对象 | 提供的信息 | 对本轮批次的作用 |
+| Scheduling object | Information provided | Effect on this round's batch |
 |:---|:---|:---|
-| 请求级调度 | 候选请求的优先顺序 | 决定等待队列的检查次序 |
-| 连续批处理 | 活跃成员、空闲槽位、迭代边界 | 决定本轮实际执行成员 |
-| KV 容量控制 | 可用缓存块与请求状态量 | 决定候选是否具备准入条件 |
+| Request-level scheduling | Priority order of candidate requests | Determines the inspection order of the waiting queue |
+| Continuous batching | Active members, free slots, iteration boundary | Determines the actual execution members of this round |
+| KV capacity control | Available cache blocks and request state volume | Determines whether a candidate meets the admission conditions |
 
-![连续批处理的迭代循环](../public/02_PyTorch_Algorithms/inf_continuous_batching_overview.svg)
+![The iteration loop of continuous batching](../public/02_PyTorch_Algorithms/inf_continuous_batching_overview.svg)
 
-## Step 2：空位、KV 与单轮工作量怎样共同限制准入
+## Step 2: How free slots, KV, and single-iteration workload jointly limit admission
 
-空闲序列槽位（slot）只说明可以再管理一个请求。新请求还需要 KV 容量，并且本轮工作量能放进剩余词元预算：普通解码至多推进一个词元，预填充则处理一块输入。这个账本为新请求一次预留所声明的 KV 块数，不再次扣除已准入成员的存储；随生成增长追加物理块，需要另行更新容量模型。
+A free sequence slot only means that one more request can be managed. A new request also needs KV capacity, and this round's workload must fit into the remaining token budget: ordinary decoding advances at most one token, while prefill processes one block of input. This ledger reserves the declared number of KV blocks for a new request in one go and does not deduct the storage of already admitted members again; appending physical blocks as generation grows requires updating the capacity model separately.
 
-这里采用严格队列顺序：队首计划的输入块放不下时，保留队首和后续请求，不缩小该块，也不绕过它选择后面的短请求。这种队首阻塞是特定选择规则的代价，并非所有连续批处理都必须如此；按剩余预算缩小预填充块，继续由阶段配额讨论。
+A strict queue order is used here: when the input block planned for the queue head does not fit, the head and the subsequent requests are kept, the block is not shrunk, and the shorter requests behind it are not selected by skipping the head. This head-of-line blocking is the cost of a specific selection rule and is not required by all continuous batching; shrinking the prefill block to the remaining budget continues to be discussed under phase quotas.
 
-| 边界上的状态 | 准入或退出条件 | 对账本的影响 |
+| State at the boundary | Admission or exit condition | Effect on the ledger |
 | --- | --- | --- |
-| 仍活跃 | 未终止且本轮工作量可执行 | 保留槽位和原有 KV 预留，占用本轮词元预算 |
-| 已终止 | 已完成、取消、超时或失败 | 移出活跃集合，归还本题预留的 KV 块 |
-| 等待 | 槽位、KV 和本轮词元三项都足够 | 新增活跃成员并扣减相应预算 |
-| 被阻塞 | 按槽位、KV、词元顺序遇到首个不足条件 | 不改变等待顺序，保留首个阻塞原因 |
+| Still active | Not terminated and this round's workload is executable | Keeps the slot and the original KV reservation, and occupies this round's token budget |
+| Terminated | Completed, cancelled, timed out, or failed | Removed from the active set, and the KV blocks reserved by this problem are returned |
+| Waiting | All three of slot, KV, and this round's tokens are sufficient | Added as an active member and the corresponding budgets are deducted |
+| Blocked | The first insufficient condition is met in the order slot, KV, tokens | Does not change the waiting order and keeps the first blocking reason |
 
-![Static Batch 与 Continuous Batch 的 slot 使用差异](../public/02_PyTorch_Algorithms/inf_continuous_batching_slots.svg)
+![Slot usage difference between Static Batch and Continuous Batch](../public/02_PyTorch_Algorithms/inf_continuous_batching_slots.svg)
 
-## Step 3：补位怎样改变吞吐与等待
+## Step 3: How refilling changes throughput and waiting
 
-及时补位减少的是已空闲并发名额的等待，并不增加设备算力。新请求加入后也可能延长每轮执行时间，让原有请求的后续 token 更晚到达。比较时同时读取每秒输出量、首 token 延迟和尾部请求等待；P95／P99 表示相应比例请求落在其以内的延迟位置，不能只用平均值代替。
+Timely refilling reduces the waiting of already-idle concurrency slots but does not increase device compute. After new requests join, each round may also take longer to execute, making the subsequent tokens of existing requests arrive later. When comparing, read the output per second, the first-token latency, and the tail-request waiting together; P95/P99 indicate the latency position within which the corresponding proportion of requests fall, and cannot be replaced by the average value alone.
 
-槽位利用率是请求占用并发名额的时间比例，不是 GPU 计算单元忙碌率。客户端滚动提交也只决定何时把请求送入服务，服务内部仍有自己的队列与组批规则；因此客户端等待、服务器排队和实际计算要分开解释。长期得不到执行机会称为饥饿，是否发生需要连续轮次的记录，而非一次成员快照。
+Slot utilization is the proportion of time requests occupy concurrency slots, not the busy rate of GPU compute units. Client-side rolling submission also only determines when a request is sent into the service, and the service still has its own queue and batching rules internally; therefore client waiting, server queueing, and actual computation must be interpreted separately. Being unable to obtain an execution opportunity for a long time is called starvation, and whether it occurs requires records across consecutive rounds rather than a single member snapshot.
 
-| 选择规则 | 可能减少什么等待 | 仍要观察什么代价 |
+| Selection rule | What waiting may be reduced | What cost must still be observed |
 | --- | --- | --- |
-| 完成即补位 | 已有空位等待整批结束的时间 | 原有请求被新成员干扰后的延迟 |
-| 优先短请求 | 短任务排在长任务之后的等待 | 长任务是否长期无法获选 |
-| 随等待提高优先级 | 同类低等级请求的等待 | 规则是否仍把其他阶段长期排在后面 |
-| 严格容量准入 | 运行中状态不足的风险 | 队首阻塞与空位闲置；其他工作区仍可能导致显存不足 |
+| Refill on completion | The time an existing free slot waits for the whole batch to finish | The latency of existing requests after interference by new members |
+| Short-request priority | The wait of short tasks placed behind long tasks | Whether long tasks can go for a long time without being selected |
+| Priority raised with waiting | The wait of low-priority requests of the same class | Whether the rule still keeps other phases behind for a long time |
+| Strict capacity admission | The risk of insufficient state during execution | Head-of-line blocking and idle slots; other workspaces may still cause insufficient GPU memory |
 
 <a id="mechanism-practice"></a>
 
-## Step 4：实现一次迭代边界的批次重组
+## Step 4: Implement batch reorganization at one iteration boundary
 
-本题用活跃请求、等待队列和三类预算复现一次迭代边界。请求字典、队列遍历、账本更新和返回结构已经给出；你将补全阶段工作量、终止状态判断、准入阻塞原因和状态推进。测试分别覆盖 Prefill / Decode、终止回收、三重资源门槛与阶段迁移。
+This problem reproduces one iteration boundary with active requests, a waiting queue, and three kinds of budgets. The request dictionary, queue traversal, ledger updates, and return structure are already given; you will complete the phase workload, the terminal-state check, the admission blocking reason, and state advancement. The tests cover Prefill / Decode, terminal reclamation, the three resource gates, and phase transition respectively.
 
-| TODO / 函数 | 学习者完成的机制 | 必须满足的约束 | 测试证据 |
+| TODO / function | Mechanism completed by the learner | Constraint that must hold | Test evidence |
 | --- | --- | --- | --- |
-| TODO 1 · `iteration_token_demand` | 计算本轮 Token 需求 | Prefill 不超过剩余量与 chunk；Decode 最多推进 1 Token | 长短 Prefill、Decode 与未知阶段 |
-| TODO 2 · `release_terminal_requests` | 识别迭代边界需要释放的请求 | 终止请求移出 active 并释放其 KV block | 活跃与完成请求混合 |
-| TODO 3 · `form_iteration_batch` | 按资源门槛组成本轮批次 | 按 slot → KV → Token 顺序返回首个阻塞原因；不跳过队首 | 三类阻塞、成功准入与队首保留 |
-| TODO 4 · `advance_iteration` | 推进请求剩余工作量 | Prefill 归零后转 Decode；Decode 归零后转 completed | 两类阶段迁移、负工作量与解码单步上限 |
+| TODO 1 · `iteration_token_demand` | Compute this round's token demand | Prefill does not exceed the remaining amount or the chunk; Decode advances at most 1 token | Long and short Prefill, Decode, and an unknown phase |
+| TODO 2 · `release_terminal_requests` | Identify the requests to release at the iteration boundary | Terminal requests are moved out of active and their KV blocks are released | A mix of active and completed requests |
+| TODO 3 · `form_iteration_batch` | Form this round's batch under the resource gates | Return the first blocking reason in the order slot → KV → Token; do not skip the queue head | The three blocking classes, successful admission, and head retention |
+| TODO 4 · `advance_iteration` | Advance the remaining workload of requests | After Prefill reaches zero, switch to Decode; after Decode reaches zero, switch to completed | The two phase transitions, negative workload, and the single-step decode bound |
 
 ```python
 from copy import deepcopy
@@ -93,7 +93,7 @@ TERMINAL_STATES = {'completed', 'cancelled', 'timed_out', 'failed'}
 
 
 def _validate_request_state(request):
-    """核对最小请求身份、阶段与非负整数账本，不修改输入。"""
+    """Check the minimal request identity, phase, and non-negative integer ledger without modifying the input."""
     if not isinstance(request.get('id'), str) or not request['id']:
         raise ValueError('请求 id 必须为非空字符串')
     if request.get('phase') not in {'prefill', 'decode'}:
@@ -106,14 +106,14 @@ def _validate_request_state(request):
 
 
 def iteration_token_demand(request, prefill_chunk_size):
-    """返回请求在当前迭代需要处理的 token 数。"""
+    """Return the number of tokens the request needs to process in the current iteration."""
     _validate_request_state(request)
     if type(prefill_chunk_size) is not int or prefill_chunk_size <= 0:
         raise ValueError('prefill_chunk_size 必须为正整数')
-    # TODO 1（阶段工作量）：分别计算 Prefill 与 Decode 的本轮需求。
+    # TODO 1 (phase workload): compute this round's demand for Prefill and Decode respectively.
     raise NotImplementedError("请完成 TODO 1：prefill_demand 与 decode_demand")
-    # prefill_demand = ???  # 不超过剩余 Prefill token 和 chunk 上限。
-    # decode_demand = ???  # 仍有 Decode 工作时为 1，否则为 0。
+    # prefill_demand = ???  # No more than the remaining Prefill tokens and the chunk limit.
+    # decode_demand = ???  # 1 while Decode work remains, otherwise 0.
     if request['phase'] == 'prefill':
         return prefill_demand
     if request['phase'] == 'decode':
@@ -122,16 +122,16 @@ def iteration_token_demand(request, prefill_chunk_size):
 
 
 def release_terminal_requests(active_requests):
-    """返回仍活跃请求、终止请求和释放的 KV blocks。"""
+    """Return the still-active requests, the terminal requests, and the released KV blocks."""
     active, terminal = [], []
     ids = [request['id'] for request in active_requests]
     if len(ids) != len(set(ids)):
         raise ValueError('活跃集合不能重复释放同一请求')
     for request in active_requests:
         _validate_request_state(request)
-        # TODO 2（边界释放）：判断当前请求是否已经进入终止状态。
+        # TODO 2 (boundary release): determine whether the current request has entered a terminal state.
         raise NotImplementedError("请完成 TODO 2：is_terminal")
-        # is_terminal = ???  # 仅 completed/cancelled/timed_out/failed 为真。
+        # is_terminal = ???  # True only for completed/cancelled/timed_out/failed.
         target = terminal if is_terminal else active
         target.append(deepcopy(request))
     released_blocks = sum(item['kv_blocks'] for item in terminal)
@@ -139,7 +139,7 @@ def release_terminal_requests(active_requests):
 
 
 def form_iteration_batch(active_requests, waiting_requests, max_batch_size, free_kv_blocks, max_num_batched_tokens, prefill_chunk_size):
-    """在 slot、KV 与 token 预算下形成本轮批次。"""
+    """Form this round's batch under the slot, KV, and token budgets."""
     budgets = [max_batch_size, free_kv_blocks, max_num_batched_tokens]
     if any(type(value) is not int or value < 0 for value in budgets):
         raise ValueError('槽位、KV 与词元预算必须为非负整数')
@@ -169,9 +169,9 @@ def form_iteration_batch(active_requests, waiting_requests, max_batch_size, free
     while admitted_count < len(waiting):
         request = waiting[admitted_count]
         demand = iteration_token_demand(request, prefill_chunk_size)
-        # TODO 3（准入门槛）：按 slot、KV、token 的次序确定首个阻塞原因。
+        # TODO 3 (admission gates): determine the first blocking reason in the order slot, KV, token.
         raise NotImplementedError("请完成 TODO 3：block_reason")
-        # block_reason = ???  # 可准入时为 None，否则为 slot/kv_blocks/token_budget。
+        # block_reason = ???  # None when admission is possible, otherwise slot/kv_blocks/token_budget.
         if block_reason is not None:
             blocked.append({'id': request['id'], 'reason': block_reason})
             break
@@ -191,7 +191,7 @@ def form_iteration_batch(active_requests, waiting_requests, max_batch_size, free
 
 
 def advance_iteration(batch):
-    """根据 scheduled tokens 推进 Prefill/Decode 状态。"""
+    """Advance the Prefill/Decode state according to the scheduled tokens."""
     updated = []
     ids = [request['id'] for request in batch]
     if len(ids) != len(set(ids)):
@@ -203,9 +203,9 @@ def advance_iteration(batch):
         amount = request['scheduled_tokens']
         if type(amount) is not int or amount < 0 or (request['phase'] == 'decode' and amount > 1):
             raise ValueError('执行量必须为非负整数，解码每轮最多推进一个 token')
-        # TODO 4（状态推进）：从对应阶段的剩余工作量中扣除本轮 token。
+        # TODO 4 (state advancement): subtract this round's tokens from the remaining workload of the corresponding phase.
         raise NotImplementedError("请完成 TODO 4：remaining_tokens")
-        # remaining_tokens = ???  # 当前阶段执行后的剩余 token，不能为负。
+        # remaining_tokens = ???  # Remaining tokens after this phase executes; it cannot be negative.
         if remaining_tokens < 0:
             raise ValueError('scheduled_tokens 不能超过阶段剩余工作量')
         if request['phase'] == 'prefill':
@@ -223,30 +223,30 @@ def advance_iteration(batch):
 
 ```
 
-## 测试
+## Test
 
-测试分别验证阶段工作量、终止释放、三重资源 gate、队首阻塞原因和一轮状态推进。
+The tests verify the phase workload, terminal release, the three resource gates, the head-of-line blocking reason, and one round of state advancement respectively.
 
 ```python
 def _request(request_id, phase, prefill, decode, blocks, status='active'):
-    """构造最小请求状态，供各机制测试复用。"""
+    """Build a minimal request state for reuse by the mechanism tests."""
     return {'id': request_id, 'phase': phase, 'remaining_prefill_tokens': prefill, 'remaining_decode_tokens': decode, 'kv_blocks': blocks, 'status': status}
 
 def test_phase_token_demand():
-    """Prefill 受 chunk 限制，Decode 每轮最多推进一个 token。"""
+    """Prefill is limited by the chunk, and Decode advances at most one token per round."""
     assert iteration_token_demand(_request('p', 'prefill', 10, 4, 2), 4) == 4
     assert iteration_token_demand(_request('p', 'prefill', 2, 4, 2), 4) == 2
     assert iteration_token_demand(_request('d', 'decode', 0, 3, 2), 4) == 1
 
 def test_terminal_release():
-    """终止请求应离开 active 并释放其 KV block。"""
+    """A terminal request should leave active and release its KV block."""
     active = [_request('a', 'decode', 0, 2, 3), _request('b', 'decode', 0, 0, 4, 'completed')]
     kept, terminal, released = release_terminal_requests(active)
     assert [x['id'] for x in kept] == ['a'] and [x['id'] for x in terminal] == ['b']
     assert released == 4
 
 def test_batch_gates_and_block_reason():
-    """队首请求未通过资源门槛时应保留队列并报告原因。"""
+    """When the queue-head request fails a resource gate, the queue should be kept and the reason reported."""
     active = [_request('a', 'decode', 0, 2, 2)]
     waiting = [_request('p', 'prefill', 6, 3, 2), _request('d', 'decode', 0, 3, 1)]
     report = form_iteration_batch(active, waiting, 3, 4, 4, 4)
@@ -256,7 +256,7 @@ def test_batch_gates_and_block_reason():
     assert report['free_token_budget'] == 3
 
 def test_iteration_state_advance():
-    """执行后应正确推进 Prefill→Decode 与 Decode→completed。"""
+    """After execution, Prefill→Decode and Decode→completed should advance correctly."""
     prefill = _request('p', 'prefill', 3, 2, 2); prefill['scheduled_tokens'] = 3
     decode = _request('d', 'decode', 0, 1, 2); decode['scheduled_tokens'] = 1
     updated = advance_iteration([prefill, decode])
@@ -264,7 +264,7 @@ def test_iteration_state_advance():
     assert updated[1]['status'] == 'completed' and updated[1]['remaining_decode_tokens'] == 0
 
 def _expect_value_error(call):
-    """核对非法账本或推进量明确失败。"""
+    """Check that an illegal ledger or advancement amount fails explicitly."""
     try:
         call()
     except ValueError:
@@ -273,7 +273,7 @@ def _expect_value_error(call):
 
 
 def test_all_gates_and_input_preservation():
-    """逐项触发三重门槛，核对成功准入和输入不变。"""
+    """Trigger each of the three gates in turn, and check successful admission and unchanged input."""
     waiting = [_request('p', 'prefill', 3, 1, 2)]
     before = deepcopy(waiting)
     for slots, blocks, tokens, reason in [(0, 4, 4, 'slot'), (1, 1, 4, 'kv_blocks'), (1, 4, 1, 'token_budget')]:
@@ -289,7 +289,7 @@ def test_all_gates_and_input_preservation():
 
 
 def test_invalid_work_and_duplicate_ids():
-    """负数不能产生额外预算，同一请求不能重复准入或推进。"""
+    """Negative numbers cannot produce extra budget, and the same request cannot be admitted or advanced twice."""
     negative = _request('p', 'prefill', -1, 1, 1)
     _expect_value_error(lambda: iteration_token_demand(negative, 2))
     request = _request('d', 'decode', 0, 3, 1)
@@ -302,7 +302,7 @@ def test_invalid_work_and_duplicate_ids():
 
 
 def test_multiple_boundaries_preserve_capacity():
-    """跨轮释放、补位与阶段切换保持总预留容量，不重复回收。"""
+    """Release, refill, and phase switches across rounds preserve the total reserved capacity without reclaiming twice."""
     active = [_request('d', 'decode', 0, 1, 2)]
     waiting = [_request('p', 'prefill', 3, 1, 3)]
     free_blocks = 1
@@ -329,21 +329,21 @@ print('✅ Continuous Batching 机制测试通过')
 
 🛑 **STOP HERE** 🛑
 <br><br><br><br><br><br><br><br><br><br>
-> 请先尝试自己完成代码并跑通测试。<br>
-> 如果遇到困难，再向下查看参考代码与解析。
+> Please try to complete the code and get the tests passing on your own first.<br>
+> If you get stuck, scroll down to the reference code and analysis.
 <br><br><br><br><br><br><br><br><br><br>
 
 ---
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 ```python
 TERMINAL_STATES = {'completed', 'cancelled', 'timed_out', 'failed'}
 
 
 def _validate_request_state(request):
-    """核对最小请求身份、阶段与非负整数账本，不修改输入。"""
+    """Check the minimal request identity, phase, and non-negative integer ledger without modifying the input."""
     if not isinstance(request.get('id'), str) or not request['id']:
         raise ValueError('请求 id 必须为非空字符串')
     if request.get('phase') not in {'prefill', 'decode'}:
@@ -355,9 +355,9 @@ def _validate_request_state(request):
             raise ValueError(f'{key} 必须为非负整数')
 
 
-# TODO 1：计算本轮 Token 需求。
+# TODO 1: Compute this round's token demand.
 def iteration_token_demand(request, prefill_chunk_size):
-    """返回请求在当前迭代需要处理的 token 数。"""
+    """Return the number of tokens the request needs to process in the current iteration."""
     _validate_request_state(request)
     if type(prefill_chunk_size) is not int or prefill_chunk_size <= 0:
         raise ValueError('prefill_chunk_size 必须为正整数')
@@ -370,9 +370,9 @@ def iteration_token_demand(request, prefill_chunk_size):
     raise ValueError('未知请求阶段')
 
 
-# TODO 2：识别迭代边界需要释放的请求。
+# TODO 2: Identify the requests to release at the iteration boundary.
 def release_terminal_requests(active_requests):
-    """返回仍活跃请求、终止请求和释放的 KV blocks。"""
+    """Return the still-active requests, the terminal requests, and the released KV blocks."""
     active, terminal = [], []
     ids = [request['id'] for request in active_requests]
     if len(ids) != len(set(ids)):
@@ -386,9 +386,9 @@ def release_terminal_requests(active_requests):
     return active, terminal, released_blocks
 
 
-# TODO 3：按资源门槛组成本轮批次。
+# TODO 3: Form this round's batch under the resource gates.
 def form_iteration_batch(active_requests, waiting_requests, max_batch_size, free_kv_blocks, max_num_batched_tokens, prefill_chunk_size):
-    """在 slot、KV 与 token 预算下形成本轮批次。"""
+    """Form this round's batch under the slot, KV, and token budgets."""
     budgets = [max_batch_size, free_kv_blocks, max_num_batched_tokens]
     if any(type(value) is not int or value < 0 for value in budgets):
         raise ValueError('槽位、KV 与词元预算必须为非负整数')
@@ -440,9 +440,9 @@ def form_iteration_batch(active_requests, waiting_requests, max_batch_size, free
     }
 
 
-# TODO 4：推进请求剩余工作量。
+# TODO 4: Advance the remaining workload of requests.
 def advance_iteration(batch):
-    """根据 scheduled tokens 推进 Prefill/Decode 状态。"""
+    """Advance the Prefill/Decode state according to the scheduled tokens."""
     updated = []
     ids = [request['id'] for request in batch]
     if len(ids) != len(set(ids)):
@@ -473,75 +473,75 @@ def advance_iteration(batch):
 
 ```
 
-### 解析
+### Analysis
 
-#### TODO 1：计算阶段工作量
+#### TODO 1: Compute the phase workload
 
-- 预填充取剩余输入和块上限的较小值；解码剩余量大于零时只安排一个 token。先拒绝负账本，不能把错误输入截成零后继续执行。
-- 长短输入和解码样例核对需求，非法工作量测试检查不会凭空增加剩余预算。
+- Prefill takes the smaller of the remaining input and the chunk limit; when the remaining decode amount is greater than zero, only one token is scheduled. Reject a negative ledger first; an erroneous input must not be clipped to zero and then executed.
+- The long and short input plus decode samples check the demand, and the illegal-workload test checks that the remaining budget is not increased out of thin air.
 
-#### TODO 2：释放终止请求
+#### TODO 2: Release terminal requests
 
-- 只把完成、取消、超时与失败成员移入终止集合，其预留块数相加后归还；其他成员保留，返回独立副本。
-- 混合成员和跨轮测试检查释放数与总容量。下一轮使用更新后的活跃集合，不能再次传入上轮已释放成员。
+- Only completed, cancelled, timed-out, and failed members are moved into the terminal set, and their reserved block counts are summed and returned; other members are kept and independent copies are returned.
+- The mixed-member and cross-round tests check the release count and the total capacity. The next round uses the updated active set and must not pass in members already released in the previous round.
 
-#### TODO 3：判断准入门槛
+#### TODO 3: Determine the admission gates
 
-- 按槽位、KV、词元顺序报告队首的第一个阻塞原因；全部满足后扣减三份预算，保留未准入成员的原顺序。
-- 分别触发三类不足、成功准入与重复编号；同时核对输入未被修改，以及后续成员没有绕过队首。
+- Report the first blocking reason of the queue head in the order slot, KV, token; once all are satisfied, deduct the three budgets and preserve the original order of the members that were not admitted.
+- Trigger the three classes of insufficiency, successful admission, and duplicate IDs separately; at the same time check that the input is not modified and that later members do not bypass the queue head.
 
-#### TODO 4：推进请求状态
+#### TODO 4: Advance the request state
 
-- 从当前阶段扣除执行量；输入归零后转入解码，输出归零后标记完成。这里把输入处理和输出推进分成两步，不把阶段迁移当成完整模型调用的首 token 事件。
-- 阶段测试、跨轮容量测试及负数／多 token 解码反例，核对进度、终止与预算不会被重复增加。
+- Deduct the execution amount from the current phase; after the input reaches zero, switch to decode, and after the output reaches zero, mark the request completed. Here input processing and output advancement are split into two steps, and the phase transition is not treated as the first-token event of a full model call.
+- The phase test, the cross-round capacity test, and the negative / multi-token decode counterexamples check the progress, the termination, and that the budget is not increased repeatedly.
 
-## Step 5：真实后端实验——批次屏障与滚动补位
+## Step 5: Real backend experiment — batch barrier and rolling refill
 
-CPU 题目验证迭代边界上的释放、准入和状态推进；真实后端固定同一服务、请求清单和并发槽位，只改变客户端准入方式，比较等待整批完成与空槽立即补位。该对照验证准入边界，不替换 vLLM 内部调度器。
+The CPU problem verifies release, admission, and state advancement at iteration boundaries; the real backend fixes the same service, request list, and concurrency slots, changes only the client admission method, and compares waiting for the whole batch to finish with refilling a free slot immediately. This comparison verifies the admission boundary; it does not replace the internal vLLM scheduler.
 
-| 学习问题 | CPU 已确认 | 真实后端要确认 |
+| Learning question | Confirmed on CPU | To confirm on the real backend |
 |---|---|---|
-| 请求何时退出与补位 | 终止请求释放槽位与 KV 容量 | 滚动补位是否减少空闲槽位时间 |
-| 等待发生在哪里 | 准入状态与迭代状态分离 | 逻辑就绪到实际提交的等待是否下降 |
-| 吞吐收益是否免费 | 状态机与预算守恒 | 吞吐改善是否伴随尾延迟恶化 |
+| When requests exit and are refilled | Terminal requests release slots and KV capacity | Whether rolling refill reduces idle slot time |
+| Where waiting happens | Admission state and iteration state are separated | Whether the wait from logical readiness to actual submission drops |
+| Whether the throughput gain is free | State machine and budget conservation | Whether the throughput improvement comes with worse tail latency |
 
-### 5.1 环境与固定实验条件
+### 5.1 Environment and fixed experiment conditions
 
-本实验使用 `INF-VLLM-011-CU128`。首次运行先完成[推理服务环境 Quickstart](../topic_discussion/inference_optimization/quickstart.md#inf-vllm-quickstart)，启动固定 vLLM 服务并确认 `/v1/models` 可访问；Notebook 不安装依赖，也不启动或停止服务。本页不替换 vLLM 内部调度器，而是在同一服务上分别模拟静态批次屏障和完成即补位，观察请求提交边界带来的差异。
+This experiment uses `INF-VLLM-011-CU128`. For the first run, first complete the [inference serving environment Quickstart](../topic_discussion/inference_optimization/quickstart.md#inf-vllm-quickstart), start a fixed vLLM service, and confirm that `/v1/models` is reachable; the notebook does not install dependencies and does not start or stop the service. This page does not replace the internal vLLM scheduler; instead, it simulates a static batch barrier and completion-triggered refill separately on the same service, observing the difference caused by the request submission boundary.
 
-| 配置项 | 固定值 | 作用 |
+| Configuration item | Fixed value | Purpose |
 |---|---|---|
-| 模型与服务 | `Qwen/Qwen3-0.6B`，vLLM 0.11 | 保持执行后端一致 |
-| 请求清单 | 12 条固定 128-token 输入，四档强制输出长度 | 制造可复现的批内完成时间差 |
-| 并发度 | 4 | 两种提交方式使用同一槽位上限 |
-| 对照变量 | 批次屏障 / 滚动补位 | 只改变完成后的补位时机 |
+| Model and service | `Qwen/Qwen3-0.6B`, vLLM 0.11 | Keep the execution backend consistent |
+| Request list | 12 fixed 128-token inputs, four forced output-length tiers | Create reproducible completion-time differences within a batch |
+| Concurrency | 4 | Both submission modes use the same slot limit |
+| Compared variable | Batch barrier / rolling refill | Change only the refill timing after completion |
 
 
 ```python
-# 5.1 只保留学习者需要修改的运行开关与结果标签。
-RUN_MODE = "dry_run"  # 默认值 dry_run：只登记计划；服务就绪后改为 real_backend。
-RUN_LABEL = "default"  # 默认值 default：正式复测改为唯一标签，避免覆盖历史结果。
-RUN_ORDER = "barrier_then_rolling"  # 默认值 barrier_then_rolling：交换顺序复测时改为 rolling_then_barrier。
+# 5.1 Keep only the run switches and result label that the learner needs to modify.
+RUN_MODE = "dry_run"  # Default dry_run: only register the plan; set to real_backend once the service is ready.
+RUN_LABEL = "default"  # Default value default: for a formal re-measurement, use a unique label to avoid overwriting historical results.
+RUN_ORDER = "barrier_then_rolling"  # Default barrier_then_rolling: set to rolling_then_barrier when re-measuring with the order swapped.
 
-ENVIRONMENT_PROFILE = "INF-VLLM-011-CU128"  # Quickstart 中登记的独立服务环境。
-BACKEND_BASE_URL = "http://127.0.0.1:8000"  # 已启动的 OpenAI-compatible 服务地址。
-MODEL_ID = "Qwen/Qwen3-0.6B"  # 两组实验使用同一个服务模型。
-MODEL_REVISION = "main"  # 5.2 优先从本地缓存解析实际 commit。
-PROMPT_TOKENS = 128  # 默认值 128：两种准入方式固定相同输入长度。
-CONCURRENCY = 4  # 两种提交方式共用的最大并发请求数。
-WARMUP_STEPS = 1  # 每种提交方式开始前的预热请求数。
-TIMEOUT_SECONDS = 180.0  # 单请求超时上限。
+ENVIRONMENT_PROFILE = "INF-VLLM-011-CU128"  # Isolated service environment registered in Quickstart.
+BACKEND_BASE_URL = "http://127.0.0.1:8000"  # Address of the already-started OpenAI-compatible service.
+MODEL_ID = "Qwen/Qwen3-0.6B"  # Both experiment groups use the same served model.
+MODEL_REVISION = "main"  # 5.2 resolves the actual commit from the local cache first.
+PROMPT_TOKENS = 128  # Default 128: both admission modes fix the same input length.
+CONCURRENCY = 4  # Maximum number of concurrent requests shared by the two submission modes.
+WARMUP_STEPS = 1  # Number of warmup requests before each submission mode starts.
+TIMEOUT_SECONDS = 180.0  # Upper bound of a single-request timeout.
 OUTPUT_RELATIVE_PATH = f"benchmarks/results/inf_continuous_batching/continuous_batching_{RUN_LABEL}.json"
 
 ```
 
-### 5.2 执行固定请求清单的配对实验
+### 5.2 Run the paired experiment on the fixed request list
 
-两组请求使用相同输入 token 数、强制输出长度、顺序和并发度。批次屏障必须等待当前四条请求全部结束才提交下一组；滚动补位在任一请求结束后立即提交下一条。所有请求在实验开始时均视为逻辑就绪，从实验起点到实际提交的时间差定义为客户端准入等待；它不等于服务器内部排队时间。
+Both request groups use the same input token count, forced output length, order, and concurrency. The batch barrier must wait for all four current requests to finish before submitting the next group; rolling refill submits the next request immediately after any request finishes. All requests are considered logically ready at the start of the experiment, and the time difference from the experiment start to the actual submission is defined as the client admission wait; it is not equal to the server-internal queueing time.
 
 
 ```python
-# 5.2 执行两种到达方式并保存请求级证据。
+# 5.2 Execute the two arrival modes and save request-level evidence.
 import json
 from pathlib import Path
 
@@ -693,13 +693,13 @@ print(json.dumps(record, ensure_ascii=False, indent=2))
 
 ```
 
-### 5.3 读取配对实验结果
+### 5.3 Read the paired experiment results
 
-结果必须同时包含两种提交方式的请求级记录和汇总指标；只完成服务预检不能形成连续批处理证据。
+The result must contain the request-level records and summary metrics of both submission modes at the same time; completing only the service preflight cannot form continuous batching evidence.
 
 
 ```python
-# 5.3 只读取 5.2 保存的 JSON；重启 Kernel 后不依赖 5.2 的内存状态。
+# 5.3 Only read the JSON saved by 5.2; after a kernel restart, do not depend on the in-memory state of 5.2.
 import json
 from tools.inference_project_runtime import locate_repo_root
 
@@ -720,19 +720,19 @@ summary
 
 ```
 
-### 5.4 解释吞吐与尾延迟
+### 5.4 Interpret throughput and tail latency
 
-v2 固定 128-token 输入并强制执行 16/32/64/96-token 输出矩阵。正向和反向两轮均完整生成 12 条请求；滚动补位把槽位利用率提高 18.1–23.9 个百分点，空闲槽位时间减少 59.2%–68.4%，准入等待 P99 减少 44.2%–52.8%，请求吞吐提高 34.6%–40.4%。两轮均接受滚动补位；TPOT 变化方向不一致，不能据此声称解码内核变快。
+v2 fixes 128-token inputs and forces a 16/32/64/96-token output matrix. Both the forward and reverse rounds fully generate 12 requests; rolling refill raises slot utilization by 18.1–23.9 percentage points, reduces idle slot time by 59.2%–68.4%, reduces admission-wait P99 by 44.2%–52.8%, and raises request throughput by 34.6%–40.4%. Both rounds accept rolling refill; the TPOT change direction is inconsistent, so this cannot be used to claim that the decoding kernel became faster.
 
-| 复测与运行顺序 | 槽位利用率：屏障 → 滚动 | 空闲槽位时间比 | 准入等待 P99 比 | 吞吐比 | 工作负载 E2E P99 比 | 决策 |
+| Re-measurement and run order | Slot utilization: barrier → rolling | Idle slot time ratio | Admission wait P99 ratio | Throughput ratio | Workload E2E P99 ratio | Decision |
 |---|---:|---:|---:|---:|---:|---|
-| v2 正向：屏障 → 滚动 | 0.584 → 0.823 | 0.316 | 0.558 | 1.346 | 0.735 | 接受 |
-| v2 反向：滚动 → 屏障 | 0.576 → 0.757 | 0.408 | 0.472 | 1.404 | 0.699 | 接受 |
+| v2 forward: barrier → rolling | 0.584 → 0.823 | 0.316 | 0.558 | 1.346 | 0.735 | Accept |
+| v2 reverse: rolling → barrier | 0.576 → 0.757 | 0.408 | 0.472 | 1.404 | 0.699 | Accept |
 
-## 相关阅读
+## Related Reading
 
-成员补位确定后，继续查看阶段预算怎样分配，并把局部选择放回真实服务基准。
+Once member refilling is determined, continue by examining how the phase budget is allocated, and place the local choice back into a real serving benchmark.
 
 - [Orca: A Distributed Serving System for Transformer-Based Generative Models](https://www.usenix.org/conference/osdi22/presentation/yu)
 - [vLLM Scheduling](https://docs.vllm.ai/en/latest/design/)
-- [70：Serving Scheduler Benchmark](./70_Serving_Scheduler_Benchmark.md)
+- [70: Serving Scheduler Benchmark](./70_Serving_Scheduler_Benchmark.md)

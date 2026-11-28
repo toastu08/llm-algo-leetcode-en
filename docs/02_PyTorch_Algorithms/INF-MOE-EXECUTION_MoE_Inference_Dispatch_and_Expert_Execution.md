@@ -1,6 +1,6 @@
 # INF-MOE-EXECUTION. MoE Inference Dispatch and Expert Execution | MoE 推理中的词元分组与专家执行
 
-**难度：** Hard | **环境：** [CPU 主线，GPU 可选](#runtime-environment) | **标签：** `推理优化`, `MoE`, `专家执行` | **目标人群：** 理解 Top-K 路由、需要比较专家执行方式的学习者
+**Difficulty:** Hard | **Environment:** [CPU mainline, GPU optional](#runtime-environment) | **Tags:** `inference optimization`, `MoE`, `expert execution` | **Audience:** learners who understand Top-K routing and need to compare expert execution styles
 
 > 🚀 **云端运行环境**
 >
@@ -10,82 +10,82 @@
 > [![Open In Studio](https://img.shields.io/badge/Open%20In-ModelScope-blueviolet?logo=alibabacloud)](https://modelscope.cn/my/mynotebook) *(国内推荐：魔搭社区免费实例)*
 
 
-## 本节导读
+## Section Guide
 
-相同词元被送给相同专家，逐词元调用与按专家批量调用可以产生相同输出，却形成不同大小的矩阵和不同数量的任务。解码时每轮词元少，某些专家只处理一两行；预填充时词元多，专家之间又可能出现明显负载偏斜。
+The same tokens are sent to the same experts; per-token calls and per-expert batched calls can produce the same output, yet they form matrices of different sizes and different numbers of tasks. During decode, each round has few tokens, so some experts process only one or two rows; during prefill, there are many tokens, and clear load skew may appear among experts.
 
-把词元按专家重新排列后，必须保留每行来自哪里、使用哪一路权重，才能在计算结束后恢复原顺序。本节沿着分组、专家计算和加权合并，解释执行批量如何变化，以及为什么较少的激活参数不等于较小的全部权重驻留。
+After rearranging tokens by expert, it is necessary to keep where each row comes from and which route's weight it uses, so that the original order can be restored after the computation ends. This section follows grouping, expert computation, and weighted combination to explain how the execution batch changes, and why fewer activated parameters do not mean a smaller total weight residency.
 
-**关键词：** `Top-K 路由`, `词元分组`, `SwiGLU`, `负载偏斜`, `加权合并`
+**Keywords:** `Top-K routing`, `token grouping`, `SwiGLU`, `load skew`, `weighted combination`
 
 <a id="runtime-environment"></a>
 
-## 运行环境
+## Runtime Environment
 
-- **基础练习：** 使用 [BASE-CPU](../guide.md#base-cpu)，运行 [Step 4 题目与测试](#mechanism-practice)。
-- **GPU 实测：** [Step 5](#gpu-experiment) 使用 [INF-CUDA-MECHANISM](../topic_discussion/inference_optimization/quickstart.md#inf-cuda-mechanism-quickstart)，比较固定路由下的真实 SwiGLU 专家层。
+- **Basic exercises:** Uses [BASE-CPU](../guide.md#base-cpu), and runs the [Step 4 problem area and tests](#mechanism-practice).
+- **GPU measurement:** [Step 5](#gpu-experiment) uses [INF-CUDA-MECHANISM](../topic_discussion/inference_optimization/quickstart.md#inf-cuda-mechanism-quickstart) to compare a real SwiGLU expert layer under fixed routing.
 
-## 前置阅读
+## Prerequisite Reading
 
-先确认专家选择与层内计算的含义，再比较相同路由结果的执行方式。
+Confirm the meaning of expert selection and intra-layer computation first, then compare the execution styles of the same routing result.
 
-- [MoE 路由器](./06_MoE_Router.md)：Top-K 专家编号与归一化路由权重。
-- [SwiGLU](./02_SwiGLU_Activation.md)：专家内部的门控前馈计算。
-- [MoE 参数与计算](../01_Hardware_Math_and_Systems/22_MoE_Parameter_and_Compute.md)：总参数、激活参数和权重驻留的区别。
+- [MoE Router](./06_MoE_Router.md): Top-K expert IDs and normalized routing weights.
+- [SwiGLU](./02_SwiGLU_Activation.md): the gated feed-forward computation inside an expert.
+- [MoE Parameters and Compute](../01_Hardware_Math_and_Systems/22_MoE_Parameter_and_Compute.md): the difference between total parameters, activated parameters, and weight residency.
 
-## Step 1：从固定路由到专家批次与原序输出
+## Step 1: From fixed routing to expert batches and original-order output
 
-混合专家（MoE）的专家是可供选择的前馈网络；路由器为每个词元选出得分最高的 K 个专家，这称为 Top-K 路由。路由权重表示这些专家输出各占多少，而不是专家网络的参数。执行器可以逐词元调用这些专家，也可以把同专家的分配放到一起，让该专家处理一个行批次。两种方式都需要保存原词元位置和对应权重；排序改变执行顺序，不改变专家选择。
+The experts of a mixture of experts (MoE) are feed-forward networks that can be selected; the router selects the K highest-scoring experts for each token, which is called Top-K routing. The routing weights indicate how much each expert output accounts for, not the parameters of the expert network. The executor can call these experts token by token, or put the assignments of the same expert together and let that expert process a batch of rows. Both approaches need to save the original token positions and the corresponding weights; sorting changes the execution order but does not change the expert selection.
 
-例如两个词元都选择两个专家，一共形成四次分配。同一词元的两份输入可能出现在两个不同专家批次中；输出恢复时，需要把这两份贡献加回同一位置，而不是用后一份覆盖前一份。空专家不参与计算，有分配的专家则必须覆盖全部有效行。
+For example, if two tokens each select two experts, four assignments are formed in total. The two inputs of the same token may appear in two different expert batches; when restoring the output, these two contributions need to be added back to the same position rather than overwriting the former with the latter. Empty experts do not participate in the computation, while experts with assignments must cover all valid rows.
 
-![固定路由经专家分组、计算与加权恢复得到原序输出](../public/02_PyTorch_Algorithms/inf_moe_execution_flow.svg)
+![Fixed routing goes through expert grouping, computation, and weighted restoration to obtain the original-order output](../public/02_PyTorch_Algorithms/inf_moe_execution_flow.svg)
 
-## Step 2：排序改变执行顺序，权重与词元身份保持对应
+## Step 2: Sorting changes the execution order, while weights and token identities stay aligned
 
-设有 $T$ 个词元，每个输入 $x_t$ 有 $D$ 个特征；每个词元选择 $K$ 个不同专家，共有 $E$ 个专家。编号为 $e_{t,j}$ 的专家接收第 $t$ 个词元的第 $j$ 路分配，权重 $g_{t,j}$ 非负且对每个词元求和为 1。专家函数记作 $F_e$，输出仍有 $D$ 个特征。原序输出为：
+Suppose there are $T$ tokens, and each input $x_t$ has $D$ features; each token selects $K$ different experts, and there are $E$ experts in total. The expert numbered $e_{t,j}$ receives the $j$-th route assignment of the $t$-th token, and the weight $g_{t,j}$ is non-negative and sums to 1 for each token. The expert function is denoted $F_e$, and its output still has $D$ features. The original-order output is:
 
 $$
 y_t=\sum_{j=0}^{K-1} g_{t,j}F_{e_{t,j}}(x_t),\qquad 0\leq t<T.
 $$
 
-分组把 $TK$ 次分配按专家编号排序，专家边界由各专家的分配数累加得到。排序必须同时搬动输入、原词元位置和权重。计算结束后，再按原词元位置加权累加，就恢复上式；仅恢复位置而未恢复权重对应关系，输出形状仍可能正确，数值却已改变。
+Grouping sorts the $TK$ assignments by expert number, and the expert boundaries are obtained by accumulating the assignment counts of each expert. Sorting must move the inputs, the original token positions, and the weights together. After the computation ends, weighting and accumulating back by the original token positions restores the formula above; if only the positions are restored without restoring the weight correspondence, the output shape may still be correct, but the values have already changed.
 
-若两个专家对同一词元分别输出 2 和 6，对应权重为 0.75 和 0.25，则合并输出为 3。把权重错换会得到 5，覆盖写回则只留下某一路。每路计算都正确，也不能弥补合并关系被破坏。
+If two experts output 2 and 6 for the same token, with corresponding weights 0.75 and 0.25, the combined output is 3. Swapping the weights gives 5, and overwriting on write-back leaves only one route. Even if each route's computation is correct, it cannot make up for a broken combination relationship.
 
-| 执行变化 | 保持的关系 | 容易遗漏的边界 |
+| Execution change | Relationship preserved | Boundary easily missed |
 | --- | --- | --- |
-| 按专家排序 | 分配数量、词元身份、专家编号、路由权重成组移动 | 空专家仍有零长度区间 |
-| 专家批量计算 | 每行使用原先选中的专家参数 | 同一专家内部保留全部有效分配 |
-| 恢复原序 | 同一词元的多路贡献相加 | 重复词元位置不能覆盖写入 |
+| Sort by expert | Assignment count, token identity, expert number, and routing weight move as a group | Empty experts still have a zero-length interval |
+| Expert batch computation | Each row uses the expert parameters selected originally | All valid assignments are kept within the same expert |
+| Restore the original order | Multiple route contributions of the same token are added | Duplicate token positions must not be overwritten |
 
-## Step 3：词元规模与专家偏斜怎样改变执行成本
+## Step 3: How token scale and expert skew change the execution cost
 
-同一轮有 $TK$ 次分配，但每个专家实际接收的行数可能差别很大。令 $c_e$ 表示专家 $e$ 的分配数，则 $\sum_e c_e=TK$。可以用最忙专家与全体专家平均负载的比值观察偏斜：
+In the same round there are $TK$ assignments, but the number of rows each expert actually receives may differ greatly. Let $c_e$ denote the assignment count of expert $e$; then $\sum_e c_e=TK$. The imbalance can be observed by the ratio of the busiest expert's load to the average load across all experts:
 
 $$
 I=\frac{\max_e c_e}{TK/E}.
 $$
 
-该式用于非空输入；空输入约定统计量为零。$I$ 是负载描述，不是 GPU 延迟预测：单卡专家顺序执行、不同矩阵效率和跨卡等待，都会改变实际耗时。偏斜有时还减少活跃专家数，所以不能仅凭偏斜变大就断言单卡更慢。
+This formula applies to non-empty input; for empty input the statistic is defined as zero by convention. $I$ is a load description, not a GPU latency prediction: sequential execution of experts on a single card, different matrix efficiencies, and cross-card waiting all change the actual elapsed time. Skew sometimes also reduces the number of active experts, so a larger skew alone cannot justify the claim that a single card is slower.
 
-若某种实现按 $b$ 行一块分配工作，非空专家需要的填充行数为 $p_e=b\lceil c_e/b\rceil$，空专家为零。有效行比例是 $\sum_e c_e/\sum_e p_e$，其中 $b$ 是假定的行块宽，不代表某个实际内核已经采用该配置。偏斜和填充是两项独立代价。
+If an implementation assigns work in blocks of $b$ rows, the number of padded rows required by a non-empty expert is $p_e=b\lceil c_e/b\rceil$, and it is zero for an empty expert. The valid-row ratio is $\sum_e c_e/\sum_e p_e$, where $b$ is an assumed row-block width and does not mean that a particular real kernel has adopted this configuration. Skew and padding are two independent costs.
 
-预填充常一次提供更多词元，解码每轮只提供活跃请求的新词元，因此即使专家数与 Top-K 相同，也会形成不同的专家矩阵形状。增加词元数可能改善批量计算效率，同时增加工作量和输入输出搬运；激活参数指本轮所选专家涉及的参数，不是前向产生的激活张量。全部专家权重若常驻设备，其容量也不会随本轮激活数量同比下降。
+Prefill often provides more tokens at once, while decode provides only the new tokens of active requests each round, so even with the same number of experts and the same Top-K, different expert matrix shapes are formed. Increasing the token count may improve batched computation efficiency while also increasing the workload and input/output movement; activated parameters refer to the parameters involved by the experts selected in this round, not the activation tensors produced by the forward pass. If all expert weights reside on the device, their capacity will not decline proportionally with the number of activations in this round either.
 
-![负载偏斜与分块填充是两项独立观察](../public/02_PyTorch_Algorithms/inf_moe_load_and_padding.svg)
+![Load skew and tiled padding are two independent observations](../public/02_PyTorch_Algorithms/inf_moe_load_and_padding.svg)
 
 <a id="mechanism-practice"></a>
 
-## Step 4：实现专家分组、加权恢复与负载统计
+## Step 4: Implement expert grouping, weighted restoration, and load statistics
 
-本题使用二维输入、固定 Top-K 编号和权重复现专家执行。骨架提供输入检查和分组结果结构；你将补全分组顺序与区间、输出加权累加，以及填充和偏斜统计。测试用独立的逐词元循环核对结果，并覆盖空专家、空输入、顺序打乱和非法路由。
+This problem uses a two-dimensional input, fixed Top-K numbers, and weights to reproduce expert execution. The skeleton provides the input checks and the grouped-result structure; you will complete the grouping order and intervals, the weighted output accumulation, and the padding and skew statistics. The tests use an independent per-token loop to check the results, and cover empty experts, empty input, shuffled order, and invalid routing.
 
-| TODO / 函数 | 学习者完成的机制 | 必须满足的约束 | 测试证据 |
+| TODO / Function | Mechanism completed by the learner | Constraint that must be satisfied | Test evidence |
 | --- | --- | --- | --- |
-| TODO 1：按专家建立可逆分组<br>`pack_expert_assignments` | 同步排列词元、专家和权重，建立区间 | 总分配数守恒，空专家区间为零 | 正常路由保留全部分配；空专家与空输入边界正确 |
-| TODO 2：恢复词元顺序并合并贡献<br>`combine_expert_outputs` | 按权重累加回原词元位置 | 多路贡献相加，不覆盖；输出保持原词元数 | 与逐词元参考一致；打乱分组行后输出仍一致 |
-| TODO 3：量化填充与专家负载<br>`expert_load_metrics` | 计算块宽填充、有效行比例和偏斜 | 空专家不填充；空输入不除零 | 均衡与偏斜负载对照；尾块、负计数与非法块宽 |
+| TODO 1: Build a reversible grouping by expert<br>`pack_expert_assignments` | Permute tokens, experts, and weights together and establish the intervals | The total assignment count is conserved, and empty-expert intervals are zero | Normal routing keeps all assignments; empty experts and empty input boundaries are correct |
+| TODO 2: Restore the token order and combine contributions<br>`combine_expert_outputs` | Accumulate back to the original token positions by weight | Multiple route contributions are added, not overwritten; the output keeps the original token count | Consistent with the per-token reference; the output stays consistent after shuffling the grouped rows |
+| TODO 3: Quantify padding and expert load<br>`expert_load_metrics` | Compute block-width padding, valid-row ratio, and skew | Empty experts are not padded; empty input does not divide by zero | Balanced and skewed load comparison; tail block, negative count, and invalid block width |
 
 
 ```python
@@ -96,7 +96,7 @@ import torch
 
 ```python
 def _validate_routes(x, expert_ids, route_weights, num_experts):
-    """检查固定 Top-K 路由的形状、范围和权重，不改变路由选择。"""
+    """Check the shape, range, and weights of the fixed Top-K routing without changing the routing selection."""
     if x.ndim != 2 or expert_ids.ndim != 2 or route_weights.shape != expert_ids.shape:
         raise ValueError("需要 x=[T,D]、expert_ids/route_weights=[T,K]")
     if expert_ids.shape[0] != x.shape[0] or not 0 < expert_ids.shape[1] <= num_experts:
@@ -117,19 +117,19 @@ def _validate_routes(x, expert_ids, route_weights, num_experts):
 
 
 def pack_expert_assignments(x, expert_ids, route_weights, num_experts):
-    """按专家稳定分组，保留原词元身份与对应路由权重。"""
+    """Group stably by expert, preserving the original token identity and the corresponding routing weight."""
     _validate_routes(x, expert_ids, route_weights, num_experts)
     token_count, top_k = expert_ids.shape
     flat_experts = expert_ids.reshape(-1)
     flat_tokens = torch.arange(token_count).repeat_interleave(top_k)
     flat_weights = route_weights.reshape(-1)
     # ==========================================
-    # TODO 1: 按专家建立可逆分组
+    # TODO 1: Build a reversible grouping by expert
     # ==========================================
-    # order = ???  # [T*K]；同专家的分配连续排列，同组保持原先顺序
-    # token_ids = ???  # [T*K]；排序后每行对应的原词元位置
-    # counts = ???  # [E]；保留空专家，总数等于 T*K
-    # offsets = ???  # [E+1]；每个专家的半开区间边界，首项为零
+    # order = ???  # [T*K]; assignments of the same expert are arranged consecutively, and the original order is kept within the same group
+    # token_ids = ???  # [T*K]; the original token position corresponding to each sorted row
+    # counts = ???  # [E]; empty experts are kept, and the total equals T*K
+    # offsets = ???  # [E+1]; half-open interval boundaries of each expert, with the first item zero
     raise NotImplementedError("TODO 1: 请按专家建立可逆分组")
     return {
         "inputs": x.index_select(0, token_ids.to(x.device)),
@@ -142,7 +142,7 @@ def pack_expert_assignments(x, expert_ids, route_weights, num_experts):
 
 
 def combine_expert_outputs(expert_outputs, token_ids, route_weights, token_count):
-    """把专家输出按原词元位置加权累加，重复词元不能覆盖。"""
+    """Weight and accumulate expert outputs back to the original token positions; duplicate tokens must not be overwritten."""
     if expert_outputs.ndim != 2 or token_count < 0:
         raise ValueError("专家输出须为二维，词元数量不得为负")
     if token_ids.ndim != 1 or route_weights.shape != token_ids.shape or len(token_ids) != len(expert_outputs):
@@ -155,16 +155,16 @@ def combine_expert_outputs(expert_outputs, token_ids, route_weights, token_count
         raise ValueError("专家输出须为有限值")
     output = expert_outputs.new_zeros((token_count, expert_outputs.shape[1]))
     # ==========================================
-    # TODO 2: 恢复词元顺序并合并贡献
+    # TODO 2: Restore the token order and combine contributions
     # ==========================================
-    # weighted = ???  # [T*K,D]；每行使用它自身的路由权重
-    # output = ???  # [T,D]；同一词元的多路贡献累加而不是覆盖
+    # weighted = ???  # [T*K,D]; each row uses its own routing weight
+    # output = ???  # [T,D]; multiple route contributions of the same token are accumulated instead of overwritten
     raise NotImplementedError("TODO 2: 请恢复词元顺序并合并贡献")
     return output
 
 
 def expert_load_metrics(counts, tile_rows):
-    """计算分组填充与负载偏斜，空专家不分配计算块。"""
+    """Compute grouping padding and load skew; empty experts are not assigned a computation block."""
     if counts.ndim != 1 or len(counts) == 0 or counts.dtype != torch.long or (counts < 0).any():
         raise ValueError("counts 须为非空、非负的 int64 向量")
     if not isinstance(tile_rows, int) or isinstance(tile_rows, bool) or tile_rows <= 0:
@@ -172,11 +172,11 @@ def expert_load_metrics(counts, tile_rows):
     total = int(counts.sum())
     mean_load = total / len(counts)
     # ==========================================
-    # TODO 3: 量化填充与专家负载
+    # TODO 3: Quantify padding and expert load
     # ==========================================
-    # padded = ???  # [E]；非空专家上取整到块宽，空专家保持零
-    # utilization = ???  # 有效分配数占填充分配数的比例；无分配时为零
-    # imbalance = ???  # 最忙专家负载与全体专家平均负载之比；空输入为零
+    # padded = ???  # [E]; non-empty experts are rounded up to the block width, and empty experts stay zero
+    # utilization = ???  # ratio of valid assignments to padded assignments; zero when there are no assignments
+    # imbalance = ???  # ratio of the busiest expert load to the average load across all experts; zero for empty input
     raise NotImplementedError("TODO 3: 请量化填充与专家负载")
     return {
         "assignments": total,
@@ -189,14 +189,14 @@ def expert_load_metrics(counts, tile_rows):
 
 ```
 
-## 测试
+## Testing
 
-测试分别核对分组身份、加权合并和负载账本；专家输出参考由独立逐词元循环计算。
+The tests separately check the grouping identity, the weighted combination, and the load ledger; the expert output reference is computed by an independent per-token loop.
 
 
 ```python
 def _routing_fixture():
-    """构造五个词元、四个专家，包含空专家与不同路由权重。"""
+    """Construct five tokens and four experts, including an empty expert and different routing weights."""
     x = torch.arange(15, dtype=torch.float64).reshape(5, 3) / 10
     ids = torch.tensor([[2, 0], [0, 2], [2, 1], [1, 0], [0, 1]])
     gates = torch.tensor([[0.2, 0.8], [0.7, 0.3], [0.4, 0.6], [0.1, 0.9], [0.5, 0.5]], dtype=torch.float64)
@@ -204,7 +204,7 @@ def _routing_fixture():
 
 
 def _assert_value_error(call):
-    """确认非法输入被显式拒绝而非产生可用外观的结果。"""
+    """Confirm that invalid input is explicitly rejected instead of producing a result with a usable appearance."""
     try:
         call()
     except ValueError:
@@ -213,7 +213,7 @@ def _assert_value_error(call):
 
 
 def test_dispatch_identity_and_empty_experts():
-    """分组保持词元、专家、权重对应，空专家区间长度为零。"""
+    """Grouping preserves the token, expert, and weight correspondence, and empty-expert intervals have zero length."""
     x, ids, gates = _routing_fixture()
     packed = pack_expert_assignments(x, ids, gates, 4)
     assert packed["counts"].tolist() == [4, 3, 3, 0]
@@ -226,7 +226,7 @@ def test_dispatch_identity_and_empty_experts():
 
 
 def test_combine_matches_token_reference():
-    """用独立的逐词元循环核对多专家加权结果及恢复顺序。"""
+    """Check the multi-expert weighted result and the restoration order with an independent per-token loop."""
     x, ids, gates = _routing_fixture()
     packed = pack_expert_assignments(x, ids, gates, 4)
     expert_factors = torch.tensor([1., 2., 3., 4.], dtype=x.dtype)
@@ -243,7 +243,7 @@ def test_combine_matches_token_reference():
 
 
 def test_load_padding_and_skew():
-    """区分空专家、块宽填充与热点；偏斜不必同时增加填充。"""
+    """Distinguish empty experts, block-width padding, and hotspots; skew does not necessarily increase padding at the same time."""
     balanced = expert_load_metrics(torch.tensor([4, 4, 4, 4]), 4)
     skewed = expert_load_metrics(torch.tensor([16, 0, 0, 0]), 4)
     tail = expert_load_metrics(torch.tensor([5, 3, 0, 0]), 4)
@@ -253,7 +253,7 @@ def test_load_padding_and_skew():
 
 
 def test_empty_input_and_invalid_routes():
-    """空输入保持空输出；越界、重复专家与非归一化权重应失败。"""
+    """Empty input keeps an empty output; out-of-range experts, duplicate experts, and non-normalized weights must fail."""
     x = torch.empty((0, 3), dtype=torch.float64)
     ids = torch.empty((0, 2), dtype=torch.long)
     gates = torch.empty((0, 2), dtype=torch.float64)
@@ -286,18 +286,18 @@ print("PASSED: 专家分组、加权恢复、填充与偏斜、空输入和非�
 
 🛑 **STOP HERE**
 
-请先完成题目并运行测试，再展开参考代码。
+Complete the problem and run the tests first, then expand the reference code.
 
 <br><br><br><br><br><br><br><br><br><br>
 
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 
 ```python
 def _validate_routes(x, expert_ids, route_weights, num_experts):
-    """检查固定 Top-K 路由的形状、范围和权重，不改变路由选择。"""
+    """Check the shape, range, and weights of the fixed Top-K routing without changing the routing selection."""
     if x.ndim != 2 or expert_ids.ndim != 2 or route_weights.shape != expert_ids.shape:
         raise ValueError("需要 x=[T,D]、expert_ids/route_weights=[T,K]")
     if expert_ids.shape[0] != x.shape[0] or not 0 < expert_ids.shape[1] <= num_experts:
@@ -318,13 +318,13 @@ def _validate_routes(x, expert_ids, route_weights, num_experts):
 
 
 def pack_expert_assignments(x, expert_ids, route_weights, num_experts):
-    """按专家稳定分组，保留原词元身份与对应路由权重。"""
+    """Group stably by expert, preserving the original token identity and the corresponding routing weight."""
     _validate_routes(x, expert_ids, route_weights, num_experts)
     token_count, top_k = expert_ids.shape
     flat_experts = expert_ids.reshape(-1)
     flat_tokens = torch.arange(token_count).repeat_interleave(top_k)
     flat_weights = route_weights.reshape(-1)
-    # TODO 1：按专家建立可逆分组
+    # TODO 1: Build a reversible grouping by expert
     order = torch.argsort(flat_experts, stable=True)
     token_ids = flat_tokens[order]
     counts = torch.bincount(flat_experts, minlength=num_experts)
@@ -340,7 +340,7 @@ def pack_expert_assignments(x, expert_ids, route_weights, num_experts):
 
 
 def combine_expert_outputs(expert_outputs, token_ids, route_weights, token_count):
-    """把专家输出按原词元位置加权累加，重复词元不能覆盖。"""
+    """Weight and accumulate expert outputs back to the original token positions; duplicate tokens must not be overwritten."""
     if expert_outputs.ndim != 2 or token_count < 0:
         raise ValueError("专家输出须为二维，词元数量不得为负")
     if token_ids.ndim != 1 or route_weights.shape != token_ids.shape or len(token_ids) != len(expert_outputs):
@@ -352,21 +352,21 @@ def combine_expert_outputs(expert_outputs, token_ids, route_weights, token_count
     if not torch.isfinite(expert_outputs).all():
         raise ValueError("专家输出须为有限值")
     output = expert_outputs.new_zeros((token_count, expert_outputs.shape[1]))
-    # TODO 2：恢复词元顺序并合并贡献
+    # TODO 2: Restore the token order and combine contributions
     weighted = expert_outputs * route_weights.to(expert_outputs.device, expert_outputs.dtype).unsqueeze(1)
     output.index_add_(0, token_ids.to(expert_outputs.device), weighted)
     return output
 
 
 def expert_load_metrics(counts, tile_rows):
-    """计算分组填充与负载偏斜，空专家不分配计算块。"""
+    """Compute grouping padding and load skew; empty experts are not assigned a computation block."""
     if counts.ndim != 1 or len(counts) == 0 or counts.dtype != torch.long or (counts < 0).any():
         raise ValueError("counts 须为非空、非负的 int64 向量")
     if not isinstance(tile_rows, int) or isinstance(tile_rows, bool) or tile_rows <= 0:
         raise ValueError("tile_rows 须为正整数")
     total = int(counts.sum())
     mean_load = total / len(counts)
-    # TODO 3：量化填充与专家负载
+    # TODO 3: Quantify padding and expert load
     padded = ((counts + tile_rows - 1) // tile_rows) * tile_rows
     utilization = total / int(padded.sum()) if total else 0.0
     imbalance = float(counts.max()) / mean_load if total else 0.0
@@ -381,72 +381,72 @@ def expert_load_metrics(counts, tile_rows):
 
 ```
 
-### 解析
+### Analysis
 
-#### TODO 1：按专家建立可逆分组
+#### TODO 1: Build a reversible grouping by expert
 
-- 每次 Top-K 分配都带着词元身份和权重；稳定排序后用同一排列移动三者，计数和前缀和确定每个专家的半开区间。
-- 分组测试逐项核对原分配与分组后的三元关系，并检查空专家的两个边界相等，避免只核对输出形状。
+- Every Top-K assignment carries the token identity and the weight; after a stable sort, the same permutation moves all three, and the counts and prefix sums determine the half-open interval of each expert.
+- The grouping test checks the original assignment against the three-way relationship after grouping item by item, and checks that the two boundaries of an empty expert are equal, avoiding checking only the output shape.
 
-#### TODO 2：恢复词元顺序并合并贡献
+#### TODO 2: Restore the token order and combine contributions
 
-- 一个词元可能有多行专家输出，按位置累加才能恢复加权和；普通覆盖会丢失其他专家贡献。
-- 参考测试独立循环计算每个词元的专家加权和，并打乱待合并行；两次结果一致说明恢复不依赖分组顺序。
+- A token may have multiple rows of expert output; accumulating by position is required to restore the weighted sum, and ordinary overwriting loses the contributions of other experts.
+- The reference test independently loops to compute the expert weighted sum of each token and shuffles the rows to be combined; the two results being consistent shows that the restoration does not depend on the grouping order.
 
-#### TODO 3：量化填充与专家负载
+#### TODO 3: Quantify padding and expert load
 
-- 非空专家按假定块宽上取整，空专家保持零；有效行比例使用全部填充行作分母，偏斜使用全体专家平均负载作分母。
-- 测试保留“偏斜增加但填充不增加”的反例，同时检查空输入和非法块宽。这里计算逻辑行账本，实际执行成本由设备实验测量。
+- Non-empty experts are rounded up to the assumed block width, and empty experts stay zero; the valid-row ratio uses all padded rows as the denominator, and the skew uses the average load across all experts as the denominator.
+- The test keeps the counterexample of "skew increases but padding does not increase", and also checks empty input and invalid block width. Here the logical row ledger is computed; the actual execution cost is measured by the device experiment.
 
 <a id="gpu-experiment"></a>
 
-## Step 5：可选 GPU 实验——固定路由下的专家批量执行
+## Step 5: Optional GPU experiment — expert batch execution under fixed routing
 
-使用同一组 SwiGLU 专家参数，对照逐词元执行与按专家批量执行。固定路由计划预先构造并复用，GPU 完整调用包括重排、专家计算和合并；计划构造耗时单列，不把结果外推为动态路由下的完整模型收益。
+Use the same set of SwiGLU expert parameters to compare per-token execution with per-expert batch execution. The fixed routing plan is constructed in advance and reused; the full GPU call includes rearrangement, expert computation, and combination; the plan-construction time is listed separately, and the results are not extrapolated to the full-model benefit under dynamic routing.
 
-| 学习问题 | CPU 已确认 | GPU 要确认与后续使用 |
+| Learning question | Confirmed on CPU | To be confirmed on GPU and used later |
 | --- | --- | --- |
-| 同一路由下，按专家执行是否能减少小矩阵调用并改善完整调用耗时？ | 分组身份、加权输出、空专家和逻辑负载账本 | 实际线性调用与 CUDA 路径、输出误差、延迟和额外峰值；后续结合专家并行或模型组件重新测量 |
+| Under the same routing, can per-expert execution reduce small-matrix calls and improve the full-call time? | Grouping identity, weighted output, empty experts, and the logical load ledger | Actual linear calls and CUDA path, output error, latency, and extra peak; later re-measure together with expert parallelism or model components |
 
-### 5.1 环境与固定工作负载
+### 5.1 Environment and fixed workload
 
-使用 [INF-CUDA-MECHANISM](../topic_discussion/inference_optimization/quickstart.md#inf-cuda-mechanism-quickstart)，先完成该 Profile 预检。输入与专家权重由固定种子生成，无外部模型或数据下载；登记见[推理实验资产表](../topic_discussion/inference_optimization/experiment_assets.md#moe-execution)。
+Use [INF-CUDA-MECHANISM](../topic_discussion/inference_optimization/quickstart.md#inf-cuda-mechanism-quickstart), and complete that Profile pre-check first. The input and expert weights are generated from a fixed seed, with no external model or data download; see the [inference experiment asset table](../topic_discussion/inference_optimization/experiment_assets.md#moe-execution) for registration.
 
-| 配置层 | 必须说明的内容 | 修改规则 |
+| Configuration layer | Content that must be stated | Modification rule |
 | --- | --- | --- |
-| 运行环境 | 单 GPU、原生 BF16、INF-CUDA-MECHANISM | 预检失败时保存失败记录，不计时 |
-| 模型 / 数据来源 | 八个双投影门控、单输出投影的 SwiGLU 专家；固定随机权重与输入 | 不声明任务质量；模型层身份和种子随结果记录 |
-| 工作负载 | 1/16/128 词元；均衡与集中到两专家的固定路由 | 修改规模或路由后不能合并旧矩阵 |
-| 配对变量 | 逐词元逐专家 → 同专家批量执行 | 权重、路由、精度与合并语义相同；不是专用 grouped GEMM 内核 |
-| 测量方法 | 交替顺序、多轮计时、误差、线性调用和 CUDA 事件 | CPU 计划构造另计；逻辑填充账本不是实际内核填充测量 |
-| 结果资产 | 根目录 benchmarks/results/inf_moe_execution 下 JSON | real_gpu 使用唯一标签；已有结果不覆盖 |
+| Runtime environment | Single GPU, native BF16, INF-CUDA-MECHANISM | When the pre-check fails, save the failure record and do not time |
+| Model / data source | Eight SwiGLU experts with dual projection gates and a single output projection; fixed random weights and input | Do not claim task quality; the model layer identity and seed are recorded with the results |
+| Workload | 1/16/128 tokens; fixed routing that is balanced or concentrated on two experts | After the scale or routing is modified, old matrices cannot be combined |
+| Paired variable | Per-token per-expert → batch execution of the same expert | The weights, routing, precision, and combination semantics are the same; this is not a dedicated grouped GEMM kernel |
+| Measurement method | Alternating order, multiple timing rounds, error, linear calls, and CUDA events | CPU plan construction is counted separately; the logical padding ledger is not a measurement of actual kernel padding |
+| Result asset | JSON under benchmarks/results/inf_moe_execution at the repository root | real_gpu uses a unique label; existing results are not overwritten |
 
 
 ```python
-RUN_MODE = "dry_run"  # 默认值 dry_run：只打印计划；改为 real_gpu 执行设备矩阵。
-RUN_LABEL = "default"  # 默认值 default；实测改为唯一标签，保留已有结果。
-PROFILE = "INF-CUDA-MECHANISM"  # 默认机制 Profile；不与服务后端混装。
-TOKEN_COUNTS = (1, 16, 128)  # 默认三档词元数；改变专家矩阵行数与总工作量。
-ROUTING_CASES = ("balanced", "skewed")  # 默认均衡与热点路由；两条执行路径使用同一路由。
-NUM_EXPERTS = 8  # 默认八个常驻专家；增加会提高权重容量。
-TOP_K = 2  # 默认每词元两个不同专家；须满足 1 <= TOP_K <= NUM_EXPERTS。
-HIDDEN_SIZE = 512  # 默认输入输出宽度；增大会增加投影计算与权重。
-FFN_SIZE = 1536  # 默认专家中间宽度；增大会提高计算与工作区需求。
-SEED = 42  # 默认固定种子；两条路径共用同一实例。
-TILE_ROWS = 16  # 默认逻辑行块宽，只用于填充账本，不声明实际内核分块。
-WARMUP = 3  # 默认每条路径预热三次，不计入稳态样本。
-ITERATIONS = 5  # 默认每次测量执行五次，按调用平均。
-REPEATS = 3  # 默认三轮交替顺序，结果保留每轮样本。
-ATOL = 0.02  # 默认绝对误差容差，固定 BF16 专家层比较。
-RTOL = 0.02  # 默认相对误差容差，不代替任务质量。
-MINIMUM_SPEEDUP = 1.05  # 默认完整调用主机可见中位数至少加速 5% 才接受该档候选。
-RESULTS_DIR = "benchmarks/results/inf_moe_execution"  # 默认仓库根相对路径，不随 Notebook 工作目录改变。
+RUN_MODE = "dry_run"  # Default is dry_run: only print the plan; change to real_gpu to execute the device matrix.
+RUN_LABEL = "default"  # Default is default; for a real measurement change it to a unique label and keep existing results.
+PROFILE = "INF-CUDA-MECHANISM"  # Default mechanism Profile; do not mix it with serving backends.
+TOKEN_COUNTS = (1, 16, 128)  # Default three token tiers; changing them changes the expert matrix row count and the total work.
+ROUTING_CASES = ("balanced", "skewed")  # Default balanced and hotspot routing; the two execution paths use the same routing.
+NUM_EXPERTS = 8  # Default eight resident experts; increasing it raises weight capacity.
+TOP_K = 2  # Default two different experts per token; must satisfy 1 <= TOP_K <= NUM_EXPERTS.
+HIDDEN_SIZE = 512  # Default input/output width; increasing it adds projection computation and weights.
+FFN_SIZE = 1536  # Default expert intermediate width; increasing it raises computation and workspace requirements.
+SEED = 42  # Default fixed seed; both paths share the same instance.
+TILE_ROWS = 16  # Default logical row-block width, used only for the padding ledger; does not declare actual kernel tiling.
+WARMUP = 3  # Default three warmups per path, not counted in steady-state samples.
+ITERATIONS = 5  # Default five executions per measurement, averaged per call.
+REPEATS = 3  # Default three alternating-order rounds; results keep each round's samples.
+ATOL = 0.02  # Default absolute error tolerance for comparing the fixed BF16 expert layer.
+RTOL = 0.02  # Default relative error tolerance; does not replace task quality.
+MINIMUM_SPEEDUP = 1.05  # Default: accept this tier as a candidate only when the host-visible median of the full call speeds up by at least 5%.
+RESULTS_DIR = "benchmarks/results/inf_moe_execution"  # Default repository-root-relative path; does not change with the notebook working directory.
 
 ```
 
-### 5.2 执行并保存 JSON
+### 5.2 Execute and save JSON
 
-先运行题目或参考实现，随后执行本单元。dry_run 不初始化 CUDA、不保存性能结果；real_gpu 检查唯一标签，交替测量两条路径并保留失败档位。
+Run the problem area or the reference implementation first, then execute this cell. dry_run does not initialize CUDA and does not save performance results; real_gpu checks for a unique label, measures the two paths alternately, and keeps failed tiers.
 
 
 ```python
@@ -461,7 +461,7 @@ from tools.project_runtime import environment_preflight, resolve_project_root, r
 
 
 def _make_gpu_case(token_count, routing):
-    """生成同权重 SwiGLU 专家层；路由固定，完整调用包含 GPU 重排与合并。"""
+    """Generate a SwiGLU expert layer with the same weights; the routing is fixed, and the full call includes GPU rearrangement and combination."""
     generator = torch.Generator().manual_seed(SEED)
     x_cpu = torch.randn(token_count, HIDDEN_SIZE, generator=generator)
     slots = torch.arange(TOP_K).expand(token_count, -1)
@@ -483,7 +483,7 @@ def _make_gpu_case(token_count, routing):
     offsets = plan["offsets"].tolist()
 
     def expert_forward(rows, expert):
-        """执行三次线性映射与门控激活，基线和候选共用权重。"""
+        """Execute three linear mappings and the gated activation; the baseline and the candidate share the weights."""
         gate, up, down = experts[expert]
         return torch.nn.functional.linear(
             torch.nn.functional.silu(torch.nn.functional.linear(rows, gate))
@@ -491,7 +491,7 @@ def _make_gpu_case(token_count, routing):
         )
 
     def tokenwise():
-        """逐词元逐专家执行，保持 Top-K 加权语义。"""
+        """Execute per token and per expert, preserving the Top-K weighted semantics."""
         result = torch.zeros((token_count, HIDDEN_SIZE), device=device, dtype=torch.float32)
         for token in range(token_count):
             for slot in range(TOP_K):
@@ -501,7 +501,7 @@ def _make_gpu_case(token_count, routing):
         return result
 
     def grouped():
-        """每个非空专家处理一个批次；包含输入重排和输出加权恢复。"""
+        """Each non-empty expert processes one batch; includes input rearrangement and weighted output restoration."""
         packed_input = x.index_select(0, token_ids)
         values = torch.empty_like(packed_input)
         for expert in range(NUM_EXPERTS):
@@ -516,7 +516,7 @@ def _make_gpu_case(token_count, routing):
 
 
 def _measure_call(call):
-    """同步边界覆盖完整调用；分别记录主机可见与设备事件时间。"""
+    """The synchronization boundary covers the full call; record the host-visible time and the device event time separately."""
     torch.cuda.synchronize()
     torch.cuda.reset_peak_memory_stats()
     before = torch.cuda.memory_allocated()
@@ -536,7 +536,7 @@ def _measure_call(call):
 
 
 def _execution_trace(call):
-    """在计时之外记录实际线性调用数量与 CUDA 事件名称。"""
+    """Record the actual number of linear calls and the CUDA event names outside of timing."""
     with torch.profiler.profile(activities=[
         torch.profiler.ProfilerActivity.CPU, torch.profiler.ProfilerActivity.CUDA
     ]) as prof:
@@ -549,7 +549,7 @@ def _execution_trace(call):
 
 
 def run_moe_matrix():
-    """交替测量三个词元规模与两类固定路由，不输出模型质量或服务收益结论。"""
+    """Alternately measure three token scales and two fixed routings, without outputting model quality or serving-benefit conclusions."""
     preflight = environment_preflight(
         torch, environment_profile=PROFILE, require_gpu=True, require_native_bf16=True
     )
@@ -668,9 +668,9 @@ else:
 
 ```
 
-### 5.3 读取结果
+### 5.3 Read the results
 
-读取已有标签的结果，逐档查看状态、路径、误差和调用成本；这里不重新运行实验。
+Read the results for the existing label, and inspect the status, path, error, and call cost for each tier; the experiment is not re-run here.
 
 
 ```python
@@ -700,23 +700,23 @@ else:
 
 ```
 
-### 5.4 解释证据与决策
+### 5.4 Interpret the evidence and make decisions
 
-先检查全部档位是否成功、输出是否在容差内、实际线性调用和 CUDA 事件是否符合两条路径，再比较完整调用时间。每档分别决定采用或调整，低词元数没有收益也是有效结果。
+First check whether all tiers succeed, whether the outputs are within tolerance, and whether the actual linear calls and CUDA events match the two paths, then compare the full-call times. Each tier decides separately whether to adopt or adjust; no benefit at a low token count is also a valid result.
 
-| 观察项 | 读取字段 | 当前结果 | 解释与动作 |
+| Observation item | Field read | Current result | Interpretation and action |
 | --- | --- | --- | --- |
-| 运行与口径 | failure、workload、runtime | 待验证 | 同一路由、权重与精度；计划复用条件随结果保留 |
-| 机制与路径 | traces、path_confirmed | 待验证 | 逐词元路径对应三倍分配数的线性调用，分组路径对应三倍活跃专家数；检查真实 CUDA 事件 |
-| 正确性 | max_abs_error、finite | 待验证 | 超容差或非有限值时拒绝候选并定位分组、专家计算或合并 |
-| 资源与性能 | metrics、speedup、cpu_plan_once_ms | 待验证 | 完整调用包含 GPU 重排与合并，计划构造另计；不合并冷启动与稳态 |
-| 证据与决策 | decision、next_action | 待验证 | 该档正确、路径确认且达到加速门槛才接受局部候选；后续测动态计划和真实组件 |
+| Run and protocol | failure, workload, runtime | To be verified | Same routing, weights, and precision; the plan-reuse condition is kept with the results |
+| Mechanism and path | traces, path_confirmed | To be verified | The per-token path corresponds to three times the assignment count in linear calls, and the grouped path corresponds to three times the number of active experts; check the real CUDA events |
+| Correctness | max_abs_error, finite | To be verified | When the tolerance is exceeded or values are non-finite, reject the candidate and locate the grouping, expert computation, or combination |
+| Resource and performance | metrics, speedup, cpu_plan_once_ms | To be verified | The full call includes GPU rearrangement and combination, and plan construction is counted separately; do not merge cold start with steady state |
+| Evidence and decision | decision, next_action | To be verified | Accept the local candidate only when the tier is correct, the path is confirmed, and the speedup threshold is met; measure the dynamic plan and real components later |
 
-## 相关阅读
+## Related Reading
 
-继续从单卡执行进入跨卡放置与通信，或把本节的局部路径放回模型前向进行比较。
+Continue from single-card execution to cross-card placement and communication, or put this section's local path back into the model forward pass for comparison.
 
-- [专家并行](./46_MoE_Expert_Parallel.md)：专家放置、跨卡分发与返回。
-- [推理融合与执行分派](./INF-EXECUTION-DISPATCH_Inference_Fusion_and_Backend_Dispatch.md)：实际路径与回退。
-- [MoE 专家并行项目](./80_MoE_Expert_Parallel_Benchmark.md)：本地、均衡跨卡与偏斜路由比较。
-- [PyTorch index_add_](https://docs.pytorch.org/docs/stable/generated/torch.Tensor.index_add_.html)：按索引累加；设备上的浮点累加顺序可能影响末位误差。
+- [MoE Expert Parallel](./46_MoE_Expert_Parallel.md): expert placement, cross-card dispatch, and return.
+- [Inference Fusion and Execution Dispatch](./INF-EXECUTION-DISPATCH_Inference_Fusion_and_Backend_Dispatch.md): actual paths and fallback.
+- [MoE Expert Parallel Project](./80_MoE_Expert_Parallel_Benchmark.md): comparison of local, balanced cross-card, and skewed routing.
+- [PyTorch index_add_](https://docs.pytorch.org/docs/stable/generated/torch.Tensor.index_add_.html): accumulation by index; the floating-point accumulation order on the device may affect the last-bit error.

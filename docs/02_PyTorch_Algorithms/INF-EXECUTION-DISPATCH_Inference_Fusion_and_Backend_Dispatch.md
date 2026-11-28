@@ -1,6 +1,6 @@
 # INF-EXECUTION-DISPATCH. Inference Fusion and Backend Dispatch | 推理融合与后端分派
 
-**难度：** Medium | **环境：** [CPU 主线，GPU 可选](#runtime-environment) | **标签：** `推理优化`, `融合`, `执行分派`, `回退` | **目标人群：** 理解模型前向计算的学习者
+**Difficulty:** Medium | **Environment:** [CPU mainline, GPU optional](#runtime-environment) | **Tags:** `inference optimization`, `fusion`, `execution dispatch`, `fallback` | **Audience:** readers who understand the model forward computation
 
 > 🚀 **云端运行环境**
 >
@@ -10,67 +10,67 @@
 > [![Open In Studio](https://img.shields.io/badge/Open%20In-ModelScope-blueviolet?logo=alibabacloud)](https://modelscope.cn/my/mynotebook) *(国内推荐：魔搭社区免费实例)*
 
 
-## 本节导读
+## Section Guide
 
-例如残差相加后接 RMSNorm，可以逐算子即时执行（eager），也可以由编译后端合并，或直接调用专用计算内核（kernel）。后端（backend）是负责接收并执行这段计算的实现。图中出现可融合模式只是候选；输入形状、数据类型、设备和后端能力共同决定实际路径。学习本节后，你将能从算子序列识别候选，解释后端为何接受或拒绝它，并用运行证据区分“编译成功”和“命中特定融合内核”。
+For example, a residual addition followed by RMSNorm can be executed operator by operator immediately (eager), merged by a compiling backend, or dispatched directly to a dedicated compute kernel. A backend is the implementation responsible for receiving and executing this computation. A fusable pattern appearing in the graph is only a candidate; the input shape, data type, device, and backend capability together determine the actual path. After this section, you will be able to identify candidates from an operator sequence, explain why a backend accepts or rejects one, and use runtime evidence to distinguish "compiled successfully" from "hit the specific fused kernel".
 
 <a id="runtime-environment"></a>
 
-## 运行环境
+## Runtime Environment
 
-基础练习使用 [BASE-CPU](../guide.md#base-cpu)，不需要 GPU。Step 5 的单卡实验使用 [INF-CUDA-MECHANISM](../topic_discussion/inference_optimization/quickstart.md#inf-cuda-mechanism-quickstart)，与 CPU 练习分开运行。
+The basic exercise uses [BASE-CPU](../guide.md#base-cpu) and does not require a GPU. The single-GPU experiment in Step 5 uses [INF-CUDA-MECHANISM](../topic_discussion/inference_optimization/quickstart.md#inf-cuda-mechanism-quickstart) and is run separately from the CPU exercise.
 
-## 前置阅读
+## Prerequisite Reading
 
-先理解中间张量为什么产生读写开销，再观察执行后端怎样选择融合路径。
+First understand why intermediate tensors incur read/write overhead, then observe how an execution backend chooses a fusion path.
 
-- [20. FlashAttention Sim | FlashAttention 模拟](./20_FlashAttention_Sim.md)
-- [Part 01 · 19 算子融合导论](../01_Hardware_Math_and_Systems/19_Operator_Fusion_Introduction.md)
-## Step 1：从模型图到实际执行路径
+- [20. FlashAttention Sim](./20_FlashAttention_Sim.md)
+- [Part 01 · 19 Operator Fusion Introduction](../01_Hardware_Math_and_Systems/19_Operator_Fusion_Introduction.md)
+## Step 1: From the model graph to the actual execution path
 
-计算图用节点表示算子、用边表示张量依赖。采用编译或模式分派时，图捕获收集这些算子与依赖，再通过模式识别形成融合候选；直接即时执行或显式调用专用内核不一定经过该流程。这里的图捕获收集模型计算，不是 CUDA Graph 对 GPU 工作的捕获与重放。候选只有通过执行后端（backend）的能力门槛，才进入编译图或专用计算内核（kernel）；否则必须回退，并记录失败原因。
+A computation graph uses nodes for operators and edges for tensor dependencies. With compilation or pattern dispatch, graph capture collects these operators and dependencies, and pattern recognition then forms fusion candidates; immediate eager execution or an explicit call to a dedicated kernel does not necessarily go through this flow. The graph capture here collects the model computation, not the CUDA Graph capture and replay of GPU work. A candidate enters the compiled graph or a dedicated compute kernel only after passing the capability gate of the execution backend; otherwise it must fall back, and the failure reason is recorded.
 
-| 阶段 | 主要对象 | 关键问题 |
+| Stage | Main object | Key question |
 |---|---|---|
-| 模型语义 | 注意力、MLP、归一化、采样 | 哪些算子之间存在数据依赖 |
-| 图与模式 | 节点序列、张量形状（shape）、数据类型（dtype） | 是否形成稳定的融合候选 |
-| 能力门槛 | 设备、执行后端、计算内核约束 | 当前输入能否命中优化路径 |
-| 执行与证据 | 优化执行、即时执行（eager）、回退（fallback） | 实际执行了什么，为什么 |
+| Model semantics | Attention, MLP, normalization, sampling | Which operators have data dependencies |
+| Graph and pattern | Node sequence, tensor shape, data type (dtype) | Whether a stable fusion candidate forms |
+| Capability gate | Device, execution backend, compute kernel constraints | Whether the current input can hit the optimized path |
+| Execution and evidence | Optimized execution, eager execution, fallback | What actually executed, and why |
 
-![推理图到执行路径的分派链](../public/02_PyTorch_Algorithms/inf_execution_dispatch_overview.svg)
-## Step 2：哪些模式值得形成融合候选
+![Dispatch chain from the inference graph to the execution path](../public/02_PyTorch_Algorithms/inf_execution_dispatch_overview.svg)
+## Step 2: Which patterns are worth forming into fusion candidates
 
-以残差相加后接 RMSNorm 为例，分开执行需要写回相加结果，再读入归一化；融合可以在同一内核内继续处理该结果。融合可能减少计算内核启动和中间张量落地，但也会增加寄存器压力、编译约束和调试成本。候选识别负责发现模式，不负责保证收益。
+Taking a residual addition followed by RMSNorm as an example, executing them separately requires writing back the addition result and then reading it into the normalization; fusion can keep processing that result inside the same kernel. Fusion may reduce compute kernel launches and intermediate tensor materialization, but it also increases register pressure, compilation constraints, and debugging cost. Candidate identification is responsible for discovering patterns, not for guaranteeing a benefit.
 
-| 模式 | 可能减少的开销 | 常见限制 |
+| Pattern | Overhead it may reduce | Common constraint |
 |---|---|---|
-| QKV 投影 + RoPE | 中间张量写回与内核启动 | 注意力头布局、位置编码实现 |
-| 残差相加 + RMSNorm | 读写残差与归一化输入 | 数据类型、隐藏维度、数值稳定性 |
-| 线性映射 + SiLU + 逐元素乘法 | SwiGLU 中间激活 | 张量形状、寄存器与量化格式 |
-| Logits 处理 + 采样 | 多次小内核启动 | 动态策略与随机数状态 |
+| QKV projection + RoPE | Intermediate tensor write-back and kernel launches | Attention head layout, position encoding implementation |
+| Residual addition + RMSNorm | Reading and writing the residual and the normalization input | Data type, hidden dimension, numerical stability |
+| Linear map + SiLU + element-wise multiply | SwiGLU intermediate activation | Tensor shape, registers, quantization format |
+| Logits processing + sampling | Multiple small kernel launches | Dynamic policy and random number generator state |
 
-![融合候选及其主要约束](../public/02_PyTorch_Algorithms/inf_execution_dispatch_candidates.svg)
-## Step 3：能力门槛如何决定命中与回退
+![Fusion candidates and their main constraints](../public/02_PyTorch_Algorithms/inf_execution_dispatch_candidates.svg)
+## Step 3: How capability gates decide hits and fallbacks
 
-“后端已安装”和“当前候选可执行”是两件事。模式、数据类型、设备、序列长度和动态形状任一条件不满足，都可能触发重新编译、换后端或即时执行回退。分桶是把相近输入长度归入少量受支持的形状档位，以复用编译结果；补齐和掩码处理也有额外成本。图捕获结果说明编译路径是否完整，性能分析记录则用于确认实际执行的算子与计算内核。
+"Backend installed" and "current candidate executable" are two different things. If any of the pattern, data type, device, sequence length, and dynamic shape conditions is not satisfied, recompilation, a backend switch, or an eager fallback may be triggered. Bucketing groups similar input lengths into a small number of supported shape buckets so that compilation results can be reused; padding and mask handling also carry extra cost. The graph capture result shows whether the compilation path is complete, while the profiling record is used to confirm which operators and kernels actually executed.
 
-| 门槛 | 通过条件 | 失败后的动作 |
+| Gate | Passing condition | Action after failure |
 |---|---|---|
-| 模式 | 后端声明支持候选模式 | 尝试下一后端 |
-| 数据类型 / 设备 | 计算内核与硬件共同支持 | 换精度、换路径或回退 |
-| 形状 | 长度和维度位于支持范围 | 重新编译、分桶或回退 |
-| 动态形状 | 后端能处理当前动态性 | 固定形状、分图或即时执行 |
-| 执行证据 | 图捕获和性能分析与目标路径一致 | 只保留能力预检结论 |
+| Pattern | The backend declares support for the candidate pattern | Try the next backend |
+| Data type / device | Supported jointly by the compute kernel and the hardware | Change precision, change path, or fall back |
+| Shape | Length and dimensions are within the supported range | Recompile, bucket, or fall back |
+| Dynamic shape | The backend can handle the current dynamicity | Fix the shape, split the graph, or run eagerly |
+| Execution evidence | Graph capture and profiling agree with the target path | Keep only the capability pre-check conclusion |
 
-## Step 4：实现候选识别、能力检查与执行分派
+## Step 4: Implement candidate identification, capability checks, and execution dispatch
 
-本题用有序算子、工作负载和后端能力字典复现执行分派。模式扫描、拒绝原因和回退报告已经给出；你将补全最长模式优先级、五类能力判断和后端选择。这里返回的是按能力字典推导的选择，不是实际编译或内核命中记录；真实路径在 Step 5 单独核对。测试分别覆盖模式重叠、单项能力失败、后端优先级与即时执行回退。
+This problem reproduces execution dispatch with ordered operators, a workload, and a backend capability dictionary. The pattern scan, rejection reasons, and fallback report are given; you will complete the longest-pattern priority, the five capability judgments, and backend selection. What is returned here is the choice derived from the capability dictionary, not an actual compilation or kernel hit record; the real path is verified separately in Step 5. The tests cover pattern overlap, a single capability failure, backend priority, and the eager fallback.
 
-| TODO / 函数 | 学习者完成的机制 | 必须满足的约束 | 测试证据 |
+| TODO / function | Mechanism the learner completes | Constraint that must be satisfied | Test evidence |
 | --- | --- | --- | --- |
-| TODO 1：识别融合候选<br>`identify_fusion_candidates` | 识别不重叠融合候选 | 长模式优先匹配；已消费节点不得重复使用 | 长短模式竞争、不重叠与无候选输入 |
-| TODO 2：检查能力门槛<br>`evaluate_backend_capability` | 逐项检查后端能力 | 模式、数据类型、设备、形状与动态形状门槛分开记录 | 支持路径与每类拒绝原因 |
-| TODO 3：选择执行路径<br>`dispatch_candidate` | 选择首个兼容执行路径 | 按显式优先级选择；全部拒绝时保留回退原因 | 优先级、回退与实际路径记录 |
+| TODO 1: Identify fusion candidates<br>`identify_fusion_candidates` | Identify non-overlapping fusion candidates | Longer patterns match first; consumed nodes must not be reused | Competition between long and short patterns, non-overlap, and input with no candidates |
+| TODO 2: Check capability gates<br>`evaluate_backend_capability` | Check backend capabilities item by item | Pattern, data type, device, shape, and dynamic shape gates are recorded separately | Supported path and each rejection reason |
+| TODO 3: Select the execution path<br>`dispatch_candidate` | Select the first compatible execution path | Select by explicit priority; keep the fallback reasons when all are rejected | Priority, fallback, and actual path records |
 
 ```python
 from typing import Dict, List, Sequence
@@ -88,11 +88,11 @@ FUSION_PATTERNS = {
 
 
 def identify_fusion_candidates(ops: Sequence[str]) -> List[Dict[str, object]]:
-    """从有序算子中识别不重叠的连续融合模式。"""
+    """Identify non-overlapping contiguous fusion patterns from a sequence of ordered operators."""
     # ==========================================
-    # TODO 1：让长模式先参与匹配，避免短模式提前消费节点。
+    # TODO 1: Let longer patterns take part in matching first, so that short patterns do not consume nodes early.
     # ==========================================
-    # ordered_patterns = ???  # 按模式长度降序排列的 (ops, name) 列表。
+    # ordered_patterns = ???  # (ops, name) list sorted by pattern length in descending order.
     raise NotImplementedError("请完成 TODO 1：ordered_patterns")
     candidates: List[Dict[str, object]] = []
     index = 0
@@ -121,15 +121,15 @@ def evaluate_backend_capability(
     workload: Dict[str, object],
     backend: Dict[str, object],
 ) -> Dict[str, object]:
-    """检查候选模式和工作负载是否满足后端能力约束。"""
+    """Check whether the candidate pattern and the workload satisfy the backend capability constraints."""
     # ==========================================
-    # TODO 2：每个变量只判断一种后端约束。
+    # TODO 2: Each variable checks only one kind of backend constraint.
     # ==========================================
-    # pattern_supported = ???  # 候选模式是否在后端支持集合中。
-    # dtype_supported = ???  # 工作负载 dtype 是否受支持。
-    # device_supported = ???  # 工作负载设备是否受支持。
-    # sequence_supported = ???  # 序列长度是否未超过后端上限。
-    # dynamic_shape_supported = ???  # 静态 shape 始终通过；动态 shape 需后端显式支持。
+    # pattern_supported = ???  # Whether the candidate pattern is in the backend's supported set.
+    # dtype_supported = ???  # Whether the workload dtype is supported.
+    # device_supported = ???  # Whether the workload device is supported.
+    # sequence_supported = ???  # Whether the sequence length does not exceed the backend limit.
+    # dynamic_shape_supported = ???  # A static shape always passes; a dynamic shape requires explicit backend support.
 
     raise NotImplementedError("请完成 TODO 2：五类能力判断")
     checks = {
@@ -152,15 +152,15 @@ def dispatch_candidate(
     workload: Dict[str, object],
     backends: List[Dict[str, object]],
 ) -> Dict[str, object]:
-    """选择首个兼容后端；全部失败时回退 eager 并保留原因。"""
+    """Select the first compatible backend; when all fail, fall back to eager and keep the reasons."""
     capability_reports = [
         evaluate_backend_capability(candidate, workload, backend)
         for backend in backends
     ]
     # ==========================================
-    # TODO 3：按列表优先级选择第一个 supported 报告。
+    # TODO 3: Select the first supported report according to list priority.
     # ==========================================
-    # selected = ???  # 能力报告中第一个 supported 项；不存在时为 None。
+    # selected = ???  # The first supported item in the capability reports; None when absent.
     raise NotImplementedError("请完成 TODO 3：selected")
     rejected = {
         report['backend']: list(report['reasons'])
@@ -181,13 +181,13 @@ def dispatch_candidate(
 
 ```
 
-## 测试
+## Tests
 
-测试分别验证最长模式优先、能力门槛和即时执行回退；不依赖 GPU 或具体编译后端。
+The tests verify longest-pattern priority, capability gates, and the eager fallback separately; they do not depend on a GPU or a specific compiling backend.
 
 ```python
 def test_candidate_identification():
-    """验证连续模式、最长匹配和不重叠消费。"""
+    """Verify contiguous patterns, longest matching, and non-overlapping consumption."""
     ops = ['embedding', 'linear_qkv', 'rope', 'attention', 'residual_add', 'rms_norm', 'linear_gate', 'silu', 'multiply']
     candidates = identify_fusion_candidates(ops)
     assert [item['pattern'] for item in candidates] == ['qkv_rope', 'residual_rmsnorm', 'swiglu']
@@ -196,7 +196,7 @@ def test_candidate_identification():
 
 
 def test_backend_capability_gate():
-    """验证 dtype 与动态 shape 会独立阻止候选命中。"""
+    """Verify that dtype and dynamic shape independently block a candidate hit."""
     candidate = {'pattern': 'swiglu'}
     workload = {'dtype': 'float16', 'device': 'cuda', 'seq_len': 2048, 'dynamic_shape': False}
     backend = {'name': 'compiled', 'patterns': ['swiglu'], 'dtypes': ['float16'], 'devices': ['cuda'], 'max_seq_len': 4096, 'supports_dynamic_shape': False}
@@ -208,7 +208,7 @@ def test_backend_capability_gate():
 
 
 def test_dispatch_and_fallback():
-    """验证跳过不兼容 backend，并在全部失败时回退 eager。"""
+    """Verify that incompatible backends are skipped and that all failures fall back to eager."""
     candidate = {'pattern': 'qkv_rope'}
     workload = {'dtype': 'float16', 'device': 'cuda', 'seq_len': 1024, 'dynamic_shape': False}
     unsupported = {'name': 'backend-a', 'patterns': ['swiglu'], 'dtypes': ['float16'], 'devices': ['cuda'], 'max_seq_len': 4096, 'supports_dynamic_shape': True}
@@ -221,7 +221,7 @@ def test_dispatch_and_fallback():
 
 
 def test_inference_execution_dispatch():
-    """汇总融合候选、能力门槛和执行回退测试。"""
+    """Gather the fusion candidate, capability gate, and execution fallback tests."""
     try:
         test_candidate_identification()
         test_backend_capability_gate()
@@ -240,14 +240,14 @@ test_inference_execution_dispatch()
 
 🛑 **STOP HERE** 🛑
 <br><br><br><br><br><br><br><br><br><br>
-> 请先尝试自己完成代码并跑通测试。<br>
-> 如果遇到困难，再向下查看参考代码与解析。
+> Try to complete the code and pass the tests yourself first.<br>
+> If you get stuck, look further down at the reference code and analysis.
 <br><br><br><br><br><br><br><br><br><br>
 
 ---
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 ```python
 FUSION_PATTERNS = {
@@ -258,9 +258,9 @@ FUSION_PATTERNS = {
 }
 
 
-# TODO 1：识别不重叠融合候选。
+# TODO 1: Identify non-overlapping fusion candidates.
 def identify_fusion_candidates(ops: Sequence[str]) -> List[Dict[str, object]]:
-    """从有序算子中识别不重叠的连续融合模式。"""
+    """Identify non-overlapping contiguous fusion patterns from a sequence of ordered operators."""
     ordered_patterns = sorted(FUSION_PATTERNS.items(), key=lambda item: len(item[0]), reverse=True)
     candidates: List[Dict[str, object]] = []
     index = 0
@@ -284,13 +284,13 @@ def identify_fusion_candidates(ops: Sequence[str]) -> List[Dict[str, object]]:
     return candidates
 
 
-# TODO 2：逐项检查后端能力。
+# TODO 2: Check backend capabilities item by item.
 def evaluate_backend_capability(
     candidate: Dict[str, object],
     workload: Dict[str, object],
     backend: Dict[str, object],
 ) -> Dict[str, object]:
-    """检查候选模式和工作负载是否满足后端能力约束。"""
+    """Check whether the candidate pattern and the workload satisfy the backend capability constraints."""
     pattern_supported = candidate.get('pattern') in backend.get('patterns', [])
     dtype_supported = workload.get('dtype') in backend.get('dtypes', [])
     device_supported = workload.get('device') in backend.get('devices', [])
@@ -314,13 +314,13 @@ def evaluate_backend_capability(
     }
 
 
-# TODO 3：选择首个兼容执行路径。
+# TODO 3: Select the first compatible execution path.
 def dispatch_candidate(
     candidate: Dict[str, object],
     workload: Dict[str, object],
     backends: List[Dict[str, object]],
 ) -> Dict[str, object]:
-    """选择首个兼容后端；全部失败时回退 eager 并保留原因。"""
+    """Select the first compatible backend; when all fail, fall back to eager and keep the reasons."""
     capability_reports = [
         evaluate_backend_capability(candidate, workload, backend)
         for backend in backends
@@ -345,63 +345,63 @@ def dispatch_candidate(
 
 ```
 
-### 解析
+### Analysis
 
-#### TODO 1：识别融合候选
+#### TODO 1: Identify fusion candidates
 
-- 从有序算子中识别连续模式，并优先尝试较长候选。一个算子节点只能被一个候选消费，命中后游标移动到模式末尾。
-- 长短模式竞争、不重叠消费和无候选输入分别通过测试。
+- Identify contiguous patterns from the ordered operators and try longer candidates first. One operator node can be consumed by only one candidate; after a hit, the cursor moves to the end of the pattern.
+- Competition between long and short patterns, non-overlapping consumption, and input with no candidates are each verified by a test.
 
-#### TODO 2：检查能力门槛
+#### TODO 2: Check capability gates
 
-- 候选模式与工作负载共同进入后端能力检查。模式、数据类型、设备、序列长度和动态形状分别判断并保留拒绝原因。
-- 支持路径和每一种单项能力失败均返回可定位报告。
+- The candidate pattern and the workload enter the backend capability check together. The pattern, data type, device, sequence length, and dynamic shape are judged separately, and rejection reasons are kept.
+- The supported path and each single capability failure both return a locatable report.
 
-#### TODO 3：选择执行路径
+#### TODO 3: Select the execution path
 
-- 后端列表表达显式优先级，选择第一个通过能力门槛的路径。全部候选失败时必须回退即时执行，并保留各后端拒绝原因。
-- 优先级、优化路径和全量回退分别核对按能力规则选出的路径。
+- The backend list expresses explicit priority, and the first path that passes the capability gate is selected. When all candidates fail, it must fall back to eager execution and keep the rejection reason of each backend.
+- Priority, the optimized path, and the full fallback each verify the path selected by the capability rule.
 
-## Step 5：GPU 机制实验——形状变化下的 eager / compile 分派
+## Step 5: GPU mechanism experiment — eager / compile dispatch under shape variation
 
-环境创建与预检见[推理优化实验 Quickstart](../topic_discussion/inference_optimization/quickstart.md#inf-cuda-mechanism-quickstart)，页面和结果字段见[推理优化实验资产表](../topic_discussion/inference_optimization/experiment_assets.md)。实验在固定数据类型、隐藏维度和块深度下改变 Token 数，对同一 Residual + RMSNorm + SwiGLU 计算进行 eager / `torch.compile` 配对测量。
+For environment creation and preflight, see the [Inference Optimization Experiments Quickstart](../topic_discussion/inference_optimization/quickstart.md#inf-cuda-mechanism-quickstart); for the page and result fields, see the [Inference Optimization Experiment Asset Table](../topic_discussion/inference_optimization/experiment_assets.md). The experiment changes the token count under a fixed data type, hidden dimension, and block depth, and takes a paired eager / `torch.compile` measurement of the same Residual + RMSNorm + SwiGLU computation.
 
-| 对照目标 | 固定条件 | 观察证据 |
+| Comparison target | Fixed condition | Observation evidence |
 |---|---|---|
-| 路径正确性 | 同一权重、输入和容差 | 输出一致性、编译失败 |
-| 形状敏感性 | 数据类型、隐藏维度、块深度、预热和重复次数 | Median、P95、加速比 |
-| 分派契约 | CPU 题目使用相同的模式、数据类型、设备与形状条件 | 图数量、图中断、主要 GPU 算子、接受或回退的形状 |
-| 执行路径 | 同一编译对象按形状触发编译或缓存命中 | 首次调用成本、稳态延迟、峰值显存 |
-| 资源代价 | 同一进程和设备 | 峰值已分配显存 |
+| Path correctness | Same weights, input, and tolerance | Output agreement, compilation failure |
+| Shape sensitivity | Data type, hidden dimension, block depth, warmup, and repeat count | Median, P95, speedup |
+| Dispatch contract | The CPU problem uses the same pattern, data type, device, and shape conditions | Graph count, graph breaks, main GPU operators, accepted or fallen-back shapes |
+| Execution path | The same compiled object triggers compilation or a cache hit by shape | First-call cost, steady-state latency, peak memory |
+| Resource cost | Same process and device | Peak allocated memory |
 
-### 5.1 环境与固定工作负载
+### 5.1 Environment and fixed workload
 
-先按 [Quickstart](../topic_discussion/inference_optimization/quickstart.md#inf-cuda-mechanism-quickstart) 创建并预检 `INF-CUDA-MECHANISM`。默认只登记计划；真实运行时仅修改 `RUN_MODE` 和 `RUN_LABEL`，其余配置共同定义同一组分派条件。
+First create and preflight `INF-CUDA-MECHANISM` according to the [Quickstart](../topic_discussion/inference_optimization/quickstart.md#inf-cuda-mechanism-quickstart). By default only the plan is registered; for a real run, change only `RUN_MODE` and `RUN_LABEL`, and the remaining configuration together defines the same set of dispatch conditions.
 
 
 ```python
-# GPU 实验默认关闭；完成 INF-CUDA-MECHANISM 预检后再启用。
-RUN_MODE = 'dry_run'  # 默认 'dry_run'；真实执行时改为 'real_gpu'。
-RUN_LABEL = 'default'  # 默认 'default'；正式复测改为唯一标签，避免覆盖结果。
-PROFILE_ID = 'INF-CUDA-MECHANISM'  # 默认且唯一支持的单卡机制环境。
-WORKLOAD_ID = 'inference-execution-dispatch'  # 稳定工作负载身份。
-WORKLOAD_VERSION = 'v3'  # v3 分离首次编译成本与稳态执行证据。
+# The GPU experiment is off by default; enable it after the INF-CUDA-MECHANISM preflight passes.
+RUN_MODE = 'dry_run'  # Default 'dry_run'; change to 'real_gpu' for a real run.
+RUN_LABEL = 'default'  # Default 'default'; for a formal re-measurement use a unique label, so results are not overwritten.
+PROFILE_ID = 'INF-CUDA-MECHANISM'  # Default and only supported single-GPU mechanism environment.
+WORKLOAD_ID = 'inference-execution-dispatch'  # Stable workload identity.
+WORKLOAD_VERSION = 'v3'  # v3 separates the first compilation cost from steady-state execution evidence.
 GPU_RESULT_PATH = f'benchmarks/results/inf_execution_dispatch_compile_{RUN_LABEL}.json'
 
-GPU_DTYPE = 'float16'  # 默认 float16；同组候选必须保持一致。
-GPU_TOKEN_COUNTS = [1, 32, 256, 1024]  # 默认覆盖解码、小批、预填充与较大预填充负载。
-GPU_HIDDEN_SIZE = 1024  # 默认隐藏维度；调大前先检查显存。
-GPU_BLOCK_DEPTH = 4  # 默认堆叠四个相同结构块，使融合收益能够摊薄分派开销。
-GPU_WARMUP = 10  # 默认每条路径预热 10 次，不计入延迟。
-GPU_REPEATS = 30  # 默认每条路径测量 30 次，用于 median 和 P95。
-GPU_ATOL = 2e-2  # 默认绝对误差容限，适配 float16 累积误差。
-GPU_RTOL = 2e-2  # 默认相对误差容限，eager 与 compile 共用。
-GPU_MIN_SPEEDUP = 1.05  # 默认至少提升 5%，才把该形状视为稳定收益候选。
-GPU_MAX_P95_RATIO = 1.05  # 默认允许编译路径 P95 最多回退 5%。
+GPU_DTYPE = 'float16'  # Default float16; candidates in the same group must stay consistent.
+GPU_TOKEN_COUNTS = [1, 32, 256, 1024]  # Default covers decode, small-batch, prefill, and larger prefill loads.
+GPU_HIDDEN_SIZE = 1024  # Default hidden dimension; check memory before increasing it.
+GPU_BLOCK_DEPTH = 4  # Default stacks four blocks of identical structure, so the fusion benefit can amortize dispatch overhead.
+GPU_WARMUP = 10  # Default warms up each path 10 times, not counted in latency.
+GPU_REPEATS = 30  # Default measures each path 30 times, used for median and P95.
+GPU_ATOL = 2e-2  # Default absolute tolerance, suited to float16 accumulation error.
+GPU_RTOL = 2e-2  # Default relative tolerance, shared by eager and compile.
+GPU_MIN_SPEEDUP = 1.05  # Default requires at least a 5% gain before the shape counts as a steady-state benefit candidate.
+GPU_MAX_P95_RATIO = 1.05  # Default allows the compiled path a P95 regression of at most 5%.
 
 ```
 
-### 5.2 执行并保存 JSON
+### 5.2 Execute and save JSON
 
 ```python
 import json
@@ -424,7 +424,7 @@ if RUN_MODE == 'real_gpu':
     dtype = getattr(torch, GPU_DTYPE)
 
     class ResidualSwiGLUBlock(nn.Module):
-        """构造可观察归一化、门控激活与残差写回的推理片段。"""
+        """Build an inference fragment that exposes normalization, gated activation, and residual write-back."""
 
         def __init__(self, hidden_size):
             super().__init__()
@@ -437,7 +437,7 @@ if RUN_MODE == 'real_gpu':
             return x + torch.nn.functional.silu(self.gate(normalized)) * self.up(normalized)
 
     class ResidualSwiGLUStack(nn.Module):
-        """堆叠固定深度的计算片段，观察编译收益能否摊薄分派开销。"""
+        """Stack compute fragments to a fixed depth to observe whether the compilation benefit can amortize dispatch overhead."""
 
         def __init__(self, hidden_size, depth):
             super().__init__()
@@ -449,13 +449,13 @@ if RUN_MODE == 'real_gpu':
             return x
 
     def percentile(values, ratio):
-        """返回离散样本的最近秩分位数。"""
+        """Return the nearest-rank quantile of discrete samples."""
         ordered = sorted(values)
         index = max(0, min(len(ordered) - 1, math.ceil(ratio * len(ordered)) - 1))
         return ordered[index]
 
     def measure(fn, x):
-        """使用 CUDA Event 测量稳态延迟，并记录该路径的显存峰值。"""
+        """Measure steady-state latency with CUDA Events and record the peak memory of this path."""
         with torch.inference_mode():
             for _ in range(GPU_WARMUP):
                 fn(x)
@@ -477,7 +477,7 @@ if RUN_MODE == 'real_gpu':
         }
 
     def profile_operator_keys(fn, x):
-        """返回具有设备执行时间的主要算子，排除编译控制事件。"""
+        """Return the main operators with device execution time, excluding compilation control events."""
         activities = [torch.profiler.ProfilerActivity.CPU, torch.profiler.ProfilerActivity.CUDA]
         with torch.inference_mode(), torch.profiler.profile(activities=activities) as profile:
             fn(x)
@@ -587,7 +587,7 @@ else:
 
 ```
 
-### 5.3 读取结果
+### 5.3 Read the results
 
 ```python
 import json
@@ -620,21 +620,21 @@ else:
 
 ```
 
-### 5.4 解释结果并作出决策
+### 5.4 Interpret the results and make a decision
 
-先检查输出一致性和失败项，再比较各 Token 规模的首次调用成本、图中断、Median、P95 与峰值显存。`torch.compile` 成功只证明编译分派可用；只有稳态收益通过门槛的形状才进入候选分桶。
+First check output agreement and the failure items, then compare the first-call cost, graph breaks, median, P95, and peak memory of each token scale. A successful `torch.compile` only proves that compile dispatch is available; only shapes whose steady-state benefit passes the gate enter the candidate bucketing.
 
-| 观察项 | 读取字段 | 当前结果 | 解释与动作 |
+| Observation | Field to read | Current result | Interpretation and action |
 |:---|:---|:---|:---|
-| 运行与口径 | `failure`、workload、Token 数、块深度 | `rtx5070ti_dispatch_v3`：四层、Token `1/32/256/1024`，无运行失败 | 结论只适用于当前 FP16 合成块和固定形状 |
-| 正确性与路径 | `output_close`、图数量、图中断、算子名 | 四档输出一致，均为单图且无图中断；编译路径出现 Triton 融合算子 | 编译成功证明路径可用，但不能单独证明值得分派 |
-| 资源与性能 | Median、P95、`speedup`、`p95_ratio` | Token 1/32 为 `1.12×/1.33×` 且通过门槛；256 仅 `1.03×`；1024 的 P95 回退约 `30%` | 只把 1/32 作为稳态候选，256/1024 保留 eager |
-| 首次调用与决策 | `first_call_ms`、`accepted_cases`、`decision` | 首次调用约 `454–658 ms`；2/4 形状通过；`accept_for_selected_shapes` | 该接受结论仅指高复用稳态路径；1/32 约需 3.1 万/1.8 万次调用摊平首次成本 |
+| Run and convention | `failure`, workload, token count, block depth | `rtx5070ti_dispatch_v3`: four layers, tokens `1/32/256/1024`, no run failures | The conclusion applies only to the current FP16 synthetic block and fixed shapes |
+| Correctness and path | `output_close`, graph count, graph breaks, operator names | All four scales agree, each is a single graph with no graph breaks; the compiled path shows Triton fused operators | A successful compile proves the path is available but cannot by itself prove dispatch is worthwhile |
+| Resources and performance | Median, P95, `speedup`, `p95_ratio` | Tokens 1/32 give `1.12×/1.33×` and pass the gate; 256 gives only `1.03×`; 1024 regresses P95 by about `30%` | Treat only 1/32 as a steady-state candidate and keep eager for 256/1024 |
+| First call and decision | `first_call_ms`, `accepted_cases`, `decision` | First call about `454–658 ms`; 2/4 shapes pass; `accept_for_selected_shapes` | This acceptance applies only to high-reuse steady-state paths; 1/32 needs about 31k/18k calls to amortize the first-call cost |
 
-## 相关阅读
+## Related Reading
 
-继续核对编译入口、注意力后端和性能分析中的实际算子记录。
+Continue by checking the compile entry point, the attention backends, and the actual operator records in profiling.
 
-- [PyTorch `torch.compile` 官方文档](https://pytorch.org/docs/stable/generated/torch.compile.html)
-- [PyTorch SDPA 官方文档](https://pytorch.org/docs/stable/generated/torch.nn.functional.scaled_dot_product_attention.html)
+- [PyTorch `torch.compile` official documentation](https://pytorch.org/docs/stable/generated/torch.compile.html)
+- [PyTorch SDPA official documentation](https://pytorch.org/docs/stable/generated/torch.nn.functional.scaled_dot_product_attention.html)
 - [TorchInductor GPU Profiling](https://pytorch.org/docs/stable/torch.compiler_inductor_profiling.html)

@@ -1,8 +1,8 @@
 # PROGRESS.md — English Translation Progress
 
 > **Last updated:** 2026-11-28  
-> **Overall:** 165 / 472 source files translated (35.0%)  
-> **Current focus:** M3 Part 02 batch `02-7` (notebooks 73–86) is complete; next is batch `02-8` (reserved tail + ARCH/DISTILL/INF-A…P)
+> **Overall:** 179 / 472 source files translated (37.9%)  
+> **Current focus:** M3 Part 02 batch `02-8` (reserved tail + ARCH/DISTILL/INF-A…P) is complete; next is batch `02-9` (INF-R…S + PAR + PERF-C…R + QUANT-QAT + TRAIN-MIXED)
 
 This file is the single source of truth for translation status. Update it
 after every file and every batch. Do not delete completed rows.
@@ -25,7 +25,7 @@ after every file and every batch. Do not delete completed rows.
 | M0 | Bootstrap and dry run | 0 | 0 | 0 | 0 | 0 | ✅ |
 | M1 | Part 00 — Prerequisites | 26 | 26 | 0 | 0 | 0 | 100% |
 | M2 | Part 01 — Hardware, Math, and Systems | 41 | 41 | 0 | 0 | 0 | 100% |
-| M3 | Part 02 — PyTorch Algorithms | 136 | 98 | 0 | 0 | 38 | 72.1% |
+| M3 | Part 02 — PyTorch Algorithms | 136 | 112 | 0 | 0 | 24 | 82.4% |
 | M4 | Part 03 — Triton Kernels | 26 | 0 | 0 | 0 | 26 | 0% |
 | M5 | Part 04 — CUDA and System Optimization | 25 | 0 | 0 | 0 | 25 | 0% |
 | M6 | Part 05 — Integrated Projects and Decisions | 13 | 0 | 0 | 0 | 13 | 0% |
@@ -34,7 +34,7 @@ after every file and every batch. Do not delete completed rows.
 | M9 | Docs-only pages | 14 | 0 | 0 | 0 | 14 | 0% |
 | M10 | Ancillary development and environment docs (optional) | 5 | 0 | 0 | 0 | 5 | 0% |
 | M11 | Regeneration and final QA | 0 | 0 | 0 | 0 | 0 | — |
-| **Total** | | **472** | **165** | **0** | **0** | **307** | **35.0%** |
+| **Total** | | **472** | **179** | **0** | **0** | **293** | **37.9%** |
 
 Update the counts as you go. A file counts as “Translated” only when it
 meets the definition of done in `AGENTS.md` §13. “Reviewed” means a second
@@ -42,11 +42,11 @@ agent checked it and confirmed the same criteria.
 
 ## Current focus
 
-**M3 Part 02 batch `02-7` is complete.** Notebooks 73–86 are translated, mirrored, and checked.
+**M3 Part 02 batch `02-8` is complete.** The reserved tail, `ARCH-*`, `DISTILL-*`, and the `INF-A…P` pages are translated, mirrored, and checked.
 
 Next focus:
 
-- Proceed to batch `02-8` (reserved tail + ARCH/DISTILL/INF-A…P, 14 files).
+- Proceed to batch `02-9` (INF-R…S + PAR + PERF-C…R + QUANT-QAT + TRAIN-MIXED, 14 files).
 - The group pages already point at those notebooks, so each notebook batch also completes the reading paths described by `2_1.md`–`2_10.md`.
 
 ### M0 dry-run notes
@@ -288,20 +288,20 @@ notes. Append `· reviewed`, `· blocked: reason`, or a short note as needed.
 
 #### 02-8 — Reserved tail + ARCH/DISTILL/INF-A…P (14 files, 40,476 CJK)
 
-- [ ] `02_PyTorch_Algorithms/87_Reserved_87.ipynb`
-- [ ] `02_PyTorch_Algorithms/88_Distilled_Student_Delivery_Project.ipynb`
-- [ ] `02_PyTorch_Algorithms/89_Reserved_89.ipynb`
-- [ ] `02_PyTorch_Algorithms/ARCH-HYBRID-MEMORY_Attention_SSM_Hybrid.ipynb`
-- [ ] `02_PyTorch_Algorithms/ARCH-MLA_Multihead_Latent_Attention.ipynb`
-- [ ] `02_PyTorch_Algorithms/DISTILL-OPD_On_Policy_Distillation_and_GKD.ipynb`
-- [ ] `02_PyTorch_Algorithms/INF-AFD_Attention_FFN_Disaggregation.ipynb`
-- [ ] `02_PyTorch_Algorithms/INF-CONTINUOUS-BATCHING_Continuous_Batching.ipynb`
-- [ ] `02_PyTorch_Algorithms/INF-EAGLE_Feature_Drafter_and_Candidate_Tree.ipynb`
-- [ ] `02_PyTorch_Algorithms/INF-EXECUTION-DISPATCH_Inference_Fusion_and_Backend_Dispatch.ipynb`
-- [ ] `02_PyTorch_Algorithms/INF-ITERATION-BUDGET_Serving_Iteration_Cost_and_Batch_Bounds.ipynb`
-- [ ] `02_PyTorch_Algorithms/INF-MOE-EXECUTION_MoE_Inference_Dispatch_and_Expert_Execution.ipynb`
-- [ ] `02_PyTorch_Algorithms/INF-PARALLEL-DRAFTING_DFlash_and_DSpark.ipynb`
-- [ ] `02_PyTorch_Algorithms/INF-PROPOSAL_Dynamic_Proposal_and_Verification_Budget.ipynb`
+- [x] `02_PyTorch_Algorithms/87_Reserved_87.ipynb`
+- [x] `02_PyTorch_Algorithms/88_Distilled_Student_Delivery_Project.ipynb`
+- [x] `02_PyTorch_Algorithms/89_Reserved_89.ipynb`
+- [x] `02_PyTorch_Algorithms/ARCH-HYBRID-MEMORY_Attention_SSM_Hybrid.ipynb`
+- [x] `02_PyTorch_Algorithms/ARCH-MLA_Multihead_Latent_Attention.ipynb`
+- [x] `02_PyTorch_Algorithms/DISTILL-OPD_On_Policy_Distillation_and_GKD.ipynb`
+- [x] `02_PyTorch_Algorithms/INF-AFD_Attention_FFN_Disaggregation.ipynb`
+- [x] `02_PyTorch_Algorithms/INF-CONTINUOUS-BATCHING_Continuous_Batching.ipynb`
+- [x] `02_PyTorch_Algorithms/INF-EAGLE_Feature_Drafter_and_Candidate_Tree.ipynb`
+- [x] `02_PyTorch_Algorithms/INF-EXECUTION-DISPATCH_Inference_Fusion_and_Backend_Dispatch.ipynb`
+- [x] `02_PyTorch_Algorithms/INF-ITERATION-BUDGET_Serving_Iteration_Cost_and_Batch_Bounds.ipynb`
+- [x] `02_PyTorch_Algorithms/INF-MOE-EXECUTION_MoE_Inference_Dispatch_and_Expert_Execution.ipynb`
+- [x] `02_PyTorch_Algorithms/INF-PARALLEL-DRAFTING_DFlash_and_DSpark.ipynb`
+- [x] `02_PyTorch_Algorithms/INF-PROPOSAL_Dynamic_Proposal_and_Verification_Budget.ipynb`
 
 #### 02-9 — INF-R…S + PAR + PERF-C…R + QUANT-QAT + TRAIN-MIXED (14 files, 44,997 CJK)
 
@@ -717,6 +717,7 @@ notes. Append `· reviewed`, `· blocked: reason`, or a short note as needed.
 | 2026-11-24 | OpenCode | M3 `02-5` (notebooks 49–62, 14 notebooks) | 14 | Structure/AST (docstrings normalized) per cell, heading-level and table-shape alignment, cell ids/metadata/tags/execution_count/outputs integrity, comment/docstring CJK scan, `json.tool` + `nbformat.validate` on all 14, notebook-level metadata and `<a id>` set comparison, mirror CJK/link scan, mirror check, chapter links | 0 CJK in code comments/docstrings; markdown CJK is limited to the numbered H1 subtitles (no inbound Chinese anchors target 49–62, so no compatibility anchors were added and the existing `<a id>` sets match baseline); heading sequences, table shapes, anchors, and fences match the baseline; trailing-newline-only deltas remain in 50/51/53/61/62 and are normalized away by the generator; remaining code CJK is `print`/`assert`/`raise`/dict-value literals, left unchanged; one incident: agent E briefly overwrote four code cells in 60, restored them byte-identically from `570d681`, and the restore was independently re-verified (cells 16/18/20/22 are byte-identical to baseline, AST/structure clean); mirrors regenerated for the 14 notebooks only with no out-of-scope rewrites; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; all 14 mirrors contain CJK only in the H1, the accepted cloud banner, and fenced code strings; translated by six parallel subagents and independently re-validated |
 | 2026-11-24 | OpenCode | M3 `02-6` (notebooks 63–72, 10 notebooks) | 10 | Structure/AST (docstrings normalized) per cell, heading-level and table-shape alignment, line/separator/fence/blank-line counts, cell ids/metadata/tags/execution_count/outputs integrity, comment/docstring CJK scan, `json.tool` + `nbformat.validate` on all 10, mirror CJK scan, mirror check, chapter links | 0 CJK in code comments/docstrings; markdown CJK is limited to the numbered H1 subtitles (no inbound Chinese anchors target 63–72, so no compatibility anchors were added); heading sequences, table shapes, link/image targets, anchors, fences, and blank lines match the baseline; the only extra line-count delta is 70 (`+3` lines from re-wrapped docstrings in cells 8/13, AST-clean); three Chinese curly-quote pairs in 65 cells 2/9/22 were normalized to ASCII quotes for consistency with earlier batches; remaining code CJK is `raise`/`print`/`assert`/`reason` string literals, left unchanged; no notebook outputs changed; mirrors regenerated for the 10 notebooks only with no out-of-scope rewrites; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by five parallel subagents and independently re-validated |
 | 2026-11-28 | OpenCode | M3 `02-7` (notebooks 73–86, 14 notebooks) | 14 | Structure/AST (docstrings normalized) per cell, heading-level and table-shape alignment, separator-row and trailing-newline comparison, line/blank counts, cell ids/metadata/tags/execution_count/outputs integrity, comment/docstring CJK scan, `json.tool` + `nbformat.validate` on all 14, mirror CJK scan, mirror check, chapter links | 0 CJK in code comments/docstrings; markdown CJK is limited to the numbered H1 subtitles plus the preserved link anchor `#项目验证顺序` in 82 (no inbound Chinese anchors target 73–86); heading sequences, table shapes, link/image targets, anchors, fences, and blank lines match the baseline; fixed three whitespace/structure drifts (76 cell 12 and 78 cell 9 trailing newline, 80 cell 3 separator spacing and trailing newline) and normalized eight capitalized `**Audience:**` values to the lowercase style used in earlier batches; only remaining line-count deltas are docstring re-wraps in 73 cells 6/10, AST-clean; stored Chinese outputs in 73/74/76 preserved byte-identically; remaining code CJK is `raise`/`print`/`assert`/`reason` string literals, left unchanged; mirrors regenerated for the 14 notebooks only with no out-of-scope rewrites; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by five parallel subagents and independently re-validated |
+| 2026-11-28 | OpenCode | M3 `02-8` (reserved tail + ARCH/DISTILL/INF-A…P, 14 notebooks) | 14 | Structure/AST (docstrings normalized) per cell, non-docstring literal multiset, heading level + Step/TODO token alignment, table row/column shapes, link/image target and `<a id>` sets, fence count, blank-line and trailing-newline state, cell ids/metadata/tags/execution_count/output byte equality, `json.tool` + `nbformat.validate` on all 14, mirror CJK scan, mirror check, chapter links | 0 CJK in markdown prose beyond the preserved H1 subtitles and 0 in code comments/docstrings; all 14 H1s are byte-identical to the baseline except `INF-PARALLEL-DRAFTING`, whose source H1 uses a fullwidth `｜` with no ` \| ` separator and was translated so the generator title stays valid; restored two subagent-translated H1s in 88/INF-MOE and normalized the DISTILL-OPD `**Audience:**` capitalization; standardized the shared headings `### 测试` → `Tests`, `5.2 Execute and save JSON`, and `5.4 Interpret the results and make a decision`; fixed two trailing-newline drifts (INF-ITERATION-BUDGET cell 13, INF-PROPOSAL cell 21); remaining code CJK is `raise`/`print`/`assert`/`reason`/prompt literals, left unchanged; stored Chinese outputs in 88/INF-EAGLE/INF-ITERATION-BUDGET preserved byte-identically; mirrors regenerated for the 14 notebooks only with no out-of-scope rewrites; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by five parallel subagents and independently re-validated, including a repo-wide anchor and broken-link audit |
 
 ## Roadblocks and quirks
 
@@ -748,6 +749,7 @@ Pre-filled known items; add new ones as they appear.
 | bootstrap | Code cells: comments + docstrings only | Safest; avoids changing asserted strings or behavior |
 | bootstrap | Exclude `README.md` and `docs/index.md` | `docs/index.md` is generated; homepage already has an English section |
 | bootstrap | Accept Chinese cloud-run boilerplate | No code changes; tutorial content is still English |
+| 2026-11-28 | Alphanumeric-prefixed Part 02 H1s stay byte-identical like numbered ones | Keeps the docs generator's `filename title \| Chinese subtitle` mirror title intact and matches the rest of Part 02; the single page whose H1 has no half-width ` \| ` separator (`INF-PARALLEL-DRAFTING`) is translated to English |
 | bootstrap | No separate manifest | `PROGRESS.md` is the single status source |
 
 ## Glossary additions
@@ -858,6 +860,30 @@ Add new terms discovered during translation. Later, merge them into
 | 可验证问题 | verifiable question | `02_PyTorch_Algorithms/85_GRPO_Groupwise_Alignment_Project` | Prompt whose answer a rule-based verifier can score |
 | 证据新鲜度 | evidence freshness | `02_PyTorch_Algorithms/86_DPO_Online_Benchmark` | Whether feedback or trajectories still match the current policy version |
 | 生命周期检查 | lifecycle check | `02_PyTorch_Algorithms/86_DPO_Online_Benchmark` | Check that a candidate comes from the current baseline and can recover after failure |
+| 注意力—FFN 解耦 | Attention–FFN disaggregation / AFD | `02_PyTorch_Algorithms/INF-AFD_Attention_FFN_Disaggregation` | Placing attention and FFN/expert roles on separate worker groups |
+| 角色拓扑 | role topology | `02_PyTorch_Algorithms/INF-AFD_Attention_FFN_Disaggregation` | Rank layout of the attention and FFN worker groups |
+| 载荷 | payload | `02_PyTorch_Algorithms/INF-AFD`, `INF-MOE-EXECUTION` | Activation and routing metadata crossing a role boundary |
+| 能力矩阵 | capability matrix | `02_PyTorch_Algorithms/INF-AFD`, `INF-EXECUTION-DISPATCH` | Per-backend support facts that gate a deployment candidate |
+| 执行分派 | execution dispatch | `02_PyTorch_Algorithms/INF-EXECUTION-DISPATCH` | Choosing the fused, compiled, or eager path for a candidate |
+| 回退 | fallback | `02_PyTorch_Algorithms/INF-EXECUTION-DISPATCH` | Falling back to eager execution when a capability gate fails |
+| 词元分组 | token grouping | `02_PyTorch_Algorithms/INF-MOE-EXECUTION` | Permuting route assignments by expert before expert execution |
+| 专家批量执行 | expert batch execution | `02_PyTorch_Algorithms/INF-MOE-EXECUTION` | One expert processing a batch of its assigned rows |
+| 运行拐点 | operating knee | `02_PyTorch_Algorithms/INF-ITERATION-BUDGET` | First batch rung where latency violates the bound or the gain saturates |
+| 单轮工作量 | single-iteration workload | `02_PyTorch_Algorithms/INF-CONTINUOUS-BATCHING` | Tokens one scheduling iteration may consume |
+| 候选树 | candidate tree | `02_PyTorch_Algorithms/INF-EAGLE` | Tree of draft candidates extended and verified together |
+| 特征草稿器 | feature drafter | `02_PyTorch_Algorithms/INF-EAGLE` | Lightweight drafter operating on fused hidden features |
+| 并行草稿 | parallel drafting | `02_PyTorch_Algorithms/INF-PARALLEL-DRAFTING` | Producing a block of candidates in one pass |
+| 连续置信前缀 | consecutive confidence prefix | `02_PyTorch_Algorithms/INF-PARALLEL-DRAFTING` | Prefix accepted while the confidence stays above the threshold |
+| 在策略蒸馏 | on-policy distillation | `02_PyTorch_Algorithms/DISTILL-OPD` | Student samples trajectories from its own policy; a frozen teacher scores them |
+| 完成区掩码 | completion-region mask | `02_PyTorch_Algorithms/DISTILL-OPD` | Mask selecting generated completion tokens for the distillation loss |
+| 广义 JSD | generalized JSD | `02_PyTorch_Algorithms/DISTILL-OPD` | Interpolated KL/JSD objective between teacher and student |
+| 分层计划 | layer schedule | `02_PyTorch_Algorithms/ARCH-HYBRID-MEMORY` | Which layers keep attention and which use recurrent state |
+| 混合记忆 | hybrid memory | `02_PyTorch_Algorithms/ARCH-HYBRID-MEMORY` | Attention plus recurrent/SSM layers in one model |
+| 潜在状态 | latent state | `02_PyTorch_Algorithms/ARCH-MLA` | Compressed historical content representation |
+| 吸收式路径 | absorbed path | `02_PyTorch_Algorithms/ARCH-MLA` | Folding the projection into the query/key path instead of materializing K/V |
+| 蒸馏学生交付 | distilled student delivery | `02_PyTorch_Algorithms/88_Distilled_Student_Delivery_Project` | Handing a distilled student artifact to the next stage |
+| 配对净胜数 | paired net win count | `02_PyTorch_Algorithms/88_Distilled_Student_Delivery_Project` | Win/loss difference over paired evaluation items |
+| 质量保留 | quality retention | `02_PyTorch_Algorithms/88_Distilled_Student_Delivery_Project` | Share of the teacher's quality kept by the student |
 
 ## Content issues
 
@@ -940,6 +966,20 @@ Translate it faithfully anyway; do not fix it.
 | `02_PyTorch_Algorithms/84_DPO_Preference_Project.ipynb` | §5.6 reports “40 preference pairs” (24 training + 16 evaluation) without separating the two sets | Translated literally |
 | `02_PyTorch_Algorithms/85_GRPO_Groupwise_Alignment_Project.ipynb` | Section Guide cites historical 73.96% / 72.92% at-128-token rates while the config and Step 5 cite 51.04% at 384 tokens | Inconsistency preserved |
 | `02_PyTorch_Algorithms/86_DPO_Online_Benchmark.ipynb` | Content is a post-training lifecycle/recovery page covering DPO and GRPO/RLVR, narrower than its H1 and wider than its file name; §5.6 registers `post_training_lifecycle_v6` while run defaults are `dry_run` / `replace_with_unique_label` | Translated as written; defaults and identifiers unchanged |
+| `02_PyTorch_Algorithms/87_Reserved_87.ipynb` | Related Reading links `./88_Reserved_88.ipynb`, but the actual 88 is `88_Distilled_Student_Delivery_Project.ipynb` | Target left unchanged |
+| `02_PyTorch_Algorithms/89_Reserved_89.ipynb` | Related Reading lists only `2_10.md`, unlike the 87 reserved template | Translated as written |
+| `02_PyTorch_Algorithms/INF-PARALLEL-DRAFTING_DFlash_and_DSpark.ipynb` | Related Reading links `INF-PROPOSAL_Dynamic_Proposal_Budget.ipynb`, but the file is `INF-PROPOSAL_Dynamic_Proposal_and_Verification_Budget.ipynb`; the H1 uses a fullwidth `｜` with no ` \| ` separator | Link target unchanged; the H1 is the only one in the batch translated to English so the generator title stays valid |
+| `02_PyTorch_Algorithms/ARCH-HYBRID-MEMORY_Attention_SSM_Hybrid.ipynb` | H1 English half is “Attention, SSM and Hybrid Memory” while the mirror title derives “Attention SSM Hybrid” from the file name | Both preserved |
+| `02_PyTorch_Algorithms/ARCH-MLA_Multihead_Latent_Attention.ipynb` | The CPU `BASE_CONFIG` uses `rope_dim: 32` while §5.1 sets `ROPE_DIM = 64` for the same representation | Translated as written |
+| `02_PyTorch_Algorithms/DISTILL-OPD_On_Policy_Distillation_and_GKD.ipynb` | H1 and display metadata share one line with no blank line; `## 测试` sits between the exercise code cell and the exercise tests | Structure preserved |
+| `02_PyTorch_Algorithms/INF-EXECUTION-DISPATCH_Inference_Fusion_and_Backend_Dispatch.ipynb` | §5.4 says 1/32 needs about 31k/18k calls to amortize first-call costs of 454–658 ms, which those call counts do not cover | Translated as written; figure preserved |
+| `02_PyTorch_Algorithms/INF-ITERATION-BUDGET_Serving_Iteration_Cost_and_Batch_Bounds.ipynb` | `RUN_LABEL = 'dry_run'` carries the comment “默认值 default”; §5.4 claims the v3 run completed all 12 shapes while the stored cell-17 output is a `RuntimeError` | Defaults, comment, claim, and output preserved |
+| `02_PyTorch_Algorithms/INF-PROPOSAL_Dynamic_Proposal_and_Verification_Budget.ipynb` | `RUN_LABEL = 'dry_run'` carries the same “默认值 default” comment; §5.1 cites notebook 68 by bare number; “同位置目标最大分词元” is ambiguous | Translated with the highest-probability-token-at-the-same-position reading |
+| `02_PyTorch_Algorithms/INF-CONTINUOUS-BATCHING_Continuous_Batching.ipynb` | §5.4 quotes v2 measurement ranges the notebook cannot reproduce and mixes a 12-request description with a 16/32/64/96 output matrix | Translated as written |
+| `02_PyTorch_Algorithms/INF-EAGLE_Feature_Drafter_and_Candidate_Tree.ipynb` | `OUTPUT_RELATIVE_PATH` repeats the `02_PyTorch_Algorithms/` prefix under the resolved project root; stored outputs keep Chinese text | Path preserved; outputs byte-identical |
+| `02_PyTorch_Algorithms/88_Distilled_Student_Delivery_Project.ipynb` | The registration table describes the `hybrid_terminal_v9` run while the stored cell-19 output reports `stage: trace_check` | Output preserved byte-identically |
+| `02_PyTorch_Algorithms/INF-AFD_Attention_FFN_Disaggregation.ipynb` | No registered real multi-GPU snapshot; the page keeps a “to be verified” conclusion | Translated as written |
+| `02_PyTorch_Algorithms/87–89`, `ARCH-*`, `DISTILL-OPD`, `INF-AFD`, `INF-EAGLE`, `INF-EXECUTION-DISPATCH`, `INF-ITERATION-BUDGET`, `INF-PARALLEL-DRAFTING`, `INF-PROPOSAL` | `docs/.vitepress/config.mts` has no sidebar entry for these pages | Out of scope (site configuration); pre-existing navigation gap recorded |
 
 ## How to update this file
 

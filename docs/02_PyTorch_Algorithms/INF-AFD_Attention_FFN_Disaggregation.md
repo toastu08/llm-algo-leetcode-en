@@ -1,6 +1,6 @@
 # INF-AFD. Attention FFN Disaggregation | Attention–FFN 解耦
 
-**难度：** Hard | **环境：** CPU-first，GPU/backend optional | **标签：** `推理优化`, `MoE`, `AFD`, `Serving` | **目标人群：** 分布式推理与 MoE Serving 学习者
+**Difficulty:** Hard | **Environment:** CPU-first, GPU/backend optional | **Tags:** `inference optimization`, `MoE`, `AFD`, `Serving` | **Audience:** learners of distributed inference and MoE serving
 
 > 🚀 **云端运行环境**
 >
@@ -12,65 +12,65 @@
 
 ---
 
-## 本节导读
+## Section Guide
 
-MoE 层中的 Attention 和 FFN / 专家共享同一层顺序，却承受不同的系统压力：Attention 保存请求状态和 KV Cache，专家侧处理动态路由、计算与 All-to-All。AFD 将两类角色部署到不同 worker 组，使其能够独立扩缩容；代价是每层都要维护跨角色载荷、请求身份和同步关系。
+In an MoE layer, Attention and FFN / experts share the same layer order, yet they bear different system pressures: Attention holds request state and the KV Cache, while the expert side handles dynamic routing, computation, and All-to-All. AFD deploys the two roles on different worker groups so that they can scale independently; the cost is that every layer must maintain cross-role payloads, request identity, and synchronization relationships.
 
-本节先建立角色、数据流和时间线，再用 CPU 账本验证拓扑、载荷与暴露时间。真实收益必须在受支持的 AFD plugin、模型 wrapper 和多卡环境中验证。
+This section first establishes the roles, data flow, and timeline, then uses a CPU ledger to verify topology, payload, and exposed time. Real gains must be verified in a supported AFD plugin, model wrapper, and multi-GPU environment.
 
-## 前置阅读
+## Prerequisite Reading
 
-- [06. MoE Router](./06_MoE_Router.md)：理解 token 如何选择专家。
-- [46. MoE Expert Parallel](./46_MoE_Expert_Parallel.md)：理解 dispatch、combine 与 All-to-All。
-- [INF-SERVING-OVERLAP](./INF-SERVING-OVERLAP_Serving_Overlap_and_State_Handoff.md)：理解总传输时间和暴露时间的区别。
+- [06. MoE Router](./06_MoE_Router.md): understand how tokens choose experts.
+- [46. MoE Expert Parallel](./46_MoE_Expert_Parallel.md): understand dispatch, combine, and All-to-All.
+- [INF-SERVING-OVERLAP](./INF-SERVING-OVERLAP_Serving_Overlap_and_State_Handoff.md): understand the difference between total transfer time and exposed time.
 
-### Step 1：为什么拆分 Attention 与 FFN
+### Step 1: Why split Attention and FFN
 
-Attention 侧必须维护请求调度、KV 状态和生成顺序，其容量随并发、上下文和 Cache 压力变化；FFN / 专家侧的容量主要取决于 routed token 数、专家负载和计算吞吐。把两侧固定在同一组 rank 上，会迫使两类不同瓶颈使用同一扩缩容比例。
+The Attention side must maintain request scheduling, KV state, and generation order, and its capacity varies with concurrency, context, and cache pressure; the capacity of the FFN / expert side depends mainly on the number of routed tokens, expert load, and compute throughput. Fixing both sides on the same set of ranks forces two different bottlenecks to use the same scaling ratio.
 
-| 角色 | 持有的状态或计算 | 主要容量压力 | 典型扩展维度 |
+| Role | State or computation held | Main capacity pressure | Typical scaling dimension |
 |---|---|---|---|
-| Attention | Q/K/V、KV Cache、请求元数据、sampling | sequence、并发、Cache 容量 | DP / TP / CP、KV 容量 |
-| FFN / Experts | Router、Expert MLP、dispatch / combine | routed tokens、expert skew、算力 | EP、专家副本、FFN worker 数 |
-| Connector | activation、routing metadata、FFN output | payload、链路、同步频率 | 同步 / 异步、通信 backend |
+| Attention | Q/K/V, KV Cache, request metadata, sampling | sequence, concurrency, cache capacity | DP / TP / CP, KV capacity |
+| FFN / Experts | Router, Expert MLP, dispatch / combine | routed tokens, expert skew, compute | EP, expert replicas, FFN worker count |
+| Connector | activation, routing metadata, FFN output | payload, link, synchronization frequency | sync / async, communication backend |
 
-![Attention 与 FFN 解耦后的执行角色](../public/02_PyTorch_Algorithms/inf_afd_architecture.svg)
+![Execution roles after Attention–FFN disaggregation](../public/02_PyTorch_Algorithms/inf_afd_architecture.svg)
 
-### Step 2：跨角色传输与执行时间线
+### Step 2: Cross-role transfer and the execution timeline
 
-每个被拆分的层都要把 Attention 后的 hidden state 送到 FFN 侧，再把 FFN 输出送回 Attention 侧继续 residual 路径。若 Router 位于 Attention 侧，还要附带 top-k expert id 和权重。AFD 不减少模型计算；它通过不同拓扑和重叠机会改变资源利用率与暴露等待。
+Every split layer must send the hidden state after Attention to the FFN side, and then send the FFN output back to the Attention side to continue the residual path. If the Router sits on the Attention side, the top-k expert ids and weights must be attached as well. AFD does not reduce model computation; it changes resource utilization and exposed waiting through a different topology and overlap opportunities.
 
-| 路径 | 执行关系 | 主要优点 | 主要风险 |
+| Path | Execution relationship | Main advantage | Main risk |
 |---|---|---|---|
-| 同步 AFD | A 发送 → F 计算 → A 等待返回 | 顺序清晰，适合正确性基线 | 通信与 FFN 时间直接暴露 |
-| 异步 AFD | 不同 uBatch 的 A/F 阶段重叠 | 有机会隐藏传输或专家计算 | 调度、buffer、顺序和 graph 兼容更复杂 |
-| 不拆分 | Attention 与 FFN 共用 worker | 无跨角色 connector | 两类资源不能独立扩缩容 |
+| Synchronous AFD | A sends → F computes → A waits for the return | Clear ordering, suitable as a correctness baseline | Communication and FFN time are directly exposed |
+| Asynchronous AFD | A/F phases of different uBatches overlap | Opportunity to hide transfer or expert computation | Scheduling, buffers, ordering, and graph compatibility are more complex |
+| No split | Attention and FFN share workers | No cross-role connector | The two resource classes cannot scale independently |
 
-![同步与异步 AFD 的执行时间线](../public/02_PyTorch_Algorithms/inf_afd_execution_timeline.svg)
+![Execution timelines of synchronous and asynchronous AFD](../public/02_PyTorch_Algorithms/inf_afd_execution_timeline.svg)
 
-### Step 3：AFD 候选必须通过哪些 Gate
+### Step 3: Which gates an AFD candidate must pass
 
-AFD 首先是部署候选，不是看到 MoE 就默认启用的优化。模型 wrapper、Attention/FFN 切分点、Router 所在侧、connector、rank topology、graph mode、量化和输出正确性必须形成同一份能力矩阵；任一条件不成立，都不能用吞吐结果掩盖语义或兼容性失败。
+AFD is first of all a deployment candidate, not an optimization to enable by default whenever MoE is present. The model wrapper, the Attention/FFN split point, the Router side, the connector, the rank topology, graph mode, quantization, and output correctness must form one capability matrix; if any condition does not hold, throughput results must not be used to mask semantic or compatibility failures.
 
-| Gate | 必须确认的问题 | 失败后的处理 |
+| Gate | Question that must be confirmed | Action after failure |
 |---|---|---|
-| 模型 | checkpoint 架构是否有 AFD wrapper | 回到普通 MoE Serving |
-| 拓扑 | A/F rank 是否有效且资源足够 | 调整角色比例或拒绝候选 |
-| Connector | 硬件与通信 backend 是否支持 | 更换 connector，不跨环境外推 |
-| 执行模式 | prefill/decode、eager/graph、uBatch 是否兼容 | 使用已验证路径或关闭相应能力 |
-| 精度 | baseline 与 AFD 输出误差是否在阈值内 | reject，不进入性能排序 |
-| 性能 | transfer 是否被有效重叠，专家是否仍偏斜 | tune 角色比例、EP 或 overlap |
+| Model | Does the checkpoint architecture have an AFD wrapper | Fall back to ordinary MoE serving |
+| Topology | Are the A/F ranks valid and the resources sufficient | Adjust the role ratio or reject the candidate |
+| Connector | Do the hardware and communication backend support it | Change the connector; do not extrapolate across environments |
+| Execution mode | Are prefill/decode, eager/graph, and uBatch compatible | Use a verified path or disable the corresponding capability |
+| Precision | Is the output error between baseline and AFD within the threshold | Reject; do not enter performance ranking |
+| Performance | Is the transfer effectively overlapped, and are the experts still skewed | Tune the role ratio, EP, or overlap |
 
-### Step 4：实现 AFD 拓扑、载荷与暴露时间账本
+### Step 4: Implement the AFD topology, payload, and exposed-time ledger
 
-本题用角色拓扑、hidden state 形状和阶段时间复现 AFD 候选。输入校验、报告结构和压力参数已经给出；你将补全双向载荷、拓扑能力检查、有效重叠与 rank 分配。测试分别覆盖字节单调性、非法组合、时间上下界和 rank 守恒。
+This problem uses role topology, hidden state shape, and phase times to reproduce an AFD candidate. Input validation, the report structure, and pressure parameters are already given; you will complete the bidirectional payload, the topology capability check, effective overlap, and rank allocation. The tests cover byte monotonicity, illegal combinations, time bounds, and rank conservation respectively.
 
-| TODO / 函数 | 学习者完成的机制 | 必须满足的约束 | 测试证据 |
+| TODO / function | Mechanism completed by the learner | Constraint that must hold | Test evidence |
 | --- | --- | --- | --- |
-| TODO 1 · `estimate_afd_payload_bytes` | 计算跨角色载荷 | 记录双向 activation 与可选 routing metadata；单位统一为字节 | 载荷分项与总量 |
-| TODO 2 · `validate_afd_topology` | 检查 Attention / FFN 拓扑能力 | 角色、rank、执行模式和异步条件必须一致 | 可行拓扑与逐项失败原因 |
-| TODO 3 · `estimate_afd_time_ms` | 计算暴露时间 | 有效 overlap 不得超过预算或可重叠区间 | 时间下界、上界与边界情况 |
-| TODO 4 · `allocate_afd_ranks` | 按压力分配角色 rank | 至少为两类角色各保留一个 rank；总数不变 | 不同压力比与非法 world size |
+| TODO 1 · `estimate_afd_payload_bytes` | Compute the cross-role payload | Account for bidirectional activation and optional routing metadata; use bytes consistently | Payload components and total |
+| TODO 2 · `validate_afd_topology` | Check the Attention / FFN topology capability | Roles, ranks, execution mode, and async conditions must be consistent | Feasible topologies and per-item failure reasons |
+| TODO 3 · `estimate_afd_time_ms` | Compute exposed time | Effective overlap must not exceed the budget or the overlapable interval | Time lower bound, upper bound, and edge cases |
+| TODO 4 · `allocate_afd_ranks` | Allocate role ranks by pressure | Reserve at least one rank for each of the two roles; the total stays unchanged | Different pressure ratios and illegal world sizes |
 
 ```python
 from dataclasses import dataclass
@@ -82,7 +82,7 @@ from typing import Dict, List
 ```python
 @dataclass(frozen=True)
 class AFDTopology:
-    """描述 Attention 与 FFN 两类 worker 的执行拓扑。"""
+    """Describe the execution topology of the two worker classes, Attention and FFN."""
 
     world_size: int
     attention_ranks: int
@@ -101,17 +101,17 @@ def estimate_afd_payload_bytes(
     top_k: int = 0,
     router_on_attention: bool = False,
 ) -> Dict[str, int]:
-    """估算一次前向中跨 A/F 角色边界传输的载荷。"""
+    """Estimate the payload transferred across the A/F role boundary in one forward pass."""
     if min(tokens, hidden_size, split_layers, dtype_bytes) <= 0 or top_k < 0:
         raise ValueError('shape and dtype values must be positive; top_k cannot be negative')
     one_way_activation = tokens * hidden_size * dtype_bytes * split_layers
     # ==========================================
-    # TODO 1（跨角色载荷）：计算双向 activation 和可选 routing metadata。
-    # 注意：双向 activation 包含 A→F hidden state 与 F→A FFN output；
-    # Router 在 A 侧时，每个 top-k 项暂按 int32 expert id + dtype 权重估算。
+    # TODO 1 (cross-role payload): compute the bidirectional activation and the optional routing metadata.
+    # Note: the bidirectional activation includes the A→F hidden state and the F→A FFN output;
+    # when the Router is on the A side, each top-k entry is estimated as an int32 expert id + dtype weight for now.
     # ==========================================
-    # activation_bytes = ???  # 所有拆分层的双向 activation 字节数。
-    # routing_bytes = ???  # Router 位于 Attention 侧时附加的路由元数据字节数。
+    # activation_bytes = ???  # Bidirectional activation bytes across all split layers.
+    # routing_bytes = ???  # Routing metadata bytes added when the Router is on the Attention side.
     return {
         'activation_bytes': activation_bytes,
         'routing_bytes': routing_bytes,
@@ -120,13 +120,13 @@ def estimate_afd_payload_bytes(
 
 
 def validate_afd_topology(topology: AFDTopology) -> List[str]:
-    """返回阻止候选进入真实实验的拓扑与执行模式问题。"""
+    """Return the topology and execution-mode problems that block a candidate from entering the real experiment."""
     failures: List[str] = []
-    # TODO 2（能力检查）：判断角色、rank、模式与异步执行条件。
-    # roles_positive = ???  # Attention 与 FFN 两侧都至少有一个 rank。
-    # ranks_match = ???  # 两侧 rank 总数等于 world_size。
-    # mode_supported = ???  # mode 只能是 sync 或 async。
-    # async_contract_supported = ???  # async 仅在约定 stage 且未启用 graph 时为真。
+    # TODO 2 (capability check): judge the roles, ranks, mode, and async execution conditions.
+    # roles_positive = ???  # Both the Attention and FFN sides have at least one rank.
+    # ranks_match = ???  # The total ranks of the two sides equal world_size.
+    # mode_supported = ???  # mode can only be sync or async.
+    # async_contract_supported = ???  # async is true only for the agreed stage when graph is not enabled.
     if not roles_positive:
         failures.append('both roles need positive ranks')
     if not ranks_match:
@@ -145,18 +145,18 @@ def estimate_afd_time_ms(
     transfer_to_attention_ms: float,
     overlap_budget_ms: float,
 ) -> Dict[str, float]:
-    """比较完全串行时间与扣除有效 overlap 后的暴露时间。"""
+    """Compare the fully serial time with the exposed time after subtracting effective overlap."""
     values = [attention_ms, transfer_to_ffn_ms, ffn_ms, transfer_to_attention_ms, overlap_budget_ms]
     if any(value < 0 for value in values):
         raise ValueError('time values cannot be negative')
     serial_ms = sum(values[:4])
     overlapable_ms = transfer_to_ffn_ms + ffn_ms + transfer_to_attention_ms
     # ==========================================
-    # TODO 3（暴露时间）：有效 overlap 不能超过预算或可重叠区间。
-    # 返回 exposed_ms 时不能小于 Attention 自身的依赖时间。
+    # TODO 3 (exposed time): effective overlap must not exceed the budget or the overlapable interval.
+    # The returned exposed_ms must not be smaller than the dependency time of Attention itself.
     # ==========================================
-    # effective_overlap_ms = ???  # 不超过预算与可重叠区间的有效时间。
-    # exposed_ms = ???  # 串行总时间扣除有效重叠后的关键路径时间。
+    # effective_overlap_ms = ???  # Effective time not exceeding the budget and the overlapable interval.
+    # exposed_ms = ???  # Critical-path time after subtracting effective overlap from the total serial time.
     return {
         'serial_ms': round(serial_ms, 4),
         'effective_overlap_ms': round(effective_overlap_ms, 4),
@@ -165,27 +165,27 @@ def estimate_afd_time_ms(
 
 
 def allocate_afd_ranks(world_size: int, attention_pressure: float, ffn_pressure: float) -> AFDTopology:
-    """按两类压力给 A/F 角色分配 rank，并保证两侧都可运行。"""
+    """Allocate ranks to the A/F roles according to the two pressures, ensuring both sides can run."""
     if world_size < 2 or attention_pressure <= 0 or ffn_pressure <= 0:
         raise ValueError('AFD needs at least two ranks and positive pressure values')
     # ==========================================
-    # TODO 4（独立扩缩容）：按压力比例分配 Attention ranks。
-    # 注意：两侧至少各保留一个 rank，且二者之和必须等于 world_size。
+    # TODO 4 (independent scaling): allocate Attention ranks in proportion to pressure.
+    # Note: keep at least one rank on each side, and their sum must equal world_size.
     # ==========================================
-    # attention_ranks = ???  # 按压力分配并裁剪到 [1, world_size - 1]。
-    # ffn_ranks = ???  # 剩余 rank，确保总数守恒。
+    # attention_ranks = ???  # Allocate by pressure and clip to [1, world_size - 1].
+    # ffn_ranks = ???  # Remaining ranks, keeping the total conserved.
     return AFDTopology(world_size, attention_ranks, ffn_ranks)
 
 ```
 
-### 测试
+### Tests
 
-测试分别检查载荷账本、能力 Gate、暴露时间和角色分配。失败时先定位对应机制，不要通过改输出格式绕过约束。
+The tests check the payload ledger, the capability gates, exposed time, and role allocation respectively. On failure, locate the corresponding mechanism first; do not bypass a constraint by changing the output format.
 
 
 ```python
 def test_payload_accounting():
-    """验证双向 activation 和路由元数据的字节账本。"""
+    """Verify the byte ledger of the bidirectional activation and routing metadata."""
     base = estimate_afd_payload_bytes(8, 16, 2, 2)
     routed = estimate_afd_payload_bytes(8, 16, 2, 2, top_k=2, router_on_attention=True)
     assert base['activation_bytes'] == 2 * 8 * 16 * 2 * 2
@@ -194,7 +194,7 @@ def test_payload_accounting():
 
 
 def test_topology_gate():
-    """验证 rank 守恒以及 async stage / graph 限制。"""
+    """Verify rank conservation and the async stage / graph restrictions."""
     assert validate_afd_topology(AFDTopology(8, 4, 4)) == []
     assert validate_afd_topology(AFDTopology(8, 4, 3))
     assert validate_afd_topology(AFDTopology(8, 4, 4, mode='async', stage='decode'))
@@ -202,7 +202,7 @@ def test_topology_gate():
 
 
 def test_exposed_time_bounds():
-    """验证 overlap 只减少可重叠区间，不能消除 Attention 依赖。"""
+    """Verify that overlap only reduces the overlapable interval and cannot eliminate the Attention dependency."""
     no_overlap = estimate_afd_time_ms(4, 1, 6, 1, 0)
     overlapped = estimate_afd_time_ms(4, 1, 6, 1, 5)
     saturated = estimate_afd_time_ms(4, 1, 6, 1, 99)
@@ -212,7 +212,7 @@ def test_exposed_time_bounds():
 
 
 def test_rank_allocation():
-    """验证角色分配响应压力变化并保持 rank 守恒。"""
+    """Verify that role allocation responds to pressure changes while preserving rank conservation."""
     balanced = allocate_afd_ranks(8, 1, 1)
     attention_heavy = allocate_afd_ranks(8, 3, 1)
     assert balanced.attention_ranks + balanced.ffn_ranks == 8
@@ -221,7 +221,7 @@ def test_rank_allocation():
 
 
 def test_afd_mechanisms():
-    """汇总四组 AFD 机制测试。"""
+    """Run all four groups of AFD mechanism tests."""
     try:
         test_payload_accounting()
         test_topology_gate()
@@ -240,19 +240,19 @@ test_afd_mechanisms()
 
 🛑 **STOP HERE** 🛑
 <br><br><br><br><br><br><br><br><br><br>
-> 请先尝试自己完成代码并跑通测试。<br>
-> 如果遇到困难，再向下查看参考代码与解析。
+> Please try to complete the code and get the tests passing on your own first.<br>
+> If you get stuck, scroll down to the reference code and analysis.
 <br><br><br><br><br><br><br><br><br><br>
 
 ---
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 ```python
 @dataclass(frozen=True)
 class AFDTopology:
-    """描述 Attention 与 FFN 两类 worker 的执行拓扑。"""
+    """Describe the execution topology of the two worker classes, Attention and FFN."""
 
     world_size: int
     attention_ranks: int
@@ -262,7 +262,7 @@ class AFDTopology:
     graph_enabled: bool = False
 
 
-# TODO 1：计算跨角色载荷。
+# TODO 1: Compute the cross-role payload.
 def estimate_afd_payload_bytes(tokens, hidden_size, split_layers, dtype_bytes, *, top_k=0, router_on_attention=False):
     if min(tokens, hidden_size, split_layers, dtype_bytes) <= 0 or top_k < 0:
         raise ValueError('shape and dtype values must be positive; top_k cannot be negative')
@@ -272,7 +272,7 @@ def estimate_afd_payload_bytes(tokens, hidden_size, split_layers, dtype_bytes, *
     return {'activation_bytes': activation_bytes, 'routing_bytes': routing_bytes, 'total_bytes': activation_bytes + routing_bytes}
 
 
-# TODO 2：检查 Attention / FFN 拓扑能力。
+# TODO 2: Check the Attention / FFN topology capability.
 def validate_afd_topology(topology):
     failures = []
     roles_positive = topology.attention_ranks > 0 and topology.ffn_ranks > 0
@@ -290,7 +290,7 @@ def validate_afd_topology(topology):
     return failures
 
 
-# TODO 3：计算暴露时间。
+# TODO 3: Compute exposed time.
 def estimate_afd_time_ms(attention_ms, transfer_to_ffn_ms, ffn_ms, transfer_to_attention_ms, overlap_budget_ms):
     values = [attention_ms, transfer_to_ffn_ms, ffn_ms, transfer_to_attention_ms, overlap_budget_ms]
     if any(value < 0 for value in values):
@@ -302,7 +302,7 @@ def estimate_afd_time_ms(attention_ms, transfer_to_ffn_ms, ffn_ms, transfer_to_a
     return {'serial_ms': round(serial_ms, 4), 'effective_overlap_ms': round(effective_overlap_ms, 4), 'exposed_ms': round(exposed_ms, 4)}
 
 
-# TODO 4：按压力分配角色 rank。
+# TODO 4: Allocate role ranks by pressure.
 def allocate_afd_ranks(world_size, attention_pressure, ffn_pressure):
     if world_size < 2 or attention_pressure <= 0 or ffn_pressure <= 0:
         raise ValueError('AFD needs at least two ranks and positive pressure values')
@@ -313,61 +313,61 @@ def allocate_afd_ranks(world_size, attention_pressure, ffn_pressure):
 
 ```
 
-### 解析
+### Analysis
 
-**TODO 1：载荷账本**
-- 基础载荷包含 A→F hidden state 与 F→A FFN output，因此 activation 是单向载荷的两倍。
-- Router 位于 Attention 侧时才附加 top-k id 与权重；这个估算用于比较候选，不替代 connector 的真实序列化字节数。
+**TODO 1: Payload ledger**
+- The base payload contains the A→F hidden state and the F→A FFN output, so the activation is twice the one-way payload.
+- The top-k ids and weights are attached only when the Router is on the Attention side; this estimate is used to compare candidates and does not replace the real serialized byte count of the connector.
 
-**TODO 2：能力 Gate**
-- A/F 两侧都必须拥有正数 rank，且角色总数与 world size 一致。
-- stage、graph 与 connector 限制必须来自当前能力矩阵；测试中的 async 规则是显式实验契约，不是永久 API 承诺。
+**TODO 2: Capability gates**
+- Both the A/F sides must have a positive number of ranks, and the total number of role ranks must equal the world size.
+- The stage, graph, and connector restrictions must come from the current capability matrix; the async rule in the test is an explicit experiment contract, not a permanent API promise.
 
-**TODO 3：暴露时间**
-- 有效 overlap 由预算和可重叠区间共同限制。
-- 即使 transfer 与 FFN 完全被其他工作覆盖，当前请求的 Attention 依赖仍构成时间下界。
+**TODO 3: Exposed time**
+- Effective overlap is bounded jointly by the budget and the overlapable interval.
+- Even if the transfer and FFN are fully covered by other work, the Attention dependency of the current request still forms the time lower bound.
 
-**TODO 4：角色分配**
-- 按压力比例给出第一版 rank 计划，再通过真实利用率、排队和专家负载复测。
-- rank 计划不是性能结论；它只是进入 backend 实验的候选。
+**TODO 4: Role allocation**
+- Produce a first version of the rank plan in proportion to pressure, then re-measure with real utilization, queueing, and expert load.
+- The rank plan is not a performance conclusion; it is only a candidate for entering the backend experiment.
 
-### Step 5：可选多 GPU/backend 实验
+### Step 5: Optional multi-GPU/backend experiment
 
-| 学习问题 | CPU 已确认 | GPU 要确认与后续使用 |
+| Learning question | Confirmed on CPU | To confirm on GPU and use later |
 | --- | --- | --- |
-| A/F 拆分能否在同硬件预算下隐藏通信并改善服务指标 | 载荷、拓扑、暴露时间和 rank 守恒 | plugin 实际命中、输出正确性、transfer/exposed time、TTFT、TPOT 与吞吐 |
+| Whether splitting A/F can hide communication and improve serving metrics under the same hardware budget | Payload, topology, exposed time, and rank conservation | Actual plugin hit, output correctness, transfer/exposed time, TTFT, TPOT, and throughput |
 
-#### 5.1 环境与固定工作负载
+#### 5.1 Environment and fixed workload
 
-使用 `INF-VLLM-011-CU128` Serving Profile，并额外固定兼容的 AFD plugin、MoE checkpoint 与 connector。实验至少需要两个独立角色组；首次配置见[推理优化实验 Quickstart](../topic_discussion/inference_optimization/quickstart.md)，实验身份和当前证据见[推理优化实验资产表](../topic_discussion/inference_optimization/experiment_assets.md)。两个 endpoint 的健康检查、模型 revision 和输出正确性预检通过后，才能切换到 `real_gpu`。
+Use the `INF-VLLM-011-CU128` serving Profile, and additionally fix a compatible AFD plugin, MoE checkpoint, and connector. The experiment needs at least two independent role groups; for the first setup see the [inference optimization experiment Quickstart](../topic_discussion/inference_optimization/quickstart.md), and for the experiment identity and current evidence see the [inference optimization experiment asset table](../topic_discussion/inference_optimization/experiment_assets.md). Switch to `real_gpu` only after the health checks, model revision, and output-correctness preflight of both endpoints pass.
 
-| 配置层 | 本实验固定口径 | 修改规则 |
+| Configuration layer | Fixed convention of this experiment | Modification rule |
 | --- | --- | --- |
-| 运行环境 | 同一总 GPU 预算；普通 MoE 与 AFD 两个 endpoint | plugin、connector 或 GPU 数变化后不得合并旧结果 |
-| 模型 / 输入 | 同一 checkpoint revision、请求集、dtype 与输出约束 | 模型必须由当前 plugin 能力矩阵支持 |
-| 配对变量 | 普通 MoE → AFD sync/async | 只改变 A/F 拆分和对应执行模式 |
-| 测量 | 输出正确性、transfer/exposed time、TTFT、TPOT、吞吐 | 路径未确认或输出不一致时直接拒绝性能比较 |
-| 结果 | baseline/candidate JSON 与唯一运行标签 | 正式复测不得覆盖历史结果 |
+| Runtime environment | Same total GPU budget; two endpoints, ordinary MoE and AFD | Do not merge old results after the plugin, connector, or GPU count changes |
+| Model / input | Same checkpoint revision, request set, dtype, and output constraints | The model must be supported by the current plugin capability matrix |
+| Paired variable | Ordinary MoE → AFD sync/async | Change only the A/F split and the corresponding execution mode |
+| Measurement | Output correctness, transfer/exposed time, TTFT, TPOT, throughput | Reject the performance comparison directly when the path is unconfirmed or the outputs differ |
+| Result | baseline/candidate JSON and a unique run label | A formal re-measurement must not overwrite historical results |
 
 
 ```python
-RUN_MODE = 'dry_run'  # 默认值 dry_run：只登记计划；改为 real_gpu 后访问两个已就绪 endpoint。
-RUN_LABEL = 'default'  # 默认值 default；正式复测改为唯一标签，避免覆盖旧结果。
-PROFILE_ID = 'INF-VLLM-011-CU128'  # 默认 Serving Profile；还需另行安装并固定兼容的 AFD plugin。
-AFD_MODEL_ID = ''  # 默认空值：禁止执行；填写 plugin 明确支持的 checkpoint@revision。
-AFD_BASELINE_URL = 'http://127.0.0.1:8000'  # 默认普通 MoE vLLM endpoint。
-AFD_CANDIDATE_URL = 'http://127.0.0.1:8100'  # 默认 AFD candidate endpoint。
-AFD_WORKLOAD = 'benchmarks/workloads/fixed.jsonl'  # 默认固定请求集；更换后结果不可直接合并。
-AFD_NUM_PROMPTS = 16  # 默认 16 条请求；增大会延长运行并提高排队压力。
-AFD_MAX_TOKENS = 64  # 默认每请求最多生成 64 token。
-AFD_CONCURRENCY = 4  # 默认并发 4；调整后需同时记录队列与尾延迟。
-AFD_RESULT_DIR = 'benchmarks/results/inf_afd'  # 默认仓库相对结果目录。
+RUN_MODE = 'dry_run'  # Default dry_run: only register the plan; set to real_gpu to access the two ready endpoints.
+RUN_LABEL = 'default'  # Default value default; for a formal re-measurement use a unique label to avoid overwriting old results.
+PROFILE_ID = 'INF-VLLM-011-CU128'  # Default Serving Profile; a compatible AFD plugin still has to be installed and pinned separately.
+AFD_MODEL_ID = ''  # Default empty: execution is disabled; enter a checkpoint@revision explicitly supported by the plugin.
+AFD_BASELINE_URL = 'http://127.0.0.1:8000'  # Default ordinary MoE vLLM endpoint.
+AFD_CANDIDATE_URL = 'http://127.0.0.1:8100'  # Default AFD candidate endpoint.
+AFD_WORKLOAD = 'benchmarks/workloads/fixed.jsonl'  # Default fixed request set; results are not directly mergeable after a change.
+AFD_NUM_PROMPTS = 16  # Default 16 requests; increasing it lengthens the run and raises queueing pressure.
+AFD_MAX_TOKENS = 64  # Default at most 64 tokens generated per request.
+AFD_CONCURRENCY = 4  # Default concurrency 4; adjusting it requires recording queueing and tail latency as well.
+AFD_RESULT_DIR = 'benchmarks/results/inf_afd'  # Default repository-relative result directory.
 
 ```
 
-#### 5.2 执行并保存 JSON
+#### 5.2 Execute and save JSON
 
-按相同请求顺序依次运行普通 MoE 与 AFD endpoint。执行单元只消费 5.1 配置，并把失败、服务指标和规范化结果写入独立 JSON。
+Run the ordinary MoE and AFD endpoints in sequence with the same request order. The execution unit consumes only the 5.1 configuration and writes failures, service metrics, and normalized results into separate JSON files.
 
 
 ```python
@@ -399,9 +399,9 @@ else:
 
 ```
 
-#### 5.3 读取结果
+#### 5.3 Read the results
 
-只读取 5.2 已保存的两份结果，先展示运行状态、失败、工作负载、核心指标、证据等级与决策。plugin revision、模型 wrapper、A/F ranks、connector、stage、graph 和量化状态必须存在于正式结果或 companion manifest；字段不全时不比较性能。
+Read only the two results saved by 5.2, and first display the run status, failures, workload, core metrics, evidence level, and decision. The plugin revision, model wrapper, A/F ranks, connector, stage, graph, and quantization state must exist in the formal results or the companion manifest; when the fields are incomplete, do not compare performance.
 
 
 ```python
@@ -437,23 +437,23 @@ summaries
 
 ```
 
-#### 5.4 解释结果并作出决策
+#### 5.4 Interpret the results and make a decision
 
-先检查两组结果是否成功且使用同一模型、输入、dtype 和总 GPU 预算，再确认 AFD plugin、connector 与角色拓扑真实命中。只有输出正确性通过后，才比较暴露传输、TTFT、TPOT 和吞吐。
+First check whether both result groups succeeded and used the same model, input, dtype, and total GPU budget, then confirm that the AFD plugin, connector, and role topology were actually hit. Compare exposed transfer, TTFT, TPOT, and throughput only after output correctness passes.
 
-当前页面尚无登记的真实多 GPU 快照，因此结论保持“待验证”。下一步是在固定 plugin 与 checkpoint 后生成唯一标签结果，并根据正确性和暴露时间决定保留、调参或淘汰。
+There is currently no registered real multi-GPU snapshot for this page, so the conclusion remains "to be verified". The next step is to generate results under a unique label with a fixed plugin and checkpoint, and decide whether to keep, tune, or reject based on correctness and exposed time.
 
-| 观察项 | 读取字段 | 当前结果 | 解释与动作 |
+| Observation | Field read | Current result | Interpretation and action |
 | --- | --- | --- | --- |
-| 运行与口径 | `failure`、workload、模型、总 GPU | 待验证 | 两组口径不一致时先重跑，不进入性能比较 |
-| 机制与路径 | plugin、wrapper、A/F ranks、connector、stage | 待验证 | 未命中 AFD 路径时拒绝候选 |
-| 正确性 | 输出误差、完成状态 | 待验证 | 超过阈值时停止，不用吞吐掩盖语义失败 |
-| 资源与性能 | transfer/exposed time、TTFT、TPOT、吞吐 | 待验证 | 观察通信是否真正被隐藏，以及瓶颈是否转移 |
-| 证据与决策 | `evidence_level`、`decision`、下一步 | `tune` | 固定环境后进入真实多 GPU 配对复测 |
+| Run and convention | `failure`, workload, model, total GPU | To be verified | If the two groups use different conventions, re-run first and do not enter the performance comparison |
+| Mechanism and path | plugin, wrapper, A/F ranks, connector, stage | To be verified | Reject the candidate when the AFD path is not hit |
+| Correctness | output error, completion status | To be verified | Stop when the threshold is exceeded; do not use throughput to mask a semantic failure |
+| Resources and performance | transfer/exposed time, TTFT, TPOT, throughput | To be verified | Observe whether communication is really hidden and whether the bottleneck moves |
+| Evidence and decision | `evidence_level`, `decision`, next step | `tune` | Enter the real multi-GPU paired re-measurement after fixing the environment |
 
-## 相关阅读
+## Related Reading
 
 - [vLLM AFD Plugin](https://github.com/vllm-project/afd-plugin)
 - [MegaScale-Infer: Serving Mixture-of-Experts at Scale with Disaggregated Expert Parallelism](https://arxiv.org/abs/2504.02263)
-- [39：异构 PD 与服务分层](./39_Hetero_PD_and_Serving_Tiers.md)
-- [48：通信热点归因与缓解](./48_Communication_Hotspots_and_Mitigation.md)
+- [39: Heterogeneous PD and Serving Tiers](./39_Hetero_PD_and_Serving_Tiers.md)
+- [48: Communication Hotspot Attribution and Mitigation](./48_Communication_Hotspots_and_Mitigation.md)

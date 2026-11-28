@@ -1,6 +1,6 @@
 # 87. Reserved 87 | 通用预留
 
-**难度：** Hard | **环境：** CPU-first | **标签：** `预留`, `project reserve`, `项目衔接` | **目标人群：** 后续承接该路线的学习者
+**Difficulty:** Hard | **Environment:** CPU-first | **Tags:** `reserved`, `project reserve`, `project handoff` | **Audience:** learners who will take over this route later
 
 > 🚀 **云端运行环境**
 >
@@ -12,33 +12,33 @@
 
 ---
 
-## 本节导读
+## Section Guide
 
-这一节先作为正式预留页，保留给 `通用预留` 方向的后续扩展。现在先把编号、上下游关系和最小交付协议固定下来，后面只需要替换具体主题即可。
+This section first serves as a formal reserved page, kept for later extensions in the `generic reserve` direction. For now, fix the number, the upstream/downstream relationships, and the minimum delivery protocol; afterwards only the concrete topic needs to be replaced.
 
-**占位说明：** 当前内容是结构化占位，不是最终主题实现。
+**Placeholder note:** The current content is a structured placeholder, not the final topic implementation.
 
-## 前置阅读
+## Prerequisite Reading
 
-**导语：** 先看后训练对齐项目，再看这个通用预留页；这一页只保留后续扩展的统一入口。
-- [84. DPO Preference Project | DPO 偏好项目](./84_DPO_Preference_Project.md)
-- [85. GRPO Groupwise Alignment Project | GRPO 分组对齐项目](./85_GRPO_Groupwise_Alignment_Project.md)
-- [86. DPO Online Benchmark | DPO 在线基准](./86_DPO_Online_Benchmark.md)
+**Introduction:** Look at the post-training alignment projects first, then at this generic reserved page; this page only keeps a unified entry point for later extensions.
+- [84. DPO Preference Project](./84_DPO_Preference_Project.md)
+- [85. GRPO Groupwise Alignment Project](./85_GRPO_Groupwise_Alignment_Project.md)
+- [86. DPO Online Benchmark](./86_DPO_Online_Benchmark.md)
 
-## 相关阅读
+## Related Reading
 
-- [2.10 项目验证与工程收口](./2_10.md)
-- [88. Reserved 88 | 通用预留](./88_Reserved_88.md)
-### Step 1: 定义这个预留位的未来职责
-先回答一个问题：这个编号后续要承接的是哪类内容，是概念补位、项目补位，还是评估补位？
+- [2.10 Project Validation and Engineering Closure](./2_10.md)
+- [88. Reserved 88](./88_Reserved_88.md)
+### Step 1: Define the future responsibility of this reserved slot
+First answer one question: what kind of content will this number carry later — a concept slot, a project slot, or an evaluation slot?
 
-- 先固定编号用途，避免后续内容和相邻章节重复。
-- 明确它与前后章节的关系。
-- 先把未来扩展面写清楚，再决定最终主题。
+- Fix the purpose of the number first, so that later content does not duplicate the adjacent sections.
+- Make clear how it relates to the previous and next sections.
+- Write the future extension surface clearly first, then decide the final topic.
 
-#### 图解：上下游如何收束到 87 预留页
+#### Diagram: how upstream and downstream converge on the 87 reserved page
 
-`87` 不是内容终点，而是 `通用预留` 的过渡和缓冲位。
+`87` is not an endpoint of content but a transition and buffer slot for `generic reserve`.
 
 ```text
 upstream  -> current route coverage
@@ -50,7 +50,7 @@ upstream  -> current route coverage
 downstream -> project / evaluation continuation
 ```
 
-本节最小产物：
+Minimum artifact of this section:
 
 
 ```python
@@ -60,13 +60,13 @@ from typing import Dict, List
 
 
 ```python
-# TODO: 完成预留位职责说明、衔接关系和未来扩展骨架
-# 目标：把 87 固定成一个可替换的结构化入口
+# TODO: Complete the description of the reserved slot's responsibility, the relationship, and the future extension skeleton
+# Goal: fix 87 as a replaceable structured entry point
 
 def describe_reserved_slot(context):
     # ==========================================
-    # TODO 1: 描述预留位职责
-    # 提示：说明它会承接哪类未来内容。
+    # TODO 1: Describe the responsibility of the reserved slot
+    # Hint: state what kind of future content it will carry.
     # ==========================================
     return {
         'slot_name': '87',
@@ -76,8 +76,8 @@ def describe_reserved_slot(context):
 
 def map_slot_dependencies(links):
     # ==========================================
-    # TODO 2: 说明衔接关系
-    # 提示：列出和上下游章节的依赖顺序。
+    # TODO 2: Describe the relationship
+    # Hint: list the dependency order with the upstream and downstream sections.
     # ==========================================
     return {
         'upstream': [],
@@ -86,8 +86,8 @@ def map_slot_dependencies(links):
 
 def reserve_future_topic(topic_name):
     # ==========================================
-    # TODO 3: 预置未来扩展骨架
-    # 提示：返回一个可替换的主题说明。
+    # TODO 3: Predefine the skeleton for future extensions
+    # Hint: return a replaceable topic description.
     # ==========================================
     return {
         'topic_name': topic_name,
@@ -98,7 +98,7 @@ def reserve_future_topic(topic_name):
 
 
 ```python
-# 测试你的实现
+# Test your implementation
 def test_reserved_template():
     try:
         context = {'route': 'project reserve', 'status': 'reserved'}
@@ -118,13 +118,13 @@ test_reserved_template()
 
 🛑 **STOP HERE** 🛑
 
-## 参考代码与解析
+## Reference Code and Analysis
 
-### 代码
+### Code
 
 
 ```python
-# TODO 1: 描述预留位职责
+# TODO 1: Describe the responsibility of the reserved slot
 def describe_reserved_slot(context):
     return {
         'slot_name': '87',
@@ -132,14 +132,14 @@ def describe_reserved_slot(context):
         'context_keys': list(context.keys()) if isinstance(context, dict) else [],
     }
 
-# TODO 2: 说明衔接关系
+# TODO 2: Describe the relationship
 def map_slot_dependencies(links):
     return {
         'upstream': [item for item in links if item == 'upstream'],
         'downstream': [item for item in links if item == 'downstream'],
     }
 
-# TODO 3: 预置未来扩展骨架
+# TODO 3: Predefine the skeleton for future extensions
 def reserve_future_topic(topic_name):
     return {
         'topic_name': topic_name,
@@ -148,19 +148,19 @@ def reserve_future_topic(topic_name):
 
 ```
 
-### 解析
+### Analysis
 
-**1. TODO 1: 描述预留位职责**
-- **实现方式**：把编号、上下文和未来角色写成结构化信息。
-- **关键点**：预留页也要有清晰职责，否则后续容易和正式内容混淆。
-- **项目意义**：这一步确保编号保留不是空白，而是可管理的扩展入口。
+**1. TODO 1: Describe the responsibility of the reserved slot**
+- **How to implement:** Write the number, the context, and the future role as structured information.
+- **Key point:** A reserved page also needs a clear responsibility, otherwise it is easily confused with the formal content later.
+- **Project significance:** This step ensures that the number is not kept as a blank but as a manageable extension entry point.
 
-**2. TODO 2: 说明衔接关系**
-- **实现方式**：把上游和下游章节分开记录，形成明确的依赖顺序。
-- **关键点**：补位页必须和前后章节保持连续性。
-- **项目意义**：让目录扩展时可以无歧义地接入新的主题。
+**2. TODO 2: Describe the relationship**
+- **How to implement:** Record the upstream and downstream sections separately, forming an explicit dependency order.
+- **Key point:** A slot page must stay continuous with the previous and next sections.
+- **Project significance:** It lets a new topic be connected without ambiguity when the catalog is extended.
 
-**3. TODO 3: 预置未来扩展骨架**
-- **实现方式**：返回一个可替换的主题对象，标明当前仍是预留状态。
-- **关键点**：保留位的目标是“随时能替换”，不是提前写死内容。
-- **项目意义**：这一步把预留页变成可维护的结构化占位。
+**3. TODO 3: Predefine the skeleton for future extensions**
+- **How to implement:** Return a replaceable topic object that states that it is still in the reserved state.
+- **Key point:** The goal of a reserved slot is "replaceable at any time", not writing the content in advance.
+- **Project significance:** This step turns the reserved page into a maintainable structured placeholder.
