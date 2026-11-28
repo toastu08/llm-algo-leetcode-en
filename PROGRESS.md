@@ -1,8 +1,8 @@
 # PROGRESS.md — English Translation Progress
 
 > **Last updated:** 2026-11-29  
-> **Overall:** 453 / 472 source files translated (96.0%)  
-> **Current focus:** M8 — Team study — complete (6/6). Next: M9 — Docs-only pages (14 files), then M10 — Ancillary docs (5, optional)
+> **Overall:** 459 / 472 source files translated (97.2%)  
+> **Current focus:** M9 — Docs-only pages — in progress (6/14; `09-1` complete). Next: `09-2` (8 files), then M10 — Ancillary docs (5, optional)
 
 This file is the single source of truth for translation status. Update it
 after every file and every batch. Do not delete completed rows.
@@ -31,10 +31,10 @@ after every file and every batch. Do not delete completed rows.
 | M6 | Part 05 — Integrated Projects and Decisions | 13 | 13 | 0 | 0 | 0 | 100% |
 | M7 | Topic discussions | 180 | 180 | 0 | 0 | 0 | 100% |
 | M8 | Team study | 6 | 6 | 0 | 0 | 0 | 100% |
-| M9 | Docs-only pages | 14 | 0 | 0 | 0 | 14 | 0% |
+| M9 | Docs-only pages | 14 | 6 | 0 | 0 | 8 | 43% |
 | M10 | Ancillary development and environment docs (optional) | 5 | 0 | 0 | 0 | 5 | 0% |
 | M11 | Regeneration and final QA | 0 | 0 | 0 | 0 | 0 | — |
-| **Total** | | **472** | **453** | **0** | **0** | **19** | **96.0%** |
+| **Total** | | **472** | **459** | **0** | **0** | **13** | **97.2%** |
 
 Update the counts as you go. A file counts as “Translated” only when it
 meets the definition of done in `AGENTS.md` §13. “Reviewed” means a second
@@ -42,11 +42,11 @@ agent checked it and confirmed the same criteria.
 
 ## Current focus
 
-**M4 — Part 03 — is complete (26/26).** **M5 — Part 04 — is complete (25/25).** **M6 — Part 05 — is complete (13/13).** **M7 — Topic discussions — is complete (180/180).** **M8 — Team study — is complete (6/6).**
+**M4 — Part 03 — is complete (26/26).** **M5 — Part 04 — is complete (25/25).** **M6 — Part 05 — is complete (13/13).** **M7 — Topic discussions — is complete (180/180).** **M8 — Team study — is complete (6/6).** **M9 `09-1` — guides, maintenance, environment, CNB history — is complete (6/14).**
 
 Next focus:
 
-- Translate **M9 — Docs-only pages** (14 files), then **M10 — Ancillary docs** (5 files, optional) and final QA (`M11`).
+- Translate **M9 `09-2`** (8 files: registries, audits, verification checklists, terminology), then the remaining **M10 — Ancillary docs** (5 files, optional) and final QA (`M11`).
 - Part 05 sub-page `index.md` and notebook mirrors remain deferred to final QA (`SPEC.md` §6.2); only `intro.md` and the two summary pages are synced this phase.
 
 ### M0 dry-run notes
@@ -669,12 +669,12 @@ notes. Append `· reviewed`, `· blocked: reason`, or a short note as needed.
 
 #### 09-1 — Guides, maintenance, environment, CNB history (6 files, 7,328 CJK)
 
-- [ ] `docs/guide.md`
-- [ ] `docs/contributing.md`
-- [ ] `docs/maintenance.md`
-- [ ] `docs/template_guidelines.md`
-- [ ] `docs/gpu_environment_assets.md`
-- [ ] `docs/cnb/README.md`
+- [x] `docs/guide.md`
+- [x] `docs/contributing.md`
+- [x] `docs/maintenance.md`
+- [x] `docs/template_guidelines.md`
+- [x] `docs/gpu_environment_assets.md`
+- [x] `docs/cnb/README.md`
 
 #### 09-2 — Registries, audits, verification, terminology (8 files, 18,482 CJK)
 
@@ -744,6 +744,7 @@ notes. Append `· reviewed`, `· blocked: reason`, or a short note as needed.
 | 2026-11-29 | OpenCode | M7 `07-14` (topic: post_training_optimization, 17 prose pages) | 17 | Structure diff vs HEAD (heading sequences, per-table row×column shapes, alignment rows, fence counts/bodies, link/image target multisets, math-span multisets, line/blank counts), residual-CJK scan in sources and mirrors, repo-wide fragment-link sweep, mirror check, chapter links, topic sync with `--prune` | 0 CJK in prose in 12 of 17 pages; `glossary.md` keeps its Chinese primary-term column (331 chars over 70 rows, verified byte-identical to baseline; only the five `中文主称` header cells translated) plus its `#教师反馈与独立学生训练` fragment (11); `10` (15), `casebook` (15), `experiment_assets` (29), `formula_reference` (11) and `intro` (4) / `quickstart` (7) carry only preserved link fragments and the four added compatibility anchors; added `<a id="能力提升与学生压缩使用不同参照"></a>` before the translated heading in `10`, `<a id="教师反馈与独立学生训练"></a>` in `formula_reference`, and `<a id="项目实验"></a>` / `<a id="结果版本与复现"></a>` in `experiment_assets`, so every intra-topic fragment (`casebook`→10, `glossary`→formula_reference, `intro`→experiment_assets, `quickstart`→experiment_assets) resolves; preserved the existing `sft-upgrade-conditions` (04), `verl-共享系统记录` and `stage-selection` (walkthrough) anchors and all six externally linked `pt-cpu`/`pt-sft-cuda`/`pt-rl-cuda`/`pt-verl-cuda`/`pt-distill-cuda`/`pt-delivery-cuda-quickstart` anchors referenced from dozens of Part 02 notebooks and `docs/gpu_environment_assets.md`; a repo-wide fragment sweep reports zero broken links; heading sequences, table shapes, fence bodies, link/image target multisets, and 164 inline math spans match the baseline, with the only structural deltas being the four added anchors (+2 lines each in `10` and `formula_reference`, +4 in `experiment_assets`); `intro.md` keeps the source U+3000 ideographic space in the topic-type blockquote; `01`–`10` keep the `# NN · ` prefix with natural English titles, and `intro`/`casebook`/`walkthrough` use only their English H1 halves; five ASCII double-quote pairs introduced in prose by subagents were normalized to the repository's curly-quote style; all 17 mirrors regenerated with `sync_docs_navigation.py --topic post_training_optimization --prune` (0 stale pruned, 0 out-of-scope rewrites); `check_source_docs_mirror.py` and `check_chapter_links.py` pass, `check_docs_links.py` skipped (no vitepress deps); translated by six parallel subagents and independently re-validated; SVG labels and documented content drift recorded, not fixed |
 | 2026-11-29 | OpenCode | M7 `07-15` (topic: quantization_compression, 13 prose pages) + M7 close-out | 13 | Structure diff vs HEAD (heading sequences, per-table row×column shapes, alignment rows, fence counts/bodies, link/image target multisets, math-span and inline-code multisets, line/blank counts), residual-CJK scan in sources and mirrors, repo-wide fragment-link sweep, mirror check, chapter links, topic sync with `--prune` | 0 CJK in prose in 11 of 13 pages; `glossary.md` keeps its Chinese primary-term column (39 rows, verified byte-identical to baseline; only the header cell `中文主称` translated) plus one verbatim mixed-language example in the usage rules (170 CJK chars total); `experiment_assets.md` has only the two added compatibility anchors (13 chars); added `<a id="机制实验注册表"></a>` and `<a id="项目验证顺序"></a>` because `topic_discussion/inference_optimization/experiment_assets.md` and `02_PyTorch_Algorithms/82_Quantization_Artifact_Evaluation_Project.ipynb` link to those Chinese slugs; preserved all four `q-cpu`/`q-cuda-mechanism`/`q-qlora`/`q-vllm-quickstart` anchors referenced by 35 links across Part 02 notebooks and `docs/gpu_environment_assets.md`; a repo-wide fragment sweep reports zero broken links; H1s `01`–`07` keep only the English half of the source's bilingual `# NN. English \| 中文` headings (including `06`, where the Chinese half came first), and `casebook`/`experiment_assets`/`glossary`/`intro`/`quickstart`/`walkthrough` use natural English titles; a shared heading vocabulary (`Learning Questions`, `Core Mechanism`, `Selection Conditions and Validation Evidence`, etc.) was enforced across all five subagent groups; heading sequences, table shapes, fence bodies, link/image target multisets, and inline-code spans match the baseline, with the only structural deltas being the two added anchors (+4 lines) in `experiment_assets.md`; `intro.md` keeps the source U+3000 ideographic space in the topic-type blockquote; all 13 mirrors regenerated with `sync_docs_navigation.py --topic quantization_compression --prune` (0 stale pruned, 0 out-of-scope rewrites); `check_source_docs_mirror.py` and `check_chapter_links.py` pass, `check_docs_links.py` skipped (no vitepress deps); translated by five parallel subagents and independently re-validated; M7 closed at 180/180; SVG labels and documented content drift recorded, not fixed |
 | 2026-11-29 | OpenCode | M8 `08-1` (team_study, 6 prose pages) + M8 close-out | 6 | Structure diff vs HEAD (heading level sequences, line/blank counts, blank-line-run distribution, leading-space and trailing-space lines, `·` bullet counts, link target multisets, `<a id>` sets), residual-CJK scan in sources and mirrors, repo-wide fragment-link sweep, mirror check, chapter links, full `--part team_study` sync | 0 CJK in 5 of 6 pages; `part2_l1_202606/intro.md` keeps 67 CJK chars that are community handles and squad names (`吃葡萄不吐葡萄皮`, `三分梦`, `月芽踏浪`, `注意力全押队`, `MoE气氛组`, `新手营`) with one-off English glosses for the three squad names, since they are proper nouns/identifiers; no inbound anchors existed, so none were added and the repo-wide fragment sweep still reports zero broken links; heading sequences, line and blank counts, blank-line-run distributions, `·` bullets and their two-space-indented continuations, the leading-space `## 6. Status` / `Completed` lines, the trailing-space lines, and all link targets match the baseline byte-for-byte; H1s translated as `# Team Study Topic`, `# Top 10 Core Fundamentals of LLM Algorithm Systems`, `# Part 2 L1 202606 Group Study Session Record`, and `# Part 2 L1/L2 202607 Group Study Cycle` (the source `口记录` typo rendered as “Session Record”; `group_topic_2.md` intentionally keeps its `##`-first structure with no H1, its ASCII-vs-full-width colons, and its uneven blank-line runs); renamed the bare `【每日竞答集锦】` label to `Daily Quiz Highlights: <url>` so it no longer parses as a malformed Markdown link; all 6 mirrors regenerated with `sync_docs_navigation.py --part team_study` (no out-of-scope changes); `check_source_docs_mirror.py` and `check_chapter_links.py` pass, `check_docs_links.py` skipped (no vitepress deps); translated by four parallel subagents and independently re-validated; M8 closed at 6/6 |
+| 2026-11-29 | OpenCode | M9 `09-1` (usage guide, contributing, maintenance, page template guidelines, GPU environment assets, CNB history — 6 pages) | 6 | Structure diff vs HEAD (heading count + level sequences, per-table row×column shapes, fence counts/languages and fence bodies, ordered link/image target lists, `<a id>` sets, `---`/line/blank-line/trailing-space counts), inline-code span multisets, residual-CJK scan in all six files, repo-wide inbound-fragment sweep, local-link resolution, `git diff --check`, `check_source_docs_mirror.py`, `check_chapter_links.py` | 0 CJK in prose in all six pages; remaining CJK is only preserved anchors and Chinese link fragments (`contributing` 4, `maintenance` 32, `template_guidelines` 25); added exactly three compatibility anchors in `maintenance.md` (`#同步与验证层级`, `#常用命令`, `#模型评测与跨专题质量门槛`) so inbound links from `template_guidelines.md`, `contributing.md`, and the still-untranslated `docs/part02_result_assets.md` keep resolving — the inbound-fragment sweep reports 0 broken targets; all 20 `gpu_environment_assets.md` anchors (including the ones inside table cells), `guide.md`'s `#base-cpu`, and `template_guidelines.md`'s three anchors are byte-identical; heading levels, table shapes, fence bodies, link targets, inline-code spans, and line counts match the baseline except the three added anchor lines (+3 in `maintenance.md`), with `template_guidelines.md`'s Chinese-numeral heading prefixes rendered as Arabic (`1.`–`9.`); normalized 运行载体 to "runtime carrier" in `guide.md`; `docs/index.md`, `README.md`, the root `cnb/README.md` (M10), and all generated mirrors untouched; these pages have no generated mirror, so no regeneration was run; translated by three parallel subagents and independently re-validated. **M9 at 6/14.** |
 
 ## Roadblocks and quirks
 
@@ -1197,6 +1198,14 @@ Add new terms discovered during translation. Later, merge them into
 | 优秀笔记 | outstanding notes | `team_study/*/intro.md` | Community-submitted notes selected per Task |
 | 复盘 | retrospective | `team_study/intro.md`, `part2_l1_202606/intro.md` | Post-session review of discussion and outcomes |
 | 收尾项目 | closing project | `team_study/part2_l1_202607`, `part2_l2_202607` | Final project that closes a study cycle |
+| 运行载体 | runtime carrier | `docs/guide.md`, `docs/gpu_environment_assets.md` | Host platform (CNB, Docker, cloud) that carries a Profile without adding a dependency layer |
+| 唯一维护源 / 唯一维护入口 | single maintenance source / sole maintenance entry | `docs/maintenance.md`, `docs/template_guidelines.md` | The one page that owns a fact; a mirror is never a maintenance source |
+| 资产总登记 | Asset Registry | `docs/guide.md`, `docs/gpu_environment_assets.md` | Index of asset ownership; target `docs/asset_registry.md` is absent upstream |
+| 生成链 | generation chain | `docs/maintenance.md` | Source-to-mirror conversion plus navigation sync |
+| 交付判断 | delivery judgment | `docs/gpu_environment_assets.md` | Go/no-go conclusion drawn from aggregated performance evidence |
+| CPU 账本 | CPU ledger | `docs/guide.md` | CPU-side accounting that demonstrates a mechanism but is never GPU evidence |
+| 单页排查脚本 | single-page troubleshooting script | `docs/contributing.md` | Ad-hoc script that diagnoses one page rather than the whole repository |
+| 兼容页 | compatibility page | `docs/maintenance.md` | Legacy entry kept alive and pointed at the new entry |
 
 ## Content issues
 
@@ -1445,6 +1454,16 @@ Translate it faithfully anyway; do not fix it.
 | `team_study/part2_l1_202606/group_topic_1.md` | Attributes shared-prefix optimization to “P-MoE”; calls the inference scheduler's data structure PagedAttention; uses a rough “FFN is 2/3 of parameters” figure and a loose “halved / reduced by 75%” bandwidth claim; second-person study-note register | Translated as written; none of the claims or the register were corrected |
 | `team_study/part2_l1_202606/group_topic_2.md` | Informal transcript with typos, a run-on first heading, a stray space before a Chinese comma in Q2, and an ambiguous A7 (“反向传播前传播的是没有再次归一化之前的”); the `-- gpt5.5的总结` attribution is part of A5 | Register, colon forms, blank-line runs, and attribution preserved; ambiguity left unresolved |
 | `team_study/part2_l1_202607/intro.md`, `part2_l2_202607/intro.md` | Task labels do not match their notebook H1s (e.g. `2.5 反向传播与显存优化` links a page titled “Preference Optimization and Alignment”; `2.8`/`2.9` likewise); the L2 closing project is named `31 Inference Performance Comparison` but links `66_Inference_Performance_Comparison.ipynb` | Labels translated as written; targets and names unchanged |
+| `docs/maintenance.md` | Translating `## 常用命令` and `## 同步与验证层级` would break inbound links from `docs/contributing.md` and `docs/template_guidelines.md`; `docs/part02_result_assets.md` (translated later in `09-2`) targets `#模型评测与跨专题质量门槛` | Added `<a id="常用命令"></a>`, `<a id="同步与验证层级"></a>`, and `<a id="模型评测与跨专题质量门槛"></a>` before the translated headings; all inbound fragments resolve |
+| `docs/maintenance.md` | Links to `./guide.md#项目环境预检与安装`, but `guide.md` has no matching heading or anchor (already broken before translation) | Target preserved byte-identically; no section invented |
+| `docs/maintenance.md`, `docs/template_guidelines.md`, `docs/contributing.md`, `docs/gpu_environment_assets.md` | Link to `./authoring/**`, `./asset_registry.md`, `./documentation_assets.md`, and `./automation_assets.md`, none of which exist in the repository | Targets preserved; pre-existing missing pages recorded, not created |
+| `docs/template_guidelines.md` | Shared-rule bullet 中文承担解释 (“Chinese carries the explanation”) is a Chinese-edition writing convention that reads oddly on an English page | Translated literally; the rule was not rewritten |
+| `docs/template_guidelines.md` | Heading prefixes use Chinese numerals (一、…九、) while sibling prose pages use Arabic numbering | Rendered as `1.`–`9.` in order; no inbound Chinese anchor targets these headings |
+| `docs/gpu_environment_assets.md` | `Part 05·03、05 综合项目` and `Part 05·01 服务对照及 04 量化产物验证` leave the second project index unresolved | Rendered “Part 05 · 03, 05 integrated projects” and “Part 05 · 01 serving comparisons and 04 quantized artifact validation”; ambiguity preserved |
+| `docs/gpu_environment_assets.md` | `普通 CPU 机制练习、题目与测试` makes 练习 and 题目 overlap in English (“practice, exercises, and tests”) | Translated as written |
+| `docs/gpu_environment_assets.md` | Pre-existing cross-topic drift: the same 上下文切分 is “context splitting” in `topic_discussion/communication_parallelism/quickstart.md` but “context sharding” in that topic's `experiment_assets.md` | Used “context splitting” here to match the Quickstart this row links to; drift recorded, not normalized |
+| `docs/cnb/README.md` | Self-declared legacy page: its blockquote says the current CNB source of truth moved to the root `cnb/README.md` and the `cnb/environment*.yml` files, yet the body still describes `cnb/environment.yml` as future work and keeps `Part 3` / `Part 0-2` numbering while the corpus now uses `Part 03` / Parts 00–02 | Translated as written; legacy status and numbering not corrected |
+| `docs/contributing.md` | Welcome line carries the bilingual name `大模型算法实战教程 / LLM Algorithm Practice Lab` | Kept the English half only |
 
 ## How to update this file
 

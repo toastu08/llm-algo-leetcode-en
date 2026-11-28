@@ -1,150 +1,150 @@
-# 教程模型、执行栈与环境资产索引
+# Tutorial Models, Execution Stacks, and Environment Asset Index
 
-> 统一审阅入口见[教程资产总登记与审阅台账](./asset_registry.md)。
+> For the unified review entry point, see the [Tutorial Asset Registry and Review Ledger](./asset_registry.md).
 
-本页帮助学习者选择环境 Profile、确认环境隔离关系，并找到模型、执行栈和实验快照的维护入口。它不复制安装命令、逐包版本、Notebook 配置或实验结果；这些信息分别由 Profile 注册表、专题 Quickstart、专题实验资产表和结果 JSON 维护。
+This page helps learners choose an environment Profile, confirm environment isolation relationships, and find the maintenance entry points for models, execution stacks, and experiment snapshots. It does not duplicate installation commands, per-package versions, Notebook configuration, or experiment results; that information is maintained by the Profile registry, the topic Quickstarts, the topic experiment asset table, and the result JSON respectively.
 
-## 信息所有权
+## Information Ownership
 
-| 信息 | 唯一维护入口 | 本页职责 |
+| Information | Single Maintenance Entry Point | Responsibility of This Page |
 |:---|:---|:---|
-| Profile 的 requirements、constraints、必需模块、GPU 门槛和禁用包 | [`requirements/environment-profiles.json`](../requirements/environment-profiles.json) | 提供用途与入口索引 |
-| 环境创建、恢复、Kernel 注册和常见故障 | 对应专题 `quickstart.md` | 链接到操作入口 |
-| 模型、数据、工作负载、结果路径和当前证据状态 | 对应专题 `experiment_assets.md` | 说明资产归属 |
-| 本次软件、驱动、硬件和运行参数 | 结果 JSON 的 runtime snapshot | 说明必须记录的字段组 |
-| 项目公共结果字段和证据等级 | [Part 02 结果资产与证据契约](./part02_result_assets.md) | 不重复字段定义 |
-| 托管镜像与文档交付状态 | [教程资产总登记与审阅台账](./asset_registry.md) | 只说明运行入口 |
+| A Profile's requirements, constraints, required modules, GPU gates, and forbidden packages | [`requirements/environment-profiles.json`](../requirements/environment-profiles.json) | Provide the purpose and entry index |
+| Environment creation, recovery, Kernel registration, and common failures | The corresponding topic `quickstart.md` | Link to the operational entry points |
+| Models, data, workloads, result paths, and current evidence status | The corresponding topic `experiment_assets.md` | Explain asset ownership |
+| The software, driver, hardware, and runtime parameters of this run | The runtime snapshot in the result JSON | Explain which field groups must be recorded |
+| Project-wide common result fields and evidence levels | [Part 02 Result Assets and Evidence Contract](./part02_result_assets.md) | Do not duplicate field definitions |
+| Hosted images and documentation delivery status | [Tutorial Asset Registry and Review Ledger](./asset_registry.md) | Describe runtime entry points only |
 
-## 环境分层
+## Environment Layering
 
 ```text
-基础运行时
+Base runtime
   ├─ CPU PyTorch
   └─ CUDA PyTorch
         ↓
-能力或后端 Profile
-  ├─ 训练 / 后训练 / 量化 / 架构 / 性能 / 分布式
-  └─ vLLM / SGLang / 其他独立执行后端
+Capability or backend Profile
+  ├─ Training / post-training / quantization / architecture / performance / distributed
+  └─ vLLM / SGLang / other standalone execution backends
         ↓
-专题 Quickstart → Profile 预检 → Notebook → 结果 JSON
+Topic Quickstart → Profile preflight → Notebook → Result JSON
 ```
 
-基础运行时决定 Python、PyTorch 和 CUDA wheel；能力 Profile 增加专题依赖；独立后端 Profile 维护自己的 PyTorch 与 CUDA 组合。Profile 预检只能确认当前环境满足已登记条件，不能替代固定工作负载下的实验结果。
+The base runtime determines Python, PyTorch, and the CUDA wheel; a capability Profile adds topic dependencies; a standalone backend Profile maintains its own PyTorch and CUDA combination. A Profile preflight can only confirm that the current environment satisfies the registered conditions; it cannot replace experiment results under a fixed workload.
 
-## 环境 Profile 索引
+## Environment Profile Index
 
-精确配置以 [`requirements/environment-profiles.json`](../requirements/environment-profiles.json) 为准。表中的“入口”负责安装与恢复，“证据登记”负责工作负载和结果状态。
+The exact configuration is defined by [`requirements/environment-profiles.json`](../requirements/environment-profiles.json). In the table, “entry” covers installation and recovery, and “evidence registration” covers workloads and result status.
 
-### CPU 与交付控制环境
+### CPU and Delivery Control Environments
 
-| Profile | 用途 | 操作与证据入口 |
+| Profile | Purpose | Operations and Evidence Entry Points |
 |:---|:---|:---|
-| <a id="base-cpu"></a>`BASE-CPU` | Part 00–02 普通 CPU 机制练习、题目与测试 | [安装与启动](./guide.md#base-cpu) |
-| <a id="train-cpu"></a>`TRAIN-CPU` | 反向传播与训练控制机制页的 PyTorch、Transformers 与 Accelerate 核对 | [训练机制 Quickstart](../topic_discussion/backpropagation_training_mechanism/quickstart.md#train-cpu-quickstart) · [实验资产](../topic_discussion/backpropagation_training_mechanism/experiment_assets.md) |
-| <a id="pt-cpu"></a>`PT-CPU` | 后训练机制页的 Datasets、PEFT、TRL、TorchRL、Accelerate 与 Gymnasium 核对 | [后训练 Quickstart](../topic_discussion/post_training_optimization/quickstart.md#pt-cpu-quickstart) · [实验资产](../topic_discussion/post_training_optimization/experiment_assets.md) |
-| <a id="par-cpu"></a>`PAR-CPU` | 通信与并行机制页的两进程 Gloo、DTensor、上下文切分与 Pipeline API 核对 | [通信与并行 Quickstart](../topic_discussion/communication_parallelism/quickstart.md#par-cpu-quickstart) · [实验资产](../topic_discussion/communication_parallelism/experiment_assets.md) |
-| <a id="q-cpu"></a>`Q-CPU` | 量化机制页的 TorchAO、LLM Compressor、compressed-tensors 与 HQQ 小规模框架核对 | [量化 Quickstart](../topic_discussion/quantization_compression/quickstart.md#q-cpu-quickstart) · [实验资产](../topic_discussion/quantization_compression/experiment_assets.md) |
-| `PERF-DELIVERY` | 汇总性能证据并形成交付判断，不重新执行 GPU 实验 | [性能优化 Quickstart](../topic_discussion/performance_optimization/quickstart.md#perf-delivery-quickstart) · [实验资产](../topic_discussion/performance_optimization/experiment_assets.md) |
+| <a id="base-cpu"></a>`BASE-CPU` | General CPU mechanism practice, exercises, and tests for Parts 00–02 | [Installation and Launch](./guide.md#base-cpu) |
+| <a id="train-cpu"></a>`TRAIN-CPU` | PyTorch, Transformers, and Accelerate checks for the backward-pass and training-control mechanism pages | [Training Mechanisms Quickstart](../topic_discussion/backpropagation_training_mechanism/quickstart.md#train-cpu-quickstart) · [Experiment Assets](../topic_discussion/backpropagation_training_mechanism/experiment_assets.md) |
+| <a id="pt-cpu"></a>`PT-CPU` | Datasets, PEFT, TRL, TorchRL, Accelerate, and Gymnasium checks for the post-training mechanism pages | [Post-Training Quickstart](../topic_discussion/post_training_optimization/quickstart.md#pt-cpu-quickstart) · [Experiment Assets](../topic_discussion/post_training_optimization/experiment_assets.md) |
+| <a id="par-cpu"></a>`PAR-CPU` | Two-process Gloo, DTensor, context splitting, and Pipeline API checks for the communication and parallelism mechanism pages | [Communication and Parallelism Quickstart](../topic_discussion/communication_parallelism/quickstart.md#par-cpu-quickstart) · [Experiment Assets](../topic_discussion/communication_parallelism/experiment_assets.md) |
+| <a id="q-cpu"></a>`Q-CPU` | Small-scale framework checks of TorchAO, LLM Compressor, compressed-tensors, and HQQ for the quantization mechanism pages | [Quantization Quickstart](../topic_discussion/quantization_compression/quickstart.md#q-cpu-quickstart) · [Experiment Assets](../topic_discussion/quantization_compression/experiment_assets.md) |
+| `PERF-DELIVERY` | Aggregate performance evidence and form delivery judgments without re-running GPU experiments | [Performance Optimization Quickstart](../topic_discussion/performance_optimization/quickstart.md#perf-delivery-quickstart) · [Experiment Assets](../topic_discussion/performance_optimization/experiment_assets.md) |
 
-### CUDA 机制与训练环境
+### CUDA Mechanism and Training Environments
 
-| Profile | 设备范围与用途 | 操作与证据入口 |
+| Profile | Device Scope and Purpose | Operations and Evidence Entry Points |
 |:---|:---|:---|
-| <a id="train-cuda-mechanism"></a>`TRAIN-CUDA-MECHANISM` | 单卡；梯度累积、AMP、重算与卸载 | [训练机制 Quickstart](../topic_discussion/backpropagation_training_mechanism/quickstart.md#train-cuda-mechanism-quickstart) · [实验资产](../topic_discussion/backpropagation_training_mechanism/experiment_assets.md) |
-| <a id="arch-cuda-mechanism"></a>`ARCH-CUDA-MECHANISM` | 单卡；Block、Attention、递推状态、MLA 与混合记忆 | [架构 Quickstart](../topic_discussion/llm_architecture_evolution/quickstart.md#arch-cuda-mechanism-quickstart) · [实验资产](../topic_discussion/llm_architecture_evolution/experiment_assets.md) |
-| <a id="perf-cuda-mechanism"></a>`PERF-CUDA-MECHANISM` | 单卡；性能分析机制实验及 Part 05·03、05 综合项目 | [性能分析 Quickstart](../topic_discussion/performance_analysis/quickstart.md#perf-cuda-mechanism-quickstart) · [实验资产](../topic_discussion/performance_analysis/experiment_assets.md) |
-| <a id="inf-cuda-mechanism"></a>`INF-CUDA-MECHANISM` | 单卡；真实模型迭代成本、显存与局部延迟 | [推理优化 Quickstart](../topic_discussion/inference_optimization/quickstart.md#inf-cuda-mechanism-quickstart) · [实验资产](../topic_discussion/inference_optimization/experiment_assets.md) |
-| <a id="par-cuda-mechanism"></a>`PAR-CUDA-MECHANISM` | 至少双卡；collective、切分、同步和局部扩展行为 | [通信与并行 Quickstart](../topic_discussion/communication_parallelism/quickstart.md#par-cuda-mechanism-quickstart) · [实验资产](../topic_discussion/communication_parallelism/experiment_assets.md) |
-| <a id="q-cuda-mechanism"></a>`Q-CUDA-MECHANISM` | 单卡；量化机制对照及 Part 05·04 量化产物生成 | [量化 Quickstart](../topic_discussion/quantization_compression/quickstart.md#q-cuda-mechanism-quickstart) · [实验资产](../topic_discussion/quantization_compression/experiment_assets.md) |
-| <a id="q-qlora"></a>`Q-QLORA` | 单卡；BF16 LoRA 与 NF4 QLoRA 配对训练 | [量化 Quickstart](../topic_discussion/quantization_compression/quickstart.md#q-qlora-quickstart) · [实验资产](../topic_discussion/quantization_compression/experiment_assets.md) |
-| <a id="pt-sft-cuda"></a>`PT-SFT-CUDA` | 单卡；SFT、LoRA 更新、验证与训练产物 | [后训练 Quickstart](../topic_discussion/post_training_optimization/quickstart.md#pt-sft-cuda-quickstart) · [实验资产](../topic_discussion/post_training_optimization/experiment_assets.md) |
-| <a id="pt-rl-cuda"></a>`PT-RL-CUDA` | 单卡；奖励模型、奖励信号、DPO 与 GRPO 机制实验 | [后训练 Quickstart](../topic_discussion/post_training_optimization/quickstart.md#pt-rl-cuda-quickstart) · [实验资产](../topic_discussion/post_training_optimization/experiment_assets.md) |
-| <a id="pt-verl-cuda"></a>`PT-VERL-CUDA` | 单卡；verl 轨迹准入、阶段耗时与缓存驻留机制实验 | [后训练 Quickstart](../topic_discussion/post_training_optimization/quickstart.md#pt-verl-cuda-quickstart) · [实验资产](../topic_discussion/post_training_optimization/experiment_assets.md) |
-| <a id="pt-distill-cuda"></a>`PT-DISTILL-CUDA` | 单卡；学生基线、固定轨迹 KD 与 TRL on-policy distillation | [后训练 Quickstart](../topic_discussion/post_training_optimization/quickstart.md#pt-distill-cuda-quickstart) · [实验资产](../topic_discussion/post_training_optimization/experiment_assets.md) |
-| `PT-DELIVERY-CUDA` | 单卡；后训练候选冻结复测与综合交付 | [后训练 Quickstart](../topic_discussion/post_training_optimization/quickstart.md#pt-delivery-cuda-quickstart) · [实验资产](../topic_discussion/post_training_optimization/experiment_assets.md) |
+| <a id="train-cuda-mechanism"></a>`TRAIN-CUDA-MECHANISM` | Single GPU; gradient accumulation, AMP, recomputation, and offload | [Training Mechanisms Quickstart](../topic_discussion/backpropagation_training_mechanism/quickstart.md#train-cuda-mechanism-quickstart) · [Experiment Assets](../topic_discussion/backpropagation_training_mechanism/experiment_assets.md) |
+| <a id="arch-cuda-mechanism"></a>`ARCH-CUDA-MECHANISM` | Single GPU; Block, Attention, recurrent state, MLA, and hybrid memory | [Architecture Quickstart](../topic_discussion/llm_architecture_evolution/quickstart.md#arch-cuda-mechanism-quickstart) · [Experiment Assets](../topic_discussion/llm_architecture_evolution/experiment_assets.md) |
+| <a id="perf-cuda-mechanism"></a>`PERF-CUDA-MECHANISM` | Single GPU; performance analysis mechanism experiments and Part 05 · 03, 05 integrated projects | [Performance Analysis Quickstart](../topic_discussion/performance_analysis/quickstart.md#perf-cuda-mechanism-quickstart) · [Experiment Assets](../topic_discussion/performance_analysis/experiment_assets.md) |
+| <a id="inf-cuda-mechanism"></a>`INF-CUDA-MECHANISM` | Single GPU; real-model iteration cost, memory, and local latency | [Inference Optimization Quickstart](../topic_discussion/inference_optimization/quickstart.md#inf-cuda-mechanism-quickstart) · [Experiment Assets](../topic_discussion/inference_optimization/experiment_assets.md) |
+| <a id="par-cuda-mechanism"></a>`PAR-CUDA-MECHANISM` | At least two GPUs; collective, splitting, synchronization, and local scaling behavior | [Communication and Parallelism Quickstart](../topic_discussion/communication_parallelism/quickstart.md#par-cuda-mechanism-quickstart) · [Experiment Assets](../topic_discussion/communication_parallelism/experiment_assets.md) |
+| <a id="q-cuda-mechanism"></a>`Q-CUDA-MECHANISM` | Single GPU; quantization mechanism comparisons and Part 05 · 04 quantized artifact generation | [Quantization Quickstart](../topic_discussion/quantization_compression/quickstart.md#q-cuda-mechanism-quickstart) · [Experiment Assets](../topic_discussion/quantization_compression/experiment_assets.md) |
+| <a id="q-qlora"></a>`Q-QLORA` | Single GPU; paired BF16 LoRA and NF4 QLoRA training | [Quantization Quickstart](../topic_discussion/quantization_compression/quickstart.md#q-qlora-quickstart) · [Experiment Assets](../topic_discussion/quantization_compression/experiment_assets.md) |
+| <a id="pt-sft-cuda"></a>`PT-SFT-CUDA` | Single GPU; SFT, LoRA updates, validation, and training artifacts | [Post-Training Quickstart](../topic_discussion/post_training_optimization/quickstart.md#pt-sft-cuda-quickstart) · [Experiment Assets](../topic_discussion/post_training_optimization/experiment_assets.md) |
+| <a id="pt-rl-cuda"></a>`PT-RL-CUDA` | Single GPU; reward model, reward signals, DPO, and GRPO mechanism experiments | [Post-Training Quickstart](../topic_discussion/post_training_optimization/quickstart.md#pt-rl-cuda-quickstart) · [Experiment Assets](../topic_discussion/post_training_optimization/experiment_assets.md) |
+| <a id="pt-verl-cuda"></a>`PT-VERL-CUDA` | Single GPU; verl trajectory admission, stage timing, and cache residency mechanism experiments | [Post-Training Quickstart](../topic_discussion/post_training_optimization/quickstart.md#pt-verl-cuda-quickstart) · [Experiment Assets](../topic_discussion/post_training_optimization/experiment_assets.md) |
+| <a id="pt-distill-cuda"></a>`PT-DISTILL-CUDA` | Single GPU; student baseline, fixed-trajectory KD, and TRL on-policy distillation | [Post-Training Quickstart](../topic_discussion/post_training_optimization/quickstart.md#pt-distill-cuda-quickstart) · [Experiment Assets](../topic_discussion/post_training_optimization/experiment_assets.md) |
+| `PT-DELIVERY-CUDA` | Single GPU; frozen re-measurement of post-training candidates and integrated delivery | [Post-Training Quickstart](../topic_discussion/post_training_optimization/quickstart.md#pt-delivery-cuda-quickstart) · [Experiment Assets](../topic_discussion/post_training_optimization/experiment_assets.md) |
 
-### 独立推理后端环境
+### Standalone Inference Backend Environments
 
-| Profile | 用途 | 操作与证据入口 |
+| Profile | Purpose | Operations and Evidence Entry Points |
 |:---|:---|:---|
-| <a id="inf-vllm-011-cu128"></a>`INF-VLLM-011-CU128` | vLLM 0.11、PyTorch 2.8 与 CUDA 12.8；用于 Part 05·01 服务对照及 04 量化产物验证 | [推理优化 Quickstart](../topic_discussion/inference_optimization/quickstart.md) · [实验资产](../topic_discussion/inference_optimization/experiment_assets.md) |
-| <a id="inf-vllm-spec025"></a>`INF-VLLM-SPEC025` | vLLM 0.25.1、CUDA 12.9 的 N-gram、draft、EAGLE、DFlash 与 DSpark 选型 | [投机解码 Quickstart](../topic_discussion/inference_optimization/quickstart.md#inf-vllm-spec025-quickstart) · [实验资产](../topic_discussion/inference_optimization/experiment_assets.md) |
-| <a id="inf-vllm-mtp"></a>`INF-VLLM-MTP` | vLLM 原生 MTP 路径；与历史基线和 0.25.1 选型环境分离 | [MTP Quickstart](../topic_discussion/inference_optimization/quickstart.md#inf-vllm-mtp-quickstart) · [实验资产](../topic_discussion/inference_optimization/experiment_assets.md) |
+| <a id="inf-vllm-011-cu128"></a>`INF-VLLM-011-CU128` | vLLM 0.11, PyTorch 2.8, and CUDA 12.8; used for Part 05 · 01 serving comparisons and 04 quantized artifact validation | [Inference Optimization Quickstart](../topic_discussion/inference_optimization/quickstart.md) · [Experiment Assets](../topic_discussion/inference_optimization/experiment_assets.md) |
+| <a id="inf-vllm-spec025"></a>`INF-VLLM-SPEC025` | N-gram, draft, EAGLE, DFlash, and DSpark selection with vLLM 0.25.1 and CUDA 12.9 | [Speculative Decoding Quickstart](../topic_discussion/inference_optimization/quickstart.md#inf-vllm-spec025-quickstart) · [Experiment Assets](../topic_discussion/inference_optimization/experiment_assets.md) |
+| <a id="inf-vllm-mtp"></a>`INF-VLLM-MTP` | The vLLM native MTP path; separated from the historical baseline and the 0.25.1 selection environment | [MTP Quickstart](../topic_discussion/inference_optimization/quickstart.md#inf-vllm-mtp-quickstart) · [Experiment Assets](../topic_discussion/inference_optimization/experiment_assets.md) |
 
-## 环境隔离关系
+## Environment Isolation Relationships
 
-| 环境类型 | 可以组合 | 必须分离 |
+| Environment Type | Can Be Combined | Must Be Separated |
 |:---|:---|:---|
-| CPU 机制环境 | 基础 CPU PyTorch + 对应能力包 | CUDA PyTorch、Serving 后端、量化运行时和多卡框架 |
-| CUDA PyTorch 机制环境 | CUDA PyTorch + 一个目标专题能力 Profile | vLLM、SGLang、TensorRT-LLM 及其他维护独立 PyTorch 栈的后端 |
-| 后训练环境 | SFT/LoRA、偏好/RL、教师—学生蒸馏和交付控制分别按 Profile 创建 | QLoRA 使用 `Q-QLORA`；多工作进程 rollout 与 Serving 采样另建项目环境 |
-| 量化环境 | `Q-CPU`、`Q-CUDA-MECHANISM` 或 `Q-QLORA` 按证据目标分别创建 | CPU 核对不作为 Kernel 或性能证据；量化产物由匹配的后端另行验证 |
-| 推理后端环境 | 同一 Profile 内固定 backend、PyTorch、CUDA 和模型资产 | 不同 vLLM 版本、SGLang、llama.cpp 与 TensorRT-LLM 不混装 |
-| 多卡训练环境 | CUDA PyTorch + `PAR-CUDA-MECHANISM` | Serving 后端和单卡机制环境不能直接充当多卡证据 |
+| CPU mechanism environment | Base CPU PyTorch + corresponding capability packages | CUDA PyTorch, Serving backends, quantization runtimes, and multi-GPU frameworks |
+| CUDA PyTorch mechanism environment | CUDA PyTorch + one target topic capability Profile | vLLM, SGLang, TensorRT-LLM, and other backends that maintain an independent PyTorch stack |
+| Post-training environment | SFT/LoRA, preference/RL, teacher—student distillation, and delivery control are each created per Profile | QLoRA uses `Q-QLORA`; multi-worker rollout and Serving sampling need separately created project environments |
+| Quantization environment | `Q-CPU`, `Q-CUDA-MECHANISM`, or `Q-QLORA` are each created per evidence target | CPU checks are not Kernel or performance evidence; quantized artifacts are validated separately by the matching backend |
+| Inference backend environment | The backend, PyTorch, CUDA, and model assets are fixed within one Profile | Different vLLM versions, SGLang, llama.cpp, and TensorRT-LLM are not installed together |
+| Multi-GPU training environment | CUDA PyTorch + `PAR-CUDA-MECHANISM` | Serving backends and single-GPU mechanism environments cannot directly serve as multi-GPU evidence |
 
-驱动由主机提供；`nvidia-smi` 显示的是驱动支持上限，`torch.version.cuda` 表示当前 PyTorch wheel 的 CUDA 版本。安装 requirements 不会安装或回滚 NVIDIA 驱动。
+The driver is provided by the host; `nvidia-smi` shows the upper limit supported by the driver, and `torch.version.cuda` indicates the CUDA version of the current PyTorch wheel. Installing requirements will not install or roll back the NVIDIA driver.
 
-## 托管运行环境
+## Hosted Runtime Environments
 
-托管环境是 Profile 的运行载体，不是新的依赖层。正式结果必须把平台、镜像、Python、PyTorch、驱动和设备写入 runtime snapshot。
+A hosted environment is the runtime carrier for a Profile, not a new dependency layer. Formal results must record the platform, image, Python, PyTorch, driver, and device in the runtime snapshot.
 
-| 入口 | 仓库入口 | 使用边界 |
+| Entry | Repository Entry | Usage Boundaries |
 |:---|:---|:---|
-| CNB CPU | `.cnb.yml`、`.ide/Dockerfile`、`cnb/environment.yml` | Part 00–02 CPU 学习与 smoke；不能形成 GPU 证据 |
-| CNB GPU | `.cnb.yml`、`.ide/Dockerfile.gpu`、`cnb/environment-gpu.yml` | 通过 `tools/validate_cnb_gpu.sh` 后才能运行 GPU Profile |
-| Colab / ModelScope | [使用指南](./guide.md) | 优先复用平台 Kernel；实际运行时版本写入结果，不作为固定镜像承诺 |
-| 自建容器或云端机器 | [使用指南](./guide.md) | 部署方维护宿主机与镜像；仓库只记录 Profile 和运行快照 |
+| CNB CPU | `.cnb.yml`, `.ide/Dockerfile`, `cnb/environment.yml` | Part 00–02 CPU learning and smoke; cannot produce GPU evidence |
+| CNB GPU | `.cnb.yml`, `.ide/Dockerfile.gpu`, `cnb/environment-gpu.yml` | A GPU Profile can run only after passing `tools/validate_cnb_gpu.sh` |
+| Colab / ModelScope | [Usage Guide](./guide.md) | Prefer reusing the platform Kernel; write the actual runtime versions into the results and do not treat them as a fixed image commitment |
+| Self-hosted container or cloud machine | [Usage Guide](./guide.md) | The deployer maintains the host and the image; the repository records only the Profile and the runtime snapshot |
 
-## 模型与工作负载角色
+## Model and Workload Roles
 
-| 角色 | 默认资产 | 适用范围 | 使用边界 |
+| Role | Default Asset | Applicable Scope | Usage Boundaries |
 |:---|:---|:---|:---|
-| 稳定功能基线 | `Qwen/Qwen2.5-0.5B-Instruct` | 机制、LoRA/QLoRA、量化、推理与通信 smoke | 固定 model/tokenizer revision；不据此推断生产吞吐 |
-| 现代兼容性候选 | `Qwen/Qwen3-0.6B` | Qwen3 架构、Tokenizer、Chat Template 与后端兼容性 | 显式记录 Thinking 模式；不与 Qwen2.5 直接比较性能 |
-| 量化性能工作负载 | `Qwen/Qwen2.5-1.5B-Instruct` 或专题登记的大模型 | 量化产物、显存、延迟、吞吐与质量复测 | 固定量化格式、评测清单、后端和 Token 规模 |
-| 通信性能工作负载 | 专题登记的 1.5B–7B 模型或合成大 Payload | collective、TP/CP/EP、FSDP/DeepSpeed | 固定 world size、拓扑、并行度和每 rank 输入 |
-| 生产候选 | 项目指定模型、产物和输入清单 | Part 05 与部署项目 | 结论只适用于登记的模型、后端、硬件和工作负载 |
+| Stable functional baseline | `Qwen/Qwen2.5-0.5B-Instruct` | Mechanism, LoRA/QLoRA, quantization, inference, and communication smoke | Fix the model/tokenizer revision; do not infer production throughput from this |
+| Modern compatibility candidate | `Qwen/Qwen3-0.6B` | Qwen3 architecture, Tokenizer, Chat Template, and backend compatibility | Record Thinking mode explicitly; do not compare performance directly with Qwen2.5 |
+| Quantization performance workload | `Qwen/Qwen2.5-1.5B-Instruct` or a large model registered by the topic | Quantized artifacts, memory, latency, throughput, and quality re-measurement | Fix the quantization format, evaluation checklist, backend, and token scale |
+| Communication performance workload | A 1.5B–7B model registered by the topic or a synthetic large payload | collective, TP/CP/EP, FSDP/DeepSpeed | Fix the world size, topology, parallelism, and per-rank input |
+| Production candidate | Project-specified model, artifacts, and input manifest | Part 05 and deployment projects | Conclusions apply only to the registered model, backend, hardware, and workload |
 
-模型、Tokenizer、Chat Template 或 Thinking 模式变化后必须新建候选记录，不能覆盖旧结果。训练侧保存 Tokenized manifest，Serving 侧保存应用模板后的输入身份。
+After the model, Tokenizer, Chat Template, or Thinking mode changes, a new candidate record must be created; old results must not be overwritten. The training side saves a tokenized manifest, and the Serving side saves the input identity after the template is applied.
 
-## 执行栈角色
+## Execution Stack Roles
 
-| 执行栈 | 主要用途 | 环境要求 |
+| Execution Stack | Main Purpose | Environment Requirements |
 |:---|:---|:---|
-| Transformers | 模型与 Tokenizer 语义基线、训练和固定输入前向 | 记录 package version 与 model/tokenizer revision |
-| vLLM | GPU Serving、KV Cache、调度和投机解码 | 使用对应独立 Profile，记录 Engine 参数与后端版本 |
-| SGLang | Prefix Cache、结构化生成与调度对照 | 独立环境；不与 vLLM 混装 |
-| llama.cpp | GGUF、本地 CPU、端侧与 CPU/GPU Offload | 记录 release/commit、构建选项、线程和 Offload 层数 |
-| TensorRT-LLM | NVIDIA Engine、插件、量化和专用部署 | 优先使用版本化 release 容器，记录 TensorRT/CUDA/GPU 组合 |
+| Transformers | Model and Tokenizer semantic baseline, training, and fixed-input forward passes | Record the package version and the model/tokenizer revision |
+| vLLM | GPU Serving, KV Cache, scheduling, and speculative decoding | Use the corresponding standalone Profile and record Engine parameters and the backend version |
+| SGLang | Prefix Cache, structured generation, and scheduling comparisons | Standalone environment; do not install together with vLLM |
+| llama.cpp | GGUF, local CPU, on-device, and CPU/GPU Offload | Record the release/commit, build options, threads, and number of Offload layers |
+| TensorRT-LLM | NVIDIA Engine, plugins, quantization, and specialized deployment | Prefer versioned release containers and record the TensorRT/CUDA/GPU combination |
 
-执行栈名称不能代替实验身份。正式比较还要固定模型 revision、输入清单、并发、Token 数、dtype、构建选项和硬件。
+The execution stack name cannot substitute for experimental identity. Formal comparisons must also fix the model revision, input manifest, concurrency, token count, dtype, build options, and hardware.
 
-## 预检、运行快照与结果入口
+## Preflight, Runtime Snapshot, and Result Entry Points
 
-| 阶段 | 入口 | 产出 |
+| Stage | Entry | Output |
 |:---|:---|:---|
-| 列出或检查 Profile | `python tools/environment_preflight.py --list-profiles` / `--profile <ID>` | `ok`、`warning`、`blocked` 与修复动作 |
-| 注册仓库运行时 | `python tools/register_notebook_runtime.py` | 当前环境可从 Notebook 子目录导入仓库工具 |
-| 执行专题实验 | 对应专题 Quickstart 和 Notebook | 固定工作负载下的结果 JSON |
-| 查询已验证结果 | 对应专题 `experiment_assets.md` | RUN_LABEL、结果路径、证据等级和当前决策 |
+| List or check a Profile | `python tools/environment_preflight.py --list-profiles` / `--profile <ID>` | `ok`, `warning`, `blocked`, and remediation actions |
+| Register the repository runtime | `python tools/register_notebook_runtime.py` | The current environment can import repository tools from a Notebook subdirectory |
+| Run a topic experiment | The corresponding topic Quickstart and Notebook | Result JSON under a fixed workload |
+| Query validated results | The corresponding topic `experiment_assets.md` | RUN_LABEL, result path, evidence level, and current decision |
 
-结果 JSON 至少保存所选 Profile、Python/PyTorch/CUDA、设备、关键包版本、模型与后端身份、工作负载、失败原因和证据等级。字段命名以 [Part 02 结果资产与证据契约](./part02_result_assets.md)为准；Profile 通过不能自动提升证据等级。
+The result JSON records at least the selected Profile, Python/PyTorch/CUDA, device, key package versions, model and backend identity, workload, failure causes, and evidence level. Field naming follows [Part 02 Result Assets and Evidence Contract](./part02_result_assets.md); passing a Profile preflight does not automatically raise the evidence level.
 
 <a id="environment-isolation-troubleshooting"></a>
 
-## 环境隔离故障入口
+## Environment Isolation Troubleshooting
 
-| 现象 | 处理入口 |
+| Symptom | Handling Entry Point |
 |:---|:---|
-| 当前 Kernel 与安装环境不是同一个 Python | [使用指南](./guide.md)和对应专题 Quickstart 的 Kernel 注册步骤 |
-| `PYTHONPATH` 混入 ROS、系统 Python 或其他环境 | 先检查 `sys.executable` 与 `sys.path`；只在确认污染后按专题 Quickstart 修复 |
-| PyTorch、CUDA wheel 与驱动不兼容 | 停止实验，核对 Profile 的 CUDA 要求和主机驱动；不要在原环境覆盖安装 |
-| vLLM、SGLang、量化或分布式依赖冲突 | 新建目标 Profile 环境，不在已有训练或 Serving 环境继续叠加依赖 |
+| The current Kernel and the installation environment are not the same Python | [Usage Guide](./guide.md) and the Kernel registration step in the corresponding topic Quickstart |
+| `PYTHONPATH` mixes in ROS, the system Python, or another environment | First check `sys.executable` and `sys.path`; repair per the topic Quickstart only after confirming contamination |
+| PyTorch, the CUDA wheel, and the driver are incompatible | Stop the experiment and check the Profile's CUDA requirements and the host driver; do not overwrite the installation in the original environment |
+| Conflicting vLLM, SGLang, quantization, or distributed dependencies | Create a new environment for the target Profile; do not keep stacking dependencies onto an existing training or Serving environment |
 
-## 维护边界
+## Maintenance Boundaries
 
-- 新增或修改 Profile 时，先更新 `requirements/environment-profiles.json`，再更新本索引和对应专题 Quickstart。
-- 新的 requirements 或 constraints 只表达安装意图和兼容约束，不记录实验结论。
-- 已验证版本和硬件进入结果 JSON；专题实验资产表只登记稳定摘要、结果路径和复测状态。
-- 不提交账号、令牌、私有 Endpoint、模型缓存、大型 Checkpoint、编译缓存、Binary 或临时 Trace。
-- 新后端先建立独立 Profile 和专题实验条目，不覆盖已有环境后沿用旧结果。
+- When adding or modifying a Profile, first update `requirements/environment-profiles.json`, then update this index and the corresponding topic Quickstart.
+- New requirements or constraints express installation intent and compatibility constraints only; they do not record experiment conclusions.
+- Validated versions and hardware go into the result JSON; the topic experiment asset table registers only the stable summary, result path, and re-measurement status.
+- Do not commit accounts, tokens, private Endpoints, model caches, large Checkpoints, compilation caches, Binaries, or temporary Traces.
+- For a new backend, first establish a standalone Profile and a topic experiment entry; do not overwrite an existing environment and then reuse old results.

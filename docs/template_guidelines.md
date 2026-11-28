@@ -1,66 +1,66 @@
-# 大模型算法实战教程页面模板总纲
+# LLM Algorithm Practice Lab Page Template Guidelines
 
-本文件是教程页面编写规范的入口。先判断页面类型，再进入对应专项规范；环境事实、结果 schema、网页同步与发布流程分别由各自的单一维护源负责。
+This file is the entry point for the tutorial page authoring guidelines. Determine the page type first, then go to the corresponding dedicated guidelines; environment facts, the result schema, and the web sync and release workflow are each owned by their own single maintenance source.
 
-## 一、选择页面类型
+## 1. Choosing a Page Type
 
-| 页面或任务 | 核心产出 | 使用的规范 |
+| Page or Task | Core Output | Guidelines Used |
 | --- | --- | --- |
-| 专题 intro、walkthrough、casebook、Quickstart | 学习路线、页面分工、环境入口与证据出口 | [专题页面编写规范](./authoring/topic_pages.md) |
-| Part 00–01 讲解型 Notebook | 概念关系、数量级和最小代码验证 | [基础页编写规范](./authoring/foundation_notebooks.md) |
-| Part 02 非项目机制页 | 局部机制实现、测试与受控真实环境证据 | [机制页编写规范](./authoring/part02_mechanism_notebooks.md) |
-| Part 02 项目页 | 固定工作负载、真实产物、项目决策与交接 | [项目页编写规范](./authoring/part02_project_notebooks.md) |
-| Notebook 正文图与 SVG | 对象关系、状态变化、时间线或证据路径 | [图示与 SVG 规范](./authoring/visual_guidelines.md) |
-| 源码转网页、镜像、构建和发布 | 可复现的文档生成与验证 | [维护手册](./maintenance.md) |
+| Topic intro, walkthrough, casebook, and Quickstart | Learning path, page division of labor, environment entries, and evidence exits | [Topic Page Authoring Guidelines](./authoring/topic_pages.md) |
+| Part 00–01 explanatory notebooks | Concept relationships, orders of magnitude, and minimal code verification | [Foundation Page Authoring Guidelines](./authoring/foundation_notebooks.md) |
+| Part 02 non-project mechanism pages | Local mechanism implementation, tests, and controlled real-environment evidence | [Mechanism Page Authoring Guidelines](./authoring/part02_mechanism_notebooks.md) |
+| Part 02 project pages | Fixed workload, real artifacts, project decisions, and handoff | [Project Page Authoring Guidelines](./authoring/part02_project_notebooks.md) |
+| Notebook body diagrams and SVG | Object relationships, state changes, timelines, or evidence paths | [Diagram and SVG Guidelines](./authoring/visual_guidelines.md) |
+| Source-to-web conversion, mirrors, build, and release | Reproducible documentation generation and verification | [Maintenance Handbook](./maintenance.md) |
 
-完整入口也可从[教程页面编写规范索引](./authoring/README.md)进入。
+The complete entry list is also available from the [Tutorial Page Authoring Guidelines Index](./authoring/README.md).
 
-## 二、规则优先级与单一维护源
+## 2. Rule Precedence and the Single Maintenance Source
 
-发生冲突时按以下顺序处理：
+When conflicts occur, resolve them in the following order:
 
-1. 当前页面类型的专项规范优先于本总纲的共同规则。
-2. 结果字段、证据等级和 schema 以 [Part 02 结果资产与证据契约](./part02_result_assets.md)为准。
-3. Profile、依赖版本、驱动和硬件事实以 [GPU 环境资产表](./gpu_environment_assets.md)为准。
-4. 转换、镜像、构建和发布命令以[维护手册](./maintenance.md)为准。
-5. 明确标为历史兼容的说明不能覆盖当前模板。
+1. The dedicated guidelines for the current page type take precedence over the shared rules in this overview.
+2. Result fields, evidence levels, and the schema follow [Part 02 Result Assets and Evidence Contract](./part02_result_assets.md).
+3. Profiles, dependency versions, drivers, and hardware facts follow the [GPU Environment Asset Index](./gpu_environment_assets.md).
+4. Conversion, mirror, build, and release commands follow the [Maintenance Handbook](./maintenance.md).
+5. Notes explicitly marked as historical compatibility cannot override the current templates.
 
-同一事实只维护一次：安装命令属于 Quickstart，精确版本属于环境资产，实验结果标签属于专题实验资产表和结果 JSON，Notebook 只声明本次运行配置与学习者需要观察的证据。
+Each fact is maintained only once: installation commands belong to the Quickstart, exact versions belong to the environment assets, experiment result labels belong to the topic experiment asset table and the result JSON, and a Notebook declares only this run's configuration and the evidence that learners need to observe.
 
-## 三、所有 Notebook 的共同规则
+## 3. Shared Rules for All Notebooks
 
-- Notebook 是教学内容的单一源码；生成的网页 Markdown 不反向维护。
-- 文件名、H1 和页面主题保持一致；编号表示目录顺序，稳定身份由语义 ID、注册表或结果资产记录。
-- 每个 cell 必须有唯一 id；代码输出必须符合合法 Notebook schema。
-- 中文承担解释；API、代码标识符、模型 ID、协议名和 JSON 字段保留原文。
-- 正文直接说明对象、变化、原因、代价和判断动作，不使用建设状态、模板治理和抽象口号代替教学内容。
-- 文字提出问题和解释因果，表格表达精确映射，图片呈现关系；三者不逐项复述。
-- CPU 示例只能证明公式、状态、控制流或数量级；GPU、Kernel、backend、通信和服务结论必须来自固定工作负载下的真实证据。
-- 前置阅读只保留理解当前内容不可缺少的入口；相关阅读是最后一个非空 Markdown cell。
+- The Notebook is the single source of the teaching content; the generated web Markdown is not maintained in reverse.
+- File name, H1, and page topic stay consistent; the number indicates catalog order, and the stable identity is recorded by a semantic ID, a registry, or a result asset.
+- Every cell must have a unique id; code output must conform to a valid Notebook schema.
+- Chinese carries the explanation; APIs, code identifiers, model IDs, protocol names, and JSON fields keep their original form.
+- The body text directly states the object, the change, the reason, the cost, and the decision action, and does not use build status, template governance, or abstract slogans in place of teaching content.
+- Prose poses questions and explains causality, tables express precise mappings, and images show relationships; the three do not restate each other item by item.
+- CPU examples can only demonstrate formulas, state, control flow, or orders of magnitude; conclusions about GPUs, Kernels, backends, communication, and serving must come from real evidence under a fixed workload.
+- Prerequisite reading keeps only the entries indispensable for understanding the current content; related reading is the last non-empty Markdown cell.
 
-## 四、Notebook 结构分流
+## 4. Notebook Structure Routing
 
-Part 00–01 使用按问题推进的讲解型结构；Part 02 的机制页和项目页使用 Step、TODO、测试、答案与可选真实实验结构。具体顺序只在对应专项规范维护，不在总纲复制。
+Part 00–01 uses an explanatory structure that advances question by question; Part 02 mechanism pages and project pages use a structure of Step, TODO, tests, answers, and optional real experiments. The exact order is maintained only in the corresponding dedicated guidelines and is not copied in this overview.
 
 <a id="part00-part01-template"></a>
-## 五、Part 00–01 基础页
+## 5. Part 00–01 Foundation Pages
 
-Q 递进、代码角色、主图、阅读链接、metadata 和验收清单见[基础页编写规范](./authoring/foundation_notebooks.md)。
+For Q progression, code roles, the main figure, reading links, metadata, and the acceptance checklist, see the [Foundation Page Authoring Guidelines](./authoring/foundation_notebooks.md).
 
 <a id="二项目节分类与-step1-模板"></a>
-## 六、Part 02 项目页
+## 6. Part 02 Project Pages
 
-Project、Benchmark、Analysis、Decision 与 Qualification 的分类，Step 1–5.6、运行状态机、结果登记和交接规则见[项目页编写规范](./authoring/part02_project_notebooks.md)。
+For the Project, Benchmark, Analysis, Decision, and Qualification classification, Step 1–5.6, the run state machine, result registration, and handoff rules, see the [Project Page Authoring Guidelines](./authoring/part02_project_notebooks.md).
 
 <a id="五part-02-非项目机制页模板"></a>
-## 七、Part 02 非项目机制页
+## 7. Part 02 Non-Project Mechanism Pages
 
-导读、Step 1–5、TODO、测试、答案、解析、可选 GPU 实验和 metadata 规则见[机制页编写规范](./authoring/part02_mechanism_notebooks.md)。
+For the intro, Step 1–5, TODO, tests, answers, explanations, optional GPU experiments, and metadata rules, see the [Mechanism Page Authoring Guidelines](./authoring/part02_mechanism_notebooks.md).
 
-## 八、图示与 SVG
+## 8. Diagrams and SVG
 
-图示职责、布局、连线、配色和自动验证规则见[图示与 SVG 规范](./authoring/visual_guidelines.md)。字段清单优先使用表格；只有关系、状态变化、分支或时间顺序确实更易由图表达时才增加图片。
+For diagram responsibilities, layout, connectors, color, and automated verification rules, see the [Diagram and SVG Guidelines](./authoring/visual_guidelines.md). Prefer tables for field lists; add an image only when relationships, state changes, branches, or temporal order really are easier to express in a figure.
 
-## 九、验证入口
+## 9. Verification Entries
 
-按页面类型完成专项验收后，使用[维护手册](./maintenance.md#同步与验证层级)中的统一入口完成转换、镜像、链接和站点验证。验证失败时修复对应单一维护源，不在页面正文增加临时例外。
+After completing the dedicated acceptance checks for the page type, use the unified entries in the [Maintenance Handbook](./maintenance.md#同步与验证层级) to complete conversion, mirror, link, and site verification. When verification fails, fix the corresponding single maintenance source instead of adding temporary exceptions to the page body.

@@ -1,136 +1,136 @@
-# CNB 环境说明（历史镜像）
+# CNB Environment Notes (Legacy Image)
 
-> 当前 CNB 的配置事实来源已迁移到仓库根目录的 `cnb/README.md`、`cnb/environment.yml`、`cnb/environment-gpu.yml` 与 `.cnb.yml`。本页保留旧方案的设计背景，不应再作为环境名、镜像或验证脚本的依据。
+> The source of truth for the current CNB configuration has moved to `cnb/README.md`, `cnb/environment.yml`, `cnb/environment-gpu.yml`, and `.cnb.yml` at the repository root. This page preserves the design background of the old approach and should no longer serve as the basis for environment names, images, or validation scripts.
 
-本目录用于未来的 CNB 云端统一教学环境，目标是为本项目提供一个 **更一致、可复现、对 GPU 友好** 的运行入口。
+This directory is intended for a future unified CNB cloud teaching environment, with the goal of providing the project with a **more consistent, reproducible, GPU-friendly** runtime entry point.
 
-与公共在线 Notebook 平台相比，CNB 环境的特点不是“临时提供一个能跑的云端 notebook”，而是提供一套 **固定版本组合** 的教学环境，尽量减少不同用户之间的软件栈差异。
-
----
-
-## 定位
-
-CNB 环境主要服务以下场景：
-
-- 希望减少本地 Linux / macOS / Windows 差异带来的配置成本
-- 希望减少 CUDA / Triton / 编译工具链带来的安装门槛
-- 希望为 Part 3 提供更稳定的一致环境
-- 希望为课程、训练营或团队协作提供统一镜像
-
-对于本项目，CNB 环境的角色可以理解为：
-
-- **根目录 `environment.yml`**：本地学习与普通开发的主入口
-- **在线 Notebook 平台**：适合快速开始、轻量试跑
-- **CNB 环境**：适合统一环境、完整实验和稳定复现
+Compared with public online Notebook platforms, the distinguishing feature of the CNB environment is not “temporarily providing a cloud notebook that runs”, but providing a teaching environment with a **fixed version combination**, minimizing software-stack differences between users.
 
 ---
 
-## 版本策略
+## Role
 
-CNB 环境建议采用 **固定版本组合**，而不是只描述一个模糊的能力边界。
+The CNB environment mainly serves the following scenarios:
 
-推荐记录并长期维护以下信息：
+- Reducing the configuration cost caused by differences between local Linux / macOS / Windows
+- Reducing the installation barrier caused by CUDA / Triton / compilation toolchains
+- Providing a more stable and consistent environment for Part 3
+- Providing a unified image for courses, bootcamps, or team collaboration
 
-- Linux 基础镜像版本
-- Python 版本
-- PyTorch 版本
-- CUDA 版本
-- Triton 版本
-- Notebook 相关依赖版本
-- 测试脚本运行约定
+For this project, the role of the CNB environment can be understood as:
 
-### 当前文档原则
-
-- **公共在线平台**：写能力边界，不写死具体 CUDA 小版本
-- **本地参考环境**：写推荐版本，例如 Ubuntu 22.04
-- **CNB 教学镜像**：写固定版本组合
-
-这也是本项目后续环境文档的统一原则。
+- **Root `environment.yml`**: the main entry point for local learning and ordinary development
+- **Online Notebook platforms**: suitable for quick starts and lightweight trial runs
+- **CNB environment**: suitable for unified environments, complete experiments, and stable reproduction
 
 ---
 
-## 推荐基础组合（占位模板）
+## Version Policy
 
-以下内容是未来可落地的模板，当前先作为结构占位：
+The CNB environment is recommended to adopt a **fixed version combination** rather than describing only a vague capability boundary.
 
-- **Linux 基础镜像**：Ubuntu 22.04
-- **Python**：3.10
-- **PyTorch**：待固定
-- **CUDA**：11.8 或 12.1 对应的固定组合
-- **Triton**：与当前 PyTorch / CUDA 组合兼容的固定版本
+It is recommended to record and maintain the following information over the long term:
 
-> 注意：
-> 这里的具体版本应在真正制作 CNB 镜像时固定并验证。当前阶段先明确策略，不提前伪造最终版本号。
+- Linux base image version
+- Python version
+- PyTorch version
+- CUDA version
+- Triton version
+- Notebook-related dependency versions
+- Test script execution conventions
+
+### Current Documentation Principles
+
+- **Public online platforms**: describe the capability boundary; do not hard-code a specific CUDA minor version
+- **Local reference environment**: write recommended versions, for example Ubuntu 22.04
+- **CNB teaching image**: write a fixed version combination
+
+This is also the unified principle for the project's subsequent environment documentation.
 
 ---
 
-## 目录说明
+## Recommended Base Combination (Placeholder Template)
 
-当前目录下建议逐步演进出以下文件：
+The following content is a template that can be implemented in the future; for now it serves as a structural placeholder:
+
+- **Linux base image**: Ubuntu 22.04
+- **Python**: 3.10
+- **PyTorch**: to be fixed
+- **CUDA**: a fixed combination corresponding to 11.8 or 12.1
+- **Triton**: a fixed version compatible with the current PyTorch / CUDA combination
+
+> Note:
+> The specific versions here should be fixed and validated when the CNB image is actually built. At the current stage, the policy is clarified first, and final version numbers are not fabricated in advance.
+
+---
+
+## Directory Layout
+
+The following files are recommended to evolve gradually under the current directory:
 
 - `cnb/README.md`
-  - 说明 CNB 环境的定位、版本策略和使用方式
+  - Explain the role, version policy, and usage of the CNB environment
 - `cnb/environment.yml`
-  - 作为 CNB 环境的 conda 入口，默认覆盖 `base + dev + gpu`
-- 未来可能新增的平台配置文件
-  - 镜像说明
-  - 启动参数说明
-  - 平台特定配置
+  - Serve as the conda entry point for the CNB environment, covering `base + dev + gpu` by default
+- Platform configuration files that may be added in the future
+  - Image description
+  - Startup parameter description
+  - Platform-specific configuration
 
 ---
 
-## 与根目录环境的区别
+## Differences from the Root Environment
 
-### 根目录 `environment.yml`
-适合：
-- 本地学习者
-- CPU-only 用户
-- 普通开发者
-- 主要学习 Part 0-2 的用户
+### Root `environment.yml`
+Suitable for:
+- Local learners
+- CPU-only users
+- Ordinary developers
+- Users who mainly study Parts 0-2
 
-特点：
-- 更轻量
-- 面向本地环境
-- 默认不包含最重的 GPU / Triton 依赖
+Characteristics:
+- Lighter weight
+- Targeted at local environments
+- Does not include the heaviest GPU / Triton dependencies by default
 
 ### `cnb/environment.yml`
-适合：
-- 需要统一环境的学习者
-- 需要 GPU / Part 3 体验的用户
-- 课程、训练营、团队协作场景
+Suitable for:
+- Learners who need a unified environment
+- Users who need a GPU / Part 3 experience
+- Course, bootcamp, and team collaboration scenarios
 
-特点：
-- 更完整
-- 面向云端统一环境
-- 默认包含更完整的教学依赖
-
----
-
-## 预期使用方式（后续补充）
-
-未来 CNB 方案完善后，这里建议补充：
-
-1. 如何选择或构建 CNB 镜像
-2. 如何启动 notebook 环境
-3. 如何进入项目目录
-4. 如何运行测试脚本
-5. 如何区分基础学习环境与 Part 3 环境
-
-当前阶段，这部分先作为结构预留。
+Characteristics:
+- More complete
+- Targeted at a unified cloud environment
+- Includes more complete teaching dependencies by default
 
 ---
 
-## 当前状态
+## Intended Usage (To Be Added Later)
 
-当前目录和文件已经完成第一版结构骨架：
+Once the CNB approach is refined in the future, the following is recommended to be added here:
+
+1. How to select or build a CNB image
+2. How to start the notebook environment
+3. How to enter the project directory
+4. How to run the test scripts
+5. How to distinguish the basic learning environment from the Part 3 environment
+
+At the current stage, this part serves as a structural reservation.
+
+---
+
+## Current Status
+
+The current directory and files have completed the first version of the structural skeleton:
 
 - `cnb/README.md`
 - `cnb/environment.yml`
 
-后续将根据真实 CNB 镜像方案继续补充：
+The following will continue to be added according to the real CNB image plan:
 
-- 固定版本清单
-- 平台使用说明
-- 启动流程
-- 镜像构建或选择方式
-- 与本地 / 在线 Notebook 路径的协同关系
+- Fixed version list
+- Platform usage instructions
+- Startup flow
+- Image build or selection method
+- Coordination with local / online Notebook paths

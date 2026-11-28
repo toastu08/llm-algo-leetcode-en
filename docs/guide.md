@@ -1,24 +1,24 @@
-# 使用指南
+# Usage Guide
 
-本指南面向学习者和实验运行者，依次回答四个问题：从哪里开始、使用什么环境、怎样确认环境可用、结果保存在哪里。
+This guide is for learners and experiment runners, and answers four questions in order: where to start, which environment to use, how to confirm that the environment is usable, and where results are stored.
 
-## 1. 选择学习与运行入口
+## 1. Choose a Learning and Run Entry Point
 
-| 目标 | 默认入口 | 环境要求 |
+| Goal | Default entry point | Environment requirement |
 |:---|:---|:---|
-| 阅读教程 | [教程首页](./index.md)或各 Part 导读 | 浏览器 |
-| 运行 Part 00–01 或 Part 02 的 CPU 练习 | 目标 Notebook | `BASE-CPU` |
-| 运行单卡训练、量化、架构或性能实验 | 对应专题 Quickstart | 专题 CUDA Profile |
-| 运行推理服务、量化部署或多卡实验 | 对应专题 Quickstart | 独立后端或分布式 Profile |
-| 复核一个项目的真实结果 | 项目 Notebook 的实验阶段 | 预检通过的环境和固定工作负载 |
+| Read the tutorial | [Tutorial home](./index.md) or each Part's intro | Browser |
+| Run the CPU exercises in Part 00–01 or Part 02 | The target Notebook | `BASE-CPU` |
+| Run single-GPU training, quantization, architecture, or performance experiments | The corresponding topic Quickstart | Topic CUDA Profile |
+| Run inference serving, quantized deployment, or multi-GPU experiments | The corresponding topic Quickstart | Standalone backend or distributed Profile |
+| Re-check a project's real results | The project Notebook's experiment stage | An environment that passed preflight and a fixed workload |
 
-建议从 [Part 02](./02_PyTorch_Algorithms/intro.md) 或目标专题开始，遇到概念、硬件或数学缺口时再回补 Part 00–01。标记为“CPU 主线”的页面可以先完成机制练习；标记为“CPU 主线，GPU 可选”或依赖真实后端的页面，进入实验前必须完成对应 Profile 的环境预检。
+Start from [Part 02](./02_PyTorch_Algorithms/intro.md) or the target topic, and go back to Part 00–01 only when a gap in concepts, hardware, or mathematics appears. Pages marked "CPU mainline" can complete the mechanism exercises first; for pages marked "CPU mainline, GPU optional" or pages that depend on a real backend, you must complete the environment preflight for the corresponding Profile before starting an experiment.
 
-## 2. 运行基础 CPU 练习
+## 2. Run Basic CPU Exercises
 
-### 使用平台已有环境
+### Use the Environment Already Provided by the Platform
 
-Colab、ModelScope Notebook 和云端镜像可能已经提供 Python 或 CUDA PyTorch。先确认当前 Notebook Kernel，不要先重装 PyTorch：
+Colab, ModelScope Notebook, and cloud images may already provide Python or CUDA PyTorch. Confirm the current Notebook Kernel first, and do not reinstall PyTorch first:
 
 ```bash
 which python
@@ -26,13 +26,13 @@ python -c "import sys; print(sys.executable)"
 python -c "import torch; print(torch.__version__, torch.version.cuda, torch.cuda.is_available())"
 ```
 
-当前 Kernel 满足目标小节要求时，可以直接运行；Conda 只负责隔离依赖，不提供驱动或 GPU 能力。
+When the current Kernel meets the target section's requirements, you can run directly; Conda only isolates dependencies and does not provide drivers or GPU capability.
 
 <a id="base-cpu"></a>
 
-### 安装并启动 BASE-CPU
+### Install and Start BASE-CPU
 
-Part 00–02 的普通机制练习、题目和测试统一使用 `BASE-CPU`。在仓库根目录执行：
+The ordinary mechanism exercises, problems, and tests in Part 00–02 all use `BASE-CPU`. Run in the repository root:
 
 ```bash
 python tools/install_environment_profile.py \
@@ -42,64 +42,64 @@ conda activate llm_algo_cpu
 python -m jupyter lab
 ```
 
-在 Notebook 中选择 `Python (llm_algo_cpu)`。安装器会完成依赖安装、Kernel 注册和环境预检；`BASE-CPU` 不用于真实 GPU、Serving、量化后端或多卡实验。
+Select `Python (llm_algo_cpu)` in the Notebook. The installer completes dependency installation, Kernel registration, and environment preflight; `BASE-CPU` is not used for real GPU, Serving, quantization backend, or multi-GPU experiments.
 
-仓库仍保留 `environment.yml` 等兼容入口，但新环境优先使用 Profile 安装器。平台不能使用 Conda 时，可以复用现有 Kernel 或自行创建 `venv`，并确保 Jupyter 与安装依赖使用同一个 Python。
+The repository still keeps compatible entry points such as `environment.yml`, but new environments should prefer the Profile installer. When the platform cannot use Conda, you can reuse the existing Kernel or create a `venv` yourself, and make sure that Jupyter and dependency installation use the same Python.
 
-## 3. 运行专题实验
+## 3. Run Topic Experiments
 
-真实训练、GPU、Serving 和多卡实验从对应专题 Quickstart 创建环境：
+Real training, GPU, Serving, and multi-GPU experiments create their environment from the corresponding topic Quickstart:
 
-| 实验方向 | 安装与预检入口 |
+| Experiment direction | Installation and preflight entry point |
 |:---|:---|
-| 反向传播与训练机制 | [训练机制实验 Quickstart](./topic_discussion/backpropagation_training_mechanism/quickstart.md) |
-| 后训练优化 | [后训练实验 Quickstart](./topic_discussion/post_training_optimization/quickstart.md) |
-| 推理优化与 Serving | [推理优化实验 Quickstart](./topic_discussion/inference_optimization/quickstart.md) |
-| 性能分析与性能优化 | [性能分析实验 Quickstart](./topic_discussion/performance_analysis/quickstart.md) |
-| 架构机制 | [架构实验 Quickstart](./topic_discussion/llm_architecture_evolution/quickstart.md) |
-| 量化与压缩 | [量化实验 Quickstart](./topic_discussion/quantization_compression/quickstart.md) |
-| 通信与并行 | [通信与并行实验 Quickstart](./topic_discussion/communication_parallelism/quickstart.md) |
-| 算子与部署 | [算子优化实验 Quickstart](./topic_discussion/operator_optimization/quickstart.md)、[部署与异构实验 Quickstart](./topic_discussion/deployment_heterogeneous/quickstart.md) |
+| Backpropagation and training mechanism | [Training Mechanism Experiment Quickstart](./topic_discussion/backpropagation_training_mechanism/quickstart.md) |
+| Post-training optimization | [Post-Training Experiment Quickstart](./topic_discussion/post_training_optimization/quickstart.md) |
+| Inference optimization and Serving | [Inference Optimization Experiment Quickstart](./topic_discussion/inference_optimization/quickstart.md) |
+| Performance analysis and performance optimization | [Performance Analysis Experiment Quickstart](./topic_discussion/performance_analysis/quickstart.md) |
+| Architecture mechanism | [Architecture Experiment Quickstart](./topic_discussion/llm_architecture_evolution/quickstart.md) |
+| Quantization and compression | [Quantization Experiment Quickstart](./topic_discussion/quantization_compression/quickstart.md) |
+| Communication and parallelism | [Communication and Parallelism Experiment Quickstart](./topic_discussion/communication_parallelism/quickstart.md) |
+| Operators and deployment | [Operator Optimization Experiment Quickstart](./topic_discussion/operator_optimization/quickstart.md), [Deployment and Heterogeneous Experiment Quickstart](./topic_discussion/deployment_heterogeneous/quickstart.md) |
 
-不同专题 Profile 和独立 Serving 后端不要混装。Profile 用途、GPU 门槛和隔离关系见[环境资产索引](./gpu_environment_assets.md)；精确依赖由 [`requirements/environment-profiles.json`](../requirements/environment-profiles.json) 维护。
+Do not mix different topic Profiles and standalone Serving backends. For Profile purposes, GPU thresholds, and isolation relationships, see the [Environment Asset Index](./gpu_environment_assets.md); exact dependencies are maintained by [`requirements/environment-profiles.json`](../requirements/environment-profiles.json).
 
-## 4. 预检、运行并查找结果
+## 4. Preflight, Run, and Find Results
 
-安装器会在创建环境时执行一次预检；重新使用已有环境或开始真实实验前，在仓库根目录再次运行目标 Profile 的预检：
+The installer performs a preflight once when it creates an environment; before reusing an existing environment or starting a real experiment, run the preflight for the target Profile again in the repository root:
 
 ```bash
 python tools/environment_preflight.py --profile <PROFILE_ID>
 ```
 
-| 状态 | 含义 | 下一步 |
+| Status | Meaning | Next step |
 |:---|:---|:---|
-| `ok` | 当前配置满足目标实验要求 | 继续加载模型或启动后端 |
-| `warning` | 主路径可运行，但可选能力缺失 | 按提示使用降级路径或跳过扩展 |
-| `blocked` | 当前环境不能安全执行目标实验 | 按 `next_actions` 修复后重新预检 |
+| `ok` | The current configuration meets the target experiment's requirements | Continue loading the model or starting the backend |
+| `warning` | The main path is runnable, but optional capabilities are missing | Use the degraded path as prompted or skip the extension |
+| `blocked` | The current environment cannot safely execute the target experiment | Fix according to `next_actions` and preflight again |
 
-预检通过后按以下顺序运行：
+After the preflight passes, run in the following order:
 
-1. 从仓库根目录启动 Jupyter，并选择目标 Profile 注册的 Kernel。
-2. 在 Notebook 配置单元设置 `RUN_LABEL`、运行阶段、模型和工作负载等本次可修改参数。
-3. 按 Notebook 的 Step 顺序执行，不跳过环境检查和实验准入条件。
-4. 在 `benchmarks/results/` 查看结果 JSON、日志和 artifact；已有结果存在时更换唯一 `RUN_LABEL`，不要覆盖。
+1. Start Jupyter from the repository root, and select the Kernel registered by the target Profile.
+2. In the Notebook configuration cell, set the parameters that can be changed for this run, such as `RUN_LABEL`, run stage, model, and workload.
+3. Execute in the Notebook's Step order, and do not skip environment checks and experiment admission conditions.
+4. Check the result JSON, logs, and artifacts in `benchmarks/results/`; when an existing result is present, change to a unique `RUN_LABEL` and do not overwrite.
 
-结果应记录运行时快照、配置、状态、失败原因和证据等级。CPU 账本、模拟结果和 smoke test 不能替代真实 GPU、后端或多卡证据；公共字段和证据等级见 [Part 02 结果资产与证据契约](./part02_result_assets.md)。推理项目 66–70 的专项核对见[推理项目验证清单](./verification/inference_projects.md)。
+Results should record the runtime snapshot, configuration, status, failure reason, and evidence level. CPU ledgers, simulated results, and smoke tests cannot replace real GPU, backend, or multi-GPU evidence; for the common fields and evidence levels, see [Part 02 Result Assets and Evidence Contract](./part02_result_assets.md). For the dedicated checks for inference projects 66–70, see the [Inference Project Verification Checklist](./verification/inference_projects.md).
 
-## 常见问题
+## Common Issues
 
-| 现象 | 先检查 |
+| Symptom | Check first |
 |:---|:---|
-| 终端能导入包，Notebook 不能 | 当前 Kernel 的 `sys.executable` 与环境是否一致 |
-| `nvidia-smi` 正常，但 PyTorch 看不到 GPU | PyTorch wheel 是否带 CUDA、驱动是否兼容 |
-| 安装新包后环境冲突 | 是否把不同专题 Profile 或独立 Serving 后端混装 |
-| 项目找不到仓库根目录 | 是否从仓库根目录启动 Jupyter，或是否按 Notebook 提示设置项目根目录 |
-| 结果文件已存在 | 是否使用了本次运行的唯一 `RUN_LABEL` |
+| The terminal can import packages, the Notebook cannot | Whether the current Kernel's `sys.executable` matches the environment |
+| `nvidia-smi` is normal, but PyTorch cannot see the GPU | Whether the PyTorch wheel includes CUDA, and whether the driver is compatible |
+| Environment conflict after installing a new package | Whether different topic Profiles or standalone Serving backends were mixed |
+| The project cannot find the repository root | Whether Jupyter was started from the repository root, or whether the project root was set as the Notebook prompts |
+| The result file already exists | Whether a unique `RUN_LABEL` was used for this run |
 
-环境隔离问题继续查看[环境资产索引的故障入口](./gpu_environment_assets.md#environment-isolation-troubleshooting)。CNB、Docker 和云端 GPU 只是 Profile 的运行载体，仍遵循相同的预检和结果规则。
+For environment isolation issues, continue to the [troubleshooting entry in the Environment Asset Index](./gpu_environment_assets.md#environment-isolation-troubleshooting). CNB, Docker, and cloud GPUs are only runtime carriers for Profiles, and still follow the same preflight and result rules.
 
-## 相关文档
+## Related Documentation
 
-- [环境资产索引](./gpu_environment_assets.md)：Profile 用途、隔离关系和运行资产入口。
-- [贡献指南](./contributing.md)：参与内容、代码和测试贡献。
-- [维护与发布手册](./maintenance.md)：源码同步、统一验证、迁移与发布。
+- [Environment Asset Index](./gpu_environment_assets.md): Profile purposes, isolation relationships, and runtime asset entry points.
+- [Contributing Guide](./contributing.md): contributing content, code, and tests.
+- [Maintenance and Release Handbook](./maintenance.md): source sync, unified validation, migration, and release.
