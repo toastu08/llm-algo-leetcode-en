@@ -1,60 +1,60 @@
-# 07 策略组合与瓶颈转移
+# 07 Strategy Combination and Bottleneck Shift
 
-## 本节导读
+## Learning Questions
 
-单项候选即使各自有效，组合收益也不能直接相加。两个候选可能争用同一带宽或显存，也可能改变彼此的执行顺序，使原来的主约束转移到新的阶段。
+Even when single candidates are each effective, their combined gains cannot be added directly. Two candidates may contend for the same bandwidth or VRAM, or may change each other's execution order, moving the original main constraint to a new stage.
 
-本节比较基线、单项候选、组合候选和回退方案，并在同一工作负载下重新检查关键路径、容量、质量与成本。正确性、质量和资源安全通过后，尚未达到收益目标的单项也可参与组合对照，但其未通过项仍需保留，最终采用以组合实测是否达到预设门槛为准。
+This section compares the baseline, single candidates, combined candidates, and rollback plans, and re-checks the critical path, capacity, quality, and cost under the same workload. After correctness, quality, and resource safety pass, a single item that has not yet reached the gain target may also take part in the combination comparison, but its failed items must still be retained; final adoption is determined by whether the measured combination reaches the preset gate.
 
-![局部候选到端到端性能决策](../../public/topic_discussion/performance_optimization/strategy_combination_decision.svg)
+![From local candidates to the end-to-end performance decision](../../public/topic_discussion/performance_optimization/strategy_combination_decision.svg)
 
-## 单项候选之间有哪些依赖与冲突
+## Which Dependencies and Conflicts Exist Between Single Candidates
 
-先列出每项改动的作用对象和资源需求，再判断两项能否同时启用。共享带宽或减少相同工作量时，组合收益可能低于单项收益之和；某项释放容量后，另一项也可能获得原先没有的执行空间。
+First list the object each change acts on and its resource requirements, then judge whether the two can be enabled at the same time. When they share bandwidth or reduce the same work, the combined gain may be lower than the sum of the single-item gains; after one item frees capacity, the other may also gain execution space it did not have before.
 
-| 组合关系 | 示例 | 必须检查 |
+| Combination relationship | Example | Must check |
 |:---|:---|:---|
-| 前置依赖 | 量化产物必须先被加载器和执行后端支持，才能测试低精度内核 | 产物版本、加载路径与实际内核 |
-| 共享资源 | 输入预取与卸载同时占用主机内存和 PCIe 带宽 | 暴露 H2D/D2H、主机内存和单步时间 |
-| 容量协同 | 激活重算释放容量后允许增大批量 | 新批量下的吞吐、峰值和单步时间 |
-| 执行冲突 | 算子融合改变中间张量，可能破坏原来的重叠窗口 | 新时间线、工作区和同步位置 |
-| 服务冲突 | 更大批次提高吞吐，但拉长 TPOT 或 P99 | 请求分布、队列、吞吐和尾延迟 |
-| 量化与缓存或调度组合 | 压缩后的权重或 KV 改变可用容量，批处理和缓存策略随之调整 | 先固定请求、并发和调度测量单项与组合，再单独扫描容量；复查目标内核、长上下文质量和尾延迟 |
-| 分布式冲突 | 状态分片降低单卡容量，却增加集合通信 | 容量、暴露通信、扩展效率和恢复 |
+| Prerequisite dependency | A quantized artifact must first be supported by the loader and the execution backend before the low-precision kernel can be tested | Artifact version, load path, and actual kernel |
+| Shared resource | Input prefetching and offload both occupy host memory and PCIe bandwidth | Exposed H2D/D2H, host memory, and per-step time |
+| Capacity synergy | After activation recomputation frees capacity, a larger batch size is allowed | Throughput, peak, and per-step time under the new batch size |
+| Execution conflict | Operator fusion changes intermediate tensors and may break the original overlap window | New timeline, workspace, and synchronization points |
+| Serving conflict | A larger batch raises throughput but lengthens TPOT or P99 | Request distribution, queue, throughput, and tail latency |
+| Quantization combined with caching or scheduling | Compressed weights or KV change the available capacity, and the batching and cache policies adjust accordingly | First fix the requests, concurrency, and scheduling to measure the single item and the combination, then scan capacity separately; re-check the target kernel, long-context quality, and tail latency |
+| Distributed conflict | State sharding lowers per-GPU capacity but increases collective communication | Capacity, exposed communication, scaling efficiency, and recovery |
 
-## 组合顺序如何改变资源与关键路径
+## How Does the Combination Order Change Resources and the Critical Path
 
-先固定负载比较基线、A、B 与 A+B，再计算组合相对本次最佳单项的边际变化。只有配置改写或执行顺序确实会改变产物、形状与依赖时，才另测 A→B 与 B→A；独立开关无需人为添加顺序实验。改变批量或并发后的扩容收益另设对照。
+First fix the workload to compare the baseline, A, B, and A+B, then compute the marginal change of the combination relative to the best single item in this run. Only when the configuration rewrite or execution order really changes the artifact, shape, and dependencies should A→B and B→A be measured separately; independent switches do not need a manually added order experiment. The capacity-expansion gain after changing the batch size or concurrency gets a separate control.
 
-| 比较阶段 | 固定内容 | 需要重新测量的内容 |
+| Comparison stage | Fixed content | Content to re-measure |
 |:---|:---|:---|
-| 基线 | 工作负载、环境、质量门槛和资源预算 | 原始关键路径、峰值和失败状态 |
-| 单项候选 A / B | 各自独立配置和执行路径 | 单项收益、代价转移和适用范围 |
-| 组合 A+B | 同一次实验中的输入、测量与判断门槛 | 相对最佳单项的边际收益、P95 和资源争用 |
-| 组合 A → B | 先应用 A，再在新状态下应用 B | B 的边际收益、共享资源和新同步点 |
-| 组合 B → A | 反向执行顺序可行时复测 | 顺序是否改变产物、形状或执行路径 |
-| 回退方案 | 可恢复的基线或已通过单项候选 | 回退时间、状态一致性和剩余容量 |
+| Baseline | Workload, environment, quality gate, and resource budget | Original critical path, peak, and failure states |
+| Single candidates A / B | Their independent configurations and execution paths | Single-item gain, cost shift, and applicable scope |
+| Combination A+B | Inputs, measurement, and judgment gates in the same experiment | Marginal gain relative to the best single item, P95, and resource contention |
+| Combination A → B | Apply A first, then apply B in the new state | Marginal gain of B, shared resources, and new synchronization points |
+| Combination B → A | Re-measure when the reverse execution order is feasible | Whether the order changes the artifact, shape, or execution path |
+| Rollback plan | A recoverable baseline or a single candidate that has passed | Rollback time, state consistency, and remaining capacity |
 
-## 主约束转移到了哪里
+## Where Has the Main Constraint Shifted
 
-组合后同时检查端到端时间和分阶段变化。原来的带宽限制可能减弱，容量释放也可能使输入供给成为新限制；仅观察某阶段占比升高不能确认它已成为主瓶颈，还需执行轨迹、资源参考或针对该阶段的对照。
+After combination, check the end-to-end time and the per-stage changes at the same time. The original bandwidth limit may weaken, and freed capacity may make input supply the new limit; observing only that the share of a stage has risen cannot confirm that it has become the main bottleneck — an execution trace, a resource reference, or a control targeted at that stage is also needed.
 
-| 组合结果 | 需要回答的问题 | 判断动作 |
+| Combination result | Question to answer | Decision action |
 |:---|:---|:---|
-| 总时间下降，原瓶颈占比降低 | 新的最长阶段是什么 | 对新阶段建立资源或依赖假设 |
-| 单项有效，组合后收益消失 | 两项是否争用同一资源或重复减少同一工作量 | 保留边际收益更高的一项 |
-| 容量提高但吞吐不变 | 输入、计算、通信或调度是否成为新上界 | 停止继续扩容，转查新约束 |
-| 平均值改善但 P99 退化 | 队列、长度离散或失败重试是否被放大 | 缩小适用范围或回退组合 |
-| 收益只在部分形状成立 | 执行路径或计算内核是否随形状变化 | 明确准入范围并保存回退路径 |
+| Total time drops and the share of the original bottleneck falls | What is the new longest stage | Build a resource or dependency hypothesis for the new stage |
+| A single item is effective, but the gain disappears after combination | Do the two contend for the same resource or repeatedly reduce the same work | Keep the item with the higher marginal gain |
+| Capacity increases but throughput is unchanged | Whether input, compute, communication, or scheduling has become the new upper bound | Stop expanding capacity and investigate the new constraint |
+| The average improves but P99 degrades | Whether the queue, length dispersion, or failure retries have been amplified | Narrow the applicable scope or roll back the combination |
+| The gain holds only for some shapes | Whether the execution path or compute kernel changes with the shape | State the admission scope explicitly and keep a rollback path |
 
-## 组合复测与回退判断
+## Composite Re-measurement and Rollback Decision
 
-[PERF-COMPOSITION](../../02_PyTorch_Algorithms/PERF-COMPOSITION_Strategy_Interaction_and_Bottleneck_Shift.md)提供局部组合对照。完成后按目标工作负载检查实际路径、质量、重新分析与回退记录；局部 MLP 的输出相似度和延迟收益只能支持该局部比较。完整项目入口与已登记结果见[实验资产表](./experiment_assets.md#项目实验)。
+[PERF-COMPOSITION](../../02_PyTorch_Algorithms/PERF-COMPOSITION_Strategy_Interaction_and_Bottleneck_Shift.md) provides a local combination comparison. After completing it, check the actual path, quality, re-analysis, and rollback records against the target workload; the output similarity and latency gain of the local MLP can only support that local comparison. For the full project entry and registered results, see the [experiment asset table](./experiment_assets.md#项目实验).
 
-| 字段组 | 至少记录什么 |
+| Field group | At least record |
 |:---|:---|
-| 比较条件 | 模型、版本、硬件、数据类型、执行后端、工作负载、预热、重复和并行配置 |
-| 候选配置 | 单项参数、必要的组合顺序、产物版本、执行路径和适用范围 |
-| 结果 | 阶段时间、延迟/吞吐、峰值显存、通信/队列等待、I/O、质量和失败 |
-| 瓶颈转移 | 组合前后的主约束、关键路径和资源上界 |
-| 决策 | `accept / tune / reject`、未验证风险、停止条件和回退方案 |
+| Comparison conditions | Model, version, hardware, data type, execution backend, workload, warmup, repetitions, and parallelism configuration |
+| Candidate configuration | Single-item parameters, necessary combination order, artifact version, execution path, and applicable scope |
+| Results | Stage time, latency/throughput, peak VRAM, communication/queue wait, I/O, quality, and failures |
+| Bottleneck shift | Main constraint, critical path, and resource upper bound before and after combination |
+| Decision | `accept / tune / reject`, unverified risks, stop conditions, and rollback plan |

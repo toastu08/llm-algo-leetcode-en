@@ -1,58 +1,58 @@
-# 04 推理状态容量与 KV Cache 成本
+# 04 Inference State Capacity and KV Cache Cost
 
-## 本节导读
+## Section Guide
 
-推理容量不仅由模型权重决定。KV Cache 随上下文和活跃请求持续增长，其表示、物理分配、复用、驱逐和数据类型共同限制并发，并影响 TTFT、TPOT 与尾延迟。
+Inference capacity is not determined only by model weights. KV Cache keeps growing with the context and the active requests, and its representation, physical allocation, reuse, eviction, and data type jointly limit concurrency and affect TTFT, TPOT, and tail latency.
 
-本节把每词元状态成本、请求分布和服务指标放入同一组对照。权重量化先改变模型常驻部分，激活量化影响计算中的中间张量，KV 量化则改变随请求增长的状态；验证容量收益时，需要分别记录这些对象和临时工作区。
+This section puts the per-token state cost, the request distribution, and the serving metrics into the same comparison. Weight quantization first changes the resident part of the model, activation quantization affects the intermediate tensors during computation, and KV quantization changes the state that grows with requests; when verifying capacity gains, these objects and the temporary workspace must be recorded separately.
 
-## KV 状态怎样随请求增长
+## How KV State Grows with Requests
 
-先按模型结构估算每词元 KV，再按活跃序列统计逻辑容量，最后检查实际块分配、共享与空闲空间。[Part 01 · 11 KV Cache 增长](../../01_Hardware_Math_and_Systems/11_KV_Cache_and_Memory_Growth.ipynb)给出基础估算，[Part 02 · 22 PagedAttention](../../02_PyTorch_Algorithms/22_vLLM_PagedAttention.ipynb)与[Part 02 · 37 缓存生命周期](../../02_PyTorch_Algorithms/37_KV_Cache_Lifecycle_and_Capacity_Control.ipynb)解释逻辑状态如何映射为物理块。
+First estimate the per-token KV from the model structure, then count the logical capacity over the active sequences, and finally check the actual block allocation, sharing, and free space. [Part 01 · 11 KV Cache Growth](../../01_Hardware_Math_and_Systems/11_KV_Cache_and_Memory_Growth.ipynb) gives the basic estimate, while [Part 02 · 22 PagedAttention](../../02_PyTorch_Algorithms/22_vLLM_PagedAttention.ipynb) and [Part 02 · 37 KV Cache Lifecycle](../../02_PyTorch_Algorithms/37_KV_Cache_Lifecycle_and_Capacity_Control.ipynb) explain how logical state maps to physical blocks.
 
-| 容量字段 | 回答的问题 | 必须配对的运行信息 |
+| Capacity field | Question it answers | Run information that must be paired with it |
 |:---|:---|:---|
-| 每词元的 K/V 表示与数据类型 | 单请求每增加一个词元需要多少状态 | 模型结构、层数、KV 头数、数据类型 |
-| 活跃序列长度 | 当前请求各自保留多少历史状态 | 输入/输出长度分布与终止状态 |
-| 活跃请求数 | 多少请求同时占用状态 | 排队、准入和迭代批次 |
-| 块利用率与碎片 | 物理分配是否浪费容量 | 块大小、尾块和空闲块 |
-| 共享与引用计数 | 前缀状态能否被多个请求复用 | 命中、失效、驱逐与回收事件 |
+| Per-token K/V representation and data type | How much state one more token adds for a single request | Model structure, layer count, KV head count, data type |
+| Active sequence length | How much history state each current request keeps | Input/output length distribution and termination state |
+| Number of active requests | How many requests occupy state at the same time | Queuing, admission, and iteration batch |
+| Block utilization and fragmentation | Whether physical allocation wastes capacity | Block size, tail block, and free blocks |
+| Sharing and reference counts | Whether prefix state can be reused by multiple requests | Hit, invalidation, eviction, and reclamation events |
 
-## 请求分布如何改变容量与延迟
+## How the Request Distribution Changes Capacity and Latency
 
-相同缓存策略在共享前缀较多的请求中可能显著降低 TTFT，在随机请求中却可能只增加匹配与维护开销。长度、并发和共享前缀分布必须与缓存结果一起记录。
+The same cache policy may significantly lower TTFT for requests with more shared prefixes, yet for random requests it may only add matching and maintenance overhead. The length, concurrency, and shared-prefix distributions must be recorded together with the cache results.
 
-| 请求分布变化 | 首先改变的对象 | 可能出现的服务结果 |
+| Change in request distribution | Object it changes first | Possible serving outcome |
 |:---|:---|:---|
-| 上下文变长 | 单请求 KV 与注意力读取量 | 并发下降、TPOT 上升、驱逐增加 |
-| 活跃请求增多 | 同时驻留的 KV 和迭代工作量 | 吞吐先升后平台，P99 持续增长 |
-| 共享前缀增多 | 可复用块与避免的预填充词元 | TTFT 下降，也可能增加匹配成本 |
-| 输出长度离散 | 请求退出时刻和尾块占用 | 批次空槽、碎片和尾延迟增加 |
+| Longer context | Per-request KV and attention read volume | Concurrency drops, TPOT rises, eviction increases |
+| More active requests | KV resident at the same time and iteration workload | Throughput rises then plateaus, P99 keeps growing |
+| More shared prefixes | Reusable blocks and avoided prefill tokens | TTFT drops; matching cost may also increase |
+| Dispersed output lengths | Request exit instants and tail-block occupancy | Empty batch slots, fragmentation, and higher tail latency |
 
-![KV 容量、并发与服务延迟关系](../../docs/public/topic_discussion/performance_optimization/kv_capacity_concurrency_latency.svg)
+![Relationship among KV capacity, concurrency, and serving latency](../../docs/public/topic_discussion/performance_optimization/kv_capacity_concurrency_latency.svg)
 
-## 分配、复用、驱逐与压缩的代价
+## The Cost of Allocation, Reuse, Eviction, and Compression
 
-[Part 02 · 24 前缀缓存](../../02_PyTorch_Algorithms/24_Prefix_Cache_Matching_and_Reuse.ipynb)和[Part 02 · 34 RadixAttention](../../02_PyTorch_Algorithms/34_SGLang_RadixAttention.ipynb)通过索引复用已有状态，[Part 02 · 54 KV 量化](../../02_PyTorch_Algorithms/54_KV_Cache_Quantization_Strategies.ipynb)改变每份状态的表示。它们减少的工作量不同，分别核对命中、实际字节和新增开销。
+[Part 02 · 24 Prefix Cache](../../02_PyTorch_Algorithms/24_Prefix_Cache_Matching_and_Reuse.ipynb) and [Part 02 · 34 RadixAttention](../../02_PyTorch_Algorithms/34_SGLang_RadixAttention.ipynb) reuse existing state through indexing, while [Part 02 · 54 KV Quantization](../../02_PyTorch_Algorithms/54_KV_Cache_Quantization_Strategies.ipynb) changes the representation of each piece of state. The work they reduce is different; check hits, actual bytes, and the added overhead separately.
 
-| 候选 | 预期收益 | 新增代价或限制 |
+| Candidate | Expected gain | Added cost or limitation |
 |:---|:---|:---|
-| 分页分配 | 降低连续内存要求和外部碎片 | 页表、尾块与块管理开销 |
-| 前缀复用 | 避免重复预填充和状态创建 | 匹配、索引、引用计数和失效处理 |
-| 驱逐或重算 | 在容量不足时释放状态 | 命中损失、重算、换入换出或请求延迟 |
-| KV 量化 | 降低每词元存储和搬运字节 | 误差、反量化和执行后端限制 |
-| MLA 等紧凑表示 | 从模型结构上减少历史状态 | 需要匹配的模型架构和计算路径 |
+| Paged allocation | Lowers the contiguous-memory requirement and external fragmentation | Page table, tail block, and block-management overhead |
+| Prefix reuse | Avoids repeated prefill and state creation | Matching, indexing, reference counting, and invalidation handling |
+| Eviction or recomputation | Releases state when capacity is insufficient | Hit loss, recomputation, swap-in/swap-out, or request latency |
+| KV quantization | Lowers per-token storage and transfer bytes | Error, dequantization, and execution-backend limitations |
+| Compact representations such as MLA | Reduces history state at the model-structure level | Requires a matching model architecture and compute path |
 
-## 容量收益如何验证
+## How to Verify Capacity Gains
 
-先在相同请求清单、长度、并发和调度配置下测量表示变化的影响，再单独测试容量释放后允许的更高并发。后一组回答系统能承载多少请求，两组结果分开登记，避免把新增批处理机会写成同负载下的直接加速。
+First measure the effect of the representation change under the same request list, lengths, concurrency, and scheduling configuration, then separately test the higher concurrency that the released capacity allows. The latter group answers how many requests the system can carry; register the two groups of results separately, and avoid writing the newly added batching opportunity as a direct speedup under the same workload.
 
-| 观察 | 必须补查的证据 | 判断 |
+| Observation | Evidence that must be added | Judgment |
 |:---|:---|:---|
-| 峰值显存下降 | 相同长度、并发、质量和执行路径 | 只能确认容量收益，不能自动确认加速 |
-| 命中率提高 | 复用词元、匹配时间、TTFT 与请求分布 | 区分避免预填充的计算收益与请求端 TTFT 是否改善 |
-| 并发上限提高 | 排队、TPOT、P99、拒绝和 OOM | 尾延迟与质量仍在门槛内才可采用 |
-| 量化后容量提高 | 真实后端、计算内核、反量化和质量 | 执行路径成立后再判断性能收益 |
-| 相同请求负载下量化更快 | 相同请求清单、并发、调度、质量门槛和计时范围 | 可以比较该负载下的 TTFT、TPOT、吞吐和尾延迟 |
-| 扩大并发后吞吐提高 | 浮点与量化方案各自的并发扫描、峰值、拒绝率和 SLO | 登记为容量带来的服务扩展收益；若浮点基线 OOM，保留失败状态，不计算该点加速比 |
-| 驱逐减少 OOM | 重算/换入换出时间、失败率和请求完成率 | 不能用更高尾延迟掩盖容量不足 |
+| Peak memory drops | Same length, concurrency, quality, and execution path | Confirms only the capacity gain, not automatically a speedup |
+| Hit rate rises | Reused tokens, matching time, TTFT, and request distribution | Distinguish between the compute gain from avoiding prefill and whether request-side TTFT improves |
+| Concurrency limit rises | Queuing, TPOT, P99, rejection, and OOM | Adopt only if tail latency and quality remain within the gate |
+| Capacity rises after quantization | Real backend, compute kernel, dequantization, and quality | Judge the performance gain only after the execution path holds |
+| Quantization is faster under the same request load | Same request list, concurrency, scheduling, quality gate, and timing scope | Compare TTFT, TPOT, throughput, and tail latency under that load |
+| Throughput rises after increasing concurrency | Concurrency sweep, peak, rejection rate, and SLO for the floating-point and quantized schemes respectively | Register as the serving-scaling gain enabled by capacity; if the floating-point baseline OOMs, keep the failure state and do not compute a speedup at that point |
+| Eviction reduces OOM | Recomputation/swap time, failure rate, and request completion rate | Cannot use higher tail latency to mask insufficient capacity |

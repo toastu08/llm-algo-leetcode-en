@@ -27,6 +27,8 @@ python tools/install_environment_profile.py \
 
 ## 3. Resuming After Interruption and Re-entering
 
+<a id="_3-中断续装与重新进入"></a>
+
 Re-run the command from the previous section when the environment has not yet been created. If it has already been created and is confirmed to belong to the same Profile, use the resume command below; `--reuse` continues installing dependencies and completes the subsequent checks, and cannot be used to repair an environment of unknown identity or one that has already been mixed.
 
 ```bash
@@ -43,6 +45,8 @@ python -m jupyter lab
 ```
 
 ## 4. Manual Creation (Optional)
+
+<a id="_4-手动创建-可选"></a>
 
 <details>
 <summary>Equivalent operations when the installer is unavailable</summary>
@@ -68,6 +72,8 @@ python -m ipykernel install --user \
 </details>
 
 ## 5. Verification and Common Issues
+
+<a id="_5-验证与常见问题"></a>
 
 First activate the target environment, then run the checks below. In the Notebook, also verify `sys.executable`: it should point to `llm_perf_cu128`. After dependencies have no conflicts and the Profile pre-check returns `status=ok`, select the mechanism pages to run according to the [experiment asset table](./experiment_assets.md).
 

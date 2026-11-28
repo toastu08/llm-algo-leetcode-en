@@ -1,8 +1,8 @@
 # PROGRESS.md — English Translation Progress
 
 > **Last updated:** 2026-11-28  
-> **Overall:** 404 / 472 source files translated (85.6%)  
-> **Current focus:** M7 — Topic discussions — `07-0`…`07-12` are complete (137/137). Next: `07-13` (topic: performance_optimization, 13 files)
+> **Overall:** 417 / 472 source files translated (88.3%)  
+> **Current focus:** M7 — Topic discussions — `07-0`…`07-13` are complete (150/150). Next: `07-14` (topic: post_training_optimization, 17 files)
 
 This file is the single source of truth for translation status. Update it
 after every file and every batch. Do not delete completed rows.
@@ -29,12 +29,12 @@ after every file and every batch. Do not delete completed rows.
 | M4 | Part 03 — Triton Kernels | 26 | 26 | 0 | 0 | 0 | 100% |
 | M5 | Part 04 — CUDA and System Optimization | 25 | 25 | 0 | 0 | 0 | 100% |
 | M6 | Part 05 — Integrated Projects and Decisions | 13 | 13 | 0 | 0 | 0 | 100% |
-| M7 | Topic discussions | 180 | 137 | 0 | 0 | 43 | 76% |
+| M7 | Topic discussions | 180 | 150 | 0 | 0 | 30 | 83% |
 | M8 | Team study | 6 | 0 | 0 | 0 | 6 | 0% |
 | M9 | Docs-only pages | 14 | 0 | 0 | 0 | 14 | 0% |
 | M10 | Ancillary development and environment docs (optional) | 5 | 0 | 0 | 0 | 5 | 0% |
 | M11 | Regeneration and final QA | 0 | 0 | 0 | 0 | 0 | — |
-| **Total** | | **472** | **404** | **0** | **0** | **68** | **85.6%** |
+| **Total** | | **472** | **417** | **0** | **0** | **55** | **88.3%** |
 
 Update the counts as you go. A file counts as “Translated” only when it
 meets the definition of done in `AGENTS.md` §13. “Reviewed” means a second
@@ -42,11 +42,11 @@ agent checked it and confirmed the same criteria.
 
 ## Current focus
 
-**M4 — Part 03 — is complete (26/26).** **M5 — Part 04 — is complete (25/25).** **M6 — Part 05 — is complete (13/13).** **M7 — Topic discussions — `07-0`…`07-12` are complete (137/137).**
+**M4 — Part 03 — is complete (26/26).** **M5 — Part 04 — is complete (25/25).** **M6 — Part 05 — is complete (13/13).** **M7 — Topic discussions — `07-0`…`07-13` are complete (150/150).**
 
 Next focus:
 
-- Translate **M7 `07-13`** (topic: performance_optimization, 13 files), then continue through `07-14`…`07-15`.
+- Translate **M7 `07-14`** (topic: post_training_optimization, 17 files), then `07-15`.
 - Part 05 sub-page `index.md` and notebook mirrors remain deferred to final QA (`SPEC.md` §6.2); only `intro.md` and the two summary pages are synced this phase.
 
 ### M0 dry-run notes
@@ -604,19 +604,19 @@ notes. Append `· reviewed`, `· blocked: reason`, or a short note as needed.
 
 #### 07-13 — Topic: performance_optimization (13 files, 18,290 CJK)
 
-- [ ] `topic_discussion/performance_optimization/01_performance_problem_and_benchmark.md`
-- [ ] `topic_discussion/performance_optimization/02_observability_and_profiling.md`
-- [ ] `topic_discussion/performance_optimization/03_training_memory_ledger.md`
-- [ ] `topic_discussion/performance_optimization/04_inference_memory_and_kv_cache.md`
-- [ ] `topic_discussion/performance_optimization/05_compute_communication_and_io.md`
-- [ ] `topic_discussion/performance_optimization/06_cost_model_and_production_decision.md`
-- [ ] `topic_discussion/performance_optimization/07_end_to_end_performance_engineering.md`
-- [ ] `topic_discussion/performance_optimization/casebook.md`
-- [ ] `topic_discussion/performance_optimization/experiment_assets.md`
-- [ ] `topic_discussion/performance_optimization/glossary.md`
-- [ ] `topic_discussion/performance_optimization/intro.md`
-- [ ] `topic_discussion/performance_optimization/quickstart.md`
-- [ ] `topic_discussion/performance_optimization/walkthrough.md`
+- [x] `topic_discussion/performance_optimization/01_performance_problem_and_benchmark.md`
+- [x] `topic_discussion/performance_optimization/02_observability_and_profiling.md`
+- [x] `topic_discussion/performance_optimization/03_training_memory_ledger.md`
+- [x] `topic_discussion/performance_optimization/04_inference_memory_and_kv_cache.md`
+- [x] `topic_discussion/performance_optimization/05_compute_communication_and_io.md`
+- [x] `topic_discussion/performance_optimization/06_cost_model_and_production_decision.md`
+- [x] `topic_discussion/performance_optimization/07_end_to_end_performance_engineering.md`
+- [x] `topic_discussion/performance_optimization/casebook.md`
+- [x] `topic_discussion/performance_optimization/experiment_assets.md`
+- [x] `topic_discussion/performance_optimization/glossary.md`
+- [x] `topic_discussion/performance_optimization/intro.md`
+- [x] `topic_discussion/performance_optimization/quickstart.md`
+- [x] `topic_discussion/performance_optimization/walkthrough.md`
 
 #### 07-14 — Topic: post_training_optimization (17 files, 31,849 CJK)
 
@@ -740,6 +740,7 @@ notes. Append `· reviewed`, `· blocked: reason`, or a short note as needed.
 | 2026-11-28 | OpenCode | M7 `07-10` (topic: multimodal, 12 prose pages) | 12 | Structure diff vs HEAD (heading levels, table shapes, link/image targets, blank lines, trailing newline), residual-CJK scan in sources and mirrors, link resolution, mirror check, chapter links, topic sync with `--prune` | 0 CJK in all 12 sources and mirrors; this topic's glossary is monolingual (`术语 | 含义 | 易混`) with no English mapping column, so the term column itself was translated to canonical English; restored the `05` and `06` H1 numeric prefixes that two subagents had dropped; normalized the H2 headings in `06`, `experiment_assets`, and `walkthrough` to the title case used by `00`–`05`; all heading levels, table shapes, link/image targets, and line counts match the baseline exactly; all 12 mirrors regenerated with `sync_docs_navigation.py --topic multimodal --prune`; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by four parallel subagents and independently re-validated; no `<a id>` or compatibility anchors were needed (the topic has none) |
 | 2026-11-28 | OpenCode | M7 `07-11` (topic: operator_optimization, 14 prose pages) | 14 | Structure diff vs HEAD (heading levels, table shapes, link/image targets, fences, line/blank counts, trailing newline), residual-CJK scan in sources and mirrors (stripping link targets and anchors), math-span comparison, link and anchor resolution, mirror check, chapter links, topic sync with `--prune` | 0 CJK in prose in 12 of 14 pages; `glossary.md` intentionally keeps its Chinese primary-term column (350 chars) as a bilingual mapping, and the remaining CJK is confined to preserved Chinese `#fragment` targets (casebook 118, formula_reference 279, quickstart/experiment_assets 12 each); added 18 compatibility `<a id="…">` anchors before the translated headings that inbound Chinese fragments target (`加速比与耗时降幅怎样计算`, `每块资源怎样限制同时驻留的任务`, `环境与实验入口`, `原生cuda工具链`, etc.), so all 21 distinct fragments and every intra-topic link resolve; heading levels, table shapes, link/image target multisets, fence counts, and blank-line structure match the baseline exactly, with the only line-count deltas being the 18 anchors; H1s `01`–`07` keep numeric prefixes and the English half, other pages use natural English titles; `Part03`/`Part04·16` labels normalized to `Part 03`/`Part 04 · 16`; all 14 mirrors regenerated with `sync_docs_navigation.py --topic operator_optimization --prune` (0 stale pruned, 0 out-of-scope rewrites) and contain the Chinese fragments/anchors only; `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by six parallel subagents and independently re-validated; the missing `05_Operator_Optimization_Delivery` link target and Chinese SVG labels are recorded, not fixed |
 | 2026-11-28 | OpenCode | M7 `07-12` (topic: performance_analysis, 14 prose pages) | 14 | Structure diff vs HEAD (heading levels, table shapes, link/image targets, fences, line/blank counts, trailing newline), residual-CJK scan in sources and mirrors (stripping link targets and anchors), math-span and fence-body comparison, link/anchor resolution, mirror check, chapter links, topic sync with `--prune` | 0 CJK in prose in 13 of 14 pages; `glossary.md` intentionally keeps its Chinese primary-term column (86 chars) as a bilingual mapping, and the remaining CJK is confined to 10 preserved Chinese `#fragment` targets (formula_reference 212, 03/04/05 20/19/24, 06 34) plus the glossary's one fragment; added 10 compatibility `<a id="…">` anchors before the translated headings those fragments target (`建立可比较的时间基线`, `同一时间窗口怎样汇总`, `先定位峰值与生命周期`, `用驻留区间解释峰值`, `用算术强度比较计算与带宽约束`, `通信何时延长完成时间`, `配对比值怎样变成回归判断`, `为什么要配对、记录顺序和失败`, `结果如何进入下一步`, `配对回归、收益与失败分母`), so all fragments and every intra-topic link resolve in sources and mirrors; the pre-existing `perf-cuda-mechanism-quickstart` anchor is unchanged and all external `#perf-cuda-mechanism-quickstart` links still resolve; heading levels, table shapes, link/image target multisets, fence bodies, math spans, and blank-line structure match the baseline exactly, with the only line-count deltas being the 10 anchors; H1s `01`–`07` keep numeric prefixes with natural English titles, `casebook`/`walkthrough` keep only their English H1 halves, and other pages use natural English titles; `Part00`/`Part02`/`Part05·03` labels normalized to `Part 00`/`Part 02`/`Part 05 · 03`; all 14 mirrors regenerated with `sync_docs_navigation.py --topic performance_analysis --prune` (0 stale pruned, 0 out-of-scope rewrites); `check_source_docs_mirror.py` and `check_chapter_links.py` pass; translated by five parallel subagents and independently re-validated; SVG labels and two pre-existing label/claim drifts recorded, not fixed |
+| 2026-11-28 | OpenCode | M7 `07-13` (topic: performance_optimization, 13 prose pages) | 13 | Structure diff vs HEAD (heading levels, table shapes/link/image targets, fences, HTML tag counts, line/blank counts), residual-CJK scan in sources and mirrors, anchor-resolution sweep across the whole source tree, mirror check, chapter links, topic sync with `--prune` | 0 CJK in prose in 11 of 13 pages; `glossary.md` intentionally keeps its Chinese primary-term column (111 chars) as a bilingual mapping plus 8 chars in two `#机制实验` fragments, `experiment_assets.md` has 8 chars in two added compatibility anchors, `07` has 4 chars in the `#项目实验` fragment, and `quickstart.md` has 22 chars in three `#_3-中断续装与重新进入` / `#_4-手动创建-可选` / `#_5-验证与常见问题` fragments pointing into the performance_analysis Quickstart; added `<a id="机制实验"></a>` and `<a id="项目实验"></a>` in `experiment_assets.md` so those inbound fragments resolve, and repaired three anchors in `topic_discussion/performance_analysis/quickstart.md` (`_3-中断续装与重新进入`, `_4-手动创建-可选`, `_5-验证与常见问题`) that the `07-12` batch had left unresolved after translating those headings, so a repo-wide fragment-link sweep now reports zero broken links; the pre-existing `<a id="perf-delivery-quickstart"></a>` anchor is unchanged and `docs/gpu_environment_assets.md` still resolves; heading level sequences, table shapes, link/image target multisets, fence counts, and HTML tag counts match the baseline, with the only structural deltas being the two added anchors (+4 lines) in `experiment_assets.md`; `intro.md` keeps the source U+3000 ideographic space in the topic-type blockquote, matching the `agent`/`memory_performance_tuning` precedent; H1s `01`–`07` keep numeric prefixes with natural English titles, `intro` uses `# Performance Optimization`, and `casebook`/`glossary`/`walkthrough`/`quickstart` use natural English titles; terminology follows `performance_analysis` (guardrail, exposed time, critical path, capacity gate, fixed-workload gain, single-candidate gate); all 13 mirrors regenerated with `sync_docs_navigation.py --topic performance_optimization --prune` (0 stale pruned, 0 out-of-scope rewrites) plus `--topic performance_analysis` for the anchor repair (only its `quickstart.md` mirror changed); `check_source_docs_mirror.py` and `check_chapter_links.py` pass, `check_docs_links.py` skipped (no vitepress deps); translated by five parallel subagents and independently re-validated; SVG labels and documented content drift recorded, not fixed |
 
 ## Roadblocks and quirks
 
@@ -1139,6 +1140,20 @@ Add new terms discovered during translation. Later, merge them into
 | 回归通过 / 收益达标 | regression pass / benefit validation | `topic_discussion/performance_analysis/06`, `glossary` | Two separate threshold decisions: no excessive degradation versus required gain |
 | 诊断记录 | diagnostic record | `topic_discussion/performance_analysis/07` | Phenomenon, raw records, cause, guardrails, and next action in one report |
 | 采集开销 | collection overhead | `topic_discussion/performance_analysis/02` | Cost of tracing or profiling that must be measured and kept out of timing |
+| 目标指标 | target metric | `topic_discussion/performance_optimization/glossary`, `01` | Metric a round directly aims to improve, with units, aggregation, and measurement interval |
+| 候选机制 | candidate mechanism | `topic_discussion/performance_optimization/glossary`, `01` | Change proposed for a known constraint that a paired experiment can falsify |
+| 主约束 | primary constraint | `topic_discussion/performance_optimization/glossary`, `02` | Resource upper bound, capacity boundary, or critical-path dependency limiting the target metric |
+| 候选代价 / 代价转移 | candidate cost / cost transfer | `topic_discussion/performance_optimization/glossary`, `02` | Overhead a candidate adds, and the stage or resource it shifts that pressure to |
+| 执行路径证据 | execution-path evidence | `topic_discussion/performance_optimization/glossary`, `06` | Records proving the candidate hits the target loader, kernel, data type, cache, or scheduling path |
+| 单候选准入 | single-candidate gate | `topic_discussion/performance_optimization/glossary`, `06` | Independent correctness/quality/performance/capacity/cost check before a combination |
+| 策略交互 / 边际收益 | strategy interaction / marginal gain | `topic_discussion/performance_optimization/glossary`, `07` | Gains that add, cancel, or contend after combining candidates, and the measured increment of one more candidate |
+| 活动字节 / 矩阵分配峰值 | active bytes / matrix peak allocated | `topic_discussion/performance_optimization/glossary` | Local matrix definitions: parameter plus input-buffer bytes, and the allocated VRAM peak with several candidates resident |
+| 微批量与有效批量 | microbatch / effective batch | `topic_discussion/performance_optimization/glossary`, `03` | Sample count of one forward/backward pass versus the batch after accumulation and data-parallel scaling |
+| 固定负载收益 / 扩容收益 | fixed-workload gain / capacity-enabled gain | `topic_discussion/performance_optimization/glossary`, `04` | Same-input controlled improvement versus throughput gained by raising batch or concurrency in a separate capacity experiment |
+| 容量门槛 | capacity gate | `topic_discussion/performance_optimization/glossary`, `06` | Hard upper limit on VRAM, memory, cache, queue, or concurrency |
+| 回退目标 / 回退条件 | rollback target / rollback condition | `topic_discussion/performance_optimization/glossary`, `07` | Object restored after a failed combination and the condition that triggers restoration |
+| 条件化结论 | conditional conclusion | `topic_discussion/performance_optimization/glossary` | Conclusion valid only for the verified model, input, hardware, backend, and measurement method |
+| 资源账本 / 工作量账本 | resource ledger / work ledger | `topic_discussion/performance_optimization/03`, `intro` | Ledger of inputs, state, and time/capacity trade-offs; kept distinct from the Part 02 memory ledger |
 
 ## Content issues
 
@@ -1346,6 +1361,17 @@ Translate it faithfully anyway; do not fix it.
 | `topic_discussion/performance_analysis/04_memory_timeline_and_residency.md` | The figure paragraph says only the interval where all four object classes are resident together is the peak interval, which does not follow directly from the `M(t)` formula and the stated illustrative sizes | Translated literally; claim preserved |
 | `topic_discussion/performance_analysis/casebook.md` | Row 3's mechanism label `Main text 04: Memory Timeline and Object Residency` does not match the target page H1 `04 Memory Timeline and Residency State` | Label translated as written; target unchanged |
 | `topic_discussion/performance_analysis/*.md` | Embedded SVGs (`profiling_objects_and_methods`, `profiling_task_route`, `profiling_evidence_chain`, `profiling_evidence_overview`, `reproducible_baseline_contract`, `time_breakdown_trace`, `memory_timeline_diagnosis`, `communication_overlap_map`, `benchmark_validation_board`, `action_decision_board`) keep Chinese labels | Alt text translated; diagram text out of scope for this phase |
+| `topic_discussion/performance_optimization/02_observability_and_profiling.md` | Titled 资源约束与候选代价 (“Resource Constraints and Candidate Cost”), while the file name says `observability_and_profiling` and the page is not about observability; the heading text says the page “estimates” FLOPs/bytes/capacity but the body only gives qualitative hypothesis tables | Title and wording translated as written; name mismatch not fixed |
+| `topic_discussion/performance_optimization/01_performance_problem_and_benchmark.md` | Says “this section turns an existing diagnosis into a comparable experiment” although the page contains no runnable experiment | Translated literally |
+| `topic_discussion/performance_optimization/03_training_memory_ledger.md` | Uses 资源账本 (resource ledger) while the file name and Part 02 page use “memory ledger”; refers to a “KL constraint” for GRPO without defining it | Both renderings kept as written; term not expanded |
+| `topic_discussion/performance_optimization/04_inference_memory_and_kv_cache.md` | The second table mixes “state per request” and “state per token” denominators without stating the unit; the “quantization is faster under the same request load” row presupposes a fixed-workload comparison the preceding paragraph only implies | Translated as written; denominators not unified |
+| `topic_discussion/performance_optimization/06_cost_model_and_production_decision.md` | H1 says “single-candidate execution and admission” while the third table adds a post-training quality row and a multi-GPU scaling row; `模型检查产物` is ambiguous between checkpoint and generic artifact | Title and tables preserved; ambiguity recorded |
+| `topic_discussion/performance_optimization/casebook.md` | Row 8 routes a confirmed single-operator compute/memory limit to `02_observability_and_profiling.md` rather than the operator topic; label “Training Resource Ledger” abbreviates the actual page title “Training Input, State, and Resource Ledger” | Labels translated as written; targets unchanged |
+| `topic_discussion/performance_optimization/experiment_assets.md` | PERF-INPUT row accepts the prefetch candidate although the pinned single-process step has the lowest median and a different configuration wins each metric; the historical initial-candidate row notes cosine values slightly above 1; the “composition transitional version” is labeled v2 but still uses the v1 workload (5/20 rounds vs the current 12/24) | Values and version labels preserved, not reconciled |
+| `topic_discussion/performance_optimization/quickstart.md` | §1 lists Part 05 Performance Optimization Delivery under `PERF-CUDA-MECHANISM` while §2 says Part 05 · 03 does not need the delivery control environment; the reused environment is named `llm_perf_cu128` even for the non-GPU result close-out | Translated as written; identifiers unchanged |
+| `topic_discussion/performance_optimization/intro.md`, `01`–`07` | Some notebook labels abbreviate their target H1s (e.g. “02 Resource Constraints and Candidate Cost” vs the file name; “06 Single-Candidate Admission” short form in the casebook); `79` is cited by bare number | Labels translated as written; targets unchanged |
+| `topic_discussion/performance_optimization/*.md` | Embedded SVGs (`performance_optimization_roadmap`, `performance_optimization_knowledge_map`, `performance_comparison_contract`, `attribution_to_candidate_hypothesis`, `training_state_peak_overlap`, `post_training_resource_paths`, `kv_capacity_concurrency_latency`, `io_critical_path`, `production_admission_gate`, `strategy_combination_decision`) keep Chinese labels | Alt text translated; diagram text out of scope for this phase |
+| `topic_discussion/performance_analysis/quickstart.md` | The `07-12` batch translated the headings `## 3. 中断续装与重新进入`, `## 4. 手动创建（可选）`, `## 5. 验证与常见问题` without compatibility anchors, so the three inbound links from `performance_optimization/quickstart.md` no longer resolved | Repaired during `07-13` by adding `<a id="_3-中断续装与重新进入">`, `<a id="_4-手动创建-可选">`, `<a id="_5-验证与常见问题">`; link targets left byte-identical |
 
 ## How to update this file
 

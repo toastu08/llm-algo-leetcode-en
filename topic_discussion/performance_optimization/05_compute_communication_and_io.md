@@ -1,53 +1,53 @@
-# 05 跨路径：计算、通信与 I/O
+# 05 Cross-Path: Computation, Communication, and I/O
 
-## 本节导读
+## Section Guide
 
-计算、搬运、集合通信和排队可以同时出现在时间线上，但只有延长完成时间的事件位于关键路径。局部事件变短，如果等待转移到其他阶段，端到端时间仍然不会改善。
+Computation, data movement, collective communication, and queuing can appear on the timeline at the same time, but only the events that extend the completion time lie on the critical path. If a local event becomes shorter while the waiting shifts to another stage, the end-to-end time still does not improve.
 
-对已选定的训练或推理工作负载，按输入、模型产物、运行时状态和输出回写重建依赖，再区分总时间与暴露时间。由此判断预取、缓存、异步搬运或通信重叠是否真正缩短了完成时间。
+For an already-selected training or inference workload, rebuild the dependencies by input, model artifact, runtime state, and output write-back, then distinguish total time from exposed time. This determines whether prefetching, caching, asynchronous transfer, or communication overlap truly shortens the completion time.
 
-## 哪些对象和依赖延长完成时间
+## Which Objects and Dependencies Extend the Completion Time
 
-[PERF-TRACE](../../02_PyTorch_Algorithms/PERF-TRACE_Trace_Dependencies_and_Critical_Path.ipynb)用于重建事件前驱，[PERF-IO](../../02_PyTorch_Algorithms/PERF-IO_Artifact_State_and_Output_IO_Critical_Path.ipynb)比较分阶段开销与流水线总时间。先明确测量是否包含加载、计算或输出回写，再从相同区间判断等待是否减少。
+[PERF-TRACE](../../02_PyTorch_Algorithms/PERF-TRACE_Trace_Dependencies_and_Critical_Path.ipynb) rebuilds event predecessors, while [PERF-IO](../../02_PyTorch_Algorithms/PERF-IO_Artifact_State_and_Output_IO_Critical_Path.ipynb) compares stage-wise overhead with the total pipeline time. First clarify whether the measurement includes loading, computation, or output write-back, then judge from the same interval whether the waiting has decreased.
 
-| 对象 | 关键依赖 | 可能暴露的等待 | 需要保持的条件 |
+| Object | Key dependency | Wait that may be exposed | Conditions that must be maintained |
 |:---|:---|:---|:---|
-| 输入 | 读取 → CPU 预处理 → 组批 → H2D → 计算 | 取批、内存锁页或同步复制 | 数据分布、样本顺序及组批规则 |
-| 模型产物 | 读取 → 反序列化 → 转换 → 首次 H2D → 预热 | 冷启动、格式转换和首次编译 | 版本、格式和加载完整性 |
-| 运行时状态 | 创建/更新 → 序列化 → 传输 → 消费 | KV、激活、检查点或权重刷新 | 状态版本、容量和数值一致性 |
-| 输出 | 生成 → 缓冲 → 网络/存储回写 | 流式输出、日志、检查点和回压 | 顺序、完整性和失败恢复 |
-| 多卡计算 | 局部计算 → 集合通信 → 后续计算 | AllReduce、AllGather、All-to-All 或空闲 | 拓扑、负载和正确性 |
+| Input | Read → CPU preprocessing → batching → H2D → computation | Batch fetching, pinned memory, or synchronous copy | Data distribution, sample order, and batching rules |
+| Model artifact | Read → deserialization → conversion → first H2D → warm-up | Cold start, format conversion, and first compilation | Version, format, and load integrity |
+| Runtime state | Create/update → serialization → transfer → consumption | KV, activation, checkpoint, or weight refresh | State version, capacity, and numerical consistency |
+| Output | Generation → buffering → network/storage write-back | Streaming output, logs, checkpoints, and backpressure | Order, integrity, and failure recovery |
+| Multi-GPU computation | Local computation → collective communication → subsequent computation | AllReduce, AllGather, All-to-All, or idling | Topology, load, and correctness |
 
-## 什么时候重叠能够缩短关键路径
+## When Overlap Can Shorten the Critical Path
 
-重叠需要同时满足三个条件：事件之间不存在未满足的依赖，设备或链路资源能够并发执行，并且额外调度与缓冲区没有抵消收益。
+Overlap requires three conditions at the same time: no unmet dependency exists between the events, the device or link resources can execute concurrently, and the extra scheduling and buffers do not cancel out the gain.
 
-| 候选 | 可重叠的阶段 | 有效证据 | 常见失效原因 |
+| Candidate | Overlappable stage | Valid evidence | Common cause of failure |
 |:---|:---|:---|:---|
-| 输入预取 | CPU 准备下一批与当前批计算 | 取批等待和单步总时间同时下降 | CPU、存储或主机内存成为新限制 |
-| 异步 H2D | 下一批搬运与当前批计算 | 暴露 H2D 缩短且计算没有变慢 | 缺少锁页内存、同步依赖或带宽争用 |
-| 通信—计算重叠 | 梯度桶通信与其他反向计算 | 暴露通信和单步时间下降 | 分桶不匹配、依赖未满足或 SM 争用 |
-| 状态交接流水线 | 当前阶段计算与下一份状态传输 | 交接等待和端到端延迟下降 | 消费方必须等待完整状态或网络拥塞 |
-| 异步输出 | 下一步计算与上一批输出回写 | 尾部等待下降且输出完整 | 队列回压、顺序错误或失败丢失 |
+| Input prefetch | CPU preparing the next batch and the current batch computing | Batch-fetch wait and total step time drop at the same time | CPU, storage, or host memory becomes the new limit |
+| Asynchronous H2D | Transfer of the next batch and computation of the current batch | Exposed H2D shrinks and computation does not slow down | Missing pinned memory, synchronous dependency, or bandwidth contention |
+| Communication-computation overlap | Gradient-bucket communication and other backward computation | Exposed communication and step time drop | Bucketing mismatch, unmet dependency, or SM contention |
+| State-handoff pipeline | Computation of the current stage and transfer of the next piece of state | Handoff wait and end-to-end latency drop | The consumer must wait for the complete state, or the network is congested |
+| Asynchronous output | Computation of the next step and output write-back of the previous batch | Tail wait drops and the output is complete | Queue backpressure, ordering errors, or lost failures |
 
-![输入、产物、状态和输出的 I/O 关键路径](../../docs/public/topic_discussion/performance_optimization/io_critical_path.svg)
+![I/O critical path of input, artifact, state, and output](../../docs/public/topic_discussion/performance_optimization/io_critical_path.svg)
 
-## 通信与 I/O 候选会转移什么代价
+## What Cost Communication and I/O Candidates Transfer
 
-| 候选 | 预期减少 | 可能转移到的新约束 | 复测字段 |
+| Candidate | Expected reduction | New constraint it may transfer to | Re-measurement field |
 |:---|:---|:---|:---|
-| ZeRO / 状态分片 | 单设备参数、梯度或优化器状态 | 聚合、Reduce-Scatter、同步与恢复 | 峰值、单步时间、暴露通信、恢复时间 |
-| 张量/专家/上下文并行 | 单设备权重、专家或序列状态 | 高频集合通信、负载不均和临时缓冲区 | 容量、扩展效率、尾延迟、正确性 |
-| 产物缓存或转换缓存 | 冷启动读取与转换 | 存储容量、失效和版本一致性 | 冷启动、稳态、命中率和产物身份 |
-| 状态压缩 | 传输字节与驻留容量 | 压缩/解压、误差和计算路径 | 暴露传输、质量和总时间 |
-| 批量输出或日志 | 写入调用和尾部等待 | 缓冲区容量、回压和失败恢复 | P99、完整性、队列深度和失败记录 |
+| ZeRO / state sharding | Per-device parameters, gradients, or optimizer state | Gathering, Reduce-Scatter, synchronization, and recovery | Peak, step time, exposed communication, recovery time |
+| Tensor/expert/context parallelism | Per-device weights, experts, or sequence state | High-frequency collective communication, load imbalance, and temporary buffers | Capacity, scaling efficiency, tail latency, correctness |
+| Artifact cache or conversion cache | Cold-start reads and conversion | Storage capacity, invalidation, and version consistency | Cold start, steady state, hit rate, and artifact identity |
+| State compression | Transfer bytes and residency capacity | Compression/decompression, error, and compute path | Exposed transfer, quality, and total time |
+| Batched output or logs | Write calls and tail wait | Buffer capacity, backpressure, and failure recovery | P99, integrity, queue depth, and failure records |
 
-## 暴露时间是否真正下降
+## Whether the Exposed Time Truly Drops
 
-| 必须比较 | 可以确认什么 | 不能替代什么 |
+| What must be compared | What it can confirm | What it cannot replace |
 |:---|:---|:---|
-| 候选前后的端到端时间 | 用户或训练步骤是否真正变快 | 具体事件为何变化 |
-| 事件总时间与暴露时间 | 等待是否被隐藏在其他工作之后 | 正确性、质量和容量检查 |
-| 关键路径前驱关系 | 哪个事件延长完成时间 | 不同负载和拓扑下的复测 |
-| 资源利用和新增缓冲区 | 重叠是否引入争用或容量代价 | 稳定性和失败恢复 |
-| 冷启动与稳态结果 | 加载/编译和持续执行是否被混淆 | 高峰请求或长作业表现 |
+| End-to-end time before and after the candidate | Whether the user or the training step truly becomes faster | Why a specific event changed |
+| Total event time and exposed time | Whether the wait is hidden behind other work | Correctness, quality, and capacity checks |
+| Critical-path predecessor relations | Which event extends the completion time | Re-measurement under different loads and topologies |
+| Resource utilization and newly added buffers | Whether the overlap introduces contention or a capacity cost | Stability and failure recovery |
+| Cold-start and steady-state results | Whether loading/compilation and sustained execution are conflated | Behavior under peak requests or long jobs |

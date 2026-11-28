@@ -1,54 +1,54 @@
-# 06 单候选执行与准入
+# 06 Single-Candidate Execution and Admission
 
-## 本节导读
+## Section Guide
 
-以 AdamW 为例，同一更新可以走 single-tensor、foreach 或 fused 执行路径。比较这些实现时，先确认实际命中哪条路径，再看完整训练步时间、显存和参数误差；单步更快不代表端到端训练必然更快。
+Taking AdamW as an example, the same update can take a single-tensor, foreach, or fused execution path. When comparing these implementations, first confirm which path is actually hit, then look at the full training-step time, memory, and parameter error; a faster single step does not mean end-to-end training is necessarily faster.
 
-本节由这个局部对照进入更一般的准入判断：候选是否生效，是否守住正确性、质量、容量与成本要求，以及是否达到预设收益，再决定接受、继续调优或拒绝。
+This section moves from this local comparison to the more general admission judgment: whether the candidate takes effect, whether it holds the correctness, quality, capacity, and cost requirements, and whether it reaches the preset gain, before deciding to accept, keep tuning, or reject.
 
-## 候选是否命中目标执行路径
+## Whether the Candidate Hits the Target Execution Path
 
-把候选配置与实际运行逐项对应：需要保存和加载的模型检查产物、加载器和后端；进程内算子改动检查配置是否启用以及实际调用的内核；KV 配置还要检查缓存分配与访问路径。每项检查都保留实际日志或轨迹，静默回退应与目标路径分开测量。
+Map the candidate configuration to the actual run item by item: the model-checkpoint artifact that needs to be saved and loaded, the loader, and the backend; for in-process operator changes, check whether the configuration is enabled and which kernel is actually called; for KV configurations, also check cache allocation and the access path. Keep actual logs or traces for every check, and measure silent fallback separately from the target path.
 
-| 执行阶段 | 必须记录 | 常见失败 |
+| Execution stage | Must be recorded | Common failure |
 |:---|:---|:---|
-| 产物 | 模型/权重版本、格式、数据类型、量化或稀疏元数据 | 产物不完整或与加载器不兼容 |
-| 加载器 | 实际读取的文件、转换步骤、警告和回退 | 静默转换为高精度或忽略候选配置 |
-| 执行后端 | 后端版本、能力门槛、启用配置 | 后端不支持目标模型、形状或数据类型 |
-| 计算内核 | 实际命中的计算路径、输入形状和回退路径 | 产物加载成功但没有命中目标内核 |
-| 输出 | 正确性、质量、失败请求和异常状态 | 局部速度提高但结果不可用 |
+| Artifact | Model/weight version, format, data type, quantization or sparsity metadata | The artifact is incomplete or incompatible with the loader |
+| Loader | Files actually read, conversion steps, warnings, and fallback | Silent conversion to high precision or ignoring the candidate configuration |
+| Execution backend | Backend version, capability gate, enabled configuration | The backend does not support the target model, shape, or data type |
+| Compute kernel | Compute path actually hit, input shapes, and fallback path | The artifact loads successfully but the target kernel is not hit |
+| Output | Correctness, quality, failed requests, and abnormal states | Local speed improves but the result is unusable |
 
-## 正确性、质量与性能是否通过门槛
+## Whether Correctness, Quality, and Performance Pass the Gate
 
-配对统计使用[PERF-REGRESSION](../../02_PyTorch_Algorithms/PERF-REGRESSION_Paired_Benchmark_and_Regression_Thresholds.ipynb)的方法。通过允许回归门槛只是守护条件；单候选采用还需达到预先声明的速度、容量或成本目标。量化方案分别保留校准与独立评测数据的来源和版本，防止用校准集表现代替质量泛化检查。
+Paired statistics use the method of [PERF-REGRESSION](../../02_PyTorch_Algorithms/PERF-REGRESSION_Paired_Benchmark_and_Regression_Thresholds.ipynb). Passing the allowed-regression threshold is only a guardrail; adopting a single candidate additionally requires reaching the pre-declared speed, capacity, or cost target. Quantization schemes keep the source and version of the calibration and independent evaluation data separately, preventing calibration-set performance from substituting for the quality generalization check.
 
-| 候选观察 | 先做的准入判断 | 仍需复测的条件 |
+| Candidate observation | Admission judgment to make first | Conditions still to be re-measured |
 |:---|:---|:---|
-| 显存下降、单步时间上升 | 有效吞吐与质量是否仍在预算内 | 批量、长度和峰值边界 |
-| 吞吐提高、P99 退化 | 是否仍满足交互或批处理 SLO | 高峰并发、队列与回退策略 |
-| 低精度后端更快 | 产物、质量和目标计算内核是否同时成立 | 模型版本、质量集和回退精度 |
-| 多卡扩展提高 | 暴露通信和设备成本是否抵消增益 | 拓扑、负载、故障恢复和容量 |
-| I/O 等待缩短 | 是否真正缩短关键路径 | 冷启动、稳态、网络/存储成本和回压 |
-| 后训练质量提高 | 质量增益是否值得训练、采样和验证成本 | 有效样本率、失败重试和回退检查点 |
+| Memory drops and step time rises | Whether effective throughput and quality are still within budget | Batch, length, and peak boundaries |
+| Throughput rises and P99 degrades | Whether the interactive or batch SLO is still met | Peak concurrency, queue, and fallback strategy |
+| The low-precision backend is faster | Whether the artifact, quality, and target compute kernel hold at the same time | Model version, quality set, and fallback precision |
+| Multi-GPU scaling improves | Whether exposed communication and device cost cancel the gain | Topology, load, failure recovery, and capacity |
+| I/O wait shrinks | Whether the critical path truly shortens | Cold start, steady state, network/storage cost, and backpressure |
+| Post-training quality improves | Whether the quality gain is worth the training, sampling, and validation cost | Effective sample rate, failure retries, and rollback checkpoints |
 
-![性能候选的生产准入门](../../docs/public/topic_discussion/performance_optimization/production_admission_gate.svg)
+![Production admission gate for a performance candidate](../../docs/public/topic_discussion/performance_optimization/production_admission_gate.svg)
 
-## 容量、成本与运行风险是否可接受
+## Whether Capacity, Cost, and Operational Risk Are Acceptable
 
-| 维度 | 需要估算或固定的内容 | 常见误判 |
+| Dimension | What needs to be estimated or fixed | Common misjudgment |
 |:---|:---|:---|
-| 需求 | 请求量、长度分布、峰值并发、训练步数或作业窗口 | 用平均负载代替高峰分布 |
-| 容量 | 单卡/单实例可容纳的批量、并发或训练状态 | 只根据模型参数量估算容量 |
-| 直接成本 | 设备、运行时间、功耗、存储和网络 | 忽略预热、失败、重试和闲置 |
-| 兼容风险 | 硬件、驱动、后端、模型或数据分布变化 | 将一次成功运行当成长期兼容性 |
-| 恢复风险 | 检查点、回退路径、状态重建和失败范围 | 只记录成功结果，不验证恢复 |
+| Demand | Request volume, length distribution, peak concurrency, training steps, or job window | Using average load in place of the peak distribution |
+| Capacity | Batch, concurrency, or training state that a single GPU/single instance can hold | Estimating capacity only from the model parameter count |
+| Direct cost | Devices, run time, power, storage, and network | Ignoring warm-up, failures, retries, and idling |
+| Compatibility risk | Changes in hardware, drivers, backend, model, or data distribution | Treating one successful run as long-term compatibility |
+| Recovery risk | Checkpoints, fallback paths, state reconstruction, and failure scope | Recording only successful results without verifying recovery |
 
-## 接受、调优或拒绝
+## Accept, Tune, or Reject
 
-成本估算可结合[Part 01 · 33 TCO 与成本模型](../../01_Hardware_Math_and_Systems/33_TCO_and_Cost_Model.ipynb)，后端兼容条件见[Part 01 · 34 运行时约束](../../01_Hardware_Math_and_Systems/34_Heterogeneous_Accelerators_and_Runtime_Constraints.ipynb)。达到单项目标后进入[组合对照](./07_end_to_end_performance_engineering.md)，继续检查共享资源、边际收益与回退路径。
+Cost estimation can draw on [Part 01 · 33 TCO and Cost Model](../../01_Hardware_Math_and_Systems/33_TCO_and_Cost_Model.ipynb), and backend compatibility conditions are in [Part 01 · 34 Runtime Constraints](../../01_Hardware_Math_and_Systems/34_Heterogeneous_Accelerators_and_Runtime_Constraints.ipynb). After reaching the single-item target, move to the [combination comparison](./07_end_to_end_performance_engineering.md) to continue checking shared resources, marginal gains, and rollback paths.
 
-| 结论 | 必须满足的条件 | 后续动作 |
+| Conclusion | Conditions that must be met | Follow-up action |
 |:---|:---|:---|
-| `accept` | 执行路径成立，达到预设目标，所有守护条件通过；计时目标的改善需超过可解释的波动 | 按已验证范围保留候选，需要叠加策略时进入组合复测 |
-| `tune` | 机制生效但收益不稳定，或只在部分负载成立 | 缩小范围或调整配置后重新配对；正确性、质量与资源安全通过时，可做探索性组合对照，保留未通过项 |
-| `reject` | 执行回退、正确性/质量失败、成本越界或性能回归 | 保存失败证据并恢复基线 |
+| `accept` | The execution path holds, the preset target is reached, and all guardrails pass; the improvement of a timing target must exceed the explainable fluctuation | Keep the candidate within the verified scope; when strategies need to be stacked, move to combination re-measurement |
+| `tune` | The mechanism takes effect but the gain is unstable, or holds only under part of the load | Narrow the scope or adjust the configuration and re-pair; when correctness, quality, and resource safety pass, an exploratory combination comparison may be made, keeping the items that did not pass |
+| `reject` | Execution fallback, correctness/quality failure, cost out of bounds, or performance regression | Save the failure evidence and restore the baseline |

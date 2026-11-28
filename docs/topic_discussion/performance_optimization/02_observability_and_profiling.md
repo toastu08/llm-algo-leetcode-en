@@ -1,43 +1,43 @@
-# 02 资源约束与候选代价
+# 02 Resource Constraints and Candidate Cost
 
-## 本节导读
+## Section Guide
 
-同一种“慢”可能来自计算量、显存带宽，也可能来自启动、同步或等待；驻留容量还会限制可用批量与并发。固定比较条件后，需要根据这些限制选择改动对象，说明它为什么可能改善目标指标。
+The same kind of "slow" may come from the amount of computation, memory bandwidth, or from launch, synchronization, or waiting; residency capacity also limits the usable batch and concurrency. After fixing the comparison conditions, you need to choose the object to change based on these limits, and explain why it may improve the target metric.
 
-本节分别估算浮点运算、搬运字节与驻留容量，提出可检验的候选假设，再用实际执行和配对结果检查减少量是否转化为收益。
+This section estimates floating-point operations, transferred bytes, and residency capacity separately, proposes testable candidate hypotheses, and then uses actual execution and paired results to check whether the reduction turns into a gain.
 
-## 当前受哪类资源上界约束
+## Which Kind of Resource Upper Bound Currently Constrains the Workload
 
-| 已有证据 | 可提出的资源假设 | 不能直接得出的结论 |
+| Existing evidence | Resource hypothesis that can be proposed | Conclusion that cannot be drawn directly |
 |:---|:---|:---|
-| 算术强度低，实测接近相同条件下的带宽参考 | 搬运字节可能限制吞吐 | 降低表示位宽一定加速 |
-| 算术强度高，实测接近匹配数据类型与形状的计算参考 | 浮点运算量或计算路径可能限制吞吐 | 更换计算内核一定缩短端到端时间 |
-| 实测吞吐远低于匹配条件的资源参考 | 启动、同步、排队、通信或 I/O 可能暴露在关键路径上，也需检查参考是否适用 | 仅凭 Roofline 确认具体等待来源 |
-| 峰值由多个对象同时驻留形成 | 容量首先限制可运行规模 | 减少任意一个对象都能降低原峰值 |
+| Arithmetic intensity is low, and the measurement is close to the bandwidth reference under the same conditions | Transferred bytes may limit throughput | Reducing the representation bit width necessarily speeds things up |
+| Arithmetic intensity is high, and the measurement is close to the compute reference matching the data type and shapes | Floating-point operations or the compute path may limit throughput | Replacing the compute kernel necessarily shortens the end-to-end time |
+| Measured throughput is far below the resource reference for matching conditions | Launch, synchronization, queueing, communication, or I/O may be exposed on the critical path; whether the reference applies also needs checking | Confirming the specific source of waiting from Roofline alone |
+| The peak is formed by multiple objects residing at the same time | Capacity first limits the runnable scale | Reducing any one object will lower the original peak |
 
-## 候选减少了什么工作量
+## What Workload the Candidate Reduces
 
-候选记录分别说明作用对象、预期减少量和守护条件。量化先区分权重、激活与 KV：权重大小、临时张量和随请求增长的历史状态分别影响不同阶段，减少一种对象未必改变原来的峰值或关键路径。FP32 与 BF16 对比检验浮点精度变化；低比特量化还需记录缩放、量化配置与实际计算路径。
+The candidate record separately states the object it acts on, the expected reduction, and the guardrail conditions. Quantization first distinguishes weights, activations, and KV: the weight size, temporary tensors, and the history state that grows with requests affect different stages separately, and reducing one kind of object does not necessarily change the original peak or critical path. Comparing FP32 with BF16 checks a change in floating-point precision; low-bit quantization also needs to record the scales, quantization configuration, and the actual compute path.
 
-| 候选动作 | 预期减少量 | 可能新增的代价 | 必须保持的条件 |
+| Candidate action | Expected reduction | Possible added cost | Conditions that must be maintained |
 |:---|:---|:---|:---|
-| 权重量化 | 权重驻留及读取字节 | 缩放元数据、反量化与格式转换 | 独立质量评测、真实加载和目标计算内核 |
-| 激活量化 | 激活表示与搬运字节 | 校准或运行时缩放、转换与异常值误差 | 目标形状、质量及实际中间张量类型 |
-| KV 量化 | 每词元历史状态及读取字节 | 缩放、反量化与缓存管理 | 长上下文质量、缓存执行路径及服务延迟 |
-| 融合相邻算子 | 中间张量读写与启动次数 | 融合工作区、编译和形状限制 | 正确性和目标形状命中 |
-| 激活重算 | 跨越峰值的保存张量 | 额外前向计算 | 单步时间和收敛 |
-| 增大批量 | 每词元分摊的权重读取 | 激活/KV 容量和单次迭代延迟 | 峰值、P99 或单步预算 |
-| 通信—计算重叠 | 暴露通信时间 | 额外缓冲区、调度和资源争用 | 数值一致性和总时间 |
+| Weight quantization | Weight residency and read bytes | Scale metadata, dequantization, and format conversion | Independent quality evaluation, real loading, and the target compute kernel |
+| Activation quantization | Activation representation and transfer bytes | Calibration or runtime scales, conversion, and outlier error | Target shapes, quality, and the actual intermediate tensor types |
+| KV quantization | Per-token history state and read bytes | Scales, dequantization, and cache management | Long-context quality, cache execution path, and serving latency |
+| Fuse adjacent operators | Intermediate tensor reads and writes and the number of launches | Fusion workspace, compilation, and shape constraints | Correctness and target shape hit |
+| Activation recomputation | Saved tensors that cross the peak | Additional forward computation | Step time and convergence |
+| Increase the batch size | Weight reads amortized per token | Activation/KV capacity and per-iteration latency | Peak, P99, or the step budget |
+| Communication-computation overlap | Exposed communication time | Additional buffers, scheduling, and resource contention | Numerical consistency and total time |
 
-![从归因证据到候选假设](../../public/topic_discussion/performance_optimization/attribution_to_candidate_hypothesis.svg)
+![From attribution evidence to candidate hypotheses](../../public/topic_discussion/performance_optimization/attribution_to_candidate_hypothesis.svg)
 
-## 代价转移与证伪条件
+## Cost Transfer and Falsification Conditions
 
-[PERF-ROOFLINE 资源参考实验](../../02_PyTorch_Algorithms/PERF-ROOFLINE_Arithmetic_Intensity_and_Resource_Ceiling.md)帮助判断可能的资源限制，[PERF-CANDIDATE 候选对照实验](../../02_PyTorch_Algorithms/PERF-CANDIDATE_Constraint_to_Candidate_and_Cost_Transfer.md)再检查改动后的时间、字节和输出。即使观察到加速，也需结合执行轨迹区分搬运减少、计算路径变化和等待缩短。
+The [PERF-ROOFLINE resource reference experiment](../../02_PyTorch_Algorithms/PERF-ROOFLINE_Arithmetic_Intensity_and_Resource_Ceiling.md) helps determine the possible resource limit, and the [PERF-CANDIDATE candidate comparison experiment](../../02_PyTorch_Algorithms/PERF-CANDIDATE_Constraint_to_Candidate_and_Cost_Transfer.md) then checks the time, bytes, and output after the change. Even when a speedup is observed, the execution trace is still needed to distinguish a reduction in transfer, a change in the compute path, and a shortening of waits.
 
-| 候选假设 | 支持它的结果 | 证伪它的结果 |
+| Candidate hypothesis | Results that support it | Results that falsify it |
 |:---|:---|:---|
-| 激活重算能够缓解容量限制 | 跨越原峰值的保存张量减少，峰值下降 | 释放时刻不跨越原峰值，或发生新的工作区峰值 |
-| 低精度能够缓解搬运限制 | 目标计算路径读取字节下降，端到端时间同步下降 | 产物变小但执行回退，或反量化抵消收益 |
-| 增大批量能够提高利用率 | 吞吐提高且延迟、容量仍在门槛内 | 吞吐进入平台期而延迟继续增加 |
-| 重叠能够隐藏通信或搬运 | 总时间下降，暴露等待缩短 | 时间线重叠但总时间不变，或资源争用使计算变慢 |
+| Activation recomputation can relieve the capacity limit | Saved tensors crossing the original peak decrease, and the peak drops | The release moment does not cross the original peak, or a new workspace peak occurs |
+| Lower precision can relieve the transfer limit | The bytes read by the target compute path decrease, and the end-to-end time decreases in step | The artifact becomes smaller but execution falls back, or dequantization offsets the gain |
+| Increasing the batch size can improve utilization | Throughput rises while latency and capacity stay within the gate | Throughput reaches a plateau while latency keeps increasing |
+| Overlap can hide communication or transfer | Total time drops and the exposed wait shortens | The timeline overlaps but the total time does not change, or resource contention slows computation |

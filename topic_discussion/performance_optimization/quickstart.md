@@ -1,27 +1,27 @@
-# 性能优化实验 Quickstart
+# Performance Optimization Experiment Quickstart
 
-以下命令在仓库根目录执行，用于创建、恢复和检查实验环境。实验输入与结果见[实验资产表](./experiment_assets.md)，环境隔离要求见[环境资产索引](../../docs/gpu_environment_assets.md)。
+The commands below are run from the repository root and are used to create, restore, and check the experiment environment. For experiment inputs and results, see the [experiment assets table](./experiment_assets.md); for environment isolation requirements, see the [environment asset index](../../docs/gpu_environment_assets.md).
 
-## 1. 选择环境
+## 1. Choose an Environment
 
-本项目全程复用 `llm_perf_cu128`，包括不调用 GPU 的配置核对和结果收口；无需切换内核。`PERF-DELIVERY` 仍可供只做 CPU 结果审查的场景单独使用。
+This project reuses `llm_perf_cu128` throughout, including the configuration checks and result close-out that do not call the GPU; there is no need to switch kernels. `PERF-DELIVERY` is still available on its own for scenarios that only review CPU results.
 
-| 实验 | 环境入口 | 运行条件 |
+| Experiment | Environment entry | Runtime conditions |
 |:---|:---|:---|
-| 机制页 CPU 练习 | [BASE-CPU 安装与启动](../../docs/guide.md#base-cpu) | 按各页运行环境说明选择依赖 |
-| PERF-INPUT、PERF-IO、PERF-CANDIDATE、PERF-COMPOSITION | [PERF-CUDA-MECHANISM](../performance_analysis/quickstart.md#perf-cuda-mechanism-quickstart)，环境名 `llm_perf_cu128` | 单张 GPU 至少 8 GiB 显存，Profile 预检通过 |
-| Part 05 性能优化交付 | [PERF-CUDA-MECHANISM](../performance_analysis/quickstart.md#perf-cuda-mechanism-quickstart)，环境名 `llm_perf_cu128` | 本项目所有阶段共用；`close` 不调用 GPU |
-| 训练、推理服务、量化或多卡候选复测 | 候选实验原有的环境 | 保持目标后端、硬件和测量条件一致 |
+| Mechanism-page CPU exercises | [BASE-CPU installation and startup](../../docs/guide.md#base-cpu) | Choose dependencies according to the runtime environment notes on each page |
+| PERF-INPUT, PERF-IO, PERF-CANDIDATE, PERF-COMPOSITION | [PERF-CUDA-MECHANISM](../performance_analysis/quickstart.md#perf-cuda-mechanism-quickstart), environment name `llm_perf_cu128` | A single GPU with at least 8 GiB of memory, and the Profile pre-check passes |
+| Part 05 Performance Optimization Delivery | [PERF-CUDA-MECHANISM](../performance_analysis/quickstart.md#perf-cuda-mechanism-quickstart), environment name `llm_perf_cu128` | Shared by all stages of this project; `close` does not call the GPU |
+| Re-measurement of training, inference service, quantization, or multi-GPU candidates | The original environment of the candidate experiment | Keep the target backend, hardware, and measurement conditions consistent |
 
-## 2. 首次创建
+## 2. First Creation
 
-单卡机制环境的创建、续装和预检统一使用[性能分析 Quickstart](../performance_analysis/quickstart.md#perf-cuda-mechanism-quickstart)。以下命令创建可选的 CPU 交付控制环境；Part 05·03 不需要创建它。添加 `--dry-run` 可查看安装计划，不会创建环境或执行预检。
+The creation, resume installation, and pre-check of the single-GPU mechanism environment uniformly use the [Performance Analysis Quickstart](../performance_analysis/quickstart.md#perf-cuda-mechanism-quickstart). The commands below create the optional CPU delivery control environment; Part 05·03 does not need it. Adding `--dry-run` shows the installation plan and does not create an environment or run the pre-check.
 
-### PERF-DELIVERY：交付控制环境
+### PERF-DELIVERY: Delivery Control Environment
 
 <a id="perf-delivery-quickstart"></a>
 
-`PERF-DELIVERY` 使用独立 Conda 环境，读取本项目的配对测量、剖析和回退记录并生成决策；它不要求 Part 02 先通过，也不运行 GPU 测量。
+`PERF-DELIVERY` uses an independent Conda environment, reads this project's paired measurement, profiling, and rollback records, and generates decisions; it does not require Part 02 to pass first and does not run GPU measurements.
 
 ```bash
 python tools/install_environment_profile.py \
@@ -29,15 +29,15 @@ python tools/install_environment_profile.py \
   --env-name llm_perf_delivery
 ```
 
-## 3. 中断续装与重新进入
+## 3. Resuming After Interruption and Re-entering
 
-环境尚未创建时重新运行创建命令。已创建且确认属于 `PERF-DELIVERY` 时，使用下面的命令继续安装并完成检查；`--reuse` 会修改该环境，不能用于混装环境。单卡机制环境续装见[性能分析 Quickstart](../performance_analysis/quickstart.md#_3-中断续装与重新进入)。
+Re-run the creation command when the environment has not yet been created. When it has already been created and is confirmed to belong to `PERF-DELIVERY`, use the command below to continue installing and complete the checks; `--reuse` modifies that environment and cannot be used for a mixed environment. For resuming the single-GPU mechanism environment, see the [Performance Analysis Quickstart](../performance_analysis/quickstart.md#_3-中断续装与重新进入).
 
 ```bash
 python tools/install_environment_profile.py --profile PERF-DELIVERY --env-name llm_perf_delivery --reuse
 ```
 
-安装完成后，激活环境并启动 Jupyter，在 Notebook 中选择 `Python (llm_perf_delivery)`。激活时出现 `PYTHONPATH` 覆盖提示属于隔离设置，是否可用以预检结果为准。
+Once installation is complete, activate the environment and start Jupyter, and in the Notebook select `Python (llm_perf_delivery)`. The `PYTHONPATH` override prompt that appears on activation is part of the isolation settings, and availability is determined by the pre-check result.
 
 ```bash
 conda activate llm_perf_delivery
@@ -46,12 +46,12 @@ python tools/environment_preflight.py --profile PERF-DELIVERY
 python -m jupyter lab
 ```
 
-## 4. 手动创建（可选）
+## 4. Manual Creation (Optional)
 
 <details>
-<summary>安装器不可用时创建交付控制环境</summary>
+<summary>Create the delivery control environment when the installer is unavailable</summary>
 
-手动路径使用 Profile 中同一份依赖文件；完成依赖检查、Profile 预检和内核登记后再启动 Notebook。单卡机制环境的手动步骤仍见[性能分析 Quickstart](../performance_analysis/quickstart.md#_4-手动创建-可选)。
+The manual path uses the same dependency file as the Profile; start the Notebook only after the dependency check, Profile pre-check, and kernel registration are complete. The manual steps for the single-GPU mechanism environment are still in the [Performance Analysis Quickstart](../performance_analysis/quickstart.md#_4-手动创建-可选).
 
 ```bash
 conda create -n llm_perf_delivery python=3.12 -y
@@ -70,9 +70,9 @@ python -m ipykernel install --user \
 
 </details>
 
-## 5. 验证与常见问题
+## 5. Verification and Common Issues
 
-先激活目标环境，再检查依赖、Profile 和解释器。下面验证交付控制环境；GPU 测量环境按[性能分析 Quickstart](../performance_analysis/quickstart.md#_5-验证与常见问题)检查。Notebook 的 `sys.executable` 应指向所选环境；环境预检通过后，还要在项目 Notebook 中运行 `prepare`。
+First activate the target environment, then check dependencies, the Profile, and the interpreter. The checks below verify the delivery control environment; check the GPU measurement environment according to the [Performance Analysis Quickstart](../performance_analysis/quickstart.md#_5-验证与常见问题). The Notebook's `sys.executable` should point to the selected environment; after the environment pre-check passes, also run `prepare` in the project Notebook.
 
 ```bash
 conda activate llm_perf_delivery
@@ -82,10 +82,10 @@ python tools/environment_preflight.py --profile PERF-DELIVERY
 python -c "import sys; print(sys.executable)"
 ```
 
-| 现象 | 处理方式 |
+| Symptom | Resolution |
 |:---|:---|
-| 控制环境找不到本项目结果 | 核对本次 `RUN_LABEL` 的测量清单和路径；缺少测量时回到 `PERF-CUDA-MECHANISM` 运行 `measure` |
-| 依赖冲突或 Profile 检测到禁止安装的后端 | 使用新的环境名创建独立控制环境，保留原环境排查 |
-| Notebook 找不到 `tools` 或解释器错误 | 在目标环境注册仓库运行时，选择对应内核并重启 |
-| 只有 CPU 决策结果 | 可检查比较条件、冲突与回退规则；GPU 或服务收益必须来自实际测量 |
-| 候选的原环境不可用 | 保存失败原因及缺失测量，暂停采用判断；恢复原环境后补测 |
+| The control environment cannot find this project's results | Check the measurement manifest and paths for this `RUN_LABEL`; when measurements are missing, go back to `PERF-CUDA-MECHANISM` and run `measure` |
+| Dependency conflict, or the Profile detects a backend that must not be installed | Create an independent control environment with a new environment name, and keep the original environment for troubleshooting |
+| The Notebook cannot find `tools`, or the interpreter is wrong | Register the repository runtime in the target environment, select the corresponding kernel, and restart |
+| Only CPU decision results exist | You can check the comparison conditions, conflicts, and rollback rules; GPU or service benefits must come from actual measurements |
+| The candidate's original environment is unavailable | Record the failure reason and the missing measurements, and pause the adoption decision; re-measure after restoring the original environment |

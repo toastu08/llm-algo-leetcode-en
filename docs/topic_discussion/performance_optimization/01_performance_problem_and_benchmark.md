@@ -1,74 +1,74 @@
-# 01 明确优化目标与比较条件
+# 01 Define the Optimization Goal and Comparison Conditions
 
-## 本节导读
+## Section Guide
 
-面对训练变慢、显存不足或服务尾延迟升高，先从测量记录中选定要改善的指标，再规定基线与候选保持哪些条件一致。例如，减少显存占用可以允许单步稍慢，但训练吞吐和质量仍需满足事先设定的要求。
+When training slows down, memory runs short, or serving tail latency rises, first select from the measurement records the metric to improve, then specify which conditions the baseline and the candidate keep identical. For example, reducing memory use may allow a slightly slower step, but training throughput and quality still need to meet requirements set in advance.
 
-本节把已有诊断转为一个可比较的实验：记录改动、目标、守护指标和停止条件，区分实际收益、工作量变化与无效运行。
+This section turns an existing diagnosis into a comparable experiment: record the change, the target, the guardrail metrics, and the stopping conditions, and distinguish actual gains, workload changes, and invalid runs.
 
-## 从诊断记录中提取哪些信息
+## What Information to Extract from the Diagnosis Record
 
-诊断记录应能指出受限的阶段、相关对象和支持判断的测量。只有热点名称或一张利用率截图时，先补能区分原因的测量，再选择改动。
+A diagnosis record should be able to point out the constrained stage, the objects involved, and the measurements that support the judgment. When there is only a hotspot name or a utilization screenshot, first add measurements that can distinguish causes, then choose the change.
 
-| 信息 | 需要记录什么 | 如何用于候选实验 |
+| Information | What to record | How it is used in the candidate experiment |
 |:---|:---|:---|
-| 现象与范围 | 哪种输入、设备和运行阶段出现慢或容量不足 | 选取能够复现问题的基线 |
-| 可能原因 | 时间线、对象驻留、资源参考或依赖关系 | 指明改动要减少的工作量或等待 |
-| 已检查的解释 | 对照结果、反例和仍无法解释的现象 | 避免重复检验已被排除的原因 |
-| 目标与守护指标 | 主目标、正确性、质量、失败率及资源预算 | 预先确定采用与停止条件 |
-| 待比较的改动 | 配置差异、预期收益与新增开销 | 一次检验一个作用明确的假设 |
+| Phenomenon and scope | Which input, device, and run stage show slowness or insufficient capacity | Select a baseline that can reproduce the problem |
+| Possible cause | Timeline, object residency, resource reference, or dependencies | Indicate the work or wait the change should reduce |
+| Explanations already checked | Comparison results, counterexamples, and phenomena still unexplained | Avoid re-testing causes that have been ruled out |
+| Target and guardrail metrics | Primary target, correctness, quality, failure rate, and resource budget | Determine adoption and stopping conditions in advance |
+| Changes to compare | Configuration differences, expected gain, and added cost | Test one hypothesis with a clear effect at a time |
 
-## 证据不足时先补哪种测量
+## Which Measurement to Add First When Evidence Is Insufficient
 
-先用能区分原因的轻量方法；需要确认依赖或具体计算路径时，再采集执行轨迹或内核指标。工具与采样方法见[性能分析专题](../performance_analysis/intro.md)。
+Start with a lightweight method that can distinguish causes; when dependencies or a specific compute path need to be confirmed, collect an execution trace or compute-kernel metrics. For tools and sampling methods, see [Performance Analysis](../performance_analysis/intro.md).
 
-| 当前疑问 | 优先方法 | 需要带回的结果 |
+| Current question | Preferred method | Result to bring back |
 |:---|:---|:---|
-| 慢在哪个阶段 | 固定输入，分段计时并保留重复样本 | 异常阶段、总时间和波动范围 |
-| 等待是否延长了完成时间 | 用 PyTorch Profiler 或 Nsight Systems 采集事件与依赖 | 前驱事件、暴露等待与关键路径 |
-| 哪些对象形成峰值 | 显存统计、内存快照及对象创建与释放记录 | 峰值时刻、并存对象和对象大小 |
-| 目标计算内核是否生效 | 后端日志、Profiler 算子表；必要时使用 Nsight Compute | 实际内核、输入形状、局部时间及回退路径 |
-| 服务尾延迟为何升高 | 分开记录到达、排队、首词元和后续输出时间 | 请求长度分布、TTFT、TPOT、P99 与失败率 |
+| Which stage is slow | Fix the input, time the stages, and keep repeated samples | The anomalous stage, total time, and fluctuation range |
+| Whether waiting extends the completion time | Collect events and dependencies with PyTorch Profiler or Nsight Systems | Predecessor events, exposed wait, and the critical path |
+| Which objects form the peak | Memory statistics, memory snapshots, and records of object creation and release | Peak moment, coexisting objects, and object sizes |
+| Whether the target compute kernel takes effect | Backend logs, the Profiler operator table; use Nsight Compute when necessary | The actual kernel, input shapes, local time, and fallback path |
+| Why serving tail latency rises | Record arrival, queueing, first-token, and subsequent-output times separately | Request length distribution, TTFT, TPOT, P99, and failure rate |
 
-## 主目标与守护指标怎样配合
+## How the Primary Target and Guardrails Work Together
 
-同一轮比较先确定一个主目标，其余可能退化的指标作为检查条件。词元吞吐按有效工作量统计；增加填充或改变生成长度后，吞吐数值不能直接作为同工作量收益。
+For the same round of comparison, determine one primary target first, and treat the other metrics that may degrade as check conditions. Token throughput is counted by effective work; after adding padding or changing the generation length, the throughput number cannot be used directly as a gain for the same amount of work.
 
-| 主目标 | 它反映什么 | 需要同时检查 |
+| Primary target | What it reflects | What to check at the same time |
 |:---|:---|:---|
-| 降低训练单步时间 | 固定训练步骤中前向、反向与更新的完成时间 | 有效批量、有效词元吞吐、训练质量 |
-| 提高训练吞吐（Token/s） | 每秒处理的有效词元数 | 数据与监督规则、有效批量、显存和质量 |
-| 降低峰值显存 | 测量区间内同时驻留的对象及分配开销 | 单步时间、吞吐、质量；区分已分配量与分配器保留量 |
-| 降低 TTFT | 从请求到达到首个输出词元的时间 | 排队、预填充、缓存状态及后续生成速度 |
-| 降低 TPOT | 首词元之后，每个输出词元的平均生成时间 | 具体统计定义、生成长度、批量和调度；均值不能描述全部间隔波动 |
-| 降低 P99 延迟 | 延迟分布的第 99 百分位 | 请求规模与分布、失败与拒绝、吞吐及服务时限 |
-| 减少暴露通信或 I/O | 实际延长关键路径的通信或搬运等待 | 端到端时间、并发争用、缓冲区与正确性 |
+| Reduce training step time | Completion time of the forward pass, backward pass, and update within a fixed training step | Effective batch, effective token throughput, training quality |
+| Increase training throughput (Token/s) | Number of effective tokens processed per second | Data and supervision rules, effective batch, memory, and quality |
+| Reduce peak memory | Objects resident at the same time within the measurement interval and allocation overhead | Step time, throughput, quality; distinguish the allocated amount from the amount the allocator retains |
+| Reduce TTFT | Time from request arrival to the first output token | Queueing, prefill, cache state, and subsequent generation speed |
+| Reduce TPOT | Average generation time per output token after the first token | The specific statistical definition, generation length, batch, and scheduling; the mean cannot describe all interval fluctuations |
+| Reduce P99 latency | The 99th percentile of the latency distribution | Request size and distribution, failures and rejections, throughput, and the serving time limit |
+| Reduce exposed communication or I/O | Communication or transfer waits that actually lengthen the critical path | End-to-end time, concurrency contention, buffers, and correctness |
 
-## 基线与候选如何保持可比
+## How to Keep the Baseline and Candidate Comparable
 
-比较时固定与当前假设无关的条件，把主动改动单独列出。例如检验 BF16 时，数据类型就是受控变量；检验异步复制时，则保持数据类型、输入和模型一致。改变批量或并发后的扩容实验单独登记，与固定负载下的直接收益分开解释。
+Fix the conditions unrelated to the current hypothesis and list the intended change separately. For example, when testing BF16, the data type is the controlled variable; when testing asynchronous copy, keep the data type, input, and model the same. Register scaling experiments after changing the batch or concurrency separately, and explain them apart from the direct gain under a fixed workload.
 
-[性能分析 · 可复现基线](../performance_analysis/02_reproducible_baseline.md)和[Part 00 · 20 性能证据与实验设计](../../00_Prerequisites/20_Performance_Evidence_and_Experiment_Design.md)提供记录与配对方法；下表用于检查候选是否仍与原基线可比。
+[Performance Analysis · Reproducible Baseline](../performance_analysis/02_reproducible_baseline.md) and [Part 00 · 20 Performance Evidence and Experiment Design](../../00_Prerequisites/20_Performance_Evidence_and_Experiment_Design.md) provide recording and pairing methods; the table below is used to check whether the candidate is still comparable with the original baseline.
 
-| 条件 | 固定或明确记录的内容 | 改变后的处理 |
+| Condition | What to fix or record explicitly | How to handle a change |
 |:---|:---|:---|
-| 模型与输入 | 模型和数据版本、样本集合、长度分布、输出上限、有效批量与并发 | 作为主动变量时明确列出；其他变化重新建立对照 |
-| 运行环境 | 硬件、软件、后端、数据类型、并行配置及缓存状态 | 核对是否属于预期差异，不能默认为同一条件 |
-| 测量方法 | 预热、重复次数、轮内顺序、同步位置、计时区间和显存统计项 | 保持一致，冷启动与稳态分开 |
-| 原始记录 | 逐次样本、配对关系、失败与拒绝、质量结果 | 基线与候选分别保存，缺失结果不填零 |
-| 判断门槛 | 主目标、质量、资源预算、允许回归及停止条件 | 在看到结果前确定，候选不得临时放宽 |
+| Model and input | Model and data versions, sample set, length distribution, output limit, effective batch, and concurrency | List explicitly when used as an intended variable; re-establish a control for other changes |
+| Runtime environment | Hardware, software, backend, data type, parallel configuration, and cache state | Check whether the difference is expected; do not assume it is the same condition by default |
+| Measurement method | Warmup, repetition count, in-round order, synchronization points, timing interval, and memory statistics | Keep consistent; separate cold start from steady state |
+| Raw records | Per-run samples, pairing relationships, failures and rejections, quality results | Save the baseline and candidate separately; do not fill missing results with zero |
+| Decision threshold | Primary target, quality, resource budget, allowed regression, and stopping conditions | Determine before seeing the results; the candidate must not be relaxed on the fly |
 
-![固定输入与测量条件后比较候选](../../public/topic_discussion/performance_optimization/performance_comparison_contract.svg)
+![Compare candidates after fixing the input and measurement conditions](../../public/topic_discussion/performance_optimization/performance_comparison_contract.svg)
 
-## 遇到哪些结果应停止或重新比较
+## Which Results Mean You Should Stop or Re-compare
 
-失败运行仍计入失败或容量分析，但不作为成功延迟样本。输入变化、测量混杂和候选失效也应分别记录，避免统一丢弃后只保留最快的一组。
+Failed runs still count toward the failure or capacity analysis, but are not used as successful latency samples. Input changes, measurement confounding, and candidate failure should also be recorded separately, so that a uniform discard does not leave only the fastest group.
 
-| 观察 | 对当前比较的影响 | 处理方式 |
+| Observation | Impact on the current comparison | Handling |
 |:---|:---|:---|
-| 输入长度、批量或并发意外改变 | 工作量不同，无法归因于原改动 | 恢复固定输入，或另建扩容对照 |
-| 首次运行与稳态混合 | 加载、编译或缓存开销与持续执行混杂 | 按运行阶段分开记录 |
-| 候选静默回退 | 实际执行的不是目标策略 | 保存路径与警告，修复后再判断目标策略收益 |
-| 只有汇总值或单次运行 | 无法重新检查波动和配对关系 | 保留当前记录，补采逐次样本 |
-| 正确性或质量超限 | 性能结果不满足采用条件 | 停用候选并保留失败记录 |
-| OOM 或请求被拒绝 | 该配置不能完成目标工作负载 | 记录失败阶段、容量与配置，不计算该失败点的加速比 |
+| Input length, batch, or concurrency changed unexpectedly | The workload differs, so the result cannot be attributed to the original change | Restore the fixed input, or build a separate scaling control |
+| The first run is mixed with steady state | Loading, compilation, or cache overhead is mixed with continuous execution | Record by run stage separately |
+| The candidate silently falls back | The actual execution is not the target strategy | Save the path and warnings; judge the target strategy's gain after fixing it |
+| Only an aggregate value or a single run | Fluctuation and pairing relationships cannot be re-checked | Keep the current records and collect per-run samples |
+| Correctness or quality exceeds the limit | The performance result does not meet the adoption conditions | Disable the candidate and keep the failure record |
+| OOM or requests rejected | This configuration cannot complete the target workload | Record the failure stage, capacity, and configuration; do not compute a speedup for that failure point |

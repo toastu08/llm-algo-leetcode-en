@@ -1,53 +1,53 @@
-# 性能优化问题链：从现象到候选决策
+# Performance Optimization Question Chain: From Phenomenon to Candidate Decision
 
-跟踪同一组输入的基线与改动：先确定慢或容量不足出现在哪个阶段，再选择能减少相应工作量的策略，最后比较单项和组合。每次新增改动都记录收益与开销，判断最初的限制是否减轻、其他阶段是否成为新的限制。
+Track the baseline and the changes for the same set of inputs: first determine which stage is slow or capacity-deficient, then choose a strategy that can reduce the corresponding work, and finally compare single items and combinations. Record the gain and cost of each new change, and judge whether the original limit has eased and whether other stages have become the new limit.
 
-## 建立比较基线并提出候选
+## Establish a Comparison Baseline and Propose Candidates
 
-从[性能分析诊断](../performance_analysis/07_diagnosis_and_action_decision.md)取得受限阶段、已排除原因与待比较的改动，再按[比较条件](./01_performance_problem_and_benchmark.md)固定输入、环境、测量方法和质量要求，只改变要检验的配置。需要扩大批量或并发时另建容量实验，不能把工作量变化当作同负载下的直接加速。
+Take the constrained stage, the ruled-out causes, and the changes to compare from [Performance Analysis Diagnosis](../performance_analysis/07_diagnosis_and_action_decision.md), then fix the input, environment, measurement method, and quality requirements according to the [comparison conditions](./01_performance_problem_and_benchmark.md), changing only the configuration to be tested. When the batch size or concurrency needs to be expanded, build a separate capacity experiment; a change in work cannot be treated as a direct speedup under the same workload.
 
-![固定条件后比较基线与候选](../../public/topic_discussion/performance_optimization/performance_comparison_contract.svg)
+![Compare the baseline and candidates after fixing the conditions](../../public/topic_discussion/performance_optimization/performance_comparison_contract.svg)
 
-用[资源约束与候选代价](./02_observability_and_profiling.md)把测量转为可检验的假设。例如显存峰值来自保存激活时，重算可能减少驻留，却增加前向计算；预期减少量、新增开销和不成立的条件都应写入比较。
+Use [resource constraints and candidate cost](./02_observability_and_profiling.md) to turn the measurements into testable hypotheses. For example, when the VRAM peak comes from saved activations, recomputation may reduce residency but increase forward computation; the expected reduction, the added cost, and the conditions under which it does not hold should all be written into the comparison.
 
-![从归因证据到候选假设](../../public/topic_discussion/performance_optimization/attribution_to_candidate_hypothesis.svg)
+![From attribution evidence to candidate hypotheses](../../public/topic_discussion/performance_optimization/attribution_to_candidate_hypothesis.svg)
 
-## 根据主要约束选择分支
+## Choose a Branch by Main Constraint
 
-| 已确认的主要约束 | 需要继续解释的关系 | 正文入口 | 返回主线时带回的证据 |
+| Confirmed main constraint | Relationship to explain further | Main text entry | Evidence to bring back on returning to the main line |
 |:---|:---|:---|:---|
-| 输入等待或训练状态峰值 | 输入供给、状态生命周期与单步时间怎样相互影响 | [03 训练输入、状态与资源账本](./03_training_memory_ledger.md) | 取批等待、暴露 H2D、峰值对象、单步时间、吞吐与质量 |
-| 请求状态容量 | 长度、并发、KV 分配与复用怎样影响服务指标 | [04 推理状态容量与 KV Cache](./04_inference_memory_and_kv_cache.md) | 每词元状态、峰值、命中/驱逐、TTFT、TPOT、P99 与质量 |
-| 计算、搬运、通信或排队等待 | 哪个事件位于关键路径，依赖是否允许重叠 | [05 计算、通信与 I/O](./05_compute_communication_and_io.md) | 前驱关系、总时间、暴露时间、资源争用和失败状态 |
+| Input wait or training-state peak | How input supply, state lifecycle, and per-step time affect one another | [03 Training Input, State, and Resource Ledger](./03_training_memory_ledger.md) | Batch-fetch wait, exposed H2D, peak objects, per-step time, throughput, and quality |
+| Request state capacity | How length, concurrency, KV allocation, and reuse affect serving metrics | [04 Inference State Capacity and KV Cache](./04_inference_memory_and_kv_cache.md) | Per-token state, peak, hits/evictions, TTFT, TPOT, P99, and quality |
+| Compute, transfer, communication, or queue wait | Which event is on the critical path and whether dependencies allow overlap | [05 Compute, Communication, and I/O](./05_compute_communication_and_io.md) | Predecessor relationships, total time, exposed time, resource contention, and failure states |
 
-### 训练输入与状态
+### Training Input and State
 
-训练分支先检查输入批次何时就绪，再观察参数、激活、梯度、优化器状态、工作区和通信缓冲区在什么阶段同时驻留。
+The training branch first checks when the input batch becomes ready, then observes at which stages parameters, activations, gradients, optimizer state, workspace, and communication buffers are resident at the same time.
 
-![训练输入供给与状态峰值时间线](../../public/topic_discussion/performance_optimization/training_state_peak_overlap.svg)
+![Timeline of training input supply and state peaks](../../public/topic_discussion/performance_optimization/training_state_peak_overlap.svg)
 
-模型更新范围和训练目标共同决定状态。全参数训练与 LoRA 的可训练参数不同；偏好优化和强化学习又可能引入参考、奖励或价值模型及轨迹生成。LoRA 也可用于这些训练，因此按实际配置核对模型数量、激活和更新状态。
+The scope of the model update and the training objective together determine the state. Full-parameter training and LoRA differ in trainable parameters; preference optimization and reinforcement learning may in turn introduce reference, reward, or value models and trajectory generation. LoRA can also be used for these trainings, so check the number of models, activations, and update state against the actual configuration.
 
-![不同训练形态的资源路径](../../public/topic_discussion/performance_optimization/post_training_resource_paths.svg)
+![Resource paths for different training forms](../../public/topic_discussion/performance_optimization/post_training_resource_paths.svg)
 
-### 推理状态容量
+### Inference State Capacity
 
-请求长度和活跃数量决定逻辑状态需求，模型结构与 KV 表示决定每词元字节；两者共同影响实际块分配、可用并发与调度。先在固定请求负载下比较，再扫描新增容量允许的并发，分别记录延迟、吞吐和质量。
+Request length and the number of active requests determine the logical state requirement, while the model structure and the KV representation determine the bytes per token; together they affect the actual block allocation, available concurrency, and scheduling. First compare under a fixed request workload, then scan the concurrency that the added capacity allows, recording latency, throughput, and quality separately.
 
-![KV 容量、并发与服务延迟关系](../../public/topic_discussion/performance_optimization/kv_capacity_concurrency_latency.svg)
+![Relationship between KV capacity, concurrency, and serving latency](../../public/topic_discussion/performance_optimization/kv_capacity_concurrency_latency.svg)
 
-### 跨路径：计算、通信与 I/O
+### Cross-Path: Compute, Communication, and I/O
 
-按输入、模型产物、运行时状态和输出回写检查传输与后续计算的依赖。预取或双缓冲只有减少了原来暴露的等待，才可能缩短总时间；主机内存、链路争用与输出完整性同时检查。训练更新、请求调度和集合通信的具体机制分别见[训练机制](../backpropagation_training_mechanism/intro.md)、[后训练优化](../post_training_optimization/intro.md)、[推理优化](../inference_optimization/intro.md)和[通信与并行](../communication_parallelism/intro.md)。
+Check the dependencies between transfers and subsequent computation by input, model artifact, runtime state, and output write-back. Prefetching or double buffering can shorten the total time only if it reduces the wait that was originally exposed; check host memory, link contention, and output integrity at the same time. For the specific mechanisms of training updates, request scheduling, and collective communication, see [training mechanisms](../backpropagation_training_mechanism/intro.md), [post-training optimization](../post_training_optimization/intro.md), [inference optimization](../inference_optimization/intro.md), and [communication and parallelism](../communication_parallelism/intro.md) respectively.
 
-![输入、产物、状态和输出的 I/O 检查路径](../../public/topic_discussion/performance_optimization/io_critical_path.svg)
+![I/O check path for input, artifact, state, and output](../../public/topic_discussion/performance_optimization/io_critical_path.svg)
 
-## 从单候选准入到组合复测
+## From Single-Candidate Admission to Composite Re-measurement
 
-[06 单候选执行与准入](./06_cost_model_and_production_decision.md)先检查候选的实际执行路径，再检查正确性、质量、性能、容量与成本。正确性、质量和资源安全通过的候选可进入组合对照；尚未达到收益目标的 `tune` 候选需保留未通过项，检查组合能否补足收益。正确性失败、质量超限或执行不受支持时先修复或停用，不能用另一项的性能收益抵消失败。最终采用由组合实测和项目门槛决定。
+[06 Single-Candidate Execution and Admission](./06_cost_model_and_production_decision.md) first checks the candidate's actual execution path, then correctness, quality, performance, capacity, and cost. A candidate that passes correctness, quality, and resource safety may enter the combination comparison; a `tune` candidate that has not yet reached the gain target needs to keep its failed items and check whether the combination can make up the gain. When correctness fails, quality exceeds the limit, or execution is unsupported, fix or disable it first; the performance gain of another item cannot offset the failure. Final adoption is decided by the combination measurement and the project gate.
 
-![单候选执行与准入判断](../../public/topic_discussion/performance_optimization/production_admission_gate.svg)
+![Single-candidate execution and admission decision](../../public/topic_discussion/performance_optimization/production_admission_gate.svg)
 
-[策略组合与瓶颈转移](./07_end_to_end_performance_engineering.md)在同次实验中比较基线、单项和组合，测量组合相对最佳单项的边际收益。只有先后应用会改变产物或依赖时，才增加顺序对照；随后用执行轨迹或判别实验检查新的限制，并保留可恢复的单项或基线。
+[Strategy Combination and Bottleneck Shift](./07_end_to_end_performance_engineering.md) compares the baseline, single items, and combination in the same experiment and measures the marginal gain of the combination relative to the best single item. Only when applying them in sequence changes the artifact or dependencies is an order control added; then use an execution trace or a discriminating experiment to check the new limit, and keep a recoverable single item or baseline.
 
-![局部候选到组合决策](../../public/topic_discussion/performance_optimization/strategy_combination_decision.svg)
+![From local candidates to the combination decision](../../public/topic_discussion/performance_optimization/strategy_combination_decision.svg)

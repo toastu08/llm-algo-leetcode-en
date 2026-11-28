@@ -1,57 +1,57 @@
-# 03 训练输入、状态与资源账本
+# 03 Training Inputs, State, and Resource Ledger
 
-## 本节导读
+## Section Guide
 
-训练步骤可能在等待下一批数据，也可能因为参数、激活、梯度、优化器状态和临时工作区同时驻留而达到显存峰值。只看 GPU 利用率或模型参数量，无法区分输入饥饿、计算开销和状态容量。
+A training step may be waiting for the next batch of data, or may reach the memory peak because parameters, activations, gradients, optimizer state, and temporary workspace reside at the same time. Looking only at GPU utilization or the model parameter count cannot distinguish input starvation, computation overhead, and state capacity.
 
-先检查批次从存储到设备的供给路径，再重建训练状态的生命周期和峰值；随后比较输入、重算、卸载、分片或低精度策略，判断容量收益是否转化为训练吞吐，或把代价转移到其他阶段。
+First check the supply path of the batch from storage to device, then reconstruct the lifecycle and peak of the training state; afterwards compare input, recomputation, offload, sharding, or low-precision strategies, and judge whether the capacity gain turns into training throughput, or moves the cost to another stage.
 
-## 输入供给如何影响训练步骤
+## How Input Supply Affects the Training Step
 
-| 阶段 | 需要观察的对象 | 常见问题 | 候选动作 |
+| Stage | Object to observe | Common problem | Candidate action |
 |:---|:---|:---|:---|
-| 读取与解析 | 文件、样本、随机访问与 CPU 时间 | 存储等待、重复解析、小文件开销 | 顺序布局、缓存、并行读取 |
-| 组批与填充 | 有效词元数、长度分布、有效词元比例 | 无效填充增加计算，组批速度不足 | 按长度分桶、样本拼接、预取 |
-| 锁页内存与 H2D | 批次字节、复制时间、复制流 | 同步复制阻塞设备计算 | 锁页内存、异步搬运、双缓冲 |
-| 设备消费 | 取批等待、计算区间、队列深度 | GPU 等待下一批，或预取占用过多主机内存 | 调整数据加载进程数、预取深度和批量 |
+| Read and parse | Files, samples, random access, and CPU time | Storage wait, repeated parsing, small-file overhead | Sequential layout, caching, parallel reads |
+| Batching and padding | Effective token count, length distribution, effective token ratio | Invalid padding adds computation, and batching is too slow | Length bucketing, sample packing, prefetching |
+| Pinned memory and H2D | Batch bytes, copy time, copy stream | Synchronous copies block device computation | Pinned memory, asynchronous transfer, double buffering |
+| Device consumption | Batch fetch wait, computation interval, queue depth | The GPU waits for the next batch, or prefetching uses too much host memory | Adjust the number of data loading processes, the prefetch depth, and the batch size |
 
-## 哪些训练状态共同形成峰值
+## Which Training States Together Form the Peak
 
-显存峰值取决于同一时刻仍驻留的对象。记录对象大小、创建和释放时刻，以及是否共享底层存储，再与运行时统计核对；把各阶段的独立最大值相加会高估峰值。理论对象字节、已分配显存和分配器保留显存分别记录。
+The memory peak depends on the objects still resident at the same moment. Record object sizes, creation and release moments, and whether the underlying storage is shared, then check them against runtime statistics; adding up the independent maxima of each stage overestimates the peak. Record the theoretical object bytes, allocated memory, and allocator-reserved memory separately.
 
-| 对象 | 常见驻留阶段 | 主要影响因素 | 典型候选策略 |
+| Object | Common residency stage | Main influencing factor | Typical candidate strategy |
 |:---|:---|:---|:---|
-| 参数与高精度主权重 | 全训练过程 | 模型规模、数据类型、是否复制 | 混合精度、量化与分片 |
-| 梯度与优化器状态 | 首次分配后按训练循环保留；更新及清零方式影响释放时刻 | 可训练参数规模、优化器、设备数 | 状态分片、卸载、低精度优化器状态 |
-| 激活 | 前向传播到对应反向传播 | 批量、序列长度、层数、注意力 | 重算、卸载、重排计算 |
-| 工作区与临时张量 | 特定算子或通信阶段 | 计算内核、形状、集合通信、并发 | 算子路径、布局与调度 |
-| 通信缓冲区 | 集合通信与同步窗口 | 并行策略、拓扑、分桶 | 分桶、分片、通信—计算重叠 |
+| Parameters and high-precision master weights | The whole training process | Model scale, data type, whether a copy is made | Mixed precision, quantization, and sharding |
+| Gradients and optimizer state | Retained by the training loop after the first allocation; the update and zeroing method affects the release moment | Trainable parameter scale, optimizer, number of devices | State sharding, offload, low-precision optimizer state |
+| Activations | From the forward pass to the corresponding backward pass | Batch, sequence length, number of layers, attention | Recomputation, offload, reordering the computation |
+| Workspace and temporary tensors | A specific operator or communication stage | Compute kernel, shapes, collective communication, concurrency | Operator path, layout, and scheduling |
+| Communication buffers | Collective communication and synchronization windows | Parallel strategy, topology, bucketing | Bucketing, sharding, communication-computation overlap |
 
-![训练状态生命周期与显存峰值重叠](../../docs/public/topic_discussion/performance_optimization/training_state_peak_overlap.svg)
+![Training state lifecycle and memory peak overlap](../../docs/public/topic_discussion/performance_optimization/training_state_peak_overlap.svg)
 
-## 不同训练形态如何改变资源账本
+## How Different Training Forms Change the Resource Ledger
 
-训练目标决定模型数量、更新状态和生成阶段。SFT 可做全参数更新，也可使用 LoRA；GRPO 的参考模型取决于是否启用相应的 KL 约束。应记录实际配置，不能按算法名称直接累加一套固定显存。
+The training objective determines the number of models, the update state, and the generation stage. SFT can perform a full-parameter update or use LoRA; the reference model of GRPO depends on whether the corresponding KL constraint is enabled. Record the actual configuration; do not add up a fixed set of memory from the algorithm name alone.
 
-| 训练形态 | 新增或变化的资源对象 | 主要性能问题 | 最小证据 |
+| Training form | Resource objects added or changed | Main performance problem | Minimum evidence |
 |:---|:---|:---|:---|
-| 全参数 SFT | 全量参数、梯度、优化器状态、激活 | 更新状态和激活是否超过预算 | 单步时间、有效词元吞吐、峰值显存、验证质量 |
-| LoRA / QLoRA | 适配器、冻结或量化基座、较小优化器状态 | 容量下降是否换来反量化或数据路径开销 | 可训练参数、峰值、吞吐、适配器产物、质量 |
-| DPO | 策略模型、参考模型、优选/拒绝两路响应 | 多次前向与响应长度分布是否主导单步时间 | 模型驻留、成对响应词元数、单步时间、偏好质量 |
-| PPO | 策略、参考、奖励与价值模型、轨迹缓冲区 | 多模型驻留和轨迹生成/更新比例是否失衡 | 轨迹生成时间、更新时间、峰值、奖励与任务质量 |
-| GRPO 等可验证奖励训练 | 策略模型、多响应、验证结果；按 KL 配置使用参考模型 | 组采样和验证器是否限制有效更新吞吐 | 每提示响应数、轨迹吞吐、验证时间、有效样本率 |
+| Full-parameter SFT | Full parameters, gradients, optimizer state, activations | Whether the update state and activations exceed the budget | Step time, effective token throughput, peak memory, validation quality |
+| LoRA / QLoRA | Adapters, a frozen or quantized base, smaller optimizer state | Whether the capacity drop buys dequantization or data path overhead | Trainable parameters, peak, throughput, adapter artifact, quality |
+| DPO | Policy model, reference model, chosen/rejected response paths | Whether multiple forward passes and the response length distribution dominate the step time | Model residency, paired response token counts, step time, preference quality |
+| PPO | Policy, reference, reward, and value models, trajectory buffer | Whether multi-model residency and the trajectory generation/update ratio are unbalanced | Trajectory generation time, update time, peak, reward, and task quality |
+| Verifiable-reward training such as GRPO | Policy model, multiple responses, verification results; the reference model depending on the KL configuration | Whether group sampling and the verifier limit effective update throughput | Responses per prompt, trajectory throughput, verification time, effective sample rate |
 
-![后训练工作负载的资源路径](../../docs/public/topic_discussion/performance_optimization/post_training_resource_paths.svg)
+![Resource paths of post-training workloads](../../docs/public/topic_discussion/performance_optimization/post_training_resource_paths.svg)
 
-## 时间—容量取舍如何验证
+## How to Verify the Time–Capacity Trade-off
 
-先固定任务和有效批量，再比较单项改动。梯度累积允许减小微批量以减少单次前向保存的激活，但通常不减少参数、梯度或优化器状态；缩短序列则改变训练上下文，应另设数据与质量对照。输入等待可用[PERF-INPUT 输入流水线实验](../../02_PyTorch_Algorithms/PERF-INPUT_Training_Input_Pipeline_Performance.ipynb)检查，峰值对象可用[PERF-MEMORY-TIMELINE 驻留时间线实验](../../02_PyTorch_Algorithms/PERF-MEMORY-TIMELINE_Memory_Residency_and_Peak_Overlap.ipynb)核对。
+First fix the task and the effective batch, then compare one single change. Gradient accumulation allows reducing the micro-batch to reduce the activations saved by a single forward pass, but usually does not reduce parameters, gradients, or optimizer state; shortening the sequence changes the training context, so a separate data and quality control should be set up. Input waiting can be checked with the [PERF-INPUT input pipeline experiment](../../02_PyTorch_Algorithms/PERF-INPUT_Training_Input_Pipeline_Performance.ipynb), and peak objects can be checked against the [PERF-MEMORY-TIMELINE residency timeline experiment](../../02_PyTorch_Algorithms/PERF-MEMORY-TIMELINE_Memory_Residency_and_Peak_Overlap.ipynb).
 
-| 现象 | 先确认的证据 | 可比较的候选 | 不能省略的复测 |
+| Phenomenon | Evidence to confirm first | Comparable candidate | Re-measurement that cannot be omitted |
 |:---|:---|:---|:---|
-| 激活主导峰值 | 保存张量、序列长度、前向/反向重叠 | 重算、卸载；固定有效批量下减小微批量并累积梯度 | 单步时间、有效吞吐、质量与失败状态 |
-| 优化器状态主导峰值 | 参数规模、优化器与参数副本 | 低精度状态、ZeRO、替代优化器 | 通信、收敛和恢复路径 |
-| 通信缓冲区或工作区抬高峰值 | 集合通信时间线、分桶、工作区生命周期 | 分桶、并行配置、算子路径 | 暴露通信、扩展效率与正确性 |
-| 输入阶段暴露在关键路径上 | 取批等待、H2D 与设备空闲区间 | 预取、样本拼接、异步搬运 | 有效词元吞吐、主机内存与数据一致性 |
-| 轨迹生成或验证器主导总时长 | 采样/更新比例、多响应数量、验证等待 | 并行采样、批次、异步验证 | 策略新鲜度、有效样本率、质量与失败重试 |
-| 多模型驻留超过预算 | 各模型的设备位置、精度和重叠区间 | 分池、卸载、共享基座、阶段化执行 | 状态交接、通信、吞吐和数值一致性 |
+| Activations dominate the peak | Saved tensors, sequence length, forward/backward overlap | Recomputation, offload; reduce the micro-batch and accumulate gradients under a fixed effective batch | Step time, effective throughput, quality, and failure state |
+| Optimizer state dominates the peak | Parameter scale, optimizer and parameter copies | Low-precision state, ZeRO, an alternative optimizer | Communication, convergence, and the recovery path |
+| Communication buffers or workspace raise the peak | Collective communication timeline, bucketing, workspace lifecycle | Bucketing, parallel configuration, operator path | Exposed communication, scaling efficiency, and correctness |
+| The input stage is exposed on the critical path | Batch fetch wait, H2D, and device idle intervals | Prefetching, sample packing, asynchronous transfer | Effective token throughput, host memory, and data consistency |
+| Trajectory generation or the verifier dominates the total duration | Sampling/update ratio, number of multiple responses, verification wait | Parallel sampling, batching, asynchronous verification | Policy freshness, effective sample rate, quality, and failure retries |
+| Multi-model residency exceeds the budget | The device location, precision, and overlap interval of each model | Separate pools, offload, a shared base, staged execution | State handover, communication, throughput, and numerical consistency |
