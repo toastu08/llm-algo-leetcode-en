@@ -1,54 +1,54 @@
-# Part 04: CUDA C++ and System Optimization | 第四部分：CUDA C++ 与系统优化
+# Part 04: CUDA C++ and System Optimization
 
-## Part Overview | Part 概览
+## Part Overview
 
-同一个张量计算，线程怎样分工、数据怎样复用，决定了内核内部做多少工作；任务怎样提交、状态放在哪里，又决定了内核之间和设备之间要等多久。本部分从这些问题进入 CUDA C++、运行时和分布式训练，再按工作负载比较实现方式与硬件成本。
+For the same tensor computation, how threads divide the work and how data is reused determine how much work happens inside the kernel; how tasks are submitted and where state lives determine how long kernels and devices have to wait for each other. This part starts from these questions to enter CUDA C++, the runtime, and distributed training, then compares implementation approaches and hardware costs by workload.
 
-从 Triton 进入时，选择当前案例缺少的控制或解释即可：需要看线程地址，进入4.1；需要协作复用与设备内搬运，进入4.2；问题在传输、提交或显存寿命，进入4.3。4.4是通信与训练状态分支，4.5承接实现与成本判断，不要求把所有组串行完成。
+When coming from Triton, just choose the control or explanation that the current case is missing: to look at thread addresses, go to 4.1; to work on cooperative reuse and on-device movement, go to 4.2; if the problem lies in transfer, submission, or memory lifetime, go to 4.3. 4.4 is the branch for communication and training state, and 4.5 carries the implementation and cost judgment; you are not required to complete all groups serially.
 
-![按内核、运行时与分布式问题选择入口](../docs/public/04_CUDA_and_System_Optimization/part04_learning_routes.svg)
+![Choosing an entry point by kernel, runtime, and distributed problem](../docs/public/04_CUDA_and_System_Optimization/part04_learning_routes.svg)
 
-## Part Asset Overview | Part 资产总览
+## Part Asset Overview
 
-先按问题选择学习组，具体小节和阅读条件见组页。
+First choose a learning group by problem; see the group pages for the specific sections and reading conditions.
 
-| 学习组 | 主要问题 | 与其他组的关系 |
+| Learning group | Main question | Relationship to other groups |
 |:---|:---|:---|
-| [4.1 执行、访存与资源](./4_1.md) | 线程地址、Warp协作与每块资源怎样影响执行？ | 为4.2提供线程与共享内存基础；资源分析也可单独进入 |
-| [4.2 分块与数据复用](./4_2.md) | 输入子块怎样复用，搬运和计算怎样交错？ | 承接所需的4.1概念；区分CPU阶段模型与设备内实现 |
-| [4.3 运行时与显存](./4_3.md) | 跨流依赖、Graph重放与活跃／预留显存怎样判断？ | 按传输、提交或内存问题进入，不要求先完成矩阵内核 |
-| [4.4 分布式训练系统](./4_4.md) | rank间交换什么，分片与卸载新增哪些等待？ | 可从集合语义或训练状态两条路径进入 |
-| [4.5 实现与硬件选型](./4_5.md) | 完整调用和同业务量下，候选是否值得采用？ | 按当前决策回看相关组，保留不采用或继续验证的结论 |
+| [4.1 Execution, memory access, and resources](./4_1.md) | How do thread addresses, warp cooperation, and per-block resources affect execution? | Provides the thread and shared-memory foundation for 4.2; the resource analysis can also be entered on its own |
+| [4.2 Tiling and data reuse](./4_2.md) | How are input sub-blocks reused, and how are movement and computation interleaved? | Builds on the needed 4.1 concepts; distinguishes the CPU stage model from the on-device implementation |
+| [4.3 Runtime and memory](./4_3.md) | How do you judge cross-stream dependencies, graph replay, and active/reserved memory? | Enter by transfer, submission, or memory problem; completing the matrix kernel first is not required |
+| [4.4 Distributed training systems](./4_4.md) | What is exchanged between ranks, and what new waits do sharding and offloading add? | Can be entered through either the collective semantics path or the training-state path |
+| [4.5 Implementation and hardware selection](./4_5.md) | With a complete invocation and the same workload volume, is the candidate worth adopting? | Revisit the relevant groups according to the current decision, and keep the conclusion that something is not adopted or needs further validation |
 
-## Learning Path | 学习路径
+## Learning Path
 
-### Recommended Order | 推荐顺序
+### Recommended Order
 
-- **CUDA内核：** 从[4.1](./4_1.md)的索引、地址和协作进入[4.2](./4_2.md)的分块复用；不必先完成资源查询和所有CPU模型，才开始编写GEMM。
-- **运行时：** 按问题直接进入[4.3](./4_3.md)。需要分清线程与Stream时回看Part01；需要分析内核资源时，再进入4.1／4.2。
-- **分布式训练：** 从[4.4](./4_4.md)选择集合通信或状态分片入口。CPU字节和时间模型、Gloo结果语义与多GPU实测分别判断。
-- **实现与成本：** 从[4.5](./4_5.md)明确容量、收益与成本条件，再查相关实现；构造例子用于推导，不替代候选硬件的运行记录。
+- **CUDA kernels:** Start from the indexing, addresses, and cooperation in [4.1](./4_1.md) and move on to the tiling reuse in [4.2](./4_2.md); you do not have to finish the resource queries and all CPU models before you start writing a GEMM.
+- **Runtime:** Go directly to [4.3](./4_3.md) by problem. When you need to distinguish threads from streams, revisit Part 01; when you need to analyze kernel resources, go to 4.1/4.2.
+- **Distributed training:** Choose the collective communication or state sharding entry point from [4.4](./4_4.md). Judge the CPU byte and time models, the Gloo result semantics, and the multi-GPU measurements separately.
+- **Implementation and cost:** Use [4.5](./4_5.md) to pin down the capacity, benefit, and cost conditions, then check the relevant implementations; constructed examples are used for derivation and do not replace run records on the candidate hardware.
 
-沿[算子优化路线](../topic_discussion/operator_optimization/intro.md)学习时，Task2按需对照线程访存与Warp协作，Task3进入分块计算、矩阵片段与设备内拷贝，Task4用资源和驻留分析解释配置取舍，Task5处理传输、提交与内存寿命。4.4只在涉及通信或训练状态时进入，不把分布式训练当作单卡内核的必经步骤。
+When following the [operator optimization route](../topic_discussion/operator_optimization/intro.md), Task2 compares thread memory access and warp cooperation as needed, Task3 moves into tiled computation, matrix fragments, and on-device copies, Task4 uses resource and residency analysis to explain configuration trade-offs, and Task5 handles transfer, submission, and memory lifetime. Enter 4.4 only when communication or training state is involved; do not treat distributed training as a required step for single-GPU kernels.
 
-### Prerequisites | 按需前置
+### Prerequisites
 
-- 不熟悉Grid、Block、Warp与SM的区别时，先看[Part01·15 CUDA执行模型](../01_Hardware_Math_and_Systems/15_CUDA_Execution_Model.ipynb)。
-- 分不清Triton逻辑Tile与物理线程时，先看[Part01·18 Triton Block模型](../01_Hardware_Math_and_Systems/18_Triton_Block_Model.ipynb)。
-- 准备比较不同设备的可用路径时，先看[Part01·03 GPU架构与设备能力](../01_Hardware_Math_and_Systems/03_GPU_Architecture_and_Memory.ipynb)，区分型号、计算能力和实际资源。
+- If you are unfamiliar with the difference between Grid, Block, Warp, and SM, first read [Part 01 · 15 CUDA Execution Model](../01_Hardware_Math_and_Systems/15_CUDA_Execution_Model.ipynb).
+- If you cannot tell Triton logical tiles apart from physical threads, first read [Part 01 · 18 Triton Block Model](../01_Hardware_Math_and_Systems/18_Triton_Block_Model.ipynb).
+- When you are about to compare the available paths across devices, first read [Part 01 · 03 GPU Architecture and Device Capability](../01_Hardware_Math_and_Systems/03_GPU_Architecture_and_Memory.ipynb), and distinguish model, compute capability, and actual resources.
 
-### Next Steps | 后续衔接
+### Next Steps
 
-- 需要同计算语义的Triton实现时，回看[Part03](../03_Triton_Kernels/intro.md)；需要并行策略时，进入[通信与并行路线](../topic_discussion/communication_parallelism/intro.md)。
-- 局部实现要回到目标组件和负载复测。可按任务进入[Part05独立综合项目](../05_Integrated_Projects_and_Decisions/intro.md)，项目自行准备输入并重新测量，不要求读取本部分所有页面的结果。
+- When you need a Triton implementation with the same computation semantics, revisit [Part 03](../03_Triton_Kernels/intro.md); when you need a parallel strategy, go to the [Communication and Parallelism route](../topic_discussion/communication_parallelism/intro.md).
+- A local implementation must go back to the target component and workload for re-measurement. You can enter [Part 05 independent integrated projects](../05_Integrated_Projects_and_Decisions/intro.md) by task; the projects prepare their own inputs and re-measure, and reading the results of every page in this part is not required.
 
-## Environment Notes | 环境说明
+## Environment Notes
 
-| 运行目标 | 条件与入口 | 能得到的证据 |
+| Run target | Conditions and entry | Evidence you can obtain |
 |:---|:---|:---|
-| CPU推导与配置 | [基础CPU环境](../docs/guide.md#base-cpu)；03／04／08／12／14–17及05／11的CPU部分 | 索引、资源、字节、时间或字段关系，不执行目标设备路径 |
-| 原生CUDA C++ | [算子优化Quickstart](../topic_discussion/operator_optimization/quickstart.md#triton-environment)；01／02／05／06／07／09还需本机Toolkit、`nvcc`与兼容主机编译器 | 真实编译、数值或资源查询；性能按独立测量入口判断 |
-| 单GPU运行时 | [性能机制环境](../topic_discussion/performance_analysis/quickstart.md#perf-cuda-mechanism-quickstart)或兼容的既有CUDA PyTorch环境；10／11／12／17的GPU部分 | Stream依赖、Graph重放、分配器生命周期或驻留／CPU往返对照；不要求本机CUDA C++编译 |
-| 本地集合通信 | [通信CPU环境](../topic_discussion/communication_parallelism/quickstart.md#par-cpu-quickstart)；13使用2／3进程Gloo | 每个rank的集合结果，不证明Ring算法或NCCL带宽 |
-| 多GPU性能 | 按[通信与并行Quickstart](../topic_discussion/communication_parallelism/quickstart.md)准备至少两张GPU及目标后端 | 需另行记录拓扑、通信与完成时间，CPU模型不能替代 |
-| 阅读与CPU选型练习 | [4.5](./4_5.md)无需GPU；19只用Python标准库 | 构造条件下的筛选、成本与情景判断；真实采用需匹配负载与计费范围的证据 |
+| CPU derivation and configuration | [Base CPU environment](../docs/guide.md#base-cpu); the CPU parts of 03/04/08/12/14–17 and 05/11 | Index, resource, byte, time, or field relationships; the target device path is not executed |
+| Native CUDA C++ | [Operator Optimization Quickstart](../topic_discussion/operator_optimization/quickstart.md#triton-environment); 01/02/05/06/07/09 also require a local Toolkit, `nvcc`, and a compatible host compiler | Real compilation, numeric results, or resource queries; performance is judged through a separate measurement entry point |
+| Single-GPU runtime | [Performance mechanism environment](../topic_discussion/performance_analysis/quickstart.md#perf-cuda-mechanism-quickstart) or a compatible existing CUDA PyTorch environment; the GPU parts of 10/11/12/17 | Stream dependencies, graph replay, allocator lifetime, or residency/CPU round-trip comparisons; local CUDA C++ compilation is not required |
+| Local collective communication | [Communication CPU environment](../topic_discussion/communication_parallelism/quickstart.md#par-cpu-quickstart); 13 uses Gloo with 2 or 3 processes | Collective results for each rank; does not prove the Ring algorithm or NCCL bandwidth |
+| Multi-GPU performance | Prepare at least two GPUs and the target backend according to the [Communication and Parallelism Quickstart](../topic_discussion/communication_parallelism/quickstart.md) | Topology, communication, and completion time must be recorded separately; CPU models cannot substitute |
+| Reading and CPU-based selection exercises | [4.5](./4_5.md) requires no GPU; 19 uses only the Python standard library | Screening, cost, and scenario judgments under constructed conditions; real adoption needs evidence matching the workload and billing scope |
